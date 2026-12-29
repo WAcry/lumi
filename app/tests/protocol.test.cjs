@@ -1,0 +1,150 @@
+const assert = require('node:assert/strict')
+const { test } = require('node:test')
+const { PassThrough } = require('node:stream')
+const { readFileSync } = require('node:fs')
+const { Client } = require('../dist/main/client')
+const { frame, control, Decoder } = require('../dist/main/frames')
+const { hosts, sshArgs, pipeName, attach } = require('../dist/main/transport')
+
+test('arbitrary splits, coalesced frames, binary channels and length limit', () => {
+  const binary = frame(0xdecafbad, Buffer.from([0, 0xff]))
+  assert.equal(binary.toString('hex'), '00000006decafbad00ff')
+  const bytes = Buffer.concat([control({ title: '完成' }), frame(5, Buffer.alloc(0)), binary])
+  for (let chunk = 1; chunk <= bytes.length; chunk++) {
+    const decoder = new Decoder(), frames = []
+    for (let i = 0; i < bytes.length; i += chunk) {
+      decoder.push(bytes.subarray(i, i + chunk), (ch, data) => frames.push([ch, data]))
+    }
+    assert.deepEqual(frames, [[0, Buffer.from('{"title":"完成"}')], [5, Buffer.alloc(0)], [0xdecafbad, Buffer.from([0, 255])]])
+  }
+  assert.equal(frame(0, Buffer.alloc(1048572)).length, 1048580)
+  assert.throws(() => frame(1, Buffer.alloc(1048573)), /1 MiB/)
+  for (const n of [0, 3, 1048577]) {
+    const bad = Buffer.alloc(4)
+    bad.writeUInt32BE(n)
+    assert.throws(() => new Decoder().push(bad, () => {}), /length/)
+  }
+})
+
+test('pipe suffix, host list, SSH flags and exact Go release selection', () => {
+  const name = String.raw`\\.\pipe\lumid-David`
+  const path = String.raw`C:\Users\David\.lumi`
+  assert.equal(pipeName(path.toUpperCase(), 'DOMAIN\\David', path), name)
+  assert.equal(pipeName('D:\\Work', 'David', path),
+    name + '-' + require('node:crypto').createHash('sha256').update('d:\\work').digest('hex').slice(0, 16))
+  assert.deepEqual(hosts(' ,box, ssh://lumi@127.0.0.1:2222,box,-bad'), ['', 'box', 'ssh://lumi@127.0.0.1:2222'])
+  assert.throws(() => sshArgs('-bad'))
+  const go = readFileSync('../internal/remote/remote.go', 'utf8').replaceAll('\r\n', '\n')
+  const bin = go.match(/const binDir = `([^`]+)`/)[1]
+  const latest = go.match(/const latest = `([^`]+)` \+ binDir \+ `([^`]+)`/).slice(1).join(bin)
+  const version = readFileSync('../internal/proto/frame.go', 'utf8').match(/const Version = "([^"]+)"/)[1]
+  assert.equal(attach, 'v=$(' + latest + ')\nexec ' + bin + '/"${v:-' + version + '}/lumid" attach')
+  assert.deepEqual(sshArgs('alias'), [
+    '-T', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
+    '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no', 'alias', attach,
+  ])
+})
+
+function harness(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const updates = [], sent = []
+  let input, attempts = 0
+  const client = new Client(() => {
+    attempts++
+    input = new PassThrough()
+    const output = new PassThrough()
+    const decoder = new Decoder()
+    output.on('data', bytes => decoder.push(bytes, (_, data) => sent.push(JSON.parse(data))))
+    return { input, output, close() { input.destroy(); output.destroy() } }
+  }, m => updates.push(m))
+  t.after(() => client.close())
+  const receive = packet => input.write(control(packet))
+  const welcome = (id = 'm1') => receive({ t: 'welcome', machine: { id }, protocol: 1 })
+  const drop = () => input.emit('error', new Error('test disconnect'))
+  client.subscribe('index')
+  client.start()
+  assert.deepEqual(sent[0].protocol, [1, 1])
+  assert.equal(sent[0].t, 'hello')
+  return { client, sent, updates, receive, welcome, drop, attempts: () => attempts }
+}
+
+test('welcome, heartbeat, 30s frame deadline and exponential reconnect', t => {
+  const { updates, sent, receive, welcome, attempts } = harness(t)
+  welcome()
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+  const { timers } = t.mock
+  timers.tick(29000)
+  receive({ t: 'ping' })
+  assert.equal(sent.at(-1).t, 'pong')
+  timers.tick(29999)
+  assert.equal(updates.at(-1).state, 'online')
+  timers.tick(1)
+  assert.equal(updates.at(-1).state, 'reconnecting')
+  timers.tick(250)
+  assert.equal(attempts(), 2)
+  receive({ t: 'welcome', protocol: 99 })
+  timers.tick(499)
+  assert.equal(attempts(), 2)
+  timers.tick(1)
+  assert.equal(attempts(), 3)
+})
+
+test('retry same command and cursor after disconnect, discard incomplete pages', async t => {
+  const { client, updates, sent, receive, welcome, drop } = harness(t)
+  welcome()
+  const page = { t: 'snapshot', topic: 'index', seq: 7, more: true, data: { threads: [{ id: 'a' }], inbox: [] } }
+  receive(page)
+  assert.equal(updates.at(-1).state, 'online')
+  receive({ ...page, more: false, data: { threads: [{ id: 'b' }], inbox: [{ thread: 'a' }] } })
+  assert.deepEqual(updates.at(-1).data, { threads: [{ id: 'a' }, { id: 'b' }], inbox: [{ thread: 'a' }] })
+  receive({ t: 'ev', topic: 'index', seq: 8, ev: { id: 'a' } })
+  receive({ ...page, seq: 31 })
+  const result = client.command('request.resolve', { request: 'a/q', resolution: { allow: true } })
+  const cmd = sent.at(-1)
+  assert.equal(cmd.t, 'cmd')
+  assert.ok(cmd.id)
+  const terminal = client.command('term.open', { thread: 'a' })
+  drop()
+  await assert.rejects(terminal, /断开/)
+  t.mock.timers.tick(250)
+  welcome()
+  assert.deepEqual(sent.slice(-2), [{ t: 'sub', topic: 'index', since: 8 }, cmd])
+  receive({ t: 'res', id: cmd.id, ok: true, result: true })
+  assert.equal(await result, true)
+  receive({ t: 'ev', topic: 'index', seq: 10, ev: { id: 'a' } })
+  assert.equal(updates.at(-1).t, 'reset')
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+  const failed = client.command('thread.archive', {})
+  receive({ t: 'res', id: sent.at(-1).id, ok: false, error: { message: 'denied' } })
+  await assert.rejects(failed, /denied/)
+  const stale = client.command('thread.stop', {})
+  drop()
+  t.mock.timers.tick(250)
+  welcome('different')
+  await assert.rejects(stale, /变化/)
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+})
+
+test('thread pages, UTF-8 byte offsets, duplicates, final message, gaps and server reset', t => {
+  const { client, updates, sent, receive, welcome } = harness(t)
+  const topic = 'thread/a'
+  client.subscribe(topic)
+  welcome()
+  receive({ t: 'snapshot', topic, more: true, seq: 1, data: [{ kind: 'ready' }] })
+  receive({ t: 'snapshot', topic, seq: 2, turn: 1, data: [{ kind: 'input' }] })
+  assert.deepEqual(updates.at(-1).data.map(x => x.kind), ['ready', 'input'])
+  assert.equal(updates.at(-1).turn, 1)
+  const delta = { t: 'delta', topic, item: 'text', off: 0, text: '测' }
+  receive(delta)
+  receive(delta)
+  receive({ ...delta, off: 3, text: '试' })
+  assert.deepEqual(updates.filter(u => u.t === 'delta').map(u => u.text), ['测', '试'])
+  receive({ t: 'ev', topic, seq: 3, ev: { kind: 'message', item: 'text' } })
+  receive(delta)
+  assert.equal(updates.at(-1).t, 'delta')
+  receive({ ...delta, off: 8 })
+  assert.deepEqual(updates.at(-1), { t: 'reset', topic })
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic })
+  receive({ t: 'reset', topic: 'index' })
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+})

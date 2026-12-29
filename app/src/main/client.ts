@@ -1,0 +1,215 @@
+import { randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
+import type { Machine, Snapshot, Update } from '../shared/messages'
+import { control, Decoder } from './frames'
+import type { Transport } from './transport'
+
+type Packet =
+  | Exclude<Update, { t: 'connection' }>
+  | { t: 'welcome', protocol: number, machine: Machine }
+  | { t: 'ping' }
+  | { t: 'res', id: string, ok: boolean, result?: unknown, error?: { message: string } }
+  | { t: 'error', error: { message: string }, channel?: number }
+
+interface Pending {
+  bytes: Buffer
+  terminal: boolean
+  finish(error?: Error, result?: unknown): void
+}
+
+interface Topic {
+  seq?: number
+  pages?: Snapshot['data']
+  offsets: Map<string, number>
+}
+
+function merge(first: Topic['pages'], page: Snapshot['data']) {
+  if (!first) return page
+  if (Array.isArray(first) && Array.isArray(page)) {
+    for (const event of page) first.push(event)
+  } else if (!Array.isArray(first) && !Array.isArray(page)) {
+    first.threads.push(...page.threads)
+    first.inbox.push(...page.inbox)
+  } else {
+    throw new Error('inconsistent snapshot pages')
+  }
+  return first
+}
+
+export class Client {
+  private topics = new Map<string, Topic>()
+  private pending = new Map<string, Pending>()
+  private machine?: Machine
+  private transport?: Transport
+  private online = false
+  private idle?: NodeJS.Timeout
+  private retry?: NodeJS.Timeout
+  private delay = 250
+
+  constructor(private dial: () => Transport, private emit: (update: Update) => void) {}
+
+  start() {
+    this.emit({ t: 'connection', state: 'connecting' })
+    this.connect()
+  }
+
+  subscribe(topic: string) {
+    if (this.topics.has(topic)) return
+    this.topics.set(topic, { offsets: new Map() })
+    if (this.online) this.transport!.output.write(control({ t: 'sub', topic }))
+  }
+
+  async command(op: string, args: object): Promise<unknown> {
+    if (!this.online) throw new Error('尚未连接')
+    const id = randomUUID()
+    const bytes = control({ t: 'cmd', id, op, args })
+    return new Promise((resolve, reject) => {
+      const finish = (error?: Error, result?: unknown) => {
+        clearTimeout(timer)
+        this.pending.delete(id)
+        if (error) reject(error)
+        else resolve(result)
+      }
+      const timer = setTimeout(() => finish(new Error('命令超时，结果未知')), 120_000)
+      this.pending.set(id, { bytes, finish, terminal: op.startsWith('term.') })
+      this.transport!.output.write(bytes)
+    })
+  }
+
+  close() {
+    clearTimeout(this.retry)
+    clearTimeout(this.idle)
+    const old = this.transport
+    this.transport = undefined
+    this.online = false
+    old?.close()
+    for (const command of this.pending.values()) command.finish(new Error('连接已关闭'))
+  }
+
+  private connect() {
+    let transport: Transport
+    try {
+      transport = this.dial()
+    } catch (err) {
+      this.reconnect(String(err))
+      return
+    }
+    this.transport = transport
+    const lost = (err?: Error) => {
+      if (this.transport !== transport) return
+      this.transport = undefined
+      clearTimeout(this.idle)
+      transport.close()
+      this.reconnect(err?.message)
+    }
+    const decoder = new Decoder()
+    const armDeadline = () => {
+      clearTimeout(this.idle)
+      this.idle = setTimeout(() => lost(new Error('30 秒内未收到帧')), 30_000)
+    }
+    armDeadline()
+    transport.input.on('error', lost).once('end', lost).once('close', lost)
+    transport.output.on('error', lost)
+    transport.input.on('data', (chunk: Buffer) => {
+      if (this.transport !== transport) return
+      try {
+        decoder.push(chunk, (channel, payload) => {
+          armDeadline()
+          if (channel === 0) this.receive(JSON.parse(payload.toString('utf8')))
+          else if (!this.online) throw new Error('expected welcome')
+        })
+      } catch (err) {
+        lost(err as Error)
+      }
+    })
+    transport.output.write(control({
+      t: 'hello', protocol: [1, 1], client: 'lumi/0.1.0', device: hostname(),
+    }))
+  }
+
+  private reconnect(error?: string) {
+    this.online = false
+    for (const sub of this.topics.values()) {
+      // Only completed snapshots advance seq. lumid replays the entire
+      // transient prefix (off=0) even when resuming from a retained cursor.
+      sub.pages = undefined
+      sub.offsets.clear()
+    }
+    for (const command of this.pending.values()) {
+      if (command.terminal) command.finish(new Error('终端已断开'))
+    }
+    this.emit({ t: 'connection', state: 'reconnecting', machine: this.machine, error })
+    this.retry = setTimeout(() => this.connect(), this.delay)
+    this.delay = Math.min(15_000, this.delay * 2)
+  }
+
+  private receive(m: Packet) {
+    const out = this.transport!.output
+    if (m.t === 'error') {
+      if (!m.channel) throw new Error(m.error.message)
+      return
+    }
+    if (!this.online) {
+      if (m.t !== 'welcome' || m.protocol !== 1 || !m.machine?.id) throw new Error('invalid welcome')
+      if (this.machine && this.machine.id !== m.machine.id) {
+        // A host alias can point to a different ledger after reconnecting.
+        for (const command of this.pending.values()) command.finish(new Error('目标机器已变化'))
+        for (const topic of this.topics.keys()) this.reset(topic)
+      }
+      this.machine = m.machine
+      this.online = true
+      this.delay = 250
+      this.emit({ t: 'connection', state: 'online', machine: m.machine })
+      for (const [topic, sub] of this.topics) out.write(control({ t: 'sub', topic, since: sub.seq }))
+      for (const command of this.pending.values()) out.write(command.bytes)
+      return
+    }
+    if (m.t === 'ping') {
+      out.write(control({ t: 'pong' }))
+      return
+    }
+    if (m.t === 'res') {
+      this.pending.get(m.id)?.finish(m.ok ? undefined : new Error(m.error?.message ?? '命令失败'), m.result)
+      return
+    }
+    if (!('topic' in m)) return
+    const sub = this.topics.get(m.topic)
+    if (!sub) return
+    switch (m.t) {
+      case 'snapshot':
+        sub.pages = merge(sub.pages, m.data)
+        if (m.more) return
+        sub.seq = m.seq
+        sub.offsets.clear()
+        this.emit({ ...m, data: sub.pages })
+        sub.pages = undefined
+        break
+      case 'ev':
+        if (sub.seq === undefined || m.seq > sub.seq + 1) return this.reset(m.topic)
+        if (m.seq <= sub.seq) return
+        sub.seq = m.seq
+        if ('kind' in m.ev) {
+          if (m.ev.kind === 'message' && m.ev.item) sub.offsets.delete(m.ev.item)
+          if (m.ev.kind === 'turn.completed' || m.ev.kind === 'exited') sub.offsets.clear()
+        }
+        this.emit(m)
+        break
+      case 'delta': {
+        const offset = sub.offsets.get(m.item) ?? 0
+        if (m.off < offset) return
+        if (m.off > offset || sub.seq === undefined) return this.reset(m.topic)
+        sub.offsets.set(m.item, offset + Buffer.byteLength(m.text))
+        this.emit(m)
+        break
+      }
+      case 'reset':
+        this.reset(m.topic)
+    }
+  }
+
+  private reset(topic: string) {
+    this.topics.set(topic, { offsets: new Map() })
+    this.emit({ t: 'reset', topic })
+    if (this.online) this.transport!.output.write(control({ t: 'sub', topic }))
+  }
+}
