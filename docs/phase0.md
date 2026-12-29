@@ -173,7 +173,7 @@ MCP `instructions`（两个 harness 共用，英文，短）要写清：`<lumi-m
 - PTY：Windows 用 ConPTY，Unix 用 openpty。PTY 输出喂给 Go 写的终端模拟器，用来生成重绘、识别对话框；同时原样转发给终端订阅者。
 - Claude mod（JS，嵌在程序里，启动时释放到 `~/.lumi/mod/<版本>/`）：用 `$.http.fetch` 长轮询 lumid 拿命令，把 `turn.start`、`turn.step` 的文本块、`turn.complete`、`session.state`、工具调用和用量发回来。
 - 投递：用户的话用 `$.prompt.submit({text, asUser:true})`；代理和 Lumi 的话不带 `asUser`；`Steer` 用 `wait:false`。用户按 Esc 后 mod 的提交会被拒绝，这时用户的话改走 PTY 粘贴。
-- hooks（HTTP，`--settings` 传入）：`PermissionRequest` 挂起到用户答复；`PreToolUse` 遇到 `AskUserQuestion` 时用 `updatedInput.answers` 回答；`UserPromptSubmit`（用来确认输入进了上下文）、`Interrupt`、`StopFailure`、`Notification`、`PreCompact`/`PostCompact`。`SessionStart` 只支持 command，用 `lumid relay <url>` 转成 HTTP。
+- hooks（HTTP，`--settings` 传入）：`PermissionRequest` 挂起到用户答复；`PreToolUse` 遇到 `AskUserQuestion` 时用 `updatedInput.answers` 回答；`UserPromptSubmit`（用来确认输入进了上下文）、`Interrupt`、`StopFailure`、`Notification`、`PreCompact`/`PostCompact`。不用 `SessionStart`：它只支持 command 类型，而 mod 的 `session.start` 已经能报告就绪。
 - 信任对话框：在屏幕上识别出来后发 `EvRequest{Kind: trust}`；用户同意时，确认光标在“Yes”上再按回车，按完对照屏幕确认。
 - `Contains`：用 mod 的 `$.session.messages()` 找消息 id。
 - 环境变量：lumid 构造好后整个传入，适配器只加 mod 需要的 `LUMI_*`。
@@ -191,6 +191,7 @@ MCP `instructions`（两个 harness 共用，英文，短）要写清：`<lumi-m
 
 - 环境变量：lumid 从别的 harness 会话里启动时（开发和测试时就是这样），要清掉会话级变量，只清这些，用户的配置（`ANTHROPIC_*`、`CLAUDE_CONFIG_DIR`、`CODEX_HOME` 等）一律保留：`CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_MESSAGING_SOCKET`、`CLAUDE_CODE_MESSAGING_TOKEN`、`CLAUDE_CODE_CHILD_NOTES_DIR`、`CLAUDE_CODE_TASK_LIST_ID`、`CLAUDE_CODE_EXECPATH`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_AGENT_SDK_VERSION`，以及 Codex 给子进程设的会话级变量（实现时在 Codex 的 shell 里列一遍再定）和 `T3CODE_*`。名单放在一处，带注释。
 - 适配器只把 harness 的东西翻译成 `core.Event`，不做任何投递决定。
+- 构造函数：`claude.New(home string) core.Adapter`、`codex.New(home string) core.Adapter`，`home` 是数据目录。lumid 按 `Instance.Harness` 选适配器。
 
 ## 8. 命令行
 
@@ -199,7 +200,6 @@ MCP `instructions`（两个 harness 共用，英文，短）要写清：`<lumi-m
 ```
 lumid serve [--detach]          运行后台服务
 lumid attach                    把 stdio 接到本机 lumid，没在跑就先启动它（给 ssh 用）
-lumid relay <url>               把 stdin POST 到 url（给 Claude 的 SessionStart hook 用）
 lumid status                    版本、机器、连接、线程数
 lumid new [-H claude|codex|实例] [-C 目录] [-m 模型] "任务"   新建根线程，打印 id
 lumid ls                        线程树和显示状态
