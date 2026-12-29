@@ -27,8 +27,8 @@ func TestOpenSettings(t *testing.T) {
 			want["threadId"], want["excludeTurns"] = "s", true
 		} else {
 			s.spec.NativeID = ""
-			s.spec.Model, s.spec.Cwd = "luna", "/work"
-			want["model"], want["cwd"] = s.spec.Model, s.spec.Cwd
+			s.spec.Settings.Model, s.spec.Cwd = "luna", "/work"
+			want["model"], want["cwd"] = s.spec.Settings.Model, s.spec.Cwd
 			config["features.multi_agent_v2"], config["agents.enabled"] = false, false
 		}
 		in := &inputPipe{}

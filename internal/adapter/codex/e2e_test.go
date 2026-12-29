@@ -62,7 +62,7 @@ func testSpec(t *testing.T) core.SessionSpec {
 	})
 	return core.SessionSpec{
 		Thread: core.NewThreadID(), Instance: core.Instance{ID: "test", Harness: core.HarnessCodex},
-		Cwd: t.TempDir(), StateDir: t.TempDir(), Model: "gpt-6-luna", Effort: "low",
+		Cwd: t.TempDir(), StateDir: t.TempDir(), Settings: core.Settings{Model: "gpt-6-luna", Effort: "low"},
 		Env: env, Loopback: loopback{},
 	}
 }

@@ -166,8 +166,8 @@ func (s *session) open(ctx context.Context) error {
 	if spec.Cwd != "" {
 		params["cwd"] = spec.Cwd
 	}
-	if spec.Model != "" {
-		params["model"] = spec.Model
+	if spec.Settings.Model != "" {
+		params["model"] = spec.Settings.Model
 	}
 	method := "thread/start"
 	if spec.NativeID != "" {
@@ -254,8 +254,8 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 			params["toolOutput"] = object{"name": "thread_message", "namespace": "lumi",
 				"kind": "delegation", "retain": true, "output": in.Text}
 		}
-		if s.spec.Effort != "" {
-			params["effort"] = s.spec.Effort
+		if s.spec.Settings.Effort != "" {
+			params["effort"] = s.spec.Settings.Effort
 		}
 		var result struct{ Turn struct{ ID string } }
 		if err := p.call(ctx, "turn/start", params, &result); err != nil {

@@ -78,6 +78,9 @@ type Event struct {
 	Outcome Outcome     `json:"outcome,omitempty"`
 	Usage   *Usage      `json:"usage,omitempty"`
 	Error   string      `json:"error,omitempty"`
+	// Settings: on EvReady and EvTurnStarted, the settings in effect, with
+	// fields Lumi left empty filled in from the harness where known.
+	Settings *Settings `json:"settings,omitempty"`
 }
 
 // State is what the harness itself reports about its session.

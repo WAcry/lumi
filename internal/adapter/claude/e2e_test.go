@@ -45,7 +45,7 @@ func setup(t *testing.T) *harness {
 	})
 	mcpHTTP := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))
 	t.Cleanup(mcpHTTP.Close)
-	spec := core.SessionSpec{Thread: core.NewThreadID(), Cwd: t.TempDir(), StateDir: t.TempDir(), Model: "haiku", MCPURL: mcpHTTP.URL, Loopback: loopback{}}
+	spec := core.SessionSpec{Thread: core.NewThreadID(), Cwd: t.TempDir(), StateDir: t.TempDir(), Settings: core.Settings{Model: "haiku"}, MCPURL: mcpHTTP.URL, Loopback: loopback{}}
 	// Match lumid's removal of enclosing session variables in a standalone test.
 	for _, v := range os.Environ() {
 		k, _, _ := strings.Cut(v, "=")

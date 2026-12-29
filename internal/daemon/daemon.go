@@ -108,7 +108,7 @@ func Serve(ctx context.Context, home string) (err error) {
 		}
 		url, remove := loop.Mount(mcp.Handler(server.Bus, t.ID))
 		s, err := registry[inst.Harness].Open(ctx, core.SessionSpec{
-			Thread: t.ID, Instance: inst, Cwd: t.Cwd, Model: t.Model, Effort: t.Effort, NativeID: t.NativeID,
+			Thread: t.ID, Instance: inst, Cwd: t.Cwd, Settings: core.Settings{Model: t.Model, Effort: t.Effort}, NativeID: t.NativeID,
 			Env: env, MCPURL: url, Instructions: mcp.Instructions, Loopback: loop, StateDir: dir,
 		})
 		return s, remove, err

@@ -50,8 +50,8 @@ func TestCommand(t *testing.T) {
 	spec.Instance.KeepNativeSubagents = true
 	spec.NativeID = "id"
 	spec.Instructions = "instructions"
-	spec.Model = "haiku"
-	spec.Effort = "low"
+	spec.Settings.Model = "haiku"
+	spec.Settings.Effort = "low"
 	cmd, err = command(spec, "id", "my mod", "http://test/")
 	if err != nil {
 		t.Fatal(err)

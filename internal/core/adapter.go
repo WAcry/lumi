@@ -21,8 +21,7 @@ type SessionSpec struct {
 	Thread   ThreadID
 	Instance Instance
 	Cwd      string
-	Model    string // "" = the harness default
-	Effort   string // "" = the harness default
+	Settings Settings
 	NativeID string // "" = new session; otherwise resume it
 
 	// Env is the full child environment, already built by lumid: the
@@ -86,15 +85,24 @@ type Session interface {
 	Terminal() Terminal
 }
 
-// Input is text for the model.
+// Input is what one delivery hands the harness.
 type Input struct {
+	// Text is what the model reads. For a person's message from the UI it is
+	// the plain-text rendering of Parts.
 	Text string
+	// Parts is set only for one person's message sent from the UI. Adapters
+	// deliver its references natively where the harness supports them.
+	Parts []Part
 	// Origin decides how the harness is told who is speaking: OriginUser is
 	// the person's own words; anything else is presented as not coming from
 	// the user.
 	Origin  Origin
 	Steer   bool
 	Markers []MessageID
+	// Settings are the thread's current settings. Before starting a turn,
+	// an adapter applies any change since the last one. A steer leaves them
+	// for the next turn.
+	Settings Settings
 }
 
 // ErrBusy is returned by Submit when a turn is running and Steer is false.

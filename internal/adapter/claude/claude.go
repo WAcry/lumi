@@ -79,11 +79,11 @@ func command(spec core.SessionSpec, id, mod, url string) (*exec.Cmd, error) {
 	if !spec.Instance.KeepNativeSubagents {
 		args = append(args, "--disallowedTools", "Agent", "Workflow")
 	}
-	if spec.Model != "" {
-		args = append(args, "--model", spec.Model)
+	if spec.Settings.Model != "" {
+		args = append(args, "--model", spec.Settings.Model)
 	}
-	if spec.Effort != "" {
-		args = append(args, "--effort", spec.Effort)
+	if spec.Settings.Effort != "" {
+		args = append(args, "--effort", spec.Settings.Effort)
 	}
 	// 2.1.358 only injects mcp_instructions_delta on native input or after
 	// a tool call. Even asUser submits otherwise miss it on the first step.
