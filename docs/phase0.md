@@ -11,7 +11,7 @@
 1. 在 Claude 线程里让它派一个 Codex 线程审查一次真实改动，Claude 被结果叫醒并总结。
 2. Codex 线程派活后结束回合，不自己 `sleep`、不反复 `thread_read`。
 3. 子线程干活时杀掉 lumid 再启动，消息不丢不重，结果照常回到父线程。
-4. 同样的流程在 SSH 远程机器上跑通（Linux，经 Tailscale）。
+4. 同样的流程在 SSH 远程机器上跑通（Linux）。暂时用本机 Docker 里的 sshbox 代替真实远程机器（9 节）。
 
 ## 2. 相对总体设计的改动
 
@@ -220,6 +220,8 @@ lumid remote install <主机>     上传并安装到远程
 - 交叉编译：`scripts/dist` 产出 Linux、macOS、Windows × amd64、arm64，`CGO_ENABLED=0`。
 - ssh 参数：`-T -o ServerAliveInterval=15 -o ServerAliveCountMax=2 -o ClearAllForwardings=yes -o ForwardAgent=no`。不读也不改用户的 ssh 配置。
 - `attach` 在远程启动 lumid 时要脱离 ssh 会话（Unix 用 `setsid`），断开 ssh 后 lumid 继续跑。
+- **lumid 的环境要和用户登录时一样。** ssh 执行远程命令用的是非登录 shell，PATH 里往往没有 `~/.local/bin`（Claude 的安装位置），`.bashrc` 里设的变量也读不到（已在 sshbox 里实测）。所以 `attach` 在 Unix 上启动 lumid 时，经用户的 shell 启动：`"$SHELL" -lic 'exec "$0" serve --detach' <lumid 路径>`，没有 `$SHELL` 时退回 `/bin/sh -lc`。Windows 上直接启动。
+- **测试用的远程机器**：`scripts/sshbox` 是一个 Docker 容器，地址 `ssh://lumi@127.0.0.1:2222`，见其中的 README。`--host` 要接受 `ssh://用户@主机:端口` 这种写法，原样交给 ssh。
 - 远程的 claude 和 codex 由用户自己安装、登录。
 
 ## 10. 测试
