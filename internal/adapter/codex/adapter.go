@@ -158,6 +158,9 @@ func (s *session) open(ctx context.Context) error {
 		// Codex exposes MCP instructions as the tool namespace description.
 		// A developerInstructions override would replace the user's own.
 		config["mcp_servers.lumi.url"] = spec.MCPURL
+		// Unannotated MCP tools need approval, and approval_policy=never
+		// rejects them outright unless the sandbox is full access.
+		config["mcp_servers.lumi.default_tools_approval_mode"] = "approve"
 	}
 	params := object{"config": config}
 	if spec.Cwd != "" {

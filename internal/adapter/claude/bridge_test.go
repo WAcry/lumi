@@ -36,7 +36,7 @@ func TestCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{bin, "--session-id", "id", "--plugin-dir", "my mod", "--settings", filepath.Join(spec.StateDir, "claude-settings.json"), "--mcp-config", filepath.Join(spec.StateDir, "claude-mcp.json"), "--disallowedTools", "Agent", "Workflow", "--verbose"}
+	want := []string{bin, "--session-id", "id", "--plugin-dir", "my mod", "--settings", filepath.Join(spec.StateDir, "claude-settings.json"), "--mcp-config", filepath.Join(spec.StateDir, "claude-mcp.json"), "--allowedTools", "mcp__lumi", "--disallowedTools", "Agent", "Workflow", "--verbose"}
 	if !slices.Equal(cmd.Args, want) {
 		t.Fatalf("args %q", cmd.Args)
 	}
@@ -56,7 +56,7 @@ func TestCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmd.Args[1] != "--resume" || !slices.Equal(cmd.Args[9:], []string{"--model", "haiku", "--effort", "low", "--append-system-prompt", "instructions", "--verbose"}) {
+	if cmd.Args[1] != "--resume" || !slices.Equal(cmd.Args[11:], []string{"--model", "haiku", "--effort", "low", "--append-system-prompt", "instructions", "--verbose"}) {
 		t.Fatal(cmd.Args)
 	}
 }

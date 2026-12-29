@@ -73,7 +73,9 @@ func command(spec core.SessionSpec, id, mod, url string) (*exec.Cmd, error) {
 	if spec.NativeID != "" {
 		flag = "--resume"
 	}
-	args := []string{flag, id, "--plugin-dir", mod, "--settings", settings, "--mcp-config", mcp}
+	// Lumi's own tools never ask: under the default permission mode every
+	// thread_send would otherwise wait for the user.
+	args := []string{flag, id, "--plugin-dir", mod, "--settings", settings, "--mcp-config", mcp, "--allowedTools", "mcp__lumi"}
 	if !spec.Instance.KeepNativeSubagents {
 		args = append(args, "--disallowedTools", "Agent", "Workflow")
 	}

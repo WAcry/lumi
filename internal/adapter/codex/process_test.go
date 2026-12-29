@@ -18,7 +18,7 @@ func TestOpenSettings(t *testing.T) {
 		s := testSession()
 		s.spec.MCPURL = "http://localhost/test"
 		s.spec.Instructions = "Already on the MCP server"
-		config := object{"mcp_servers.lumi.url": s.spec.MCPURL}
+		config := object{"mcp_servers.lumi.url": s.spec.MCPURL, "mcp_servers.lumi.default_tools_approval_mode": "approve"}
 		want := object{"config": config}
 		method := "thread/start"
 		if resume {
