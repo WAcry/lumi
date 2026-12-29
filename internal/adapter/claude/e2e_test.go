@@ -32,6 +32,7 @@ type harness struct {
 	*testing.T
 	adapter core.Adapter
 	spec    core.SessionSpec
+	observe func(string)
 	core.Session
 }
 
@@ -56,10 +57,13 @@ func setup(t *testing.T) *harness {
 		spec.Env = append(spec.Env, v)
 	}
 	h := &harness{T: t, adapter: New(t.TempDir()), spec: spec}
+	if os.Getenv("LUMI_LIVE_E2E") != "1" {
+		h.stub()
+	}
 	return h
 }
 
-func (h *harness) open() {
+func (h *harness) open() core.Event {
 	h.Helper()
 	s, err := h.adapter.Open(h.Context(), h.spec)
 	if err != nil {
@@ -77,8 +81,9 @@ func (h *harness) open() {
 			h.Fatal(err, s.Terminal().Text())
 		}
 		h.wait(core.EvRequestResolved)
-		h.wait(core.EvReady)
+		e = h.wait(core.EvReady)
 	}
+	return e
 }
 
 func (h *harness) wait(kinds ...core.EventKind) core.Event {
@@ -191,7 +196,7 @@ func TestClaudeRequests(t *testing.T) {
 	h := setup(t)
 	// Only this test opts in to manual approval, including on machines
 	// configured to bypass prompts by default.
-	h.spec.Instance.Args = []string{"--permission-mode", "manual"}
+	h.spec.Instance.Args = append(h.spec.Instance.Args, "--permission-mode", "manual")
 	h.open()
 	h.submit(core.Input{Origin: core.OriginUser, Text: "Use Bash to run exactly 'mkdir okdir' then 'mkdir nodir', sequentially in separate calls. Never retry. If one is declined, quote the reason in one short line."})
 	for _, name := range []string{"okdir", "nodir"} {
@@ -274,7 +279,18 @@ func TestClaudeSteer(t *testing.T) {
 		t.Fatalf("unexpected tool %+v", e)
 	}
 	in := agentInput("Add the word MANGO to your reply.", true)
+	if err := h.Submit(t.Context(), core.Input{Origin: core.OriginUser, Steer: true, Parts: []core.Part{{Kind: core.PartImage, Path: "queued.png"}}}); !errors.Is(err, core.ErrBusy) {
+		t.Fatalf("attachment steer: %v", err)
+	}
+	in.Settings = core.Settings{Model: "sonnet", Effort: "high", Permission: core.PermissionEdits}
 	h.submit(in)
+	s := h.Session.(*session)
+	s.mu.Lock()
+	chosen := s.chosen
+	s.mu.Unlock()
+	if chosen != h.spec.Settings {
+		t.Fatal("steer changed settings", chosen)
+	}
 	if e := h.wait(core.EvTurnCompleted); e.TurnID != id || !strings.Contains(e.Text, "MANGO") {
 		t.Fatalf("steer: %+v", e)
 	}
@@ -308,14 +324,28 @@ func TestClaudeRepaint(t *testing.T) {
 		}
 		t.Fatal("screen did not redraw", term.Text())
 	}
+	checkRepaint := func() {
+		t.Helper()
+		// The welcome logo animates, including during a resize. Compare
+		// each complete replay with the screen from the same frame.
+		for range 20 {
+			paint, live, cancel := term.Attach()
+			want := term.Text()
+			cancel()
+			if len(live) > 0 {
+				continue
+			}
+			if got := replay(t, paint).String(); got != want {
+				t.Fatalf("repaint differs\n%s\noriginal\n%s", got, want)
+			}
+			t.Logf("repaint: %d bytes", len(paint))
+			return
+		}
+		t.Fatal("no stable frame for replay")
+	}
 	waitFor(func(text string) bool { return strings.Contains(text, draft) })
 	time.Sleep(350 * time.Millisecond)
-	paint, _, cancel := term.Attach()
-	defer cancel()
-	got := replay(t, paint).String()
-	if got != term.Text() {
-		t.Fatalf("repaint differs\n%s\noriginal\n%s", got, term.Text())
-	}
+	checkRepaint()
 	if err := term.Resize(90, 32); err != nil {
 		t.Fatal(err)
 	}
@@ -329,10 +359,7 @@ func TestClaudeRepaint(t *testing.T) {
 		return strings.Contains(text, strings.Repeat("─", cols)) && strings.Contains(text, draft)
 	})
 	time.Sleep(350 * time.Millisecond)
-	if got != term.Text() {
-		t.Fatalf("redraw differs\n%s\nfresh\n%s", got, term.Text())
-	}
-	t.Logf("repaint: %d bytes. Fresh redraw matches.", len(paint))
+	checkRepaint()
 	h.close()
 }
 
@@ -349,7 +376,7 @@ func TestClaudeInstructions(t *testing.T) {
 
 func TestClaudeNativeApproval(t *testing.T) {
 	h := setup(t)
-	h.spec.Instance.Args = []string{"--permission-mode", "manual"}
+	h.spec.Instance.Args = append(h.spec.Instance.Args, "--permission-mode", "manual")
 	h.open()
 	h.submit(core.Input{Origin: core.OriginUser, Text: "Use Bash to run exactly 'mkdir native_test' once. If refused stop. Say OK when done."})
 	req := h.wait(core.EvRequest).Request

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -15,12 +16,15 @@ import (
 )
 
 type call struct {
-	ID      string         `json:"id"`
-	Args    map[string]any `json:"args,omitempty"`
-	Marker  core.MessageID `json:"marker,omitempty"`
-	input   core.Input
-	pasting bool
-	result  chan modEvent
+	Query    string         `json:"query,omitempty"`
+	Command  string         `json:"command,omitempty"`
+	Settings *core.Settings `json:"settings,omitempty"`
+	ID       string         `json:"id"`
+	Args     map[string]any `json:"args,omitempty"`
+	Marker   core.MessageID `json:"marker,omitempty"`
+	input    core.Input
+	pasting  bool
+	result   chan modEvent
 }
 
 func (s *session) poll(w http.ResponseWriter, r *http.Request) {
@@ -35,15 +39,41 @@ func (s *session) poll(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *session) busy() bool {
+	if s.turn != "" || s.nextOrigin != "" || s.state == core.StateBusy || s.state == core.StateBlocked {
+		return true
+	}
+	for _, c := range s.calls {
+		if c.Args != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *session) Submit(ctx context.Context, in core.Input) error {
-	args := map[string]any{"text": in.Text}
-	if in.Origin == core.OriginUser {
-		args["asUser"] = true
+	c, err := delivery(in)
+	if err != nil {
+		return err
 	}
-	if in.Steer {
-		args["wait"] = false
+	if !c.input.Steer {
+		if !s.submitMu.TryLock() {
+			return core.ErrBusy
+		}
+		defer s.submitMu.Unlock()
+		s.mu.Lock()
+		busy := s.busy()
+		s.mu.Unlock()
+		if busy {
+			return core.ErrBusy
+		}
+		if !in.Steer {
+			if err := s.configure(ctx, in.Settings); err != nil {
+				return err
+			}
+		}
 	}
-	_, err := s.send(ctx, &call{Args: args, input: in})
+	_, err = s.send(ctx, c)
 	return err
 }
 
@@ -51,47 +81,54 @@ func (s *session) Contains(ctx context.Context, marker core.MessageID) (bool, er
 	if marker == "" {
 		return false, errors.New("empty marker")
 	}
-	return s.send(ctx, &call{Marker: marker})
+	if data, err := os.ReadFile(s.receipt(marker)); err == nil {
+		if string(data) == "confirmed" {
+			return true, nil
+		}
+		return false, fmt.Errorf("Claude Code input %s may already have run; check the terminal before retrying", marker)
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	r, err := s.send(ctx, &call{Marker: marker})
+	return r.Found, err
 }
 
-func (s *session) send(ctx context.Context, c *call) (bool, error) {
+func (s *session) send(ctx context.Context, c *call) (modEvent, error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return modEvent{}, err
 	}
 	c.ID = rand.Text()
 	c.result = make(chan modEvent, 1)
 	s.mu.Lock()
 	if s.exited || s.closing {
 		s.mu.Unlock()
-		return false, errClosed
+		return modEvent{}, errClosed
 	}
-	if c.Args != nil && !c.input.Steer {
-		busy := s.turn != "" || s.nextOrigin != "" || s.state == core.StateBusy
-		for _, other := range s.calls {
-			busy = busy || other.Args != nil
-		}
-		if busy {
-			s.mu.Unlock()
-			return false, core.ErrBusy
-		}
+	if c.Args != nil && !c.input.Steer && s.busy() {
+		s.mu.Unlock()
+		return modEvent{}, core.ErrBusy
 	}
 	s.calls[c.ID] = c
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.calls, c.ID)
-		s.mu.Unlock()
-	}()
-	select {
-	case s.commands <- c:
-	case <-s.done:
-		return false, errClosed
-	case <-ctx.Done():
-		return false, ctx.Err()
-	case <-time.After(10 * time.Second):
-		return false, errors.New("Claude Code mod is not polling")
+	defer func() { s.mu.Lock(); delete(s.calls, c.ID); s.mu.Unlock() }()
+	if c.pasting {
+		if err := s.submitPaste(ctx, c); err != nil {
+			return modEvent{}, err
+		}
+	} else {
+		if err := s.remember(c, "pending"); err != nil {
+			return modEvent{}, err
+		}
+		select {
+		case s.commands <- c:
+		case <-s.done:
+			return modEvent{}, errClosed
+		case <-ctx.Done():
+			return modEvent{}, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return modEvent{}, errors.New("Claude Code mod is not polling")
+		}
 	}
-	// A steer can wait behind a long-running tool or approval.
 	var timeout <-chan time.Time
 	if !c.input.Steer {
 		timeout = time.After(30 * time.Second)
@@ -99,33 +136,49 @@ func (s *session) send(ctx context.Context, c *call) (bool, error) {
 	for {
 		select {
 		case <-s.done:
-			return false, errClosed
+			return modEvent{}, errClosed
 		case <-ctx.Done():
-			return false, ctx.Err()
+			return modEvent{}, ctx.Err()
 		case <-timeout:
-			return false, errors.New("Claude Code did not confirm input")
+			return modEvent{}, errors.New("Claude Code did not confirm input")
 		case r := <-c.result:
 			if r.Paste && c.input.Origin == core.OriginUser {
-				if err := s.paste(c.input.Text); err != nil {
-					return false, err
+				if err := s.submitPaste(ctx, c); err != nil {
+					return modEvent{}, err
 				}
 				timeout = time.After(5 * time.Second)
 				continue
 			}
 			if r.Error != "" {
-				return false, fmt.Errorf("Claude Code: %s", r.Error)
+				return modEvent{}, fmt.Errorf("Claude Code: %s", r.Error)
 			}
-			return r.Found, nil
+			return r, nil
 		}
 	}
 }
 
+func (s *session) submitPaste(ctx context.Context, c *call) error {
+	s.term.writeMu.Lock()
+	defer s.term.writeMu.Unlock()
+	if _, err := s.checkComposer(ctx, c.Command); err != nil {
+		return err
+	}
+	if err := s.remember(c, "pending"); err != nil {
+		return err
+	}
+	return s.pasteLocked(c.Args["text"].(string))
+}
+
 func (s *session) paste(text string) error {
+	s.term.writeMu.Lock()
+	defer s.term.writeMu.Unlock()
+	return s.pasteLocked(text)
+}
+
+func (s *session) pasteLocked(text string) error {
 	if strings.ContainsRune(text, 27) {
 		return errors.New("cannot paste escape characters")
 	}
-	s.term.writeMu.Lock()
-	defer s.term.writeMu.Unlock()
 	_, err := s.term.write([]byte("\x1b[200~" + text + "\x1b[201~"))
 	if err != nil {
 		return err
@@ -137,6 +190,9 @@ func (s *session) paste(text string) error {
 }
 
 type modEvent struct {
+	Mode, Model, Effort, Door   string
+	Draft, Meta                 bool
+	Inventory                   inventory
 	Kind, ID, Turn, Item, Text  string
 	Tool, Status, Reason, Error string
 	Source, Plugin              string
@@ -187,20 +243,32 @@ func (s *session) event(w http.ResponseWriter, r *http.Request) {
 // early: another hook can still block the submission.
 func (s *session) input(e modEvent) {
 	typed := e.Source == "composer" || e.Source == "bridge"
+	if e.Door == "command" && !strings.Contains(e.Text, "<command-name>") {
+		return
+	}
+	if typed && e.Meta {
+		return
+	}
 	if !typed && (e.Source != "plugin" || e.Plugin != "lumi") {
 		return
 	}
 	for id, c := range s.calls {
-		if c.Args == nil || c.pasting != typed || !strings.Contains(e.Text, strings.TrimSpace(c.input.Text)) {
+		if c.Args == nil || c.pasting != typed || (typed && e.Source != "composer") || !c.matches(e) {
 			continue
 		}
-		s.recordInput(c.input)
 		delete(s.calls, id)
+		if err := s.remember(c, "confirmed"); err != nil {
+			c.result <- modEvent{Error: err.Error()}
+			return
+		}
+		s.recordInput(c.input)
+		s.awaitingCommand = c.Command != ""
 		c.result <- modEvent{}
 		return
 	}
 	if typed {
 		s.recordInput(core.Input{Text: e.Text, Origin: core.OriginUser})
+		s.awaitingCommand = e.Door == "command"
 	}
 }
 
@@ -222,12 +290,34 @@ func (s *session) handle(e modEvent) {
 			return
 		}
 		s.ready = true
+		s.state = core.StateIdle
+		s.updateSettings(e)
+		if s.restarted == nil && s.defaults == (core.Settings{}) {
+			if s.spec.Settings.Model == "" {
+				s.defaults.Model = s.effective.Model
+			}
+			if s.spec.Settings.Permission == "" {
+				s.defaults.Permission = s.effective.Permission
+			}
+			if s.spec.Settings.Effort == "" {
+				s.defaults.Effort = s.effective.Effort
+			}
+		}
+		if s.restarted != nil {
+			close(s.restarted)
+			s.restarted = nil
+		}
 		s.clearTrust()
 		s.emit(core.Event{Kind: core.EvReady})
 	case "state":
 		state := core.State(e.Status)
 		if e.Status == "waiting" {
 			state = core.StateBlocked
+		}
+		// A local command can finish without creating a model turn.
+		if state == core.StateIdle && s.awaitingCommand {
+			s.awaitingCommand = false
+			s.nextOrigin = ""
 		}
 		if s.state == core.StateBlocked && state != core.StateBlocked {
 			// A decision made in the terminal can leave the HTTP hook
@@ -245,11 +335,15 @@ func (s *session) handle(e modEvent) {
 		s.state = state
 	case "result":
 		if c := s.calls[e.ID]; c != nil {
+			// An empty command.run result is not an acknowledgement.
+			if c.Command != "" && c.Args != nil && e.Error == "" {
+				return
+			}
 			if e.Paste {
 				c.pasting = true
 			} else {
 				delete(s.calls, e.ID)
-				if c.Args != nil && e.Error == "" {
+				if c.Args != nil && c.Command == "" && e.Error == "" {
 					s.recordInput(c.input)
 				}
 			}
@@ -258,6 +352,9 @@ func (s *session) handle(e modEvent) {
 	case "input":
 		s.input(e)
 	case "start":
+		s.awaitingCommand = false
+		s.updateSettings(e)
+		s.hasHistory = true
 		s.turn = e.Turn
 		origin := s.nextOrigin
 		if origin == "" {

@@ -1,0 +1,182 @@
+package claude
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/WAcry/lumi/internal/core"
+)
+
+// 2.1.358 spells the engine's "default" as "manual" on the CLI.
+var modes = map[core.Permission]string{
+	core.PermissionAsk: "manual", core.PermissionEdits: "acceptEdits",
+	core.PermissionAuto: "auto", core.PermissionFull: "bypassPermissions",
+}
+
+func permission(mode string) core.Permission {
+	if mode == "default" {
+		return core.PermissionAsk
+	}
+	for p, m := range modes {
+		if mode == m {
+			return p
+		}
+	}
+	return ""
+}
+
+// Caller holds mu. Keep the CLI effort when the mod only knows the
+// persisted user default. The engine reports its resolved model name.
+func (s *session) updateSettings(e modEvent) {
+	s.effective.Model = cmp.Or(e.Model, s.effective.Model)
+	s.effective.Effort = cmp.Or(s.chosen.Effort, e.Effort, s.effective.Effort)
+	if e.Mode != "" {
+		s.effective.Permission = permission(e.Mode)
+	}
+}
+
+// Caller holds the terminal writer across this check and the keystrokes.
+func (s *session) checkComposer(ctx context.Context, command string) (modEvent, error) {
+	status, err := s.send(ctx, &call{Query: "check", Command: command})
+	if err != nil {
+		return status, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == core.StateBusy || s.state == core.StateBlocked || s.turn != "" || s.nextOrigin != "" || !s.ready || len(s.requests) > 0 {
+		return status, core.ErrBusy
+	}
+	if status.Draft {
+		return status, errors.New("Claude Code terminal contains an unsent draft")
+	}
+	return status, nil
+}
+
+func (s *session) configure(ctx context.Context, next core.Settings) error {
+	s.mu.Lock()
+	chosen := s.chosen
+	s.mu.Unlock()
+	next = core.Settings{Model: cmp.Or(next.Model, chosen.Model), Effort: cmp.Or(next.Effort, chosen.Effort), Permission: cmp.Or(next.Permission, chosen.Permission)}
+	if next == chosen {
+		return nil
+	}
+	if next.Permission != chosen.Permission {
+		if _, ok := modes[next.Permission]; !ok {
+			return fmt.Errorf("unknown Claude Code permission %q", next.Permission)
+		}
+		if err := s.switchMode(ctx, next.Permission); err != nil {
+			return err
+		}
+	}
+	// These are step overrides, not settings.json writes. Never let a
+	// permission preset cross the mod boundary as a turn.step parameter.
+	var changes core.Settings
+	if next.Model != chosen.Model {
+		changes.Model = next.Model
+	}
+	if next.Effort != chosen.Effort {
+		changes.Effort = next.Effort
+	}
+	if changes != (core.Settings{}) {
+		if _, err := s.send(ctx, &call{Query: "configure", Settings: &changes}); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	s.chosen = next
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *session) switchMode(ctx context.Context, target core.Permission) error {
+	s.term.writeMu.Lock()
+	status, err := s.checkComposer(ctx, "")
+	if err == nil && permission(status.Mode) != target && target != core.PermissionFull {
+		// Engine state is read-only. Cycle one step at a time and verify
+		// every transition, including intermediate modes such as plan.
+		seen := map[string]bool{}
+		for permission(status.Mode) != target && !seen[status.Mode] {
+			before := status.Mode
+			seen[before] = true
+			if _, err = s.term.write([]byte("\x1b[Z")); err != nil {
+				break
+			}
+			for range 10 {
+				select {
+				case <-ctx.Done():
+					s.term.writeMu.Unlock()
+					return ctx.Err()
+				case <-time.After(75 * time.Millisecond):
+				}
+				status, err = s.checkComposer(ctx, "")
+				if err != nil || status.Mode != before {
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+	}
+	s.term.writeMu.Unlock()
+	if err != nil {
+		return err
+	}
+	if permission(status.Mode) != target {
+		if target != core.PermissionFull {
+			return fmt.Errorf("Claude Code could not switch to %s (mode %s)", target, status.Mode)
+		}
+		return s.resumeFull(ctx)
+	}
+	s.mu.Lock()
+	s.effective.Permission = target
+	s.mu.Unlock()
+	return nil
+}
+
+// The default Shift+Tab cycle cannot enter bypassPermissions. Do not
+// opt every session into bypass up front: it prompts for consent even
+// in manual mode. Leave that prompt to the native terminal.
+func (s *session) resumeFull(ctx context.Context) error {
+	s.mu.Lock()
+	if s.closing || s.exited {
+		s.mu.Unlock()
+		return errClosed
+	}
+	if s.busy() {
+		s.mu.Unlock()
+		return core.ErrBusy
+	}
+	spec := s.spec
+	spec.Settings = s.chosen
+	spec.Settings.Permission = core.PermissionFull
+	if s.hasHistory {
+		spec.NativeID = s.id
+	}
+	cmd, err := command(spec, s.id, s.mod, s.url)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	ready := make(chan struct{})
+	s.restarted, s.restartCmd = ready, cmd
+	s.emit(core.Event{Kind: core.EvNotice, Text: "Restarting Claude Code for full access. Check the terminal for native confirmation."})
+	go s.shutdown(s.proc, s.processDone)
+	s.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.done:
+		return errClosed
+	case <-ready:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.effective.Permission != core.PermissionFull {
+			return errors.New("Claude Code did not enable full access")
+		}
+		return nil
+	}
+}

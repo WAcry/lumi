@@ -62,9 +62,12 @@ func newTerminal(p ptyDevice) *terminal {
 }
 
 func (t *terminal) read() {
+	t.mu.Lock()
+	device := t.device
+	t.mu.Unlock()
 	buf := make([]byte, 8192)
 	for {
-		n, err := t.device.Read(buf)
+		n, err := device.Read(buf)
 		if n > 0 {
 			t.feed(bytes.Clone(buf[:n]))
 		}
@@ -72,6 +75,19 @@ func (t *terminal) read() {
 			return
 		}
 	}
+}
+
+// Keep the terminal and attached viewers across a permission-mode resume.
+func (t *terminal) replace(device ptyDevice) {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	t.mu.Lock()
+	old := t.device
+	t.device = device
+	t.mu.Unlock()
+	old.Close()
+	t.feed([]byte("\x1bc"))
+	go t.read()
 }
 
 func (t *terminal) feed(p []byte) {

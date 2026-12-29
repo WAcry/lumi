@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -68,6 +69,7 @@ type notification struct {
 	Error                    wireError
 	Status                   struct{ Type string }
 	RequestID                json.RawMessage
+	ThreadSettings           nativeSettings
 	TokenUsage               struct {
 		Last               struct{ TotalTokens int64 }
 		ModelContextWindow int64
@@ -83,11 +85,20 @@ func (i *instance) dispatch(msg packet) {
 		i.handleRequest(msg)
 		return
 	}
+	if msg.Method == "mcpServer/startupStatus/updated" {
+		var m struct{ ThreadID, Name, Status string }
+		if json.Unmarshal(msg.Params, &m) == nil && m.Name != "" {
+			if s := i.sessions[m.ThreadID]; s != nil {
+				s.servers[m.Name] = m.Status
+			}
+		}
+		return
+	}
 	var n notification
 	switch msg.Method {
 	case "turn/started", "turn/completed", "item/started", "item/completed",
 		"item/agentMessage/delta", "thread/tokenUsage/updated", "account/rateLimits/updated",
-		"thread/status/changed", "thread/closed", "serverRequest/resolved", "error", "warning":
+		"thread/status/changed", "thread/settings/updated", "thread/closed", "serverRequest/resolved", "error", "warning":
 		if err := json.Unmarshal(msg.Params, &n); err != nil {
 			if s := i.sessions[n.ThreadID]; s != nil {
 				s.emit(core.Event{Kind: core.EvNotice, Text: msg.Method + ": " + err.Error()})
@@ -110,12 +121,31 @@ func (i *instance) dispatch(msg packet) {
 func (s *session) notify(method string, n notification) {
 	e := core.Event{TurnID: n.TurnID, ItemID: n.ItemID}
 	switch method {
+	case "thread/settings/updated":
+		s.effective = n.ThreadSettings.settings()
+		return
 	case "turn/started":
+		if s.review { // the delegate has its own id
+			return
+		}
 		s.turn = n.Turn.ID
 		e.Kind, e.TurnID, e.Origin = core.EvTurnStarted, s.turn, core.OriginSelf
-		for _, sub := range s.inputs {
-			if sub.turn == s.turn {
+		for k, sub := range s.inputs {
+			if sub.turn == s.turn || (sub.command && sub.turn == "") {
 				e.Origin = sub.Origin
+				if sub.command {
+					s.emit(e)
+					s.inputs = slices.Delete(s.inputs, k, k+1)
+					for _, id := range sub.Markers {
+						if err := os.WriteFile(s.receipt(id), []byte("confirmed"), 0600); err != nil {
+							sub.ack <- err
+							return
+						}
+					}
+					s.emit(core.Event{Kind: core.EvInput, Origin: sub.Origin, Text: sub.Text, Markers: sub.Markers, TurnID: s.turn})
+					sub.ack <- nil
+					return
+				}
 				break
 			}
 		}
@@ -140,6 +170,14 @@ func (s *session) notify(method string, n notification) {
 		s.offsets[n.ItemID] += len(n.Delta)
 	case "item/started", "item/completed":
 		it := n.Item
+		// 0.180 starts the outer review with this item. turn/started
+		// belongs to its delegate, while all items and completion carry
+		// the outer id, which is also the id needed for interruption.
+		if it.Type == "enteredReviewMode" && method == "item/started" && len(s.inputs) > 0 && s.inputs[0].command && s.inputs[0].turn == n.TurnID {
+			s.notify("turn/started", notification{Turn: turn{ID: n.TurnID}})
+			s.review = true
+			return
+		}
 		e.ItemID = it.ID
 		done := method == "item/completed"
 		switch {
@@ -199,7 +237,7 @@ func (s *session) notify(method string, n notification) {
 func (s *session) confirm(e core.Event, it item) {
 	text, delegation := it.delegation()
 	for k, sub := range s.inputs {
-		if sub.turn != e.TurnID {
+		if sub.command || sub.turn != e.TurnID {
 			continue
 		}
 		if sub.Origin == core.OriginUser {
@@ -229,6 +267,7 @@ func (s *session) reset(turnID string, cause error) {
 		s.resolved(id)
 	}
 	s.turn, s.last, s.active = "", "", false
+	s.review = false
 	clear(s.offsets)
 }
 

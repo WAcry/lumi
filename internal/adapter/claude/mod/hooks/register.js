@@ -1,4 +1,32 @@
 let base
+const hidden = new Set()
+let overrides = {}
+
+async function settings($) {
+  const { value: mode } = await $.state.get({ plugin: 'engine', key: 'mode' })
+  const model = await $.session.model()
+  const config = await $.settings.read()
+  return {
+    model: overrides.model ?? model, mode,
+    effort: overrides.effort ?? config.modelSettings?.[model]?.effortLevel ?? config.effortLevel,
+  }
+}
+
+async function inventory($) {
+  const commands = await $.command.list()
+  const { value: servers } = await $.state.get({ plugin: 'engine', key: 'servers' })
+  const tools = await $.tool.list()
+  // summary estimates token counts locally. 'full' would make API calls.
+  const { context } = await $.session.usage({ breakdown: 'summary' })
+  const breakdown = context.breakdown
+  const owners = new Map(breakdown?.mcpTools.map(t => [t.name, t.serverName]))
+  return {
+    commands: commands.filter(c => !hidden.has(c.name)),
+    skills: breakdown?.skills?.skillFrontmatter,
+    servers,
+    tools: tools.filter(t => t.mcp).map(t => ({ name: t.name, description: t.description, server: owners.get(t.name) })),
+  }
+}
 
 async function post($, kind, data) {
   await $.http.fetch(base + 'event', {
@@ -10,7 +38,25 @@ async function post($, kind, data) {
 
 async function run($, c) {
   try {
-    if (c.marker) {
+    if (c.command) {
+      const list = await $.command.list()
+      if (hidden.has(c.command) || !list.some(x => x.name === c.command)) {
+        throw new Error('Unavailable command /' + c.command)
+      }
+    }
+    if (c.query === 'list') {
+      await post($, 'result', { id: c.id, inventory: await inventory($) })
+    } else if (c.query === 'check') {
+      const draft = await $.prompt.read()
+      // read() alone also returns an empty string when a dialog holds
+      // the keys. An empty insertion checks that the box can take input.
+      const box = draft.text ? draft : await $.prompt.fill({ mode: 'insert', text: '' })
+      if (!box.text && !box.isFilled) throw new Error('Composer unavailable: ' + (box.refusal ?? 'blocked'))
+      await post($, 'result', { id: c.id, draft: !!box.text, ...await settings($) })
+    } else if (c.query === 'configure') {
+      overrides = { ...overrides, ...c.settings }
+      await post($, 'result', { id: c.id, ...await settings($) })
+    } else if (c.marker) {
       // Mid-turn deliveries are queued_command attachments. The ordinary
       // text-only transcript omits them, including after a resume.
       const rows = await $.session.messages({ as: 'api' })
@@ -19,6 +65,11 @@ async function run($, c) {
       const found = rows.some(row => row.role === 'user' &&
         JSON.stringify(row.content).includes(c.marker))
       await post($, 'result', { id: c.id, found })
+    } else if (c.command) {
+      // An empty return does not confirm that the input was stored.
+      // session.append carries the command envelope separately from its expansion.
+      const result = await $.command.run({ command: c.command, args: c.args.text })
+      if (result.text) await post($, 'notice', { text: result.text })
     } else {
       const r = await $.prompt.submit(c.args)
       if (r.drop) {
@@ -44,7 +95,7 @@ async function poll($) {
     await $.clock.sleep(100)
   }
   if (!mcp.isConnected) await post($, 'notice', { text: mcp.message })
-  await post($, 'ready', { id: await $.session.id() })
+  await post($, 'ready', { id: await $.session.id(), ...await settings($) })
   for (;;) {
     try {
       const r = await $.http.fetch(base + 'poll')
@@ -56,6 +107,12 @@ async function poll($) {
 }
 
 export function register(on) {
+  on('command.describe', async ($, e, next) => {
+    const r = await next(e)
+    if (r.isHidden) hidden.add(e.command)
+    else hidden.delete(e.command)
+    return r
+  })
   on('session.start', async ($, e, next) => {
     base = await $.env.get('LUMI_BRIDGE')
     $.clock.after(10, () => { poll($) })
@@ -69,16 +126,18 @@ export function register(on) {
     const r = await next(e)
     if (e.agentId === undefined && r.message?.role === 'user') {
       const text = r.message.content.filter(b => b.type === 'text').map(b => b.text).join('\n')
-      await post($, 'input', { text, source: e.origin.kind, plugin: e.origin.name })
+      await post($, 'input', { text, source: e.origin.kind, plugin: e.origin.name, door: e.door, meta: r.message.isMeta })
     }
     return r
   })
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) await post($, 'start', { turn: e.turnId })
+    if (e.agentId === undefined) await post($, 'start', { turn: e.turnId, ...await settings($) })
     return next(e)
   })
   on('turn.step', async function* ($, e, next) {
-    const it = next(e)
+    // Reapply on every main-loop step, never to native subagents. /model
+    // and /effort persist to the user's settings.json in 2.1.358.
+    const it = next(e.agentId === undefined ? { ...e, ...overrides } : e)
     const item = e.turnId + ':' + e.index
     for (;;) {
       const r = await it.next()

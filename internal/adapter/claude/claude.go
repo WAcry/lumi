@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -85,12 +86,36 @@ func command(spec core.SessionSpec, id, mod, url string) (*exec.Cmd, error) {
 	if spec.Settings.Effort != "" {
 		args = append(args, "--effort", spec.Settings.Effort)
 	}
+	if p := spec.Settings.Permission; p != "" {
+		mode, ok := modes[p]
+		if !ok {
+			return nil, fmt.Errorf("unknown Claude Code permission %q", p)
+		}
+		args = append(args, "--permission-mode", mode)
+	}
 	// 2.1.358 only injects mcp_instructions_delta on native input or after
 	// a tool call. Even asUser submits otherwise miss it on the first step.
 	if spec.Instructions != "" {
 		args = append(args, "--append-system-prompt", spec.Instructions)
 	}
-	cmd := exec.Command(cmp.Or(spec.Instance.Binary, "claude"), append(args, spec.Instance.Args...)...)
+	// A thread choice takes precedence over the corresponding instance
+	// default, without passing duplicate flags to the CLI.
+	for i := 0; i < len(spec.Instance.Args); i++ {
+		arg := spec.Instance.Args[i]
+		flag, _, inline := strings.Cut(arg, "=")
+		if (flag == "--model" && spec.Settings.Model != "") || (flag == "--effort" && spec.Settings.Effort != "") ||
+			(flag == "--permission-mode" && spec.Settings.Permission != "") {
+			if !inline {
+				i++
+			}
+			continue
+		}
+		if flag == "--dangerously-skip-permissions" && spec.Settings.Permission != "" {
+			continue
+		}
+		args = append(args, arg)
+	}
+	cmd := exec.Command(cmp.Or(spec.Instance.Binary, "claude"), args...)
 	cmd.Dir = spec.Cwd
 	cmd.Env = append(spec.Env[:len(spec.Env):len(spec.Env)], "LUMI_BRIDGE="+url)
 	if spec.Instance.ConfigDir != "" {
@@ -100,18 +125,28 @@ func command(spec core.SessionSpec, id, mod, url string) (*exec.Cmd, error) {
 }
 
 type session struct {
-	id       string
-	cwd      string
-	term     *terminal
-	proc     *os.Process
-	events   chan core.Event
-	done     chan struct{}
-	commands chan *call
+	spec              core.SessionSpec
+	mod, url          string
+	submitMu          sync.Mutex
+	effective, chosen core.Settings
+	defaults          core.Settings
+	hasHistory        bool
+	restarted         chan struct{}
+	restartCmd        *exec.Cmd
+	processDone       chan struct{}
+	id                string
+	cwd               string
+	term              *terminal
+	proc              *os.Process
+	events            chan core.Event
+	done              chan struct{}
+	commands          chan *call
 
 	mu                     sync.Mutex // serializes mod, hook, terminal and process events
 	ready, closing, exited bool
 	turn                   string
 	nextOrigin             core.Origin
+	awaitingCommand        bool
 	state                  core.State
 	offset                 int
 	failure                string
@@ -129,6 +164,7 @@ func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session
 		return nil, err
 	}
 	s := &session{
+		spec: spec, mod: mod, chosen: spec.Settings, effective: spec.Settings, hasHistory: spec.NativeID != "", processDone: make(chan struct{}),
 		id: spec.NativeID, cwd: spec.Cwd,
 		events: make(chan core.Event, 64), done: make(chan struct{}),
 		commands: make(chan *call), calls: make(map[string]*call),
@@ -142,6 +178,7 @@ func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session
 	mux.HandleFunc("GET /poll", s.poll)
 	mux.HandleFunc("POST /hook", s.hook)
 	url, unmount := spec.Loopback.Mount(mux)
+	s.url = url
 	cmd, err := command(spec, s.id, mod, url)
 	if err != nil {
 		unmount()
@@ -170,12 +207,33 @@ func (s *session) emit(e core.Event) {
 		return
 	}
 	e.At = time.Now()
+	if e.Kind == core.EvReady || e.Kind == core.EvTurnStarted {
+		settings := s.effective
+		e.Settings = &settings
+	}
 	s.events <- e
 }
 
 func (s *session) wait(unmount func()) {
 	state, err := s.proc.Wait()
 	s.mu.Lock()
+	close(s.processDone)
+	if cmd := s.restartCmd; cmd != nil && !s.closing {
+		s.restartCmd = nil
+		var p ptyDevice
+		var proc *os.Process
+		p, proc, err = launch(cmd)
+		if err == nil {
+			s.proc = proc
+			s.processDone = make(chan struct{})
+			s.state, s.ready = "", false
+			s.term.replace(p)
+			s.mu.Unlock()
+			go s.watchStartup()
+			go s.wait(unmount)
+			return
+		}
+	}
 	close(s.done)
 	for id := range s.requests {
 		s.resolve(id)
@@ -209,33 +267,35 @@ func (s *session) Close(ctx context.Context) error {
 	s.mu.Lock()
 	if !s.closing && !s.exited {
 		s.closing = true
-		go s.shutdown()
+		go s.shutdown(s.proc, s.processDone)
 	}
 	s.mu.Unlock()
 	select {
 	case <-s.done:
 		return nil
 	case <-ctx.Done():
+		s.mu.Lock()
 		s.proc.Kill()
+		s.mu.Unlock()
 		return ctx.Err()
 	}
 }
 
-func (s *session) shutdown() {
+func (s *session) shutdown(proc *os.Process, done <-chan struct{}) {
 	// Ctrl+C twice exits even when there is a draft or an open dialog.
 	go func() {
 		s.term.Write([]byte{3})
 		select {
-		case <-s.done:
+		case <-done:
 			return
 		case <-time.After(250 * time.Millisecond):
 		}
 		s.term.Write([]byte{3})
 	}()
 	select {
-	case <-s.done:
+	case <-done:
 	case <-time.After(5 * time.Second):
-		s.proc.Kill()
+		proc.Kill()
 	}
 }
 

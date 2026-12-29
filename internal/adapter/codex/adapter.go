@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -115,13 +116,16 @@ type session struct {
 	spec     core.SessionSpec
 	events   chan core.Event
 
-	turn     string
-	active   bool
-	last     string
-	offsets  map[string]int
-	inputs   []*submission
-	requests map[string]*request
-	usage    core.Usage
+	turn      string
+	review    bool
+	active    bool
+	last      string
+	offsets   map[string]int
+	inputs    []*submission
+	requests  map[string]*request
+	usage     core.Usage
+	effective core.Settings
+	servers   map[string]string
 }
 
 func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
@@ -166,8 +170,12 @@ func (s *session) open(ctx context.Context) error {
 	if spec.Cwd != "" {
 		params["cwd"] = spec.Cwd
 	}
-	if spec.Settings.Model != "" {
-		params["model"] = spec.Settings.Model
+	if _, err := overrides(params, core.Settings{}, spec.Settings); err != nil {
+		return err
+	}
+	if effort, ok := params["effort"]; ok {
+		delete(params, "effort")
+		config["model_reasoning_effort"] = effort
 	}
 	method := "thread/start"
 	if spec.NativeID != "" {
@@ -176,6 +184,7 @@ func (s *session) open(ctx context.Context) error {
 		params["excludeTurns"] = true
 	}
 	var result struct {
+		nativeSettings
 		Thread struct{ ID, HistoryMode string }
 	}
 	if err := s.instance.proc.call(ctx, method, params, &result); err != nil {
@@ -199,6 +208,8 @@ func (s *session) open(ctx context.Context) error {
 		s.spec.NativeID = id
 	}
 	s.instance.sessions[id] = s
+	s.servers = make(map[string]string)
+	s.effective = result.settings()
 	s.emit(core.Event{Kind: core.EvReady})
 	return nil
 }
@@ -208,6 +219,10 @@ func (s *session) Events() <-chan core.Event { return s.events }
 func (s *session) Terminal() core.Terminal   { return nil }
 
 func (s *session) emit(e core.Event) {
+	if e.Kind == core.EvReady || e.Kind == core.EvTurnStarted {
+		settings := s.effective
+		e.Settings = &settings
+	}
 	e.At = time.Now()
 	s.events <- e
 }
@@ -226,6 +241,7 @@ func (s *session) do(ctx context.Context, f func(*process) error) error {
 type submission struct {
 	core.Input
 	turn, clientID string
+	command        bool
 	ack            chan error
 }
 
@@ -233,12 +249,27 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 	sub := &submission{Input: in, ack: make(chan error, 1)}
 	sub.Markers = slices.Clone(in.Markers)
 	err := s.do(ctx, func(p *process) error {
-		if !in.Steer && (s.active || s.turn != "" || len(s.inputs) > 0) {
+		method, cmd, err := commandRPC(in)
+		if err != nil {
+			return err
+		}
+		if (!in.Steer || method != "") && (s.active || s.turn != "" || len(s.inputs) > 0) {
 			return core.ErrBusy
 		}
-		params := object{"threadId": s.NativeID()}
+		params := object{}
+		next := s.spec.Settings
+		if !in.Steer {
+			next, err = overrides(params, next, in.Settings)
+			if err != nil {
+				return err
+			}
+		}
+		if method != "" {
+			return s.runCommand(ctx, p, sub, method, cmd, params, next)
+		}
+		params["threadId"] = s.NativeID()
 		if in.Origin == core.OriginUser {
-			params["input"] = []object{{"type": "text", "text": in.Text}}
+			params["input"] = structuredInput(in)
 			// Preserve the original text. Codex persists this opaque ID
 			// alongside the message, including on a steer.
 			ids := make([]string, len(in.Markers))
@@ -254,9 +285,6 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 			params["toolOutput"] = object{"name": "thread_message", "namespace": "lumi",
 				"kind": "delegation", "retain": true, "output": in.Text}
 		}
-		if s.spec.Settings.Effort != "" {
-			params["effort"] = s.spec.Settings.Effort
-		}
 		var result struct{ Turn struct{ ID string } }
 		if err := p.call(ctx, "turn/start", params, &result); err != nil {
 			return err
@@ -265,6 +293,7 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 			return errors.New("codex turn/start: missing turn id")
 		}
 		sub.turn = result.Turn.ID
+		s.changed(next)
 		s.inputs = append(s.inputs, sub)
 		return nil
 	})
@@ -299,6 +328,14 @@ func (s *session) interrupt(ctx context.Context, p *process) error {
 }
 
 func (s *session) Contains(ctx context.Context, marker core.MessageID) (bool, error) {
+	if data, err := os.ReadFile(s.receipt(marker)); err == nil {
+		if string(data) == "confirmed" {
+			return true, nil
+		}
+		return false, fmt.Errorf("codex command %s may already have run; check the thread before retrying", marker)
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
 	var found bool
 	err := s.do(ctx, func(p *process) error {
 		var r struct{ Thread struct{ Turns []turn } }
