@@ -138,7 +138,7 @@ func TestAttachOverSSH(t *testing.T) {
 	}
 	run(t, "budget", "reset", id)
 	run(t, "stop", id)
-	if got = run(t, "--host=test-host", "ls"); !strings.Contains(got, "已停止") {
+	if got = run(t, "--host=test-host", "ls"); !strings.Contains(got, "stopped") {
 		t.Fatal(got)
 	}
 }
