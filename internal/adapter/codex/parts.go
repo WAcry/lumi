@@ -70,7 +70,7 @@ func commandRPC(in core.Input) (string, object, error) {
 }
 
 // Neither command RPC accepts clientUserMessageId. Remember the intent
-// before writing to the pipe. On a crash in the gap, fail reconciliation
+// before sending the RPC. On a crash in the gap, fail reconciliation
 // instead of re-running the command or guessing that it succeeded.
 func (s *session) receipt(id core.MessageID) string {
 	return filepath.Join(s.spec.StateDir, fmt.Sprintf("codex-command-%x", string(id)))

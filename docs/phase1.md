@@ -230,7 +230,10 @@
 - 只根据 `status.instances[].terminal` 显示标题栏切换和右键入口。视图随窗格布局保存。终端占用对话和输入框区域，四周留 8 px，使用同一纸色和代码字体。
 - 进程未加载时发送 `thread.load {thread}`，显示“正在启动…”，等待调度器和会话就绪，再用 `term.open` 取得通道。
 - xterm.js 用 WebGL 渲染，上下文丢失时回退。随窗格尺寸 fit，防抖上报 `term.resize`。按机器和通道收发字节。
-- 切回对话或卸载后保留终端及通道 30 秒，到期 `term.close`。断线显示“重连中…”，恢复时重置屏幕，用新命令 id 重新打开。通道错误可手动重连。
+- 切回对话或卸载后保留终端及通道 30 秒，到期 `term.close`。断线显示“重连中…”，恢复时重置屏幕，用新命令 id 重新打开。原生终端退出后显示“终端已退出”，点击“重新打开”即可继续。其他通道错误可手动重连。
+- Claude Code 的 PTY 随会话运行。Lumi 启动时禁用 Agent View，避免按 ← 或 `/bg` 把会话转到后台。`/clear`、`/resume` 切换会话后，Lumi 记录提示并保存新的原生 ID。空闲时正常退出会卸载会话，下次发送自动恢复。
+- Codex 第一次打开终端时，用原生 TUI 加入当前线程。它和对话视图分别连接同一个私有 app-server，共享输入、设置、审批和中断。最后一个终端通道关闭时只结束 TUI，对话仍可继续。在 TUI 里用 `/new` 或 `/resume` 换到其他线程，窗格标题和对话仍对应原线程。
+- 两种终端共用 PTY 和 cvt。新查看者先收到当前屏幕、光标和输入模式，再接收实时输出。重绘不包含完整回滚历史。
 - 标为 `terminal:true` 的命令在候选中注明“在终端打开”。选中后只在终端写入 `/name` 并聚焦，不插入芯片，不回车，由用户确认后自行提交。
 
 ## 9. 输入框
@@ -290,7 +293,7 @@
 | skill | `$.command.run({command, args})`，其余文字作参数 | 正文保留 `$name`，另加 `{type:"skill", name, path}` |
 | MCP 工具 | 正文写 `mcp__server__tool` | 正文写“MCP 服务器 X 的 tool”，另加 `{type:"mention", path:"mcp://X"}` |
 | 图片 | 先上传到线程所在机器，再以 `@文件` 经 PTY 提交 | 先上传，再加 `{type:"localImage", path}` |
-| 命令 | 显式点选的命令走 `$.command.run`；`/help`、`/mcp` 这类对话框命令打开终端并写入命令，不回车 | 映射到专门的 RPC（`/compact`→`thread/compact/start`、`/review`→`review/start`），没有对应的不列出 |
+| 命令 | 显式点选的命令走 `$.command.run`；`/help`、`/mcp` 这类对话框命令打开终端并写入命令，不回车 | `/compact` 走 `thread/compact/start`，`/review` 走 `review/start`，其他列出的原生命令在终端预填，等待用户回车 |
 
 由此定下三条规则：
 
@@ -344,7 +347,7 @@
 | `caps.list {instance+cwd 或 thread, kinds, q, limit}` | skill、命令、MCP 服务器和工具（R3 §5 的草案）。只读，不进命令缓存；按机器、实例、cwd 缓存，返回 `partial` 和 `pending`，缺数据时不能假装是空表 |
 | `draft.get/put {thread, parts}` | 草稿 |
 | `prefs.get/put` | 本机按设备保存窗格布局 `layout` 和最近线程 `recent` |
-| `status.instances[].terminal` | 实例是否带原生终端。Claude 恒为真，fake 可按实例开启 |
+| `status.instances[].terminal` | 实例是否带原生终端。Claude 和 Codex 恒为真，fake 可按实例开启 |
 | `thread.load {thread}` | 通过每树调度器启动会话，不产生输入。已加载时幂等，就绪后空闲 |
 | 摘要里加 `activity`（最后活动时间）和实际使用的模型 | 侧边栏排序和显示需要；用户没指定模型时，适配器上报实际模型 |
 | `thread.rename`、`thread.pin`、`thread.archive` | 侧边栏操作 |

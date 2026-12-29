@@ -1,6 +1,7 @@
 package proto
 
 import (
+	"errors"
 	"sync"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -10,7 +11,8 @@ const terminalLimit = 256 << 10
 
 type terminal struct {
 	term   core.Terminal
-	thread core.ThreadID
+	out    <-chan []byte
+	cancel func()
 	id     uint32
 	input  chan []byte
 	done   chan struct{}
@@ -25,7 +27,10 @@ func (p *peer) attach(id core.ThreadID, ch uint32) error {
 	if err != nil {
 		return err
 	}
-	t := &terminal{term: term, thread: id, id: ch, input: make(chan []byte, 16), done: make(chan struct{}), ready: make(chan struct{}, 1)}
+	t := &terminal{term: term, id: ch, input: make(chan []byte, 16), done: make(chan struct{}), ready: make(chan struct{}, 1)}
+	if err := t.subscribe(); err != nil {
+		return err
+	}
 	p.termsMu.Lock()
 	p.terms[ch] = t
 	p.termsMu.Unlock()
@@ -92,55 +97,65 @@ func (t *terminal) pop() Frame {
 	}
 	return f
 }
+
+// Subscribe before releasing the old viewer. A repaint must not tear down
+// an on-demand TUI, even when there is only one client.
+func (t *terminal) subscribe() error {
+	repaint, out, cancel, err := t.term.Attach()
+	if err != nil {
+		return err
+	}
+	if t.cancel != nil {
+		t.cancel()
+	}
+	t.out, t.cancel = out, cancel
+	t.mu.Lock()
+	t.buf = repaint
+	t.mu.Unlock()
+	return nil
+}
+
 func (t *terminal) pump(p *peer) {
+	defer func() { t.cancel() }()
 	for {
-		repaint, out, cancel := t.term.Attach()
 		t.mu.Lock()
-		t.buf = repaint
+		send := !t.queued && len(t.buf) > 0
+		if send {
+			t.queued = true
+		}
 		t.mu.Unlock()
-		retry := false
-		for !retry {
-			t.mu.Lock()
-			send := !t.queued && len(t.buf) > 0
-			if send {
-				t.queued = true
-			}
-			t.mu.Unlock()
-			if send {
-				select {
-				case p.low <- t:
-				case <-t.done:
-					cancel()
-					return
-				case <-p.done:
-					cancel()
-					return
-				}
-			}
+		if send {
 			select {
+			case p.low <- t:
 			case <-t.done:
-				cancel()
 				return
 			case <-p.done:
-				cancel()
 				return
-			case <-t.ready:
-			case data, ok := <-out:
-				if !ok {
-					// Distinguish subscriber overflow from the end of a session.
-					if _, err := p.server.Bus.Terminal(t.thread); err != nil {
-						cancel()
-						return
-					}
-				}
-				t.mu.Lock()
-				retry = !ok || len(t.buf)+len(data) > terminalLimit
-				if !retry {
-					t.buf = append(t.buf, data...)
-				}
-				t.mu.Unlock()
 			}
 		}
-		cancel()
+		select {
+		case <-t.done:
+			return
+		case <-p.done:
+			return
+		case <-t.ready:
+		case data, ok := <-t.out:
+			if !ok {
+				p.closeTerminal(t.id, errors.New("terminal exited"))
+				return
+			}
+			t.mu.Lock()
+			retry := data == nil || len(t.buf)+len(data) > terminalLimit
+			if !retry {
+				t.buf = append(t.buf, data...)
+			}
+			t.mu.Unlock()
+			if retry {
+				if err := t.subscribe(); err != nil {
+					p.closeTerminal(t.id, err)
+					return
+				}
+			}
+		}
 	}
 }

@@ -54,6 +54,7 @@ func (i *instance) handleRequest(msg packet) {
 	// from a client must never approve a different action.
 	r.id = "codex-" + rand.Text()
 	q.ID = r.id
+	s.beginTurn(item{})
 	s.requests[string(msg.ID)] = r
 	s.emit(core.Event{Kind: core.EvRequest, TurnID: r.TurnID, ItemID: r.ItemID, Request: q})
 }

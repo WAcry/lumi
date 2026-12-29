@@ -1,16 +1,21 @@
 package codex
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"time"
 
-	"github.com/WAcry/lumi/internal/core"
+	"github.com/gorilla/websocket"
 )
 
 type object = map[string]any
@@ -27,45 +32,110 @@ type packet struct {
 }
 
 type process struct {
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
-	wire  chan packet
-	stop  chan struct{}
-	err   error // read after wire closes
+	server    *child
+	socket    string
+	conn      *websocket.Conn
+	writeJSON func(any) error
+	wire      chan packet
+	stop      chan struct{}
+	err       error // read after wire closes
 
 	nextID int
 	queue  []packet
 }
 
-func launch(ctx context.Context, cfg core.Instance, env []string) (*process, error) {
-	binary := cfg.Binary
-	if binary == "" {
-		binary = "codex"
+func socketPath(home string) (string, error) {
+	if home == "" {
+		return "", errors.New("codex: missing lumid home")
 	}
-	args := []string{"app-server"}
-	for _, override := range cfg.Args {
-		// Let Codex parse dotted keys, TOML values and unquoted strings.
+	dir, err := filepath.Abs(filepath.Join(home, "run"))
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, rand.Text()[:10]+".sock")
+	maxBytes := 107 // sun_path includes the trailing NUL.
+	if runtime.GOOS == "darwin" {
+		maxBytes = 103
+	}
+	if len(path) > maxBytes {
+		return "", fmt.Errorf("codex: socket path too long (%d bytes, maximum %d). Choose a shorter LUMI_HOME: %s", len(path), maxBytes, path)
+	}
+	// On Windows only Codex can create run with its required protected DACL.
+	if runtime.GOOS == "windows" {
+		return path, nil
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func (i *instance) command(args ...string) *exec.Cmd {
+	for _, override := range i.cfg.Args {
 		args = append(args, "-c", override)
 	}
-	cmd := exec.Command(binary, args...)
-	cmd.Env = append([]string{}, env...)
-	if cfg.ConfigDir != "" {
-		cmd.Env = append(cmd.Env, "CODEX_HOME="+cfg.ConfigDir)
+	cmd := exec.Command(cmp.Or(i.cfg.Binary, "codex"), args...)
+	cmd.Env = append([]string{}, i.env...)
+	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
+	if i.cfg.ConfigDir != "" {
+		cmd.Env = append(cmd.Env, "CODEX_HOME="+i.cfg.ConfigDir)
 	}
-	in, err := cmd.StdinPipe()
+	return cmd
+}
+
+// The URL only supplies the WebSocket handshake. Never dial TCP or use
+// Codex's default control socket, including on a startup failure.
+func dial(ctx context.Context, path, route string) (*websocket.Conn, error) {
+	d := websocket.Dialer{HandshakeTimeout: 2 * time.Second, NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", path)
+	}}
+	conn, resp, err := d.DialContext(ctx, "ws://localhost"+route, nil)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	return conn, err
+}
+
+func (i *instance) launch(ctx context.Context) (*process, error) {
+	path, err := socketPath(i.home)
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
+	cmd := i.command("app-server", "--listen", "unix://"+path)
+	server, _, err := startChild(cmd, false)
 	if err != nil {
-		in.Close()
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
+	p := &process{server: server, socket: path, wire: make(chan packet), stop: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for {
+		p.conn, err = dial(ctx, path, "/")
+		if err == nil {
+			break
+		}
+		select {
+		case <-server.done:
+			return nil, fmt.Errorf("codex app-server exited before listening on %s: %w", path, err)
+		case <-ctx.Done():
+			server.kill()
+			<-server.done
+			return nil, fmt.Errorf("codex app-server startup: %w (%v)", ctx.Err(), err)
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
-	p := &process{cmd: cmd, stdin: in, wire: make(chan packet), stop: make(chan struct{})}
-	go p.read(out)
+	p.writeJSON = func(v any) error {
+		p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if err := p.conn.WriteJSON(v); err != nil {
+			p.conn.Close()
+			return err
+		}
+		return nil
+	}
+	go p.read()
 	// 0.180 gates named permission profiles, thread/settings/update and
 	// the reviewer in config/read on experimentalApi.
 	err = p.call(ctx, "initialize", object{"clientInfo": object{"name": "lumi", "version": "0"},
@@ -80,12 +150,12 @@ func launch(ctx context.Context, cfg core.Instance, env []string) (*process, err
 	return p, nil
 }
 
-func (p *process) read(stdout io.Reader) {
+func (p *process) read() {
 	defer close(p.wire)
-	dec := json.NewDecoder(stdout) // thread/read can be much larger than a scanner line
 	for {
 		var msg packet
-		if err := dec.Decode(&msg); err != nil {
+		// ReadJSON reassembles continuation frames, including large thread/read replies.
+		if err := p.conn.ReadJSON(&msg); err != nil {
 			p.err = fmt.Errorf("codex app-server: %w", err)
 			return
 		}
@@ -99,17 +169,24 @@ func (p *process) read(stdout io.Reader) {
 
 func (p *process) close() {
 	close(p.stop)
-	p.stdin.Close()
-	timer := time.AfterFunc(2*time.Second, func() { p.cmd.Process.Kill() })
+	p.conn.Close()
 	for range p.wire {
 	}
-	p.cmd.Wait()
-	timer.Stop()
+	select {
+	case <-p.server.done:
+	default:
+		p.shutdown()
+		select {
+		case <-p.server.done:
+		case <-time.After(2 * time.Second):
+			p.server.kill()
+			<-p.server.done
+		}
+	}
+	os.Remove(p.socket)
 }
 
-func (p *process) send(v object) error {
-	return json.NewEncoder(p.stdin).Encode(v)
-}
+func (p *process) send(v object) error { return p.writeJSON(v) }
 
 // The instance loop is the only writer and makes one RPC at a time. Buffer
 // interleaved notifications until the response binds the thread or turn ID.

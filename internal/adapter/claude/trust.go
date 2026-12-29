@@ -107,8 +107,8 @@ func (s *session) answerTrust(ctx context.Context, allow, bypass bool, done <-ch
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	s.term.writeMu.Lock()
-	defer s.term.writeMu.Unlock()
+	s.term.WriteMu.Lock()
+	defer s.term.WriteMu.Unlock()
 	select {
 	case <-done:
 		return errClosed
@@ -130,7 +130,7 @@ func (s *session) answerTrust(ctx context.Context, allow, bypass bool, done <-ch
 		} else if !allow {
 			key = "\x1b[A"
 		}
-		if _, err := s.term.write([]byte(key)); err != nil {
+		if _, err := s.term.WriteLocked([]byte(key)); err != nil {
 			return err
 		}
 		select {

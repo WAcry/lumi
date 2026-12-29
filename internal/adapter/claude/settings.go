@@ -93,7 +93,7 @@ func (s *session) configure(ctx context.Context, next core.Settings) error {
 }
 
 func (s *session) switchMode(ctx context.Context, target core.Permission) error {
-	s.term.writeMu.Lock()
+	s.term.WriteMu.Lock()
 	status, err := s.checkComposer(ctx, "")
 	if err == nil && permission(status.Mode) != target && target != core.PermissionFull {
 		// Engine state is read-only. Cycle one step at a time and verify
@@ -102,13 +102,13 @@ func (s *session) switchMode(ctx context.Context, target core.Permission) error 
 		for permission(status.Mode) != target && !seen[status.Mode] {
 			before := status.Mode
 			seen[before] = true
-			if _, err = s.term.write([]byte("\x1b[Z")); err != nil {
+			if _, err = s.term.WriteLocked([]byte("\x1b[Z")); err != nil {
 				break
 			}
 			for range 10 {
 				select {
 				case <-ctx.Done():
-					s.term.writeMu.Unlock()
+					s.term.WriteMu.Unlock()
 					return ctx.Err()
 				case <-time.After(75 * time.Millisecond):
 				}
@@ -122,7 +122,7 @@ func (s *session) switchMode(ctx context.Context, target core.Permission) error 
 			}
 		}
 	}
-	s.term.writeMu.Unlock()
+	s.term.WriteMu.Unlock()
 	if err != nil {
 		return err
 	}

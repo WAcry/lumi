@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WAcry/lumi/internal/adapter/terminal"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -306,7 +307,7 @@ func TestClaudeRepaint(t *testing.T) {
 	h := setup(t)
 	h.open()
 	term := h.Terminal()
-	first, _, cancel := term.Attach()
+	first, _, cancel, _ := term.Attach()
 	cancel()
 	t.Logf("initial repaint: %d bytes", len(first))
 	const draft = "lumi reconnect sample"
@@ -329,7 +330,7 @@ func TestClaudeRepaint(t *testing.T) {
 		// The welcome logo animates, including during a resize. Compare
 		// each complete replay with the screen from the same frame.
 		for range 20 {
-			paint, live, cancel := term.Attach()
+			paint, live, cancel, _ := term.Attach()
 			want := term.Text()
 			cancel()
 			if len(live) > 0 {
@@ -352,11 +353,11 @@ func TestClaudeRepaint(t *testing.T) {
 	waitFor(func(text string) bool {
 		return strings.Contains(text, strings.Repeat("─", 90)) && !strings.Contains(text, strings.Repeat("─", 91))
 	})
-	if err := term.Resize(cols, rows); err != nil {
+	if err := term.Resize(terminal.Cols, terminal.Rows); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(func(text string) bool {
-		return strings.Contains(text, strings.Repeat("─", cols)) && strings.Contains(text, draft)
+		return strings.Contains(text, strings.Repeat("─", terminal.Cols)) && strings.Contains(text, draft)
 	})
 	time.Sleep(350 * time.Millisecond)
 	checkRepaint()

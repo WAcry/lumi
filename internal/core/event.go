@@ -10,6 +10,9 @@ const (
 	// and again after anything that blocked input (a trust dialog) clears.
 	EvReady EventKind = "ready"
 
+	// EvSettings: another native client changed this thread's settings.
+	EvSettings EventKind = "settings"
+
 	// EvState: the harness reported a state change (State).
 	EvState EventKind = "state"
 
@@ -55,8 +58,8 @@ const (
 	// EvNotice: something worth showing that changes no state (Text).
 	EvNotice EventKind = "notice"
 
-	// EvExited: the harness process or session ended. Error is set when it
-	// was not asked to stop. It is the last event; the channel closes after.
+	// EvExited: the harness process or session ended. Error is set on
+	// unexpected exits. This is the last event before the channel closes.
 	EvExited EventKind = "exited"
 )
 
@@ -78,7 +81,7 @@ type Event struct {
 	Outcome Outcome     `json:"outcome,omitempty"`
 	Usage   *Usage      `json:"usage,omitempty"`
 	Error   string      `json:"error,omitempty"`
-	// Settings: on EvReady and EvTurnStarted, the settings in effect, with
+	// Settings: on EvReady, EvSettings and EvTurnStarted, the settings in effect, with
 	// fields Lumi left empty filled in from the harness where known.
 	Settings *Settings `json:"settings,omitempty"`
 	// Parts preserves a person's original chips on EvInput for history and replay.

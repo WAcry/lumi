@@ -120,35 +120,48 @@ func (i *instance) dispatch(msg packet) {
 
 func (s *session) notify(method string, n notification) {
 	e := core.Event{TurnID: n.TurnID, ItemID: n.ItemID}
+	// turn/started has an empty items array. For an unclaimed turn the
+	// first item distinguishes a TUI message from an autonomous goal.
+	if s.pendingStart {
+		switch method {
+		case "item/started", "item/completed":
+			if n.TurnID == s.turn {
+				s.beginTurn(n.Item)
+			}
+		case "item/agentMessage/delta", "turn/completed", "error":
+			s.beginTurn(item{})
+		}
+	}
 	switch method {
 	case "thread/settings/updated":
-		s.effective = n.ThreadSettings.settings()
+		s.updateSettings(n.ThreadSettings.settings())
 		return
 	case "turn/started":
 		if s.review { // the delegate has its own id
 			return
 		}
 		s.turn = n.Turn.ID
-		e.Kind, e.TurnID, e.Origin = core.EvTurnStarted, s.turn, core.OriginSelf
+		s.pendingStart = true
 		for k, sub := range s.inputs {
-			if sub.turn == s.turn || (sub.command && sub.turn == "") {
-				e.Origin = sub.Origin
-				if sub.command {
-					s.emit(e)
-					s.inputs = slices.Delete(s.inputs, k, k+1)
-					for _, id := range sub.Markers {
-						if err := os.WriteFile(s.receipt(id), []byte("confirmed"), 0600); err != nil {
-							sub.ack <- err
-							return
-						}
-					}
-					s.emit(core.Event{Kind: core.EvInput, Origin: sub.Origin, Text: sub.Text, Markers: sub.Markers, TurnID: s.turn})
-					sub.ack <- nil
+			if !sub.command || (sub.turn != "" && sub.turn != s.turn) {
+				continue
+			}
+			s.beginTurn(item{})
+			s.inputs = slices.Delete(s.inputs, k, k+1)
+			for _, id := range sub.Markers {
+				if err := os.WriteFile(s.receipt(id), []byte("confirmed"), 0600); err != nil {
+					sub.ack <- err
 					return
 				}
-				break
 			}
+			s.emit(core.Event{Kind: core.EvInput, Origin: sub.Origin, Text: sub.Text, Markers: sub.Markers, TurnID: s.turn})
+			sub.ack <- nil
+			return
 		}
+		if len(n.Turn.Items) > 0 {
+			s.beginTurn(n.Turn.Items[0])
+		}
+		return
 	case "turn/completed":
 		e.Kind, e.TurnID, e.Text, e.Error = core.EvTurnCompleted, n.Turn.ID, s.last, n.Turn.Error.Message
 		for _, it := range n.Turn.Items {
@@ -234,6 +247,41 @@ func (s *session) notify(method string, n notification) {
 	s.emit(e)
 }
 
+func (s *session) beginTurn(it item) {
+	if !s.pendingStart {
+		return
+	}
+	s.pendingStart = false
+	// A concurrent Lumi steer can share the TUI turn id. Only the
+	// client message id establishes ownership of a userMessage.
+	for _, sub := range s.inputs {
+		if sub.turn != s.turn && !(sub.command && sub.turn == "") {
+			continue
+		}
+		if it.Type == "userMessage" && (sub.Origin != core.OriginUser || sub.clientID != it.ClientID) {
+			continue
+		}
+		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: sub.Origin})
+		return // item/completed confirms Lumi deliveries.
+	}
+	if it.Type != "userMessage" {
+		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: core.OriginSelf})
+		return
+	}
+	s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: core.OriginUser})
+	var parts []struct{ Type, Text string }
+	if json.Unmarshal(it.Content, &parts) != nil {
+		return
+	}
+	var text []string
+	for _, part := range parts {
+		if part.Type == "text" {
+			text = append(text, part.Text)
+		}
+	}
+	s.emit(core.Event{Kind: core.EvInput, TurnID: s.turn, ItemID: it.ID, Origin: core.OriginUser, Text: strings.Join(text, "\n")})
+}
+
 func (s *session) confirm(e core.Event, it item) {
 	text, delegation := it.delegation()
 	for k, sub := range s.inputs {
@@ -272,6 +320,7 @@ func (s *session) reset(turnID string, cause error) {
 }
 
 func (s *session) interrupted(cause error) {
+	s.beginTurn(item{})
 	e := core.Event{Kind: core.EvTurnCompleted, TurnID: s.turn, Outcome: core.OutcomeInterrupted, Text: s.last}
 	s.reset("", cause)
 	if e.TurnID != "" {

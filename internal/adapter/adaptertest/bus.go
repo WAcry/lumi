@@ -1,0 +1,117 @@
+//go:build e2e
+
+// Package adaptertest runs a real adapter behind the bus and a temporary ledger.
+package adaptertest
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/WAcry/lumi/internal/bus"
+	"github.com/WAcry/lumi/internal/core"
+	"github.com/WAcry/lumi/internal/ledger"
+)
+
+type Thread struct {
+	*testing.T
+	*bus.Bus
+	ID   core.ThreadID
+	db   *ledger.DB
+	path string
+	spec core.SessionSpec
+}
+
+func Start(t *testing.T, a core.Adapter, spec core.SessionSpec, text string) *Thread {
+	t.Helper()
+	h := &Thread{T: t, spec: spec, path: filepath.Join(t.TempDir(), "test.db")}
+	h.Restart(a)
+	t.Cleanup(func() { h.Close(); h.db.Close() })
+	id, err := h.Create(bus.User, bus.Spawn{Task: text, Cwd: spec.Cwd, Model: spec.Settings.Model, Effort: spec.Settings.Effort}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ID = id
+	return h
+}
+
+func (h *Thread) Restart(a core.Adapter) {
+	h.Helper()
+	if h.Bus != nil {
+		h.Close()
+		h.db.Close()
+	}
+	db, err := ledger.Open(h.path)
+	if err != nil {
+		h.Fatal(err)
+	}
+	h.db = db
+	h.Bus, err = bus.Open(db, bus.Config{Instances: map[string]core.Instance{"test": {Harness: a.Harness()}}, Default: "test", Open: func(ctx context.Context, t bus.Thread) (core.Session, func(), error) {
+		spec := h.spec
+		spec.Thread, spec.NativeID, spec.Settings = t.ID, t.NativeID, t.Settings
+		s, err := a.Open(ctx, spec)
+		return s, nil, err
+	}})
+	if err != nil {
+		h.Fatal(err)
+	}
+}
+
+func (h *Thread) Say(text string) {
+	h.Helper()
+	if _, err := h.Send(bus.User, bus.Send{To: h.ID, Message: text}, ""); err != nil {
+		h.Fatal(err)
+	}
+}
+
+func (h *Thread) Wait(check func(bus.Thread) bool) (bus.Thread, core.Session) {
+	h.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		state, s, err := h.Lookup(h.ID)
+		if err != nil {
+			h.Fatal(err)
+		}
+		if check(state) {
+			return state, s
+		}
+		if state.Problem != "" || time.Now().After(deadline) {
+			var screen string
+			if s != nil {
+				screen = s.Terminal().Text()
+			}
+			h.Fatalf("unexpected state %+v\n%s", state, screen)
+		}
+		if len(state.Requests) > 0 && state.Requests[0].Kind == core.RequestTrust {
+			if err := h.Resolve(h.Context(), string(h.ID)+"/"+state.Requests[0].ID, core.Resolution{Allow: true}, nil); err != nil {
+				h.Fatal(err)
+			}
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+}
+
+func (h *Thread) Idle(turn int) core.Session {
+	h.Helper()
+	_, s := h.Wait(func(t bus.Thread) bool {
+		return t.Loaded && t.Turn == turn && t.State == ledger.Idle && t.Problem == ""
+	})
+	return s
+}
+
+func (h *Thread) History() []core.Event {
+	h.Helper()
+	records, err := h.db.After("thread/"+string(h.ID), 0, 1000)
+	if err != nil {
+		h.Fatal(err)
+	}
+	events := make([]core.Event, len(records))
+	for n, r := range records {
+		if err := json.Unmarshal(r.Data, &events[n]); err != nil {
+			h.Fatal(err)
+		}
+	}
+	return events
+}

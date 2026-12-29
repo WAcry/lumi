@@ -158,8 +158,8 @@ func (s *session) send(ctx context.Context, c *call) (modEvent, error) {
 }
 
 func (s *session) submitPaste(ctx context.Context, c *call) error {
-	s.term.writeMu.Lock()
-	defer s.term.writeMu.Unlock()
+	s.term.WriteMu.Lock()
+	defer s.term.WriteMu.Unlock()
 	if _, err := s.checkComposer(ctx, c.Command); err != nil {
 		return err
 	}
@@ -170,8 +170,8 @@ func (s *session) submitPaste(ctx context.Context, c *call) error {
 }
 
 func (s *session) paste(text string) error {
-	s.term.writeMu.Lock()
-	defer s.term.writeMu.Unlock()
+	s.term.WriteMu.Lock()
+	defer s.term.WriteMu.Unlock()
 	return s.pasteLocked(text)
 }
 
@@ -179,13 +179,13 @@ func (s *session) pasteLocked(text string) error {
 	if strings.ContainsRune(text, 27) {
 		return errors.New("cannot paste escape characters")
 	}
-	_, err := s.term.write([]byte("\x1b[200~" + text + "\x1b[201~"))
+	_, err := s.term.WriteLocked([]byte("\x1b[200~" + text + "\x1b[201~"))
 	if err != nil {
 		return err
 	}
 	// Enter sent in the same input burst can be treated as pasted text.
 	time.Sleep(200 * time.Millisecond)
-	_, err = s.term.write([]byte("\r"))
+	_, err = s.term.WriteLocked([]byte("\r"))
 	return err
 }
 
@@ -284,10 +284,13 @@ func (s *session) handle(e modEvent) {
 	case "notice":
 		s.emit(core.Event{Kind: core.EvNotice, Text: e.Text})
 	case "ready":
-		if e.ID != s.id {
-			s.emit(core.Event{Kind: core.EvNotice, Text: "Claude Code opened a different session"})
-			go s.proc.Kill()
-			return
+		if e.ID != "" && e.ID != s.id {
+			s.idMu.Lock()
+			s.id = e.ID
+			s.idMu.Unlock()
+			s.hasHistory = true
+			s.nextOrigin, s.awaitingCommand = "", false
+			s.emit(core.Event{Kind: core.EvNotice, Text: "Claude Code switched to session " + e.ID + "."})
 		}
 		s.ready = true
 		s.state = core.StateIdle

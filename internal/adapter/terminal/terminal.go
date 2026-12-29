@@ -1,4 +1,4 @@
-package claude
+package terminal
 
 import (
 	"bytes"
@@ -14,18 +14,18 @@ import (
 )
 
 const (
-	cols = 120
-	rows = 40
+	Cols = 120
+	Rows = 40
 )
 
-type ptyDevice interface {
+type Device interface {
 	io.ReadWriteCloser
 	Resize(cols, rows int) error
 }
 
-type terminal struct {
-	device  ptyDevice
-	writeMu sync.Mutex
+type Terminal struct {
+	device  Device
+	WriteMu sync.Mutex
 	closed  bool
 	mu      sync.Mutex // a snapshot and the first live byte share this lock
 	screen  *cvt.Emulator
@@ -35,9 +35,9 @@ type terminal struct {
 	partial []byte
 }
 
-func newTerminal(p ptyDevice) *terminal {
-	t := &terminal{device: p, screen: cvt.NewEmulator(cols, rows), subs: make(map[chan []byte]bool), parser: ansi.NewParser()}
-	t.screen.SetScrollbackSize(rows)
+func New(p Device) *Terminal {
+	t := &Terminal{device: p, screen: cvt.NewEmulator(Cols, Rows), subs: make(map[chan []byte]bool), parser: ansi.NewParser()}
+	t.screen.SetScrollbackSize(Rows)
 	// Attach needs the live cells even if a synchronized frame straddles
 	// two PTY reads. Subscribers still receive the synchronization codes.
 	t.screen.RegisterCsiHandler(ansi.Command('?', 0, 'h'), func(p ansi.Params) bool {
@@ -61,7 +61,7 @@ func newTerminal(p ptyDevice) *terminal {
 	return t
 }
 
-func (t *terminal) read() {
+func (t *Terminal) ReadLoop() {
 	t.mu.Lock()
 	device := t.device
 	t.mu.Unlock()
@@ -69,7 +69,7 @@ func (t *terminal) read() {
 	for {
 		n, err := device.Read(buf)
 		if n > 0 {
-			t.feed(bytes.Clone(buf[:n]))
+			t.Feed(bytes.Clone(buf[:n]))
 		}
 		if err != nil {
 			return
@@ -78,19 +78,19 @@ func (t *terminal) read() {
 }
 
 // Keep the terminal and attached viewers across a permission-mode resume.
-func (t *terminal) replace(device ptyDevice) {
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
+func (t *Terminal) Replace(device Device) {
+	t.WriteMu.Lock()
+	defer t.WriteMu.Unlock()
 	t.mu.Lock()
 	old := t.device
 	t.device = device
 	t.mu.Unlock()
 	old.Close()
-	t.feed([]byte("\x1bc"))
-	go t.read()
+	t.Feed([]byte("\x1bc"))
+	go t.ReadLoop()
 }
 
-func (t *terminal) feed(p []byte) {
+func (t *Terminal) Feed(p []byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.subs == nil {
@@ -108,24 +108,26 @@ func (t *terminal) feed(p []byte) {
 		}
 	}
 	for ch := range t.subs {
-		select {
-		case ch <- p:
-		default:
-			delete(t.subs, ch)
-			close(ch)
+		// Reserve the last slot for a repaint marker. Dropping the oldest
+		// chunk could splice two unrelated escape sequences together.
+		if len(ch) < cap(ch)-1 {
+			ch <- p
+			continue
 		}
+		ch <- nil
+		delete(t.subs, ch)
+		close(ch)
 	}
 }
 
-func (t *terminal) Attach() ([]byte, <-chan []byte, func()) {
+func (t *Terminal) Attach() ([]byte, <-chan []byte, func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ch := make(chan []byte, 32)
+	ch := make(chan []byte, 32+1)
 	if t.subs == nil {
-		close(ch)
-	} else {
-		t.subs[ch] = true
+		return nil, nil, nil, io.ErrClosedPipe
 	}
+	t.subs[ch] = true
 	cancel := func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
@@ -151,24 +153,24 @@ func (t *terminal) Attach() ([]byte, <-chan []byte, func()) {
 		b.WriteString(ansi.SetModeBracketedPaste)
 	}
 	b.Write(t.partial)
-	return b.Bytes(), ch, cancel
+	return b.Bytes(), ch, cancel, nil
 }
 
-func (t *terminal) Write(p []byte) (int, error) {
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
-	return t.write(p)
+func (t *Terminal) Write(p []byte) (int, error) {
+	t.WriteMu.Lock()
+	defer t.WriteMu.Unlock()
+	return t.WriteLocked(p)
 }
 
-// Caller holds writeMu across a sequence of keystrokes.
-func (t *terminal) write(p []byte) (int, error) {
+// Caller holds WriteMu across a sequence of keystrokes.
+func (t *Terminal) WriteLocked(p []byte) (int, error) {
 	if t.closed {
 		return 0, io.ErrClosedPipe
 	}
 	return t.device.Write(p)
 }
 
-func (t *terminal) Resize(w, h int) error {
+func (t *Terminal) Resize(w, h int) error {
 	if w < 1 || h < 1 || w > 4096 || h > 4096 || w*h > 1024*1024 {
 		return errors.New("invalid terminal size")
 	}
@@ -184,13 +186,13 @@ func (t *terminal) Resize(w, h int) error {
 	return nil
 }
 
-func (t *terminal) Text() string {
+func (t *Terminal) Text() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.screen.String()
 }
 
-func (t *terminal) close() {
+func (t *Terminal) Close() {
 	t.mu.Lock()
 	for ch := range t.subs {
 		close(ch)
@@ -198,8 +200,8 @@ func (t *terminal) close() {
 	t.subs = nil
 	t.screen.Close()
 	t.mu.Unlock()
-	t.writeMu.Lock()
+	t.WriteMu.Lock()
 	t.closed = true
-	t.writeMu.Unlock()
+	t.WriteMu.Unlock()
 	t.device.Close()
 }

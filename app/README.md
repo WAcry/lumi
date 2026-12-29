@@ -49,9 +49,11 @@ npm test
 - 用 Ctrl+K 或侧栏搜索按钮查找线程、请求和命令。用上下键选中，Enter 执行，Esc 还原焦点。Ctrl+Enter 在右边打开线程。输入文字后首行可沿用新建线程的目的地和模型等设置直接创建，Tab 或目的地不完整时交给新建线程输入框继续编辑。等你处理的请求跳到原卡片，用 Tab 和 Enter 操作。
 - Ctrl+Tab 按最近使用顺序切换，Shift+Tab 反向，松开 Ctrl 提交。最近 50 条保存在本机设备偏好 `recent`。Ctrl+1…8 聚焦指定窗格，Ctrl+9 聚焦最后一个，Ctrl+W 关闭，Ctrl+S 切换侧栏，Ctrl+. 按摘要回合号打断。Ctrl+\\ 进入分屏选择，确认前不改变布局。
 - 实例的 `terminal` 为真时，可用标题栏、右键菜单和 <kbd>Ctrl+&#96;</kbd> 切换到终端。未加载时先 `thread.load`，等待就绪再 `term.open`。终端专用的斜杠命令只填入命令名（含斜杠），由用户回车。
+- Codex 终端和对话连接同一私有 app-server。可以交替输入，在任一端处理审批。`/compact` 和 `/review` 可以直接从对话发送。终端执行 `/exit` 后显示“终端已退出”，点“重新打开”可再次加入原线程。最后一个通道关闭也会结束 TUI，对话仍然可用。TUI 内的 `/new` 或切换线程不会改变 Lumi 的窗格标题及绑定。
+- Claude 终端随会话保留。`/clear` 和 `/resume` 后 Lumi 跟随新的会话 ID。退出空闲会话后，下次发送会自动恢复。Lumi 启动的 Claude 禁用了 Agent View。
 - xterm 通过 MessagePort 结构化克隆按机器、通道收发字节。Fit 跟随窗格，WebGL 丢失时回退默认渲染器。切回对话或卸载后保留屏幕和通道 30 秒。有活动终端的连接断线后先刷新 index 快照，确认进程状态，再用新的命令 id 获取整屏重绘。
 - macOS 除 Ctrl+Tab 和 <kbd>Ctrl+&#96;</kbd> 外改用 ⌘。终端内 Ctrl+W、Ctrl+S、Ctrl+C 等交给 xterm，应用保留命令栏、切换线程、聚焦窗格、分屏、切换视图、新建和打断快捷键。输入法组合期间禁用应用快捷键。
-- 测试用 `LUMI_FAKE=1` 和临时配置 `{"default":"fake","instances":[{"id":"fake","harness":"fake","fakeTerminal":true}]}`。假终端只回显，输出 ANSI 示例和 resize 标记，不执行命令。构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令、终端和 2,000 个线程下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成下表对应的四组截图。
+- 测试用 `LUMI_FAKE=1` 和临时配置 `{"default":"fake","instances":[{"id":"fake","harness":"fake","fakeTerminal":true}]}`。假终端输出 ANSI 示例和 resize 标记，回显输入，用 `/exit` 加回车模拟自行退出，不执行系统命令。构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令、终端和 2,000 个线程下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成下表对应的四组截图。
 
 ## 外壳与侧边栏初版验证
 
