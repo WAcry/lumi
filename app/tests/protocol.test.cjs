@@ -47,16 +47,16 @@ test('pipe suffix, host list, SSH flags and exact Go release selection', () => {
 
 function harness(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const updates = [], sent = []
+  const updates = [], sent = [], terminal = []
   let input, attempts = 0
   const client = new Client(() => {
     attempts++
     input = new PassThrough()
     const output = new PassThrough()
     const decoder = new Decoder()
-    output.on('data', bytes => decoder.push(bytes, (_, data) => sent.push(JSON.parse(data))))
+    output.on('data', bytes => decoder.push(bytes, (ch, data) => sent.push(ch ? [ch, data] : JSON.parse(data))))
     return { input, output, close() { input.destroy(); output.destroy() } }
-  }, m => updates.push(m))
+  }, m => updates.push(m), f => terminal.push(f))
   t.after(() => client.close())
   const receive = packet => input.write(control(packet))
   const welcome = (id = 'm1') => receive({ t: 'welcome', machine: { id }, protocol: 1 })
@@ -65,7 +65,7 @@ function harness(t) {
   client.start()
   assert.deepEqual(sent[0].protocol, [1, 1])
   assert.equal(sent[0].t, 'hello')
-  return { client, sent, updates, receive, welcome, drop, attempts: () => attempts }
+  return { client, sent, updates, receive, welcome, drop, terminal, bytes: data => input.write(data), attempts: () => attempts }
 }
 
 test('welcome, heartbeat, 30s frame deadline and exponential reconnect', t => {
@@ -147,4 +147,50 @@ test('thread pages, UTF-8 byte offsets, duplicates, final message, gaps and serv
   assert.deepEqual(sent.at(-1), { t: 'sub', topic })
   receive({ t: 'reset', topic: 'index' })
   assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+})
+
+test('connection-local binary channels, coalesced reply then paint and local errors', async t => {
+  const { client, sent, terminal, welcome, bytes, receive, drop } = harness(t)
+  welcome()
+  const data = Buffer.from([0, 255, 27, 91])
+  const open = client.command('term.open', { thread: 'a' }).then(channel => terminal.push({ open: channel }))
+  const id = sent.at(-1).id
+  bytes(Buffer.concat([control({ t: 'res', id, ok: true, result: 3 }), frame(3, data), frame(5, data)]))
+  await open
+  assert.deepEqual(terminal, [{ open: 3 }, { channel: 3, bytes: new Uint8Array(data) }, { channel: 5, bytes: new Uint8Array(data) }])
+  client.input(3, data)
+  assert.deepEqual(sent.at(-1), [3, data])
+  receive({ t: 'error', channel: 3, error: { message: 'overflow' } })
+  await Promise.resolve()
+  assert.deepEqual(terminal.at(-1), { channel: 3, error: 'overflow' })
+  client.input(0, data)
+  client.input(0xffffffff, data)
+  drop()
+  client.input(5, data)
+  t.mock.timers.tick(250)
+  welcome()
+  const reopen = client.command('term.open', { thread: 'a' })
+  assert.notEqual(sent.at(-1).id, id)
+  assert.equal(sent.filter(Array.isArray).length, 1)
+  receive({ t: 'res', id: sent.at(-1).id, ok: true, result: 1 })
+  assert.equal(await reopen, 1)
+})
+
+test('a connection with active terminals waits for a fresh index before reporting online', async t => {
+  const { client, updates, sent, receive, welcome, drop } = harness(t)
+  const snapshot = { t: 'snapshot', topic: 'index', seq: 7, data: { threads: [], inbox: [] } }
+  welcome()
+  receive(snapshot)
+  const open = client.command('term.open', { thread: 'a' })
+  receive({ t: 'res', id: sent.at(-1).id, ok: true, result: 1 })
+  await open
+  drop()
+  t.mock.timers.tick(250)
+  welcome()
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+  receive({ ...snapshot, more: true })
+  assert.equal(updates.at(-1).state, 'reconnecting')
+  receive(snapshot)
+  assert.equal(updates.at(-2).t, 'snapshot')
+  assert.equal(updates.at(-1).state, 'online')
 })

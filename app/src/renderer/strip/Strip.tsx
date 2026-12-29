@@ -1,9 +1,9 @@
 import { useRef, type CSSProperties } from 'react'
 import { X } from 'lucide-react'
-import { color, type MachineIndex } from '../../shared/sidebar'
+import { color, hasTerminal, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import type { Target } from '../threadStore'
-import { Composer } from '../composer/Composer'
+import { Composer, type Destination } from '../composer/Composer'
 import { Header, Pane } from '../pane/Pane'
 import { source } from './drag'
 import { close, equalize, focus, key, minWidth, replace, resize, type Address } from './layout'
@@ -16,12 +16,14 @@ interface Props {
   store: IndexStore
   machines: MachineIndex[]
   state: ReturnType<typeof useLayout>
-  target?: Target & Address
+  target?: Target & Address & { command?: { text: string } }
+  prefill?: { text: string, done(): void }
+  onDestination(value: Destination): void
   newColor: string
   onNewColor(color: string): void
 }
 
-export function Strip({ store, machines, state, target, newColor, onNewColor }: Props) {
+export function Strip({ store, machines, state, target, newColor, onNewColor, onDestination, prefill }: Props) {
   const { layout, setLayout, scroll, scrolled, anchors, remember } = state
   const { panes, focused } = layout
   const { strip, indicator, mounted } = useViewport(layout, scroll)
@@ -38,6 +40,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor }: 
         const index = machines.find(m => m.host === pane.host)!
         const thread = pane.thread ? index.threads.get(pane.thread) : undefined
         const active = focused === i
+        const terminal = pane.view === 'terminal' && !!thread && hasTerminal(thread, index.status)
         const live = mounted.has(id) || active || thread?.state === 'running' || thread?.inbox?.some(a => a.request)
         const dismiss = () => setLayout(close(layout, i))
         const accent = pane.thread ? color(thread, index.status) : newColor
@@ -56,6 +59,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor }: 
               </div>
               <div className="conversation" />
               {live && <Composer store={store} host="" autoFocus={active} onColor={onNewColor}
+                onDestination={onDestination} prefill={prefill}
                 onCreated={(host, thread) => setLayout(current => {
                   const slot = current.panes.findIndex(p => p.thread === null)
                   const next = replace(current, slot, { host, thread })
@@ -65,9 +69,10 @@ export function Strip({ store, machines, state, target, newColor, onNewColor }: 
               <strong>等待线程信息…</strong>
               <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>
             </div> : live ? <Pane host={pane.host} threadId={pane.thread} store={store} close={dismiss}
+              terminal={terminal} command={target && key(target) === id ? target.command : undefined}
               target={target && key(target) === id ? target : undefined}
               anchor={anchors.get(id)} remember={value => remember(id, value)} />
-              : <Header thread={thread} index={index} store={store} close={dismiss} />}
+              : <Header terminal={terminal} thread={thread} index={index} store={store} close={dismiss} />}
           </section>
           {i < panes.length - 1 && <div className="gap" role="separator" aria-label="调整窗格宽度"
             aria-orientation="vertical" aria-valuemin={minWidth} aria-valuenow={pane.width ?? undefined}

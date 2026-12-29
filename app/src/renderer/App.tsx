@@ -4,9 +4,13 @@ import { color } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
 import { ThreadTree } from './ThreadTree'
 import { Strip } from './strip/Strip'
-import { blank, focus, open, type Address } from './strip/layout'
+import { blank, insert, open, view, type Address, type Pane } from './strip/layout'
 import { useLayout } from './strip/useLayout'
 import type { Target } from './threadStore'
+import { CommandBar } from './commands/CommandBar'
+import { draftKey, type Destination } from './composer/Composer'
+
+type Navigation = Target & Address & { newPane?: boolean, view?: Pane['view'], command?: { text: string } }
 
 interface Props {
   store: IndexStore
@@ -17,7 +21,9 @@ export function App({ store, mac }: Props) {
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const state = useLayout(store, machines[0].connection.state === 'online')
   const { layout, setLayout } = state
-  const [target, setTarget] = useState<Target & Address>()
+  const [target, setTarget] = useState<Navigation>()
+  const [prefill, setPrefill] = useState<{ text: string, done(): void }>()
+  const [destination, setDestination] = useState<Destination>()
   const [newColor, setNewColor] = useState('')
   const selected = layout.panes[layout.focused]
   const machine = machines.find(m => m.host === selected.host)!
@@ -31,12 +37,26 @@ export function App({ store, mac }: Props) {
   const peekTimer = useRef<number>(undefined)
   const visible = !collapsed || peek
 
-  function compose() {
-    setLayout(current => open(current, blank))
+  const online = machines[0].connection.state === 'online'
+  useEffect(() => {
+    if (!online || destination) return
+    store.bridge.command<Destination | null>('', 'prefs.get', { key: draftKey }).then(value => {
+      if (value) setDestination(current => current ?? value)
+    }, () => setError('读取新建线程设置失败'))
+  }, [store, online, destination])
+
+  function compose(text?: string, split = false) {
+    setPrefill(text ? { text, done: () => setPrefill(undefined) } : undefined)
+    setLayout(current => split ? insert(current, current.focused + 1, blank) : open(current, blank))
     setTarget(undefined)
     setPeek(false)
     requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane[data-new] .cm-content')?.focus({ preventScroll: true }))
   }
+
+  useEffect(() => {
+    // Terminal text belongs to this view change only, never to a later remount.
+    if (target?.command) setTarget(undefined)
+  }, [target])
 
   function toggle() {
     clearTimeout(peekTimer.current)
@@ -46,21 +66,7 @@ export function App({ store, mac }: Props) {
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.ctrlKey && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-        e.preventDefault()
-        e.stopPropagation()
-        setLayout(current => focus(current, current.focused + (e.key === 'ArrowLeft' ? -1 : 1)))
-        requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane[data-focused=true]')?.focus({ preventScroll: true }))
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        if (!e.repeat) toggle()
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n' && !e.repeat) {
-        e.preventDefault()
-        compose()
-      }
-      if (e.key === 'Escape') setPeek(false)
+      if (e.key === 'Escape' && !e.isComposing) setPeek(false)
     }
     let timer: number
     function notify(event: Event) {
@@ -69,9 +75,13 @@ export function App({ store, mac }: Props) {
       timer = window.setTimeout(() => setError(''), 4500)
     }
     function navigate(event: Event) {
-      const item = (event as CustomEvent<Address & Target & { newPane?: boolean }>).detail
-      setLayout(current => open(current, item, item.newPane))
-      setTarget(item.message || item.request ? item : undefined)
+      const item = (event as CustomEvent<Navigation>).detail
+      setLayout(current => {
+        const layout = open(current, item, item.newPane)
+        if (item.request || item.message) return view(layout, 'chat')
+        return item.view ? view(layout, item.view) : layout
+      })
+      setTarget(item.message || item.request || item.command ? item : undefined)
       setPeek(false)
     }
     window.addEventListener('lumi-open', navigate)
@@ -105,12 +115,12 @@ export function App({ store, mac }: Props) {
           {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
         </button>
       </header>
-      <button className="search" aria-disabled="true">
+      <button className="search" onClick={() => window.dispatchEvent(new Event('lumi-search'))}>
         <Search size={15} />搜索或新建…<kbd>{mac ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
       <ThreadTree store={store} selected={selected} />
       <footer>
-        <button aria-label="新建线程" title={'新建线程（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={compose}><Plus size={18} /></button>
+        <button aria-label="新建线程" title={'新建线程（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={() => compose()}><Plus size={18} /></button>
         <button aria-label="设置" aria-disabled="true"><Settings /></button>
       </footer>
       <div className="resize" role="separator" aria-orientation="vertical" aria-label="调整侧边栏宽度"
@@ -128,7 +138,10 @@ export function App({ store, mac }: Props) {
     </aside>
     <main>{state.loading ? <div className="card">正在读取布局…</div> :
       <Strip store={store} machines={machines} state={state} target={target}
-        newColor={newColor || fallback} onNewColor={setNewColor} />}</main>
+        newColor={newColor || fallback} onNewColor={setNewColor} prefill={prefill}
+        onDestination={setDestination} />}</main>
+    <CommandBar store={store} machines={machines} mac={mac} layout={layout} setLayout={setLayout}
+      compose={compose} toggle={toggle} destination={destination} />
     {error && <div className="error" role="alert">{error}</div>}
   </div>
 }

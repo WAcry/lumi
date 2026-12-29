@@ -9,11 +9,11 @@ const overlay = () => ({
   height: 32, color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#f3edef' : '#1f1d22',
 })
 
-// Ops the renderer may run. lumid validates every argument; terminal and
-// upload ops need main-process plumbing and are not forwarded as plain commands.
+// Only allowlisted operations can cross the renderer boundary.
 const OPS = new Set([
   'status', 'thread.create', 'thread.send', 'thread.configure', 'thread.rename', 'thread.pin',
-  'thread.archive', 'thread.page', 'thread.around', 'thread.interrupt', 'thread.stop', 'budget.reset',
+  'thread.archive', 'thread.page', 'thread.around', 'thread.interrupt', 'thread.stop', 'thread.load', 'budget.reset',
+  'term.open', 'term.resize', 'term.close',
   'request.resolve', 'caps.list', 'fs.search', 'draft.get', 'draft.put', 'prefs.get', 'prefs.put',
 ])
 const TOPIC = /^(index|thread\/thr_[0-9A-HJKMNP-TV-Z]{26})$/
@@ -41,7 +41,9 @@ function connect(win: BrowserWindow) {
       return
     }
     const client = clients.get(data?.host)
-    if (data?.t === 'cmd' || data?.t === 'upload') {
+    if (data?.t === 'terminal') {
+      client?.input(data.channel, data.bytes)
+    } else if (data?.t === 'cmd' || data?.t === 'upload') {
       const fail = (error: string) => send({ t: 'res', id: data.id, ok: false, error })
       if (!client) return fail('未知机器')
       if (data.t === 'cmd' && (!OPS.has(data.op) || typeof data.args !== 'object' || !data.args)) return fail('不支持的操作')
@@ -58,7 +60,8 @@ function connect(win: BrowserWindow) {
   win.webContents.postMessage('lumi', null, [port2])
   send({ t: 'init', mac, hosts: machines })
   for (const host of machines) {
-    const client = new Client(dial(host, binary), update => send({ t: 'update', host, update }))
+    const client = new Client(dial(host, binary), update => send({ t: 'update', host, update }),
+      frame => send({ t: 'terminal', host, frame }))
     clients.set(host, client)
     client.start()
   }
@@ -96,7 +99,12 @@ function openWindow() {
 }
 
 app.whenReady().then(() => {
-  if (!mac) Menu.setApplicationMenu(null)
+  // Keep native editing and app roles, without the default File menu's
+  // window-close accelerator. Pane shortcuts belong to the renderer.
+  Menu.setApplicationMenu(mac ? Menu.buildFromTemplate([
+    { role: 'appMenu' }, { role: 'editMenu' },
+    { label: '窗口', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'front' }] },
+  ]) : null)
   openWindow()
   app.on('activate', () => {
     if (!BrowserWindow.getAllWindows().length) openWindow()

@@ -214,7 +214,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
   let olderPending = false, newerPending = false
   let ready = false
   let restoring = false
-  let position: { id?: string, offset?: number } = {}
+  let position: { id?: string, offset?: number, request?: string } = {}
   function read() {
     if (view.dirty) {
       rows = view.rows.slice()
@@ -232,14 +232,14 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     })
   }
 
-  function show(history: History, id?: string, offset?: number) {
+  function show(history: History, id?: string, offset?: number, request?: string) {
     generation++
     epoch++
     restoring = false
     olderPending = newerPending = false
     view = history
     view.dirty = true
-    position = { id, offset }
+    position = request ? { id, request } : { id, offset }
     notify()
   }
 
@@ -405,9 +405,9 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         }
         target = live.rows[live.requests.get(native) ?? -1]
       }
-      if (view !== live) show(live, target?.id)
+      if (view !== live) show(live, target?.id, undefined, request)
       else {
-        position = { id: target?.id }
+        position = request ? { id: target?.id, request } : { id: target?.id }
         notify()
       }
     } catch (e) {

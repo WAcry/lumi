@@ -35,6 +35,7 @@ commands, subscriptions, `thread.page`, `thread.around`, `caps.list`, `fs.search
 | thread.around | thread, message (message id), limit | first, seq, anchor, events |
 | thread.interrupt | thread, turn (the number observed in the snapshot or summary) | true |
 | budget.reset | thread | true |
+| thread.load | thread | true (accepted by scheduler) |
 | thread.stop | thread, optional reason | true |
 | request.resolve | request (full inbox id), resolution {allow, message?, answers?} | true |
 | caps.list | instance and cwd, or thread, optional kinds and server | items, partial? |
@@ -55,9 +56,11 @@ removes the inbox entry. Session readiness still comes from the adapter.
 ### Composer and settings
 
 `status.instances` lists the available harness instances in id order, including
-built-ins, as `{id, harness, name?, color?}`. `status.default` is the default
+built-ins, as `{id, harness, name?, color?, terminal}`. `status.default` is the default
 instance id. Launch arguments, environment and other private configuration
-are never included.
+are never included. `terminal` is a boolean. Claude always provides a native
+terminal. Fake instances opt into an echo-only terminal with `fakeTerminal:true`
+when running the test daemon with `LUMI_FAKE=1`.
 
 People can supply a `parts` array in place of a task or message. Each element
 has a `kind` and the fields below. The rendered text concatenates parts exactly
@@ -185,7 +188,18 @@ earlier offsets. The final message event replaces the partial text. On a gap or
 
 ## Terminals
 
-Terminal output starts with a full repaint. Send raw keystrokes on the same
+For an unloaded session send `thread.load {thread}`. It queues startup under
+the same per-tree concurrency limit as delivery. It never supplies input,
+increments a turn or spends the wake budget. Repeat calls are harmless. A
+successful response means accepted. Follow the index through queued and
+starting to loaded and idle (or running if other work arrived). Startup
+requests may need approval first. Stopped threads stay stopped. Loading
+a failed session does not authorize a retry of pending input. Such delivery
+still waits for explicit user input.
+
+`term.open {thread}` returns a connection-local channel. Use
+`term.resize {channel,cols,rows}` after fitting and `term.close {channel}` to
+release it without stopping the process. Terminal output starts with a full repaint. Send raw keystrokes on the same
 channel. Over 256 KiB of backlog triggers a repaint. Terminal operations are
 scoped to the connection and never deduplicated. Open a new channel with a
 new command id after reconnecting. A full input queue closes only that channel

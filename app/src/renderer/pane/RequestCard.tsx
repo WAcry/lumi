@@ -35,6 +35,7 @@ export function RequestCard({ prompt, resolve }: {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [pending, setPending] = useState(false)
   const question = prompt.kind === 'question'
+  const missing = question ? prompt.questions?.findIndex(q => !answers[q.text]) ?? -1 : -1
   const trust = prompt.kind === 'trust'
   const label = question ? '提交回答' : trust ? '信任' : '允许'
   async function send(allow: boolean) {
@@ -63,8 +64,13 @@ export function RequestCard({ prompt, resolve }: {
           onChange={e => setMessage(e.target.value)} />}
         <button disabled={pending} onClick={() => send(false)}>拒绝</button>
       </>}
-      <button className="confirm" disabled={pending || question && prompt.questions?.some(q => !answers[q.text])}
-        onClick={() => send(true)}>{label}</button>
+      <button className="confirm" disabled={pending} aria-disabled={missing >= 0 || undefined}
+        onClick={e => {
+          // Keep the command bar's focus target keyboard reachable.
+          if (missing < 0) return void send(true)
+          const fields = e.currentTarget.closest('.decision')?.querySelectorAll('fieldset')
+          fields?.[missing]?.querySelector('input')?.focus()
+        }}>{label}</button>
     </div>
   </section>
 }

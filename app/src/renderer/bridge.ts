@@ -1,4 +1,4 @@
-import type { MainMessage, ToMain, Update } from '../shared/messages'
+import type { MainMessage, TerminalFrame, ToMain, Update } from '../shared/messages'
 
 type Listener = (update: Update) => void
 
@@ -8,12 +8,15 @@ type Listener = (update: Update) => void
 export function bridge(port: MessagePort) {
   let next = 1
   const replies = new Map<number, { resolve(v: unknown): void, reject(e: Error): void }>()
+  const terminals = new Map<string, (frame: TerminalFrame) => void>()
   const topics = new Map<string, Set<Listener>>()
   const key = (host: string, topic: string) => host + '\n' + topic
   const post = (message: ToMain) => port.postMessage(message)
 
   port.onmessage = ({ data }: MessageEvent<MainMessage>) => {
-    if (data.t === 'res') {
+    if (data.t === 'terminal') {
+      terminals.get(key(data.host, String(data.frame.channel)))?.(data.frame)
+    } else if (data.t === 'res') {
       const reply = replies.get(data.id)
       replies.delete(data.id)
       if (data.ok) reply?.resolve(data.result)
@@ -42,6 +45,14 @@ export function bridge(port: MessagePort) {
   return {
     command<T = unknown>(host: string, op: string, args: object = {}) {
       return request<T>({ t: 'cmd', id: next++, host, op, args })
+    },
+    listen(host: string, channel: number, listener: (frame: TerminalFrame) => void) {
+      const k = key(host, String(channel))
+      terminals.set(k, listener)
+      return () => { if (terminals.get(k) === listener) terminals.delete(k) }
+    },
+    input(host: string, channel: number, bytes: Uint8Array) {
+      post({ t: 'terminal', host, channel, bytes })
     },
     async upload(host: string, file: File) {
       if (file.size > 20 << 20) throw new Error('图片不能超过 20 MiB')

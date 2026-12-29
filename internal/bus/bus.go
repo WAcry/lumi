@@ -71,6 +71,10 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 	b := &Bus{db: db, cfg: cfg, ctx: ctx, cancel: cancel, state: s, live: make(map[ID]*live)}
 	err = b.update(func(c *change) error {
 		for id, t := range c.Threads {
+			// A load reserves a startup slot but has no interrupted turn.
+			if t.LoadRequested && t.State != ledger.Running {
+				t.State = ledger.Idle
+			}
 			clearSession(&t)
 			switch t.State {
 			case ledger.Running, ledger.Starting:
@@ -374,6 +378,7 @@ func (c *change) settle(i int, outcome string) {
 }
 func (c *change) userInput(t *Thread) {
 	t.Held = false
+	t.RetryHeld = false
 	t.Problem = ""
 	if t.State == ledger.Failed {
 		t.State = ledger.Idle

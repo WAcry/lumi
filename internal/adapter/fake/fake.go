@@ -31,9 +31,14 @@ func (a *Adapter) List(_ context.Context, q core.ListQuery) (core.Listing, error
 		{Kind: core.CapPermission, Name: "full"},
 		{Kind: core.CapSkill, Name: "review", Path: "skills/review/SKILL.md", Scope: "project"},
 		{Kind: core.CapCommand, Name: "compact", Scope: "builtin"},
+		{Kind: core.CapCommand, Name: "help", Scope: "builtin", Terminal: true},
+		{Kind: core.CapCommand, Name: "mcp", Scope: "builtin", Terminal: true},
 		{Kind: core.CapServer, Name: "demo"},
 		{Kind: core.CapTool, Name: "lookup", Server: "demo"},
 	} {
+		if item.Terminal && !q.Instance.FakeTerminal {
+			continue
+		}
 		if len(q.Kinds) > 0 && !slices.Contains(q.Kinds, item.Kind) {
 			continue
 		}
@@ -66,6 +71,9 @@ func effective(s core.Settings) *core.Settings {
 
 func (a *Adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
 	s := &Session{Spec: spec, adapter: a, events: make(chan core.Event, 32), Inputs: make(chan core.Input, 32), Resolved: make(chan core.Resolution, 8)}
+	if spec.Instance.FakeTerminal {
+		s.term = newTerminal()
+	}
 	if a.Opened != nil {
 		select {
 		case a.Opened <- s:
@@ -89,6 +97,7 @@ type Session struct {
 	closed   bool
 	stop     context.CancelFunc
 	prompt   string
+	term     *terminal
 }
 
 func (s *Session) NativeID() string {
@@ -107,6 +116,9 @@ func (s *Session) Emit(e core.Event) {
 	s.events <- e
 	if e.Kind == core.EvExited {
 		s.closed = true
+		if s.term != nil {
+			s.term.close()
+		}
 		close(s.events)
 	}
 }
@@ -178,4 +190,9 @@ func (s *Session) Contains(_ context.Context, id core.MessageID) (bool, error) {
 	return false, nil
 }
 func (s *Session) Close(context.Context) error { s.Emit(core.Event{Kind: core.EvExited}); return nil }
-func (s *Session) Terminal() core.Terminal     { return nil }
+func (s *Session) Terminal() core.Terminal {
+	if s.term == nil {
+		return nil
+	}
+	return s.term
+}
