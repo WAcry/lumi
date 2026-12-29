@@ -3,7 +3,7 @@ import { PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from 'lucide-re
 import type { Appearance } from '../shared/messages'
 import type { IndexStore } from './indexStore'
 import { ThreadTree } from './ThreadTree'
-import { color, Pane } from './pane/Pane'
+import { color, NewPane, Pane } from './pane/Pane'
 import type { Target } from './threadStore'
 
 interface Props {
@@ -25,6 +25,13 @@ export function App({ store, appearance, mac }: Props) {
   const peekTimer = useRef<number>(undefined)
   const visible = !collapsed || peek
 
+  // With nothing open, the main area is the new-thread pane.
+  function compose() {
+    select(undefined)
+    setPeek(false)
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane[data-new] .cm-content')?.focus())
+  }
+
   function toggle() {
     clearTimeout(peekTimer.current)
     setPeek(false)
@@ -36,6 +43,10 @@ export function App({ store, appearance, mac }: Props) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
         if (!e.repeat) toggle()
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n' && !e.repeat) {
+        e.preventDefault()
+        compose()
       }
       if (e.key === 'Escape') setPeek(false)
     }
@@ -83,7 +94,7 @@ export function App({ store, appearance, mac }: Props) {
       </button>
       <ThreadTree store={store} appearance={appearance} selected={selected} />
       <footer>
-        <button aria-label="新建线程" aria-disabled="true"><Plus size={18} /></button>
+        <button aria-label="新建线程" title={'新建线程（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={compose}><Plus size={18} /></button>
         <button aria-label="设置" aria-disabled="true"><Settings /></button>
       </footer>
       <div className="resize" role="separator" aria-orientation="vertical" aria-label="调整侧边栏宽度"
@@ -102,7 +113,7 @@ export function App({ store, appearance, mac }: Props) {
     <main>{selected
       ? <Pane key={selected.host + '/' + selected.thread} store={store} appearance={appearance}
           host={selected.host} threadId={selected.thread} target={selected} close={() => select(undefined)} />
-      : <section className="card">选择一个线程</section>}</main>
+      : <NewPane store={store} created={(host, thread) => select({ host, thread })} />}</main>
     {error && <div className="error" role="alert">{error}</div>}
   </div>
 }

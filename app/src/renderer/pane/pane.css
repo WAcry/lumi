@@ -39,8 +39,9 @@
 .usage::before { content: ""; position: absolute; width: inherit; height: 4px; background: var(--line); border-radius: var(--r-control); }
 
 .conversation { flex: 1; position: relative; min-height: 0; }
-.transcript { height: 100%; overflow: auto; overflow-anchor: none; scrollbar-width: thin; outline: none; }
-.timeline, .pane .plain-composer { width: min(760px, 100% - 40px); margin: 0 auto; }
+.transcript { height: 100%; overflow: auto; overflow-anchor: none; outline: none; }
+.timeline, .pane .composer { width: min(760px, 100% - 40px); margin: 0 auto; }
+.pane .composer { margin-block: 8px 12px; }
 .timeline { position: relative; user-select: text; }
 .record { position: absolute; top: 0; width: 100%; padding: 8px 0; overflow-wrap: anywhere; }
 .record:is([data-record=tools], [data-record=notice], [data-record=turn], [data-record=diff]) { padding: 4px 0; }
@@ -137,29 +138,3 @@
 .pane .decision-controls button:not(:disabled):hover { background-color: var(--paper); box-shadow: inset 0 0 0 1px var(--amber); }
 .pane .decision-controls button.confirm:not(:disabled):hover { background-color: color-mix(in srgb, var(--amber), white 12%); }
 
-.pane .plain-composer {
-  display: flex;
-  gap: 8px;
-  align-items: flex-end;
-  margin: 12px auto 16px;
-  padding: 12px;
-  background: var(--paper);
-  border-radius: var(--r-card);
-  box-shadow: var(--shadow), 0 0 0 1px var(--line);
-}
-.plain-composer textarea {
-  flex: 1;
-  min-width: 0;
-  field-sizing: content;
-  min-height: 28px;
-  max-height: 24vh;
-  border: none;
-  padding: 0;
-  outline: none;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  resize: none;
-}
-.pane .plain-composer button { height: 28px; width: 28px; background: var(--ink); color: var(--paper); }
-.pane .plain-composer button:not(:disabled):hover { background-color: var(--muted); }

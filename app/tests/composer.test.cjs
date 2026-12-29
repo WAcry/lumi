@@ -43,8 +43,21 @@ async function setup(t, count = 0) {
   }
   const other = count ? f.seeded[2].id : create('tests')
   const id = count ? f.seeded[1].id : create('shipping-fix')
-  await page.locator('[data-thread="' + id + '"]').first().waitFor()
-  await page.evaluate(id => { location.hash = 'composer/' + id }, id)
+  // Open threads the way people do: from the sidebar, or with the new-thread button.
+  const open = async (thread = id) => {
+    await page.locator('.row[data-kind=thread][data-thread="' + thread + '"]').first().click()
+    await page.locator('.pane[data-thread="' + thread + '"] .cm-content').waitFor()
+  }
+  const openNew = async () => {
+    await page.getByRole('button', { name: '新建线程' }).click()
+    await page.locator('.pane[data-new] .cm-content').waitFor()
+  }
+  const reload = async (thread = id) => {
+    await page.reload()
+    await open(thread)
+  }
+  const current = () => page.evaluate(() => document.querySelector('.pane[data-thread]')?.dataset.thread)
+  await open()
   const box = page.locator('.cm-content')
   await box.focus()
   const press = key => page.keyboard.press(key)
@@ -61,7 +74,7 @@ async function setup(t, count = 0) {
     else await press(key)
     await chip(kind).waitFor()
   }
-  return { ...f, id, other, box, press, text, chip, menu, option, field, inputs, pick }
+  return { ...f, id, other, box, press, text, chip, menu, option, field, inputs, pick, open, openNew, reload, current }
 }
 
 // Tracked files: rewrite them only when asked (LUMI_SCREENSHOTS=1).
@@ -143,7 +156,7 @@ test('composer menus, chips, atomic undo, image paste, draft reload and durable 
   await screenshots(f, '')
   await press('Escape')
   await press('Backspace')
-  await page.reload()
+  await f.reload()
   await chip('file').waitFor()
   await chip('image').waitFor()
   await box.focus()
@@ -200,7 +213,6 @@ test('late file results, debounced draft save and renamed reference', async t =>
 test('configure, command, partial tools, new thread draft and creation', async t => {
   const f = await setup(t)
   const { page, press, field, inputs, box, text, option, pick, dir, id } = f
-  const select = page.getByLabel('选择线程')
   const set = async (kind, name) => {
     await field(kind).click()
     await page.locator('.settings-popup').getByRole('button', { name, exact: true }).click()
@@ -212,7 +224,7 @@ test('configure, command, partial tools, new thread draft and creation', async t
   const selected = { model: 'echo-plus', effort: 'high', permission: 'edits' }
   const summary = async id => (await snapshot(dir, 'index')).threads.find(t => t.id === id)
   assert.deepEqual((await summary(id)).settings, selected)
-  await page.reload()
+  await f.reload()
   await field('permission').getByText('自动接受编辑').waitFor()
   await box.focus()
   await pick('/comp', 'command')
@@ -227,7 +239,7 @@ test('configure, command, partial tools, new thread draft and creation', async t
   assert.deepEqual(command.parts[0], { kind: 'command', name: 'compact' })
   await set('model', '默认')
   assert.equal((await summary(id)).settings.model, undefined)
-  await select.selectOption('new')
+  await f.openNew()
   await field('instance').getByText('fake').waitFor()
   await field('model').getByText('echo · 默认').waitFor()
   await screenshots(f, '-new')
@@ -243,14 +255,14 @@ test('configure, command, partial tools, new thread draft and creation', async t
   await press('Backspace')
   await text('新任务')
   await set('effort', 'high')
-  await select.selectOption(id)
+  await f.open(id)
   await page.locator('.composer[data-thread="' + id + '"] .cm-placeholder').waitFor()
-  await select.selectOption('new')
+  await f.openNew()
   await box.getByText('新任务').waitFor()
   await page.getByRole('button', { name: '发送' }).click()
   const created = await until(async () => {
-    const key = await select.inputValue()
-    return key !== id && key !== 'new' && key
+    const key = await f.current()
+    return key !== id && key
   })
   const next = await summary(created)
   assert.equal(next.cwd, dir)
@@ -349,14 +361,15 @@ test('thread and disk file drops use actual coordinates and absolute paths', asy
 })
 
 test('running turn uses steer preference and observed turn for interrupt', async t => {
-  const { page, text, press, box, inputs, cli, id, errors } = await setup(t, 30)
+  const f = await setup(t, 30)
+  const { page, text, press, box, inputs, cli, id, errors } = f
   const toggle = page.getByRole('switch')
   assert.equal(await toggle.getAttribute('aria-checked'), 'true')
   await page.getByRole('button', { name: '模型' }).click()
   await page.getByRole('button', { name: 'echo-plus' }).click()
   await page.getByLabel('下回合生效').waitFor()
   await toggle.click()
-  await page.reload()
+  await f.reload()
   await page.locator('[role=switch][aria-checked=false]').waitFor()
   await toggle.click()
   await box.focus()

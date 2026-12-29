@@ -8,7 +8,7 @@ import { threadStore, type Part, type Row, type Target, type ThreadStore, type U
 import { Markdown } from './Markdown'
 import { Tools, Diff } from './Tools'
 import { RequestCard, type Resolution } from './RequestCard'
-import { Composer } from './PlainComposer'
+import { Composer } from '../composer/Composer'
 import './pane.css'
 
 interface Props {
@@ -214,9 +214,18 @@ export function Pane({ host, threadId, store, appearance, target, close }: Props
     if (data.ready) history.navigate(target)
   }, [target, data.ready, history])
   if (!thread) return <section className="card">等待线程信息…</section>
-  return <section className="card pane">
+  return <section className="card pane" data-thread={threadId}>
     <Header {...ctx} close={close} usage={data.usage} />
     <Conversation key={data.epoch} data={data} history={history} ctx={ctx} />
-    <Composer bridge={store.bridge} host={host} thread={thread} />
+    <Composer store={store} host={host} thread={thread} />
+  </section>
+}
+
+// The empty pane. Once the thread exists, the same spot becomes its conversation.
+export function NewPane({ store, created }: { store: IndexStore, created(host: string, id: string): void }) {
+  return <section className="card pane" data-new>
+    <div className="pane-header"><strong>新建线程</strong></div>
+    <div className="conversation" />
+    <Composer store={store} host="" onCreated={created} />
   </section>
 }

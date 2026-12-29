@@ -29,7 +29,7 @@
 }
 .composer-editor { display: flex; min-height: 0; font-size: 14.5px; }
 .composer-editor .cm-editor { width: 100%; outline: none; min-width: 0; }
-.composer-editor .cm-scroller { overflow: auto; font: inherit; scrollbar-width: thin; }
+.composer-editor .cm-scroller { overflow: auto; font: inherit; }
 .composer-editor .cm-line { padding: 0; }
 .composer-editor .cm-content { padding: 0; caret-color: var(--ink); }
 .composer-editor .cm-placeholder { color: var(--faint); }
@@ -101,7 +101,6 @@
   box-shadow: var(--lift), var(--shadow);
   font-size: 13px;
   overflow: auto;
-  scrollbar-width: thin;
   z-index: 5;
 }
 .choices { position: fixed; width: min(320px, 100cqw); }

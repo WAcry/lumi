@@ -157,7 +157,7 @@ export function SettingsRow({ target, recent, settings, change, configure, child
   return <div className="composer-settings" ref={ref}>
     <div className="composer-where">
       {pill('host', '机器', <Monitor />, host || '本机', !!thread)}
-      {pill('cwd', '目录', <Folder />, cwd || '选择目录', !!thread)}
+      {(cwd || !thread) && pill('cwd', '目录', <Folder />, cwd || '选择目录', !!thread)}
       {!thread && pill('instance', '实例', <Box />, instances.find(i => i.id === instance)?.name || instance || '选择实例')}
     </div>
     <div className="composer-how">

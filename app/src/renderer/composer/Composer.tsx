@@ -13,7 +13,7 @@ interface Props {
   store: IndexStore
   host: string
   thread?: Summary
-  onCreated(id: string): void
+  onCreated?(host: string, id: string): void
 }
 interface Draft {
   host: string
@@ -196,7 +196,7 @@ function Input({ store, thread, draft, onCreated }: Props & { draft: Draft }) {
         timer.current = undefined
         save([])
       }
-      if (!thread && editor.current === edit) onCreated(id)
+      if (!thread && editor.current === edit) onCreated?.(host, id)
     } catch (e) {
       setError('发送失败，' + (e as Error).message)
     } finally { setBusy(false) }
@@ -211,6 +211,7 @@ function Input({ store, thread, draft, onCreated }: Props & { draft: Draft }) {
     })
     editor.current = edit
     setDoc(edit.view.state)
+    if (!thread) edit.view.focus()
     const persist = () => latest.current.flush()
     window.addEventListener('pagehide', persist)
     return () => {

@@ -37,7 +37,7 @@ test('private lumid, renderer isolation, reconnect and resume', async t => {
   if (process.platform === 'win32') {
     assert.equal(await page.evaluate(() => navigator.windowControlsOverlay.visible), true)
   }
-  await page.getByText('选择一个线程').waitFor()
+  await page.locator('.pane[data-new]').waitFor()
   await page.mouse.move(600, 340)
   await screenshots(f, 'first')
   const id = cli('new', '-H', 'fake', 'before')
@@ -264,7 +264,7 @@ test('conversation, Markdown, tools, changes, decisions and stop in Electron', a
   await diff.getByRole('button').click()
   await diff.getByText(/return cents >=/).first().waitFor()
   await pane.getByRole('button', { name: '关闭窗格' }).click()
-  await page.getByText('选择一个线程').waitFor()
+  await page.locator('.pane[data-new]').waitFor()
   cli('send', id, 'script:approve')
   const attention = page.locator('.row[data-kind=request]')
   await attention.click()
