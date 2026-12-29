@@ -69,6 +69,8 @@ type Capability struct {
 	Scope string `json:"scope,omitempty"`
 	// Efforts: the reasoning efforts a model accepts.
 	Efforts []string `json:"efforts,omitempty"`
+	// DefaultEffort is the configured or native default for this model.
+	DefaultEffort string `json:"defaultEffort,omitempty"`
 	// Default: the model, effort or permission in effect when Lumi sets none.
 	Default bool `json:"default,omitempty"`
 	// Terminal: a command that only works in the native terminal.

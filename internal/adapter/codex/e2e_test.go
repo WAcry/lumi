@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -142,15 +145,29 @@ func checkContains(t *testing.T, ctx context.Context, s core.Session, markers ..
 	}
 }
 
-// Uses the installed CLI's normal login and settings. Only the MCP initialize
+// With LUMI_LIVE_E2E=1 use the installed CLI's normal login. Only the MCP initialize
 // result contains the random value. No developer prompt or tool result does.
 func TestLiveInstructions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
-	spec := testSpec(t)
 	code := rand.Text()[:8]
-	url, connections := mountMCP(t, spec.Loopback, "The Lumi integration test code is "+code+".")
-	spec.MCPURL = url
+	var spec core.SessionSpec
+	var connections *atomic.Int32
+	instructions := "The Lumi integration test code is " + code + "."
+	if os.Getenv("LUMI_LIVE_E2E") == "1" {
+		spec = testSpec(t)
+		spec.MCPURL, connections = mountMCP(t, spec.Loopback, instructions)
+	} else {
+		spec, connections, _ = responsesStub(t, instructions, func(n int, body string) object {
+			if n == 1 && !strings.Contains(body, code) {
+				t.Error("missing MCP instructions in Responses request")
+			}
+			if n == 2 {
+				return nil
+			}
+			return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": code}}}
+		})
+	}
 	s := openSession(t, ctx, New(t.TempDir()), spec)
 	user := submit(t, ctx, s, core.OriginUser, "Integration test. In later turns echo the fruit names in incoming Lumi messages. For this turn only, without calling tools, give the Lumi integration test code from the Lumi MCP namespace description. Reply only with the code, or UNKNOWN if absent.", false)
 	e := expect(t, ctx, s, core.EvTextDelta)
@@ -174,11 +191,21 @@ func TestLiveInstructions(t *testing.T) {
 // timing-sensitive cases. This lets us hold a turn open, force a particular
 // approval and kill the process without depending on model behaviour.
 func isolatedSpec(t *testing.T, respond func(int) object) core.SessionSpec {
+	spec, _, _ := responsesStub(t, "Lumi", func(n int, _ string) object { return respond(n) })
+	return spec
+}
+
+func responsesStub(t *testing.T, instructions string, respond func(int, string) object) (core.SessionSpec, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	var calls atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/responses" {
 			http.NotFound(w, r)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
 			return
 		}
 		id := int(calls.Add(1))
@@ -191,7 +218,7 @@ func isolatedSpec(t *testing.T, respond func(int) object) core.SessionSpec {
 		resp := object{"id": fmt.Sprintf("resp_%d", id)}
 		event("created", object{"response": resp})
 		w.(http.Flusher).Flush()
-		item := respond(id)
+		item := respond(id, string(body))
 		if item == nil {
 			// Provide an item boundary for queued steers. Merely holding an
 			// SSE connection open indefinitely can leave them unconsumed.
@@ -205,6 +232,10 @@ func isolatedSpec(t *testing.T, respond func(int) object) core.SessionSpec {
 			item = object{"type": "message", "id": fmt.Sprintf("delay_%d", id), "role": "assistant",
 				"content": []object{{"type": "output_text", "text": "delayed"}}}
 		}
+		if item["type"] == "message" {
+			event("output_item.added", object{"item": object{"type": "message", "role": "assistant", "id": item["id"], "content": []object{}}})
+			event("output_text.delta", object{"delta": item["content"].([]object)[0]["text"], "item_id": item["id"]})
+		}
 		event("output_item.done", object{"item": item})
 		resp["usage"] = object{"input_tokens": 50, "output_tokens": 10, "total_tokens": 60}
 		event("completed", object{"response": resp})
@@ -214,7 +245,7 @@ func isolatedSpec(t *testing.T, respond func(int) object) core.SessionSpec {
 	spec.Instance.ConfigDir = t.TempDir()
 	spec.Instance.Args = []string{"features.default_mode_request_user_input=true", "features.plugins=false", "features.apps=false"}
 	existing, count := mountMCP(t, spec.Loopback, "An existing server")
-	lumi, lumiCount := mountMCP(t, spec.Loopback, "Lumi")
+	lumi, lumiCount := mountMCP(t, spec.Loopback, instructions)
 	spec.MCPURL = lumi
 	t.Cleanup(func() {
 		if count.Load() == 0 || lumiCount.Load() == 0 {
@@ -235,7 +266,7 @@ url = "%s"
 	if err := os.WriteFile(filepath.Join(spec.Instance.ConfigDir, "config.toml"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return spec
+	return spec, lumiCount, count
 }
 
 func TestCLIRequests(t *testing.T) {
@@ -362,4 +393,119 @@ func TestCLIRecovery(t *testing.T) {
 	spec.NativeID = other.NativeID()
 	resumed := openSession(t, ctx, a, spec)
 	checkContains(t, ctx, resumed, x)
+}
+func TestCLIComposer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	a := New(t.TempDir())
+	spec, count, existing := responsesStub(t, "Composer", func(n int, body string) object {
+		if n == 1 {
+			for _, part := range []string{"CHIP-PROBE", "SKILL-EXPANSION", "input_image", "thr_example", "ping"} {
+				if !strings.Contains(body, part) {
+					t.Errorf("missing %s in Responses body", part)
+				}
+			}
+		}
+		return object{"type": "message", "role": "assistant", "id": fmt.Sprint("item", n), "content": []object{{"type": "output_text", "text": "ok"}}}
+	})
+	spec.Instance.Args = append(spec.Instance.Args, "model=gpt-6-luna", "model_reasoning_effort=low")
+	path := filepath.Join(spec.Instance.ConfigDir, "skills", "probe", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("---\nname: probe\ndescription: testing\n---\nSKILL-EXPANSION"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	imagePath := filepath.Join(spec.Cwd, "image.png")
+	file, err := os.Create(imagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	q := core.ListQuery{Instance: spec.Instance, Cwd: spec.Cwd, Env: spec.Env}
+	list := a.(core.Lister)
+	cold, err := list.List(ctx, q)
+	if err != nil || !cold.Partial || count.Load() != 0 || existing.Load() != 0 {
+		t.Fatalf("cold %v, lumi %d existing %d", err, count.Load(), existing.Load())
+	}
+	var skill string
+	var def, model, server bool
+	for _, it := range cold.Items {
+		if it.Kind == core.CapSkill && it.Name == "probe" {
+			skill = it.Path
+		}
+		if it.Kind == core.CapPermission && it.Default && it.Name == "ask" {
+			def = true
+		}
+		if it.Kind == core.CapModel && it.Name == "gpt-6-luna" && it.Default && it.DefaultEffort == "low" {
+			model = true
+		}
+		if it.Kind == core.CapServer && it.Name == "existing" {
+			server = true
+		}
+	}
+	if skill == "" || !def || !model || !server {
+		t.Fatalf("cold %+v", cold)
+	}
+	spec.Settings.Permission = core.PermissionAsk
+	s := openSession(t, ctx, a, spec)
+	q.Session = s
+	q.Kinds = []core.CapabilityKind{core.CapTool}
+	for _, name := range []string{"lumi", "existing", "lumi", "existing"} {
+		q.Server = name
+		live, err := list.List(ctx, q)
+		if err != nil || len(live.Items) != 1 || live.Items[0].Server != name || live.Items[0].Name != "ping" || count.Load() != 1 || existing.Load() != 1 {
+			t.Fatalf("tools %+v err %v lumi %d existing %d", live, err, count.Load(), existing.Load())
+		}
+	}
+	marker := core.NewMessageID()
+	in := core.Input{Origin: core.OriginUser, Text: "$probe CHIP-PROBE thr_example lumi ping", Parts: []core.Part{{Kind: core.PartSkill, Name: "probe", Path: skill}, {Kind: core.PartImage, Path: imagePath}, {Kind: core.PartTool, Name: "ping", Server: "lumi"}}, Markers: []core.MessageID{marker}, Settings: core.Settings{Permission: core.PermissionEdits, Effort: "medium"}}
+	if err := s.Submit(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	start := expect(t, ctx, s, core.EvTurnStarted)
+	if start.Settings == nil || start.Settings.Permission != core.PermissionEdits || start.Settings.Model != spec.Settings.Model || start.Settings.Effort != "medium" {
+		t.Fatalf("settings %+v", start.Settings)
+	}
+	expect(t, ctx, s, core.EvInput)
+	if e := expect(t, ctx, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone {
+		t.Fatal(e)
+	}
+	checkContains(t, ctx, s, marker)
+	for _, permission := range []core.Permission{core.PermissionAuto, core.PermissionFull} {
+		in := core.Input{Origin: core.OriginUser, Text: "Permissions", Settings: core.Settings{Permission: permission}}
+		if err := s.Submit(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		start := expect(t, ctx, s, core.EvTurnStarted)
+		if start.Settings.Permission != permission {
+			t.Fatal(start.Settings)
+		}
+		expect(t, ctx, s, core.EvInput)
+		if e := expect(t, ctx, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone {
+			t.Fatal(e)
+		}
+	}
+	for _, name := range []string{"compact", "review"} {
+		id := core.NewMessageID()
+		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "/" + name, Markers: []core.MessageID{id}, Parts: []core.Part{{Kind: core.PartCommand, Name: name}}, Settings: core.Settings{Permission: core.PermissionAsk}}); err != nil {
+			t.Fatal(name, err)
+		}
+		start = expect(t, ctx, s, core.EvTurnStarted)
+		if start.Origin != core.OriginUser || start.Settings.Permission != core.PermissionAsk {
+			t.Fatal(start)
+		}
+		if e := expect(t, ctx, s, core.EvInput); !slices.Contains(e.Markers, id) {
+			t.Fatal(e)
+		}
+		end := expect(t, ctx, s, core.EvTurnCompleted)
+		if end.TurnID != start.TurnID || end.Outcome != core.OutcomeDone {
+			t.Fatal(end)
+		}
+		t.Logf("/%s %s: %s", name, end.Outcome, end.Error)
+		checkContains(t, ctx, s, id)
+	}
 }

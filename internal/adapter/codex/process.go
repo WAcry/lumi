@@ -66,7 +66,10 @@ func launch(ctx context.Context, cfg core.Instance, env []string) (*process, err
 	}
 	p := &process{cmd: cmd, stdin: in, wire: make(chan packet), stop: make(chan struct{})}
 	go p.read(out)
-	err = p.call(ctx, "initialize", object{"clientInfo": object{"name": "lumi", "version": "0"}}, nil)
+	// 0.180 gates named permission profiles, thread/settings/update and
+	// the reviewer in config/read on experimentalApi.
+	err = p.call(ctx, "initialize", object{"clientInfo": object{"name": "lumi", "version": "0"},
+		"capabilities": object{"experimentalApi": true}}, nil)
 	if err == nil {
 		err = p.send(object{"method": "initialized"})
 	}
