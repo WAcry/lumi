@@ -1,4 +1,4 @@
-import type { Attention, Summary, Update } from './messages'
+import type { Attention, Status, Summary, Update } from './messages'
 
 type Connection = Extract<Update, { t: 'connection' }>
 
@@ -6,6 +6,16 @@ export interface MachineIndex {
   host: string
   connection: Connection
   threads: Map<string, Summary>
+  status?: Status
+}
+
+export function color(thread?: { color?: string, instance?: string, harness?: string }, status?: Status,
+  accent = 'var(--default-accent)') {
+  const id = thread ? thread.instance : status?.default
+  const instance = status?.instances.find(i => i.id === id)
+  const harness = thread?.harness ?? instance?.harness
+  return thread?.color || instance?.color ||
+    (harness === 'codex' ? '#4a7fd9' : harness === 'claude' ? '#d97a4a' : accent)
 }
 
 // Called on a private, mutable copy for each animation frame.

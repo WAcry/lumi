@@ -11,8 +11,11 @@
   min-width: 0;
   overflow: hidden;
   color: var(--ink);
-  box-shadow: 0 0 0 1.5px var(--accent), var(--shadow);
+  outline: none;
 }
+.pane[data-focused=true] { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow); }
+.pane-header[draggable=true] { cursor: grab; }
+.pane-header strong + button { margin-left: auto; }
 .pane-header {
   flex: none;
   display: flex;

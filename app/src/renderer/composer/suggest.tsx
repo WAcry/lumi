@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef } from 'react'
 import { ChevronRight, File, Folder, Plug, Server, Sparkle, SquareSlash } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
-import { color, flags, label, list, replace, type Chip, type Target } from './parts'
+import { color } from '../../shared/sidebar'
+import { flags, label, list, replace, type Chip, type Target } from './parts'
 
 function query(view: EditorView) {
   const { from, to } = view.state.selection.main
@@ -39,7 +40,7 @@ function references(t: Target, q: string): Item[] {
   for (const thread of t.threads.values()) {
     if (thread.id === t.thread?.id || !fuzzy(thread.name + ' ' + thread.id, q)) continue
     items.push({ kind: 'thread', name: thread.name || thread.id, detail: thread.instance || thread.harness,
-      color: color(thread, t.instances), chip: { kind: 'thread', id: thread.id } })
+      color: color(thread, t.status), chip: { kind: 'thread', id: thread.id } })
     if (items.length === 12) break
   }
   return items

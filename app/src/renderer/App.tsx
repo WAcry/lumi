@@ -1,22 +1,28 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from 'lucide-react'
-import type { Appearance } from '../shared/messages'
+import { color } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
 import { ThreadTree } from './ThreadTree'
-import { color, NewPane, Pane } from './pane/Pane'
+import { Strip } from './strip/Strip'
+import { blank, focus, open, type Address } from './strip/layout'
+import { useLayout } from './strip/useLayout'
 import type { Target } from './threadStore'
 
 interface Props {
   store: IndexStore
-  appearance: Appearance
   mac: boolean
 }
 
-export function App({ store, appearance, mac }: Props) {
-  const [selected, select] = useState<Target & { host: string, thread: string }>()
-  const accent = useSyncExternalStore(store.subscribe, () => selected
-    ? color(appearance, selected.host, store.getSnapshot().find(m => m.host === selected.host)?.threads.get(selected.thread))
-    : appearance.accent)
+export function App({ store, mac }: Props) {
+  const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const state = useLayout(store, machines[0].connection.state === 'online')
+  const { layout, setLayout } = state
+  const [target, setTarget] = useState<Target & Address>()
+  const [newColor, setNewColor] = useState('')
+  const selected = layout.panes[layout.focused]
+  const machine = machines.find(m => m.host === selected.host)!
+  const fallback = color(undefined, machines[0].status, '#d97a4a')
+  const accent = selected.thread ? color(machine.threads.get(selected.thread), machine.status) : newColor || fallback
   const [width, setWidth] = useState(240)
   const [collapsed, setCollapsed] = useState(false)
   const [peek, setPeek] = useState(false)
@@ -25,11 +31,11 @@ export function App({ store, appearance, mac }: Props) {
   const peekTimer = useRef<number>(undefined)
   const visible = !collapsed || peek
 
-  // With nothing open, the main area is the new-thread pane.
   function compose() {
-    select(undefined)
+    setLayout(current => open(current, blank))
+    setTarget(undefined)
     setPeek(false)
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane[data-new] .cm-content')?.focus())
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane[data-new] .cm-content')?.focus({ preventScroll: true }))
   }
 
   function toggle() {
@@ -40,6 +46,12 @@ export function App({ store, appearance, mac }: Props) {
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (e.ctrlKey && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault()
+        e.stopPropagation()
+        setLayout(current => focus(current, current.focused + (e.key === 'ArrowLeft' ? -1 : 1)))
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane[data-focused=true]')?.focus({ preventScroll: true }))
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
         if (!e.repeat) toggle()
@@ -56,23 +68,27 @@ export function App({ store, appearance, mac }: Props) {
       setError((event as CustomEvent<string>).detail)
       timer = window.setTimeout(() => setError(''), 4500)
     }
-    function open(event: Event) {
-      select((event as CustomEvent).detail)
+    function navigate(event: Event) {
+      const item = (event as CustomEvent<Address & Target & { newPane?: boolean }>).detail
+      setLayout(current => open(current, item, item.newPane))
+      setTarget(item.message || item.request ? item : undefined)
       setPeek(false)
     }
-    window.addEventListener('lumi-open', open)
-    window.addEventListener('keydown', key)
+    window.addEventListener('lumi-open', navigate)
+    window.addEventListener('keydown', key, true)
     window.addEventListener('lumi-error', notify)
     return () => {
-      window.removeEventListener('lumi-open', open)
-      window.removeEventListener('keydown', key)
+      window.removeEventListener('lumi-open', navigate)
+      window.removeEventListener('keydown', key, true)
       window.removeEventListener('lumi-error', notify)
       clearTimeout(timer)
       clearTimeout(peekTimer.current)
     }
   }, [])
 
-  const style = { '--accent': accent, '--width': width + 'px' } as CSSProperties
+  const style = {
+    '--accent': accent, '--default-accent': fallback, '--frame-color': accent, '--width': width + 'px',
+  } as CSSProperties
   return <div className="frame" style={style} data-mac={mac} data-collapsed={collapsed}
     data-peek={peek} data-resizing={resizing}>
     <div className="drag-region" />
@@ -92,7 +108,7 @@ export function App({ store, appearance, mac }: Props) {
       <button className="search" aria-disabled="true">
         <Search size={15} />搜索或新建…<kbd>{mac ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
-      <ThreadTree store={store} appearance={appearance} selected={selected} />
+      <ThreadTree store={store} selected={selected} />
       <footer>
         <button aria-label="新建线程" title={'新建线程（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={compose}><Plus size={18} /></button>
         <button aria-label="设置" aria-disabled="true"><Settings /></button>
@@ -110,10 +126,9 @@ export function App({ store, appearance, mac }: Props) {
         onLostPointerCapture={() => setResizing(false)}
       />
     </aside>
-    <main>{selected
-      ? <Pane key={selected.host + '/' + selected.thread} store={store} appearance={appearance}
-          host={selected.host} threadId={selected.thread} target={selected} close={() => select(undefined)} />
-      : <NewPane store={store} created={(host, thread) => select({ host, thread })} />}</main>
+    <main>{state.loading ? <div className="card">正在读取布局…</div> :
+      <Strip store={store} machines={machines} state={state} target={target}
+        newColor={newColor || fallback} onNewColor={setNewColor} />}</main>
     {error && <div className="error" role="alert">{error}</div>}
   </div>
 }

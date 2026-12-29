@@ -1,7 +1,8 @@
 import { EditorState } from '@codemirror/state'
 import { EditorView, keymap, placeholder } from '@codemirror/view'
 import { history, historyKeymap, standardKeymap, insertNewline } from '@codemirror/commands'
-import { initial, label, read, replace, restoreDeleted, threadMime, type Inline, type Target } from './parts'
+import { initial, label, read, replace, restoreDeleted, type Inline, type Target } from './parts'
+import { dropped, threadMime } from '../strip/drag'
 import { suggestions, type Menu } from './suggest'
 
 declare global {
@@ -128,14 +129,18 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
   const cursor = document.createElement('div')
   cursor.className = 'composer-caret'
   const hide = () => cursor.remove()
-  for (const kind of ['dragover', 'drop'] as const) parent.addEventListener(kind, e => {
+  const card = parent.closest<HTMLElement>('.pane')!
+  const composer = parent.closest('.composer')!
+  for (const kind of ['dragover', 'drop'] as const) card.addEventListener(kind, e => {
     const data = e.dataTransfer
     if (!data || (!data.types.includes(threadMime) && !data.types.includes('Files'))) return
+    if (data.types.includes(threadMime) && !composer.contains(e.target as Node)) return
     e.preventDefault()
     e.stopPropagation()
     hide()
     if (blocked()) return
-    const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }, false)
+    const pos = composer.contains(e.target as Node)
+      ? view.posAtCoords({ x: e.clientX, y: e.clientY }, false) : selection().head
     if (kind === 'dragover') {
       data.dropEffect = 'copy'
       const rect = view.coordsAtPos(pos)
@@ -146,13 +151,15 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
         parent.append(cursor)
       }
     } else if (data.types.includes(threadMime)) {
-      const id = data.getData(threadMime)
-      if (!target().threads.has(id)) return actions.error('只能引用同一台机器上的线程')
+      const item = dropped(data, target().store)
+      if (!item || item.host !== target().host || !target().threads.has(item.thread)) {
+        return actions.error('只能引用同一台机器上的线程')
+      }
       view.focus()
-      insert([{ kind: 'thread', id }], { from: pos, to: pos })
+      insert([{ kind: 'thread', id: item.thread }], { from: pos, to: pos })
     } else addFiles(data.files, { from: pos, to: pos })
   }, capture)
-  parent.addEventListener('dragleave', hide, capture)
+  card.addEventListener('dragleave', hide, capture)
   document.addEventListener('dragend', hide, capture)
 
   return {

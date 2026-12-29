@@ -56,16 +56,17 @@ async function setup(t, count = 0) {
     await page.reload()
     await open(thread)
   }
-  const current = () => page.evaluate(() => document.querySelector('.pane[data-thread]')?.dataset.thread)
+  const active = page.locator('.pane[data-focused=true]')
+  const current = () => active.getAttribute('data-thread')
   await open()
-  const box = page.locator('.cm-content')
+  const box = active.locator('.cm-content')
   await box.focus()
   const press = key => page.keyboard.press(key)
   const text = text => page.keyboard.insertText(text)
   const chip = kind => page.locator('.chip[data-kind=' + kind + ']')
   const menu = page.getByRole('listbox')
   const option = kind => menu.locator('[data-kind=' + kind + ']').first()
-  const field = kind => page.locator('.composer-pill[data-field=' + kind + ']')
+  const field = kind => active.locator('.composer-pill[data-field=' + kind + ']')
   const inputs = async (thread = id) => (await snapshot(dir, 'thread/' + thread)).filter(e => e.kind === 'input')
   async function pick(query, kind, key = 'Enter') {
     await text(query)
@@ -78,7 +79,7 @@ async function setup(t, count = 0) {
 }
 
 // Tracked files: rewrite them only when asked (LUMI_SCREENSHOTS=1).
-const shots = !!process.env.LUMI_SCREENSHOTS
+const shots = process.env.LUMI_SCREENSHOTS === '1'
 
 async function screenshots({ app, page }, name) {
   await page.mouse.move(20, 80)
@@ -259,7 +260,7 @@ test('configure, command, partial tools, new thread draft and creation', async t
   await page.locator('.composer[data-thread="' + id + '"] .cm-placeholder').waitFor()
   await f.openNew()
   await box.getByText('新任务').waitFor()
-  await page.getByRole('button', { name: '发送' }).click()
+  await page.locator('.pane[data-new]').getByRole('button', { name: '发送' }).click()
   const created = await until(async () => {
     const key = await f.current()
     return key !== id && key

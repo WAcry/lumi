@@ -1,0 +1,56 @@
+.strip-wrap { position: relative; flex: 1; }
+.strip {
+  position: absolute;
+  inset: -2px;
+  padding: 2px;
+  scroll-padding: 2px;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overflow-anchor: none;
+  scrollbar-width: none;
+}
+.tile {
+  position: relative;
+  display: flex;
+  flex: none;
+  width: calc((100% - 6px) / 2);
+  min-width: 360px;
+}
+.tile:only-child { width: 100%; }
+.gap {
+  position: absolute;
+  z-index: 1;
+  inset: 0 -10px 0 auto;
+  width: 14px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.strip-indicator {
+  position: absolute;
+  bottom: -5px;
+  height: 2px;
+  border-radius: var(--r-control);
+  background: color-mix(in srgb, var(--ink) 36%, transparent);
+  pointer-events: none;
+}
+.tile[data-drop]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  border-radius: var(--r-pane);
+  background: color-mix(in srgb, var(--drop) 18%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--drop) 70%, transparent);
+}
+.tile:is([data-drop=before], [data-drop=after])::after {
+  left: -4.5px;
+  width: 3px;
+  background: var(--drop);
+  box-shadow: none;
+}
+.tile[data-drop=before]:first-child::after { left: -2px; }
+.tile[data-drop=after]::after { left: auto; right: -2px; }
+.pin-target { display: none; padding: 8px 10px; margin: 0 4px; background: var(--hover); border-radius: var(--r-row); }
+[data-dragging-thread] .pin-target { display: block; }

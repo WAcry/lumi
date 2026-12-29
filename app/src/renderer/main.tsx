@@ -18,7 +18,7 @@ function receivePort(event: MessageEvent) {
     })
     createRoot(document.getElementById('root')!).render(
       <LucideProvider size={16} strokeWidth={1.75}>
-        <App store={store} appearance={data.appearance} mac={data.mac} />
+        <App store={store} mac={data.mac} />
       </LucideProvider>,
     )
   }
