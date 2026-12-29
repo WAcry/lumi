@@ -111,6 +111,15 @@ func (b *Bus) List(from ID) []Summary {
 // question, trust) already goes directly to the inbox; never nudge that cycle.
 func (c *change) checkCycles() {
 	edges := map[ID][]Message{}
+	for id, t := range c.Threads {
+		if t.Problem == cycleProblem {
+			t.Problem = ""
+			c.Threads[id] = t
+		}
+		if len(t.Requests) > 0 || t.Blocked {
+			edges[id] = append(edges[id], Message{From: id, To: User})
+		}
+	}
 	for _, m := range c.Pending {
 		if open(m) {
 			edges[m.From] = append(edges[m.From], m)
@@ -122,6 +131,9 @@ func (c *change) checkCycles() {
 	var path []Message
 	var visit func(ID)
 	visit = func(id ID) {
+		if id == User {
+			return
+		} // human decisions always go to the inbox
 		visited[id] = true
 		active[id] = len(path)
 		for _, m := range edges[id] {
@@ -157,6 +169,8 @@ func (c *change) checkCycles() {
 	}
 }
 
+const cycleProblem = "等你处理：线程循环等待"
+
 func (c *change) cycle(key string, ring []Message) {
 	first := 0
 	for i, m := range ring {
@@ -175,7 +189,7 @@ func (c *change) cycle(key string, ring []Message) {
 		if slices.ContainsFunc(c.Pending, func(m Message) bool { return m.ID == n && m.State != ledger.Settled }) {
 			return
 		}
-		t.Problem = "等你处理：线程循环等待"
+		t.Problem = cycleProblem
 		c.Threads[t.ID] = t
 		return
 	}

@@ -76,6 +76,9 @@ func (b *Bus) plan(c *change) time.Time {
 			root.Paused = true
 			c.Threads[root.ID] = root
 			if t.State == ledger.Starting || t.State == ledger.Queued {
+				if t.State == ledger.Starting {
+					slots[t.Root]--
+				}
 				c.status(id, ledger.Idle)
 			}
 			continue
@@ -84,10 +87,8 @@ func (b *Bus) plan(c *change) time.Time {
 			if next.IsZero() || due.Before(next) {
 				next = due
 			}
-			if t.State == ledger.Starting {
-				c.status(id, ledger.Idle)
-				slots[t.Root]--
-			}
+			// A new session keeps its slot until its first turn. Otherwise
+			// a burst of spawns could all start processes during debounce.
 			continue
 		}
 		if t.State != ledger.Running && t.State != ledger.Starting {

@@ -27,9 +27,6 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		case core.EvReady:
 			l.ready = true
 			t.Blocked = false
-			if t.State == ledger.Starting && !slices.ContainsFunc(c.Pending, func(m Message) bool { return m.To == id && m.State == ledger.Delivering }) {
-				t.State = ledger.Idle
-			}
 		case core.EvState:
 			t.Blocked = e.State == core.StateBlocked
 		case core.EvTurnStarted:
@@ -64,7 +61,8 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		case core.EvTurnCompleted:
 			t.State = ledger.Idle
 			t.Blocked = false
-			l.flush = slices.ContainsFunc(c.Pending, func(m Message) bool { return m.To == id && m.State == ledger.Stored })
+			unread, _ := c.batch(t)
+			l.flush = len(unread) > 0
 			switch e.Outcome {
 			case core.OutcomeInterrupted:
 				t.Held = true

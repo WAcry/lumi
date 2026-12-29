@@ -476,3 +476,93 @@ func TestRead(t *testing.T) {
 		}
 	})
 }
+
+func TestBurstKeepsStartingSlots(t *testing.T) {
+	run(t, func(r *rig) {
+		p, _, _ := r.begin(User, "")
+		for range concurrency - 1 {
+			id := r.create(p, "")
+			r.ready(id)
+		}
+		queued := r.create(p, "")
+		synctest.Wait()
+		if len(r.adapter.Opened) != 0 || r.state.Threads[queued].State != ledger.Queued {
+			r.Fatal("newly ready sessions lost their slot before first submit")
+		}
+	})
+}
+
+func TestPeerCycleUsesOldestRequest(t *testing.T) {
+	run(t, func(r *rig) {
+		a, sa, _ := r.begin(User, "")
+		b, sb, _ := r.begin(User, "")
+		sa.Emit(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: string(b)})
+		sb.Emit(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: string(a)})
+		synctest.Wait()
+		_, err := r.Send(a, Send{To: b, Message: "one", NeedsReply: true}, "")
+		check(r.T, err)
+		time.Sleep(time.Millisecond)
+		owed, err := r.Send(b, Send{To: a, Message: "two", NeedsReply: true}, "")
+		check(r.T, err)
+		done(sa, "")
+		ack(sa, r.input(sa))
+		done(sb, "")
+		ack(sb, r.input(sb))
+		done(sa, "")
+		done(sb, "")
+		time.Sleep(debounce)
+		if n := r.input(sa); !strings.Contains(n.Text, string(owed)) {
+			r.Fatal(n)
+		}
+		r.quiet(sb)
+	})
+}
+
+func TestSessionDeathAndLookupFailure(t *testing.T) {
+	run(t, func(r *rig) {
+		p, s, _ := r.begin(User, "")
+		m := r.send(User, p, "uncertain")
+		done(s, "")
+		r.input(s)
+		s.Emit(core.Event{Kind: core.EvExited, Error: "unexpected process death"})
+		synctest.Wait()
+		if len(r.Index().Inbox) != 1 || r.Index().Threads[0].Loaded {
+			r.Fatal(r.Index())
+		}
+		r.adapter.Has = func(core.MessageID) (bool, error) { return false, fmt.Errorf("lookup failed") }
+		r.send(User, p, "resume")
+		r.ready(p)
+		if len(r.Index().Inbox) != 1 || r.field(m, "state") != ledger.Delivering {
+			r.Fatal("unknown marker was resubmitted")
+		}
+		r.adapter.Has = func(core.MessageID) (bool, error) { return true, nil }
+		r.send(User, p, "again")
+		reopened := r.ready(p)
+		if r.input(reopened).Text != "resume" || r.field(m, "state") != ledger.InContext {
+			r.Fatal("confirmed input resubmitted")
+		}
+	})
+}
+
+func TestStopByParentAndRestartSettlement(t *testing.T) {
+	run(t, func(r *rig) {
+		p, root, _ := r.begin(User, "")
+		a, _, task := r.begin(p, "")
+		done(root, "")
+		check(r.T, r.Stop(p, a, "enough", ""))
+		time.Sleep(2 * debounce)
+		r.quiet(root)
+		if r.field(task.Markers[0], "outcome") != "stopped" {
+			r.Fatal("missing outcome")
+		}
+		// Seed a stopped recipient with a previously unsettled request.
+		_, err := r.db.Exec("UPDATE messages SET data=json_set(data,'$.state','in_context','$.outcome','') WHERE id=?", task.Markers[0])
+		check(r.T, err)
+		r.restart()
+		resumed := r.ready(p)
+		time.Sleep(debounce)
+		if !strings.Contains(r.input(resumed).Text, "已停止") || r.field(task.Markers[0], "outcome") != "stopped" {
+			r.Fatal("missing recovery notice")
+		}
+	})
+}
