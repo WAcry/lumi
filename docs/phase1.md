@@ -294,6 +294,19 @@
 2. **带文件或图片的消息，Claude 线程只在空闲时提交。** 只有 PTY 输入会展开附件，而 PTY 输入不能插话。运行中发送这样的消息时，自动改成“排队到回合结束”，发送按钮旁写明原因。
 3. **“提到”一个 MCP 工具不等于调用它。** 芯片只是让模型知道该用哪个工具，调不调由模型决定。
 
+权限四档在两个 harness 里的对应（H 按 Codex `rust-v0.180.0` 源码和 Claude Code 2.1.358 实测核对）：
+
+| Lumi | Claude Code | Codex（权限配置、批准策略、审查者） |
+|---|---|---|
+| 询问 `ask` | `default` | `:read-only`、`on-request`、用户 |
+| 自动接受编辑 `edits` | `acceptEdits` | `:workspace`、`on-request`、用户（工作区内也能运行命令） |
+| 自动审查 `auto` | `auto` | `:workspace`、`on-request`、`auto_review` |
+| 完全访问 `full` | `bypassPermissions` | `:danger-full-access`、`never`、用户 |
+
+- Claude 的模型和推理强度用 `turn.step` 的单步覆盖，不写用户的 settings.json；`/model`、`/effort` 会改用户默认值，所以不用。
+- Claude 的前三档用 Shift+Tab 切换，每一步都读引擎模式核对；进不了 `bypassPermissions`，切到完全访问时用 `--resume` 重启进程。Claude 第一次进入这一档时弹出的确认框，作为一条“等你处理”交给你，不用打开终端。
+- 弹层里的说明文字按 harness 写，不写成一句通用的话：Codex 的“自动接受编辑”其实允许在工作区里运行命令。
+
 `$` 菜单的内容：
 
 - **skill：** Codex 用 `skills/list`，线程启动前就能调用。Claude 由 lumid 读 skill 目录和插件清单，得到一份候选表；会话启动后，以 mod 的命令列表为准。
