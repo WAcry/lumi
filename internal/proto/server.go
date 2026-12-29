@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,6 +24,8 @@ type Server struct {
 	DB            *ledger.DB
 	Bus           *bus.Bus
 	Machine       Machine
+	instances     []InstanceInfo
+	defaultID     string
 	List          func(context.Context, core.ListQuery) (core.Listing, error)
 	files         fileCache
 	ping, timeout time.Duration
@@ -228,11 +232,30 @@ func (p *peer) heartbeat() {
 	}
 }
 
+// InstanceInfo is an allowlist. Never marshal the adapter's launch configuration.
+type InstanceInfo struct {
+	ID      string       `json:"id"`
+	Harness core.Harness `json:"harness"`
+	Name    string       `json:"name,omitempty"`
+	Color   string       `json:"color,omitempty"`
+}
+
+func (s *Server) SetInstances(instances map[string]core.Instance, defaultID string) {
+	s.defaultID = defaultID
+	s.instances = make([]InstanceInfo, 0, len(instances))
+	for _, id := range slices.Sorted(maps.Keys(instances)) {
+		i := instances[id]
+		s.instances = append(s.instances, InstanceInfo{id, i.Harness, i.Name, i.Color})
+	}
+}
+
 type Status struct {
-	Version     string  `json:"version"`
-	Machine     Machine `json:"machine"`
-	Connections int64   `json:"connections"`
-	Threads     int     `json:"threads"`
+	Version     string         `json:"version"`
+	Machine     Machine        `json:"machine"`
+	Connections int64          `json:"connections"`
+	Threads     int            `json:"threads"`
+	Instances   []InstanceInfo `json:"instances"`
+	Default     string         `json:"default"`
 }
 type CommandArgs struct {
 	Thread     core.ThreadID         `json:"thread"`
@@ -356,7 +379,10 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	}
 	switch m.Op {
 	case "status":
-		return result(Status{Version, s.Machine, s.connections.Load(), len(b.Index().Threads)}, nil)
+		return result(Status{
+			Version: Version, Machine: s.Machine, Connections: s.connections.Load(),
+			Threads: len(b.Index().Threads), Instances: s.instances, Default: s.defaultID,
+		}, nil)
 	case "thread.create":
 		var a bus.UserSpawn
 		if err := json.Unmarshal(m.Args, &a); err != nil {

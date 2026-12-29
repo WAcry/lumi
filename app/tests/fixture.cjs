@@ -101,7 +101,7 @@ async function fixture(t, count = 0, devURL = '') {
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
   await page.locator('.dot[data-state=online]').waitFor()
-  return { app, page, start, stop, cli, errors, seeded }
+  return { app, page, start, stop, cli, errors, seeded, dir }
 }
 
 module.exports = { fixture }

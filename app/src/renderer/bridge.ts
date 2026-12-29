@@ -30,12 +30,23 @@ export function bridge(port: MessagePort) {
     }
   }
 
+  function request<T>(message: Extract<ToMain, { id: number }>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      replies.set(message.id, { resolve: resolve as (v: unknown) => void, reject })
+      // Electron 45 MessagePortMain receives an empty event.data for transferred
+      // ArrayBuffers. Keep the bytes in the structured clone on this boundary.
+      post(message)
+    })
+  }
+
   return {
-    command<T = unknown>(host: string, op: string, args: object = {}): Promise<T> {
-      const id = next++
-      return new Promise<T>((resolve, reject) => {
-        replies.set(id, { resolve: resolve as (v: unknown) => void, reject })
-        post({ t: 'cmd', id, host, op, args })
+    command<T = unknown>(host: string, op: string, args: object = {}) {
+      return request<T>({ t: 'cmd', id: next++, host, op, args })
+    },
+    async upload(host: string, file: File) {
+      if (file.size > 20 << 20) throw new Error('图片不能超过 20 MiB')
+      return request<{ id: string, path: string }>({
+        t: 'upload', id: next++, host, name: file.name, data: await file.arrayBuffer(),
       })
     },
     open(url: string) { post({ t: 'open', url }) },

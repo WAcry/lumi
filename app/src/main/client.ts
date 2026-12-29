@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import type { Machine, Snapshot, Update } from '../shared/messages'
-import { control, Decoder } from './frames'
+import { control, Decoder, frame } from './frames'
 import type { Transport } from './transport'
 
 type Packet =
@@ -12,7 +12,7 @@ type Packet =
   | { t: 'error', error: { message: string }, channel?: number }
 
 interface Pending {
-  bytes: Buffer
+  frames: Buffer[]
   terminal: boolean
   finish(error?: Error, result?: unknown): void
 }
@@ -68,10 +68,24 @@ export class Client {
     if (this.online) this.transport!.output.write(control({ t: 'unsub', topic }))
   }
 
-  async command(op: string, args: object): Promise<unknown> {
+  async upload(name: string, data: ArrayBuffer) {
+    if (!(data instanceof ArrayBuffer) || !data.byteLength || data.byteLength > 20 << 20) {
+      throw new Error('图片大小应在 1 字节到 20 MiB 之间')
+    }
+    const bytes = Buffer.from(data)
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    return this.command('blob.put', { name, size: bytes.length, sha256 }, bytes)
+  }
+
+  async command(op: string, args: object, upload?: Buffer): Promise<unknown> {
     if (!this.online) throw new Error('尚未连接')
     const id = randomUUID()
-    const bytes = control({ t: 'cmd', id, op, args })
+    const frames = [control({ t: 'cmd', id, op, args })]
+    // Queue the whole upload synchronously. Reconnect replays the same id and frames.
+    const chunk = (1 << 20) - 4
+    if (upload) for (let i = 0; i < upload.length; i += chunk) {
+      frames.push(frame(0xffffffff, upload.subarray(i, i + chunk)))
+    }
     return new Promise((resolve, reject) => {
       const finish = (error?: Error, result?: unknown) => {
         clearTimeout(timer)
@@ -80,8 +94,8 @@ export class Client {
         else resolve(result)
       }
       const timer = setTimeout(() => finish(new Error('命令超时，结果未知')), 120_000)
-      this.pending.set(id, { bytes, finish, terminal: op.startsWith('term.') })
-      this.transport!.output.write(bytes)
+      this.pending.set(id, { frames, finish, terminal: op.startsWith('term.') })
+      for (const bytes of frames) this.transport!.output.write(bytes)
     })
   }
 
@@ -170,7 +184,9 @@ export class Client {
       this.delay = 250
       this.emit({ t: 'connection', state: 'online', machine: m.machine })
       for (const [topic, sub] of this.topics) out.write(control({ t: 'sub', topic, since: sub.seq, tail: sub.tail }))
-      for (const command of this.pending.values()) out.write(command.bytes)
+      for (const command of this.pending.values()) {
+        for (const bytes of command.frames) out.write(bytes)
+      }
       return
     }
     if (m.t === 'ping') {

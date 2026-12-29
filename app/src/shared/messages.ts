@@ -17,7 +17,7 @@ export interface Attention {
   }
 }
 
-interface Settings {
+export interface Settings {
   model?: string
   effort?: string
   permission?: string
@@ -28,6 +28,7 @@ export interface Summary {
   parent?: string
   name: string
   harness: string
+  cwd: string
   instance?: string
   color?: string
   model?: string
@@ -87,6 +88,7 @@ export type MainMessage =
 // Renderer → main. Main forwards allowlisted ops; lumid validates arguments.
 export type ToMain =
   | { t: 'cmd', id: number, host: string, op: string, args: object }
+  | { t: 'upload', id: number, host: string, name: string, data: ArrayBuffer }
   | { t: 'sub', host: string, topic: string, tail?: number }
   | { t: 'unsub', host: string, topic: string }
   | { t: 'open', url: string } // http(s) links open in the system browser

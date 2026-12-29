@@ -87,6 +87,7 @@ func Serve(ctx context.Context, home string) (err error) {
 	}
 	defer loop.Close()
 	server := proto.NewServer(db)
+	server.SetInstances(instances, cfg.Default)
 	server.List = capabilityLister(home, instances, registry)
 	ready := make(chan struct{})
 	open := func(ctx context.Context, t bus.Thread) (core.Session, func(), error) {
