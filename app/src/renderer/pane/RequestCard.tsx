@@ -1,0 +1,70 @@
+import { useState } from 'react'
+import { MessageCircleQuestion, ShieldQuestion } from 'lucide-react'
+import type { Prompt, Question } from '../threadStore'
+
+export interface Resolution { allow: boolean, message?: string, answers?: Record<string, string> }
+
+function Field({ question, change }: { question: Question, change: (value: string) => void }) {
+  const [selected, setSelected] = useState<string[]>([])
+  const [custom, setCustom] = useState('')
+  const { text, header, options, multi } = question
+  function update(next: string[], free: string) {
+    setSelected(next)
+    setCustom(free)
+    change([...next, free.trim()].filter(Boolean).join(', '))
+  }
+  return <fieldset>
+    <legend>{header && <small>{header} · </small>}{text}{multi && <small>（可多选）</small>}</legend>
+    {options?.map(({ label, description }) => <label key={label}>
+      <input type={multi ? 'checkbox' : 'radio'} name={text} checked={selected.includes(label)}
+        onChange={e => {
+          if (!multi) update([label], '')
+          else update(e.target.checked ? [...selected, label] : selected.filter(x => x !== label), custom)
+        }} />
+      <span>{label}{description && <small>　{description}</small>}</span>
+    </label>)}
+    <input type="text" placeholder={options?.length ? '其他回答…' : '输入回答…'} aria-label={text} value={custom}
+      onChange={e => update(multi ? selected : [], e.target.value)} />
+  </fieldset>
+}
+
+export function RequestCard({ prompt, resolve }: {
+  prompt: Prompt, resolve: (resolution: Resolution, outcome: string) => Promise<void>
+}) {
+  const [message, setMessage] = useState('')
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [pending, setPending] = useState(false)
+  const question = prompt.kind === 'question'
+  const trust = prompt.kind === 'trust'
+  const label = question ? '提交回答' : trust ? '信任' : '允许'
+  async function send(allow: boolean) {
+    setPending(true)
+    try {
+      await resolve(question ? { allow, answers } : { allow, message: !allow && message.trim() || undefined },
+        !allow ? '已拒绝' : question ? '已回答' : trust ? '已信任' : '已允许')
+    } finally {
+      setPending(false)
+    }
+  }
+  return <section className="decision">
+    <div className="decision-title">
+      {question ? <MessageCircleQuestion /> : <ShieldQuestion />}
+      {question ? '等你回答' : trust ? '请求信任' : '等你批准'}
+    </div>
+    {question ? prompt.questions?.map(q =>
+      <Field key={q.text} question={q} change={value => setAnswers({ ...answers, [q.text]: value })} />)
+      : <>
+        <strong>{prompt.title}</strong>
+        {prompt.detail && <div className="detail">{prompt.detail}</div>}
+      </>}
+    <div className="decision-controls">
+      {!question && <>
+        {!trust && <input type="text" aria-label="拒绝原因" placeholder="拒绝原因（选填）" value={message}
+          onChange={e => setMessage(e.target.value)} />}
+        <button disabled={pending} onClick={() => send(false)}>拒绝</button>
+      </>}
+      <button className="confirm" disabled={pending || question && prompt.questions?.some(q => !answers[q.text])}
+        onClick={() => send(true)}>{label}</button>
+    </div>
+  </section>
+}

@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -249,6 +250,45 @@ func TestNestedWaitAndSibling(t *testing.T) {
 		in := r.input(root)
 		if len(in.Markers) != 2 || !strings.Contains(in.Text, "last") || !strings.Contains(in.Text, string(b)) || !strings.Contains(in.Text, `kind="note"`) {
 			t.Fatal(in)
+		}
+		ack(root, in)
+		got := r.delivered(p, in.Markers[0])
+		want := core.Delivered{ID: in.Markers[0], From: a, Kind: "reply", ReplyTo: task.Markers[0], Text: "last"}
+		if len(got) != 2 || got[0] != want || got[1].ID != in.Markers[1] || got[1].From != lumi ||
+			got[1].Kind != "note" || !strings.HasPrefix(got[1].Text, "Still running: ") {
+			t.Fatal(got)
+		}
+	})
+}
+
+func (r *rig) delivered(id ID, marker core.MessageID) []core.Delivered {
+	r.Helper()
+	seq, err := r.db.ContextSeq(id, marker)
+	check(r.T, err)
+	rows, err := r.db.Page("thread/"+string(id), seq-1, seq)
+	check(r.T, err)
+	var e core.Event
+	check(r.T, json.Unmarshal(rows[0].Data, &e))
+	return e.Delivered
+}
+
+func TestDeliveredOnRecovery(t *testing.T) {
+	run(t, func(r *rig) {
+		p, root, user := r.begin(User, "")
+		if len(r.delivered(p, user.Markers[0])) != 0 {
+			r.Fatal("user input marked as delivered")
+		}
+		child := r.create(p, "")
+		done(root, "")
+		s := r.ready(child)
+		time.Sleep(debounce)
+		m := r.input(s).Markers[0]
+		r.adapter.Has = func(id core.MessageID) (bool, error) { return m == id, nil }
+		r.restart()
+		r.ready(child)
+		got := r.delivered(child, m)
+		if len(got) != 1 || got[0] != (core.Delivered{ID: m, From: p, Kind: "task", Text: "hello"}) {
+			r.Fatal(got)
 		}
 	})
 }

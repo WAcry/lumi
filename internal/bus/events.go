@@ -47,17 +47,12 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 				c.after = append(c.after, func() { delete(l.resolving, e.Request.ID) })
 			}
 		case core.EvInput:
-			auto := false
 			for i, m := range c.Pending {
 				if m.To == id && m.State == ledger.Delivering && slices.Contains(e.Markers, m.ID) {
-					c.ack(i)
-					if m.From == User {
-						e.Text, e.Parts = m.Text, m.Parts
-					}
-					auto = auto || m.From != User
+					c.ack(i, &e)
 				}
 			}
-			if auto {
+			if len(e.Delivered) > 0 {
 				if t.ID == t.Root {
 					t.Wakes++
 				} else {

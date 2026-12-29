@@ -465,8 +465,15 @@ func (c *change) grant(from, to ID, text string) {
 		}
 	}
 }
-func (c *change) ack(i int) {
+func (c *change) ack(i int, e *core.Event) {
 	m := &c.Pending[i]
+	if m.From == User {
+		e.Text, e.Parts = m.Text, m.Parts
+	} else {
+		e.Delivered = append(e.Delivered, core.Delivered{
+			ID: m.ID, From: m.From, Kind: m.Kind, ReplyTo: m.ReplyTo, Text: m.Text,
+		})
+	}
 	m.State = ledger.InContext
 	m.ContextAt = c.now
 	c.grant(m.From, m.To, m.Text)

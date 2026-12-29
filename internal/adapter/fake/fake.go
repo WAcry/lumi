@@ -5,6 +5,7 @@ package fake
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -86,6 +87,8 @@ type Session struct {
 	Resolved chan core.Resolution
 	mu       sync.Mutex
 	closed   bool
+	stop     context.CancelFunc
+	prompt   string
 }
 
 func (s *Session) NativeID() string {
@@ -116,24 +119,56 @@ func (s *Session) Submit(ctx context.Context, in core.Input) error {
 			return ctx.Err()
 		}
 	}
+	if in.Text == "script:stream" || strings.HasPrefix(in.Text, "script:long ") {
+		s.mu.Lock()
+		ctx, s.stop = context.WithCancel(ctx)
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			s.stop()
+			s.stop = nil
+			s.mu.Unlock()
+		}()
+	}
 	if !in.Steer {
 		s.Emit(core.Event{Kind: core.EvTurnStarted, Origin: in.Origin, Settings: effective(in.Settings)})
 	}
 	s.Emit(core.Event{Kind: core.EvInput, Markers: in.Markers, Origin: in.Origin, Text: in.Text})
+	if strings.HasPrefix(in.Text, "script:") && s.script(ctx, in.Text) {
+		return nil
+	}
 	s.Emit(core.Event{Kind: core.EvTextDelta, ItemID: "echo", Text: in.Text})
 	s.Emit(core.Event{Kind: core.EvMessage, ItemID: "echo", Text: in.Text})
 	s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone, Text: in.Text})
 	return nil
 }
 func (s *Session) Interrupt(context.Context) error {
-	s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeInterrupted})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stop != nil {
+		s.stop()
+		return nil
+	}
+	if !s.closed {
+		if s.prompt != "" {
+			s.events <- core.Event{Kind: core.EvRequestResolved, Request: &core.Request{ID: s.prompt}}
+			s.prompt = ""
+		}
+		s.events <- core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeInterrupted}
+	}
 	return nil
 }
 func (s *Session) Resolve(_ context.Context, id string, r core.Resolution) error {
 	if !s.adapter.Echo {
 		s.Resolved <- r
 	}
+	s.mu.Lock()
+	s.prompt = ""
+	s.mu.Unlock()
 	s.Emit(core.Event{Kind: core.EvRequestResolved, Request: &core.Request{ID: id}})
+	if s.adapter.Echo && strings.HasPrefix(id, "script-") {
+		s.receipt(r)
+	}
 	return nil
 }
 func (s *Session) Contains(_ context.Context, id core.MessageID) (bool, error) {

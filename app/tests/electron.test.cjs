@@ -1,20 +1,26 @@
 const assert = require('node:assert/strict')
+const { spawn } = require('node:child_process')
+const { createInterface } = require('node:readline')
 const { test } = require('node:test')
 const { fixture } = require('./fixture.cjs')
 
 // Tracked files: rewrite them only when asked (LUMI_SCREENSHOTS=1).
 const shots = !!process.env.LUMI_SCREENSHOTS
 
+async function settle(page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {})))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+}
+
 async function screenshots({ app, page }, name) {
   for (const theme of ['light', 'dark']) {
     await app.evaluate(({ nativeTheme }, value) => { nativeTheme.themeSource = value }, theme)
     await page.emulateMedia({ colorScheme: theme })
     await page.waitForFunction(value => matchMedia('(prefers-color-scheme: ' + value + ')').matches, theme)
-    await page.evaluate(async () => {
-      await document.fonts.ready
-      await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {})))
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    })
+    await settle(page)
     await page.screenshot({ path: shots && 'screenshots/' + name + '-' + theme + '.png', scale: 'css', animations: 'disabled' })
   }
 }
@@ -72,23 +78,32 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   await request.getByText('允许').waitFor()
   await screenshots(f, 'threads')
   await keys('Control+s')
-  await page.waitForFunction(() => document.querySelector('aside').getBoundingClientRect().right <= 0)
-  await page.mouse.move(1, 230)
+  await page.locator('[data-collapsed=true]').waitFor()
+  await settle(page)
+  // Hit the actual target once the outgoing sidebar no longer overlaps it.
+  await page.locator('.edge').hover({ position: { x: 4, y: 230 } })
   await page.locator('[data-peek=true]').waitFor()
-  await page.mouse.move(90, 133)
+  await settle(page)
+  await page.locator('aside').hover({ position: { x: 90, y: 133 } })
   await screenshots(f, 'peek')
   await page.mouse.move(550, 380)
   await page.locator('[data-peek=false]').waitFor()
   await keys('Control+s')
-  await page.waitForFunction(() => document.querySelector('aside').getBoundingClientRect().left === 6)
+  await page.locator('[data-collapsed=false]').waitFor()
+  await settle(page)
   assert.equal((await page.locator('aside').boundingBox()).width, 240)
   for (const [x, w] of [[470, 400], [120, 200], [246, 240]]) {
-    const rect = await page.getByRole('separator').boundingBox()
-    await page.mouse.move(rect.x + 4, 400)
+    const handle = page.getByRole('separator')
+    await handle.hover()
     await page.mouse.down()
-    await page.mouse.move(x, 400, { steps: 4 })
+    await page.locator('[data-resizing=true]').waitFor()
+    await page.mouse.move(x, 400)
+    // Pointer moves can be coalesced until the next frame. Keep capture
+    // until the drag's final coordinate has been applied.
+    await page.locator('[role=separator][aria-valuenow="' + w + '"]').waitFor()
     await page.mouse.up()
-    await page.waitForFunction(width => document.querySelector('aside').offsetWidth === width, w)
+    await page.locator('[data-resizing=false]').waitFor()
+    assert.equal((await page.locator('aside').boundingBox()).width, w)
   }
 
   await group.click()
@@ -105,6 +120,10 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   assert.match(await active(), /reviewer|tests/)
   const firstChild = await active()
   await keys('Enter')
+  await page.waitForFunction(() => {
+    const current = document.querySelector('.tree').getAttribute('aria-activedescendant')
+    return document.getElementById(current)?.getAttribute('aria-selected') === 'true'
+  })
   assert.equal(await tree.locator('[aria-selected=true]').textContent(), firstChild)
   await keys('ArrowLeft')
   assert.match(await active(), /shipping-fix/)
@@ -180,5 +199,230 @@ test('2,000 thread scroll in Electron', async t => {
   assert.equal(metrics.blanks, 0)
   assert.ok(metrics.maxMounted < 100)
   assert.ok(metrics.p95 < 50, 'scroll p95 >= 50 ms')
+  assert.deepEqual(errors, [])
+})
+
+const threadRow = (page, id) => page.locator('.row[data-kind=thread][data-thread="' + id + '"]')
+
+async function send(page, text) {
+  const input = page.getByRole('textbox', { name: '消息', exact: true })
+  await input.fill(text)
+  await input.press('Enter')
+  await page.locator('.user-message').filter({ hasText: text }).last().waitFor()
+}
+
+test('conversation, Markdown, tools, changes, decisions and stop in Electron', async t => {
+  const f = await fixture(t, 8)
+  const { page, cli, seeded, errors } = f
+  const id = seeded[0].id
+  cli('send', id, 'script:markdown')
+  await threadRow(page, id).click()
+  const pane = page.locator('.pane')
+  const screenshot = async name => {
+    await page.mouse.move(600, 20)
+    await settle(page)
+    await page.screenshot({ path: shots && 'screenshots/pane-' + name + '.png', scale: 'css', animations: 'disabled' })
+  }
+  await pane.locator('.shiki').nth(2).waitFor()
+  await pane.locator('.turn').waitFor()
+  assert.equal(await pane.locator('table tbody tr').count(), 2)
+  assert.equal(await pane.locator('a').count(), 2)
+  assert.match(await pane.locator('.usage').getAttribute('title'), /38,720.*128,000/)
+  await page.mouse.move(600, 20)
+  await screenshots(f, 'pane')
+  // Exercise both handlers without modifying the system clipboard or
+  // actually launching a browser outside the private test window.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async text => { window.copied = text }
+  })
+  await pane.getByRole('button', { name: '复制代码' }).first().click()
+  assert.match(await page.evaluate(() => window.copied), /export const freeShipping/)
+  await f.app.evaluate(({ shell }) => {
+    shell.openExternal = async url => { globalThis.openedLink = url }
+  })
+  await pane.getByText('Go 测试文档').click()
+  assert.equal(await f.app.evaluate(() => globalThis.openedLink), 'https://go.dev/doc/tutorial/add-a-test')
+  await f.app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'light' })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await pane.locator('.pane-header strong').dblclick()
+  const name = pane.getByRole('textbox', { name: '线程名' })
+  await name.fill('运费计算')
+  await name.press('Enter')
+  await threadRow(page, id).getByText('运费计算').waitFor()
+  await send(page, 'script:tools')
+  await pane.getByText('运行了 2 个命令，读了 2 个文件').click()
+  assert.equal(await pane.locator('.tool').count(), 4)
+  assert.equal(await pane.locator('.tool pre').count(), 0)
+  await pane.getByText('Shell: npm test').click()
+  await pane.locator('.tool pre').waitFor()
+  assert.match(await pane.locator('.tool pre').textContent(), /3 项测试通过/)
+  await screenshot('tools')
+  await send(page, 'script:diff')
+  const diff = pane.locator('.diff')
+  await diff.getByText('+2').waitFor()
+  assert.match(await diff.innerText(), /−1/)
+  await diff.getByRole('button').click()
+  await diff.getByText(/return cents >=/).first().waitFor()
+  await pane.getByRole('button', { name: '关闭窗格' }).click()
+  await page.getByText('选择一个线程').waitFor()
+  cli('send', id, 'script:approve')
+  const attention = page.locator('.row[data-kind=request]')
+  await attention.click()
+  const card = pane.locator('.decision')
+  await card.waitFor()
+  await screenshot('approval')
+  await card.getByLabel('拒绝原因').fill('请先检查依赖')
+  await card.getByText('拒绝', { exact: true }).click()
+  await pane.getByText(/已拒绝 · Shell/).waitFor()
+  await pane.getByText(/已取消操作。请先检查依赖/).waitFor()
+  await attention.waitFor({ state: 'detached' })
+  await send(page, 'script:ask')
+  await card.getByText('预览', { exact: false }).click()
+  await card.getByText('单元测试').click()
+  await card.getByText('集成测试').click()
+  await card.getByLabel('需要哪些检查？').fill('静态分析')
+  await card.getByText('提交回答').click()
+  await pane.getByText(/已回答 · /).waitFor()
+  const receipt = await pane.locator('.markdown').filter({ hasText: '静态分析' }).innerText()
+  assert.match(receipt, /发布到哪个环境？:预览/)
+  assert.match(receipt, /需要哪些检查？:单元测试, 集成测试, 静态分析/)
+  await send(page, 'script:trust')
+  await card.getByText('信任', { exact: true }).click()
+  await pane.getByText(/已信任 · /).waitFor()
+  await send(page, 'script:stream')
+  await pane.locator('[data-writing=true]').waitFor()
+  await pane.getByRole('button', { name: '停止', exact: true }).click()
+  await pane.locator('.turn').filter({ hasText: '已打断' }).waitFor()
+  const input = pane.getByLabel('消息', { exact: true })
+  await input.fill('<strong>原样显示</strong>')
+  await input.press('Shift+Enter')
+  await input.pressSequentially('[abc](file:///not-a-web-link)')
+  await input.press('Enter')
+  const literal = pane.locator('.markdown').filter({ hasText: '<strong>原样显示</strong>' })
+  await literal.waitFor()
+  assert.equal(await literal.locator('strong, a').count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+
+test('Electron tail paint, three history prepends and streaming', { timeout: 180000 }, async t => {
+  let id
+  // Prepare before launching Electron, so neither earlier thread traffic nor
+  // a warm transcript can enter the measurement. Wait on the durable log.
+  const { page, cli, errors } = await fixture(t, 0, '', async (cli, env) => {
+    id = cli('new', '-H', 'fake', 'script:long 2000')
+    const log = spawn(env.LUMI_BIN, ['log', '-f', id], { env, windowsHide: true, timeout: 120000 })
+    try {
+      let last = false
+      for await (const line of createInterface({ input: log.stdout })) {
+        if (line.includes('第 2000 批验证完成')) last = true
+        if (last && line.endsWith('turn.completed done')) return
+      }
+      assert.fail('fake did not finish the last turn')
+    } finally { log.kill() }
+  })
+  const row = threadRow(page, id)
+  // ready + four events in the first turn + 1,999 five-event turns.
+  const events = cli('log', id).split('\n').length
+  assert.equal(events, 10000)
+  await settle(page)
+  const paint = await row.evaluate(async el => {
+    const next = () => new Promise(resolve => requestAnimationFrame(resolve))
+    const start = performance.now()
+    el.click()
+    while (performance.now() - start < 2000) {
+      await next()
+      const box = document.querySelector('.transcript')
+      const last = box?.querySelector('[data-id="10000"]')
+      if (!last || last.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom + 1) continue
+      if (!box.innerText.includes('第 2000 批验证完成')) continue
+      await next()
+      return { ms: +(performance.now() - start).toFixed(2), first: +box.dataset.first }
+    }
+    throw Error('tail was not visible')
+  })
+  t.diagnostic(JSON.stringify({ events, paint }))
+  assert.equal(paint.first, 9501)
+  assert.ok(paint.ms < 300)
+  await settle(page)
+  const box = page.locator('.transcript')
+  const drift = await box.evaluate(async el => {
+    const next = () => new Promise(resolve => requestAnimationFrame(resolve))
+    const result = []
+    for (let page = 0; page < 3; page++) {
+      const before = +el.dataset.first
+      // Approach through the overscan region so the first page's rows
+      // have real heights before crossing the pagination threshold.
+      el.scrollTop = 400
+      for (let i = 0; i < 5; i++) await next()
+      el.scrollTop = 150
+      // At the first rendered frame after scrolling, sample the row that
+      // crosses the viewport top, then track its actual rect on every frame.
+      await next()
+      const { top, left } = el.getBoundingClientRect()
+      const anchor = document.elementFromPoint(left + el.clientWidth / 2, top + 1)?.closest('.record')
+      if (!anchor || +el.dataset.first !== before) throw Error('missing pre-insert anchor ' + before)
+      const y = anchor.getBoundingClientRect().top
+      let peak = 0, after = 0
+      for (let i = 0; i < 300 && after < 10; i++) {
+        await next()
+        if (!anchor.isConnected) throw Error('lost anchor ' + anchor.dataset.id)
+        peak = Math.max(peak, Math.abs(anchor.getBoundingClientRect().top - y))
+        if (+el.dataset.first === before - 200) after++
+      }
+      if (!after) throw Error('page not prepended')
+      result.push(peak)
+    }
+    return result
+  })
+  t.diagnostic(JSON.stringify({ drift }))
+  assert.deepEqual(drift, [0, 0, 0])
+  await page.locator('.latest').click()
+  await page.locator('.latest').waitFor({ state: 'detached' })
+  await settle(page)
+  await send(page, 'script:stream')
+  await page.locator('.markdown[data-writing=true]').waitFor()
+  const metrics = await box.evaluate(async el => {
+    const next = () => new Promise(resolve => requestAnimationFrame(() => resolve(performance.now())))
+    const live = el.querySelector('[data-writing=true]')
+    const frames = [], tasks = []
+    const observer = new PerformanceObserver(list => tasks.push(...list.getEntries().map(e => e.duration)))
+    observer.observe({ type: 'longtask' })
+    const start = performance.now()
+    let last = start, changes = 0, previous = '', maxGap = 0
+    while (live.dataset.writing === 'true' && live.isConnected && last - start < 8000) {
+      const now = await next()
+      frames.push(now - last)
+      last = now
+      if (live.textContent !== previous) {
+        previous = live.textContent
+        changes++
+      }
+      maxGap = Math.max(maxGap, el.scrollHeight - el.clientHeight - el.scrollTop)
+    }
+    await next()
+    observer.disconnect()
+    frames.sort((a, b) => a - b)
+    const p = q => +frames[Math.ceil(frames.length * q) - 1].toFixed(2)
+    return { ms: Math.round(last - start), changes, frames: frames.length, p50: p(.5), p95: p(.95),
+      max: p(1), tasks, maxGap, complete: live.textContent.includes('第 50 组') }
+  })
+  t.diagnostic(JSON.stringify(metrics))
+  assert.ok(metrics.complete && metrics.changes > 50)
+  assert.ok(metrics.p95 < 16.7)
+  assert.deepEqual(metrics.tasks, [])
+  assert.ok(metrics.maxGap <= 1, 'stream lost bottom')
+  await send(page, 'script:stream')
+  await page.locator('[data-writing=true]').waitFor()
+  await box.hover()
+  await page.mouse.wheel(0, -1)
+  await page.locator('.latest').waitFor()
+  const offset = await box.evaluate(el => ({ y: el.scrollTop, height: el.scrollHeight }))
+  await page.waitForFunction(h => document.querySelector('.transcript').scrollHeight > h + 120, offset.height)
+  assert.equal(await box.evaluate(el => el.scrollTop), offset.y)
+  await page.locator('.latest').click()
+  await page.locator('.latest').waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: '停止', exact: true }).click()
+  await page.locator('.turn').filter({ hasText: '已打断' }).waitFor()
   assert.deepEqual(errors, [])
 })
