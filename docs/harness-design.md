@@ -73,7 +73,7 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
   1. **远程安装。** 一台机器就能交叉编译出 Linux、macOS、Windows × amd64、arm64 的静态二进制，远程只要上传一个文件。用 TypeScript 或 Python，远程要装运行时，或者打包出几十 MB 的单文件，`node-pty` 这类原生模块还会让交叉编译更麻烦。用 Rust 也能做到静态二进制，但跨平台交叉编译更费事。
   2. **工作负载是大量并发 I/O。** 多个 PTY、Codex 的 stdio、hooks 和 MCP 的 HTTP、本机 socket、SSH 上的多路复用，goroutine 正好适合。lumid 不做计算，Rust 的性能优势用不上。
   3. **编译快。** 代理改完代码就能马上编译、跑测试，迭代快。
-  4. **库齐全：** 纯 Go 的 SQLite（`modernc.org/sqlite`，不需要 CGO）、官方 MCP Go SDK、`hashicorp/yamux`、`creack/pty`（Unix）。Windows 的 ConPTY 可以参考 MyGo 里 MIT 许可的 `internal/pty` 实现。
+  4. **库齐全：** 纯 Go 的 SQLite（`modernc.org/sqlite`，不需要 CGO）、官方 MCP Go SDK、`creack/pty`（Unix）。多路复用用自己的分帧（4 字节长度 + 4 字节通道号），比 yamux 简单，见 `internal/proto/README.md`。Windows 的 ConPTY 可以参考 MyGo 里 MIT 许可的 `internal/pty` 实现。
   - TypeScript 唯一明显的好处是能和界面共享类型，这一点用从 Go 生成 TypeScript 类型来弥补（例如 `tygo`）。不要引入 T3 Code 基于 Effect 的客户端运行时。Alma 也是“Go 服务端 + Electron 界面”。
 - **Electron 的安全配置要做对。** 开启 `contextIsolation` 和沙箱，渲染进程不碰 Node。主进程只负责连 lumid（本机 socket，或启动系统的 `ssh`），再通过 `MessagePort` 把连接交给渲染进程，所以渲染进程的代码和传输方式无关。
 - **以后要从浏览器或手机访问时**，由 lumid 把同一套界面当网页提供出去，载体换成 WebSocket（3.2 节的鉴权要求）。
@@ -90,7 +90,7 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 - `grants`：谁被允许读写谁。
 - `schedules`：触发器和运行记录。
 
-线程 id 从第一天起就全局唯一，形如“机器 id/ULID”，即使只有一台机器。
+线程 id 从第一天起就全局唯一，形如 `thr_` 加 ULID，即使只有一台机器。机器 id 单独存（`mch_` 加 ULID），不拼进线程 id。
 
 ### 3.2 远程机器
 
@@ -429,17 +429,24 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 
 ## 13. 还没验证的事
 
-- 权限请求挂起几分钟以上时，hook 和终端对话框的表现。只测了立即答复和 2 秒延迟。
-- mod 的 `asUser`、主动打断和加载历史会话。
+阶段 0 已经实测的（2026-12-29，Claude Code 2.1.358、Codex 0.180.0，过关测试在 `scripts/gate0`）：
+
+- 四条过关标准全部通过，包括在 Docker 模拟的 Linux 远程机器上。
+- **GPT 派完活会结束回合。** 便宜模型和默认模型都只调一次 `thread_spawn` 就结束，没有 `sleep` 或轮询。
+- **入口标签：** PTY 启动的 Claude 会话记录为 `entrypoint: cli`。
+- **权限请求挂起：** 至少 190 秒后答复仍然生效。
+- **`asUser` 和打断：** `asUser` 正常时以裸文本进入上下文。Esc 之后 mod 的两种提交都被拒绝，用户输入改走 PTY 粘贴。
+- **终端重绘：** 断线重连和改尺寸后能完整重绘。xterm.js 里的显示还没看，留到阶段 1。
+- **mod 提交图片：** 不支持。插件提交不展开图片，阶段 1 的图片输入要走 PTY 粘贴。
+- **MCP instructions：** Codex 把它放进工具组说明，首回合可见。Claude 首回合看不到，所以另用 `--append-system-prompt`。
+
+仍未验证：
+
 - Claude 关闭原生子代理后，在大任务上的表现。只确认了参数可用。
-- 没有等待工具时，GPT 在 Codex 里派完活会不会结束回合，还是自己 `sleep` 轮询（5.2 节）。
-- PTY 启动的 Claude 会话是否带 `cli` 入口标签、是否按官方客户端计量。可以照搬 Kettu #5560 的 A/B 方法（第 2 节）。
 - `--resume` 之后第一次请求是否命中缓存。Kettu 发现部分 Claude Code 版本恢复会话后会丢缓存。
-- 终端断线重连：Claude 的 TUI 在 resize 后能否完整重绘，Claude Code 的界面在 xterm.js 里显示是否正常。
-- Claude mod 的 `prompt.submit` 能否带图片。
 - Windows 作为远程主机：命名管道加 `lumid attach` 在 OpenSSH 下是否可用，断开后进程能否存活。
 - Codex 订阅缓存的真实时长。
-- macOS 和 Linux 上的全部行为。
+- macOS 真机，以及 Linux 真机（不是容器）。
 - 编排者提醒机制（第 6 节）是否真能提高转发质量。没有现成研究，要用你自己的任务对比。
 - Anthropic 是否把“PTY 包装官方程序”视为第三方工具，条款没有说明。自用风险低；如果要公开分发，建议先书面询问。
 
