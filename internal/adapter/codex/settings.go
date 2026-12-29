@@ -93,3 +93,22 @@ func (s *session) changed(next core.Settings) {
 	}
 	s.spec.Settings = next
 }
+
+// Do not turn unrelated native updates (such as service tier) into overrides.
+func (s *session) updateSettings(next core.Settings) {
+	prev := s.effective
+	if prev == next {
+		return
+	}
+	if next.Model != prev.Model {
+		s.spec.Settings.Model = next.Model
+	}
+	if next.Permission != prev.Permission {
+		s.spec.Settings.Permission = next.Permission
+	}
+	if next.Effort != prev.Effort {
+		s.spec.Settings.Effort = next.Effort
+	}
+	s.effective = next
+	s.emit(core.Event{Kind: core.EvSettings, Settings: &next})
+}

@@ -62,7 +62,7 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 │  账本 SQLite │ 投递器 │ 等待图 │ 调度器 │ MCP 服务        │
 ├──────────────┬──────────────────┬───────────────────────┤
 │ Claude 适配器 │ Codex 适配器      │ Antigravity 适配器     │
-│ PTY+mod+hooks│ app-server stdio │ agy acp（可选）         │
+│ PTY+mod+hooks│ app-server UDS   │ agy acp（可选）         │
 └──────┬───────┴────────┬─────────┴──────────┬────────────┘
    claude           codex                agy      ← 用户在每台机器上自己安装、自己登录
 ```
@@ -71,7 +71,7 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 - **界面用 Electron + React + TypeScript。** 原计划的 MyGo 1.0 缺几样 Lumi 必需的东西：Windows 上只支持旧的 IMM32 输入法接口、没有停靠布局、流式 Markdown 不能只追加增量、Windows 通知不能带按钮、终端不能在浏览器里用 **[源码]**。Electron 上这些都是现成的。另外两个理由：Lumi 多半由 Claude 和 Codex 来写，React 是它们最熟的技术栈；参考产品（T3 Code、Kettu、Orca、Alma 的 Electron 版）都是 Web 技术栈，模式可以直接借。代价是内存和安装包更大，性能纪律一条都不能少（第 11 节）。
 - **lumid 用 Go（已定）。** 理由按重要性排 **[判断]**：
   1. **远程安装。** 一台机器就能交叉编译出 Linux、macOS、Windows × amd64、arm64 的静态二进制，远程只要上传一个文件。用 TypeScript 或 Python，远程要装运行时，或者打包出几十 MB 的单文件，`node-pty` 这类原生模块还会让交叉编译更麻烦。用 Rust 也能做到静态二进制，但跨平台交叉编译更费事。
-  2. **工作负载是大量并发 I/O。** 多个 PTY、Codex 的 stdio、hooks 和 MCP 的 HTTP、本机 socket、SSH 上的多路复用，goroutine 正好适合。lumid 不做计算，Rust 的性能优势用不上。
+  2. **工作负载是大量并发 I/O。** 多个 PTY、Codex 的 WebSocket、hooks 和 MCP 的 HTTP、本机 socket、SSH 上的多路复用，goroutine 正好适合。lumid 不做计算，Rust 的性能优势用不上。
   3. **编译快。** 代理改完代码就能马上编译、跑测试，迭代快。
   4. **库齐全：** 纯 Go 的 SQLite（`modernc.org/sqlite`，不需要 CGO）、官方 MCP Go SDK、`creack/pty`（Unix）。多路复用用自己的分帧（4 字节长度 + 4 字节通道号），比 yamux 简单，见 `internal/proto/README.md`。Windows 的 ConPTY 可以参考 MyGo 里 MIT 许可的 `internal/pty` 实现。
   - TypeScript 唯一明显的好处是能和界面共享类型，这一点用从 Go 生成 TypeScript 类型来弥补（例如 `tygo`）。不要引入 T3 Code 基于 Effect 的客户端运行时。Alma 也是“Go 服务端 + Electron 界面”。
@@ -94,7 +94,7 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 
 ### 3.2 远程机器
 
-**每台机器、每个用户跑一个 lumid，harness 和它在同一台机器上。** Claude 的 PTY、Claude mod、hooks、MCP，以及 Codex 的 stdio app-server，都假定和 lumid 在同一台机器上。参考产品全是这么做的：Claude Desktop 的 SSH 会话、VS Code、Zed、Orca、T3 Code、Kettu **[文档/源码]**。不要拆成“代理循环在这边、工具在那边”。
+**每台机器、每个用户跑一个 lumid，harness 和它在同一台机器上。** Claude 的 PTY、Claude mod、hooks、MCP，以及 Codex 的私有 app-server，都假定和 lumid 在同一台机器上。参考产品全是这么做的：Claude Desktop 的 SSH 会话、VS Code、Zed、Orca、T3 Code、Kettu **[文档/源码]**。不要拆成“代理循环在这边、工具在那边”。
 
 - **每个线程只属于一台机器。** 界面同时连多个 lumid，合并显示它们的线程树，并标出每台机器是否在线。断网或关界面都不影响远程线程继续跑，远程的定时任务也照常触发。
 - **Lumi 不做组网，只走用户现有的 SSH。** 界面执行 `ssh 主机 lumid attach`，`attach` 在远程启动 lumid（如果还没跑），再把 stdio 接到它的本机 socket 上。这是 Docker 和 Zed 用的模式，远程不用开端口，也不要求允许端口转发。用系统自带的 `ssh`，所以用户的 `~/.ssh/config`、密钥、跳板机和主机密钥策略都直接生效。
@@ -159,11 +159,17 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 - 用户按 Esc 后，mod 会被禁止开新回合，直到用户再次输入 **[文档]**。这正是想要的行为：用户叫停后，代理消息应当排队。
 - `Stop` 在被打断和 API 出错时不触发，要同时处理 `Interrupt` 和 `StopFailure`。
 - 自己启动时指定 `--session-id`。Alma 的大量事故来自“猜”会话 id。
-- 一个会话同时只能有一个进程写入。
+- 一个会话同时只能有一个进程写入。Lumi 给 Claude 子进程设置 `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`，避免会话转入后台。
+- Claude Code 2.1.358 的 `/clear` 可能只改变原生 ID。mod 在回到空闲时核对 `$.session.id()`，变化时再次报告就绪。总线持久化新 ID，后续 `--resume` 沿用它。空闲时以退出码 0 结束只卸载会话，运行中或异常退出仍记为失败。
 
 ### 4.2 Codex：私有的 app-server
 
-由 lumid 自己启动一个 `codex app-server`（stdio），承载所有 Codex 线程。不用共享 daemon：它会自动更新并重启，批准请求还会广播给所有客户端 **[源码]**。
+lumid 按实例启动 `codex app-server --listen unix://<LUMI_HOME>/run/<短名>.sock`，保留实例的 `-c` 覆盖。同一实例的线程共享这个进程。路径必须显式指定，空的 `unix://` 会指到用户自己的控制套接字。Unix 目录权限为 0700，Windows 由 Codex 创建仅当前用户可访问的目录。套接字路径按字节检查长度，过长时请缩短 `LUMI_HOME`。
+
+- lumid 通过 Unix 套接字上的 WebSocket 交换 JSON-RPC，使用 `gorilla/websocket v1.5.3`（BSD-2-Clause），按完整消息读取分片，不协商压缩。连接丢失后结束旧进程并恢复实例的所有线程。
+- 首次查看时在 PTY 内运行 `codex resume <threadId> --remote unix://<path> --cd <cwd>`。TUI 使用同一实例环境和 `CODEX_HOME`，作为独立客户端加入已加载的线程。Codex 0.180 默认自动选择屏幕模式，Lumi 指定 `tui.alternate_screen=always`，便于 cvt 重绘。最后一名查看者离开时结束 TUI。TUI 自行退出不卸载 Lumi 会话。
+- `turn/started` 的 items 可能为空。首个 item 为 `userMessage` 时用 `clientId` 区分 Lumi 投递与原生输入。原生输入只记录一次，来源为用户。`thread/settings/updated` 同步设置，`serverRequest/resolved` 清除已在另一端答复的请求。
+- 套接字模式下关闭 stdin 不会终止服务。正常关闭先请求退出（Unix 用 SIGTERM，Windows 用私有套接字的 `/daemon/shutdown` 握手），超时强杀。Windows 在创建进程时绑定关闭即终止的 Job。Linux 和 macOS 由 lumid 重新执行自身作为看门狗，用独立管道检测宿主退出，清理子孙进程和服务进程组。Linux 还用 subreaper 接管并回收孤儿。
 
 - **代理消息走专用通道** **[实测]**：`turn/start` 带 `toolOutput {namespace:"lumi", kind:"delegation"}`。线程空闲时开始新回合，忙时进入当前回合。模型看到的是工具输出，不是用户在说话。
 - **关闭原生子代理要同时设两个开关** **[实测]**：`features.multi_agent_v2=false` 和 `agents.enabled=false`。本机配置下只设后者无效。
@@ -382,7 +388,7 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 - **侧聊**像 Little Arc：是一个面板，默认不进列表，可以提升为普通线程，归档得更早。
 - **“离开期间”页面**（Kettu 0.2.0 的 Overview）：汇总你离开后发生的事，包括等你处理的、已完成的、出错的。适合回来查看编排线程的进展。
 - **代理之间的消息在两边都可见**，点一下就能跳到对方线程的对应位置。
-- 任何 Claude 线程都能切到原生终端。
+- Claude 和 Codex 线程都能切到原生终端。
 
 ### 11.4 窗格
 
@@ -401,7 +407,7 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 - **连续的工具调用折叠成一行**，展开时才渲染内容；输出只保留尾部。diff 先显示文件和增删行数，展开再渲染。
 - **批准卡片**同时出现在对应的工具调用上和“等你处理”里。T3 曾把它挪进输入框，后来又挪了回去 **[源码]**。
 - **订阅要细：** 一个线程在流式输出时，别的线程不能跟着重渲染。解码和合并放在渲染循环之外，每帧最多提交一次状态。
-- **终端用 xterm.js + WebGL**，尽早测 Claude Code 的 TUI 在里面的显示效果。T3 Code 因为显示保真度，换成了基于 Ghostty 的 WASM 渲染器（MIT），如果 xterm.js 不够好，可以把它搬过来 **[源码]**。断线重连后怎么恢复终端画面，阶段 0 先做实验：要么由 lumid 保留一段原始输出缓冲、再触发一次 resize 让 Claude 重绘，要么在 lumid 里放一个 Go 写的终端模拟器。
+- **终端用 xterm.js + WebGL**。lumid 用共享的 cvt 模拟器跟踪当前屏幕，重连时先发送整屏重绘，再恢复实时字节流。
 
 可以直接用的库（T3 Code 在用，许可证来自 npm 登记信息）：
 

@@ -8,6 +8,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/charmbracelet/x/conpty v0.2.0
 	github.com/creack/pty v1.1.24
+	github.com/gorilla/websocket v1.5.3
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/oklog/ulid/v2 v2.1.2
 	golang.org/x/sys v0.51.0

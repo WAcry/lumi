@@ -20,6 +20,7 @@ func TestStatusPublicInstances(t *testing.T) {
 	s := setup(t)
 	s.SetInstances(map[string]core.Instance{
 		"claude": {Harness: core.HarnessClaude},
+		"codex":  {Harness: core.HarnessCodex},
 		"work": {Harness: fake.Harness, FakeTerminal: true, Name: "Work", Color: "#abcdef",
 			Env: map[string]string{"TOKEN": "private"}, Args: []string{"private"}, Binary: "private", ConfigDir: "private"},
 		"fake": {Harness: fake.Harness},
@@ -29,7 +30,7 @@ func TestStatusPublicInstances(t *testing.T) {
 		Instances json.RawMessage
 	}
 	must(t, connect(t, s).Call("status", nil, &status))
-	if status.Default != "work" || string(status.Instances) != `[{"id":"claude","harness":"claude","terminal":true},{"id":"fake","harness":"fake","terminal":false},{"id":"work","harness":"fake","name":"Work","color":"#abcdef","terminal":true}]` {
+	if status.Default != "work" || string(status.Instances) != `[{"id":"claude","harness":"claude","terminal":true},{"id":"codex","harness":"codex","terminal":true},{"id":"fake","harness":"fake","terminal":false},{"id":"work","harness":"fake","name":"Work","color":"#abcdef","terminal":true}]` {
 		t.Fatal("unexpected instance metadata")
 	}
 }

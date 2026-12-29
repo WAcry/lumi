@@ -31,15 +31,14 @@ func newTerminal() *terminal {
 	return &terminal{subs: make(map[chan []byte]bool)}
 }
 
-func (t *terminal) Attach() ([]byte, <-chan []byte, func()) {
+func (t *terminal) Attach() ([]byte, <-chan []byte, func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ch := make(chan []byte, 32)
+	ch := make(chan []byte, 32+1)
 	if t.subs == nil {
-		close(ch)
-	} else {
-		t.subs[ch] = true
+		return nil, nil, nil, io.ErrClosedPipe
 	}
+	t.subs[ch] = true
 	return append([]byte(banner), t.history...), ch, func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
@@ -47,7 +46,7 @@ func (t *terminal) Attach() ([]byte, <-chan []byte, func()) {
 			delete(t.subs, ch)
 			close(ch)
 		}
-	}
+	}, nil
 }
 
 func (t *terminal) emit(p []byte) error {
@@ -59,12 +58,15 @@ func (t *terminal) emit(p []byte) error {
 		t.history = bytes.Clone(t.history[len(t.history)-historyLimit:])
 	}
 	for ch := range t.subs {
-		select {
-		case ch <- p:
-		default:
-			delete(t.subs, ch)
-			close(ch)
+		// Reserve the last slot for a repaint marker. Dropping the oldest
+		// chunk could splice two unrelated escape sequences together.
+		if len(ch) < cap(ch)-1 {
+			ch <- p
+			continue
 		}
+		ch <- nil
+		delete(t.subs, ch)
+		close(ch)
 	}
 	return nil
 }
@@ -74,6 +76,13 @@ func (t *terminal) Write(p []byte) (int, error) {
 	defer t.mu.Unlock()
 	if err := t.emit(bytes.ReplaceAll(p, []byte("\r"), []byte("\r\n"))); err != nil {
 		return 0, err
+	}
+	if bytes.HasSuffix(t.history, []byte("/exit\r\n")) {
+		for ch := range t.subs {
+			close(ch)
+			delete(t.subs, ch)
+		}
+		t.history = nil
 	}
 	return len(p), nil
 }

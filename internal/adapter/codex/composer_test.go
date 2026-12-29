@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -63,8 +64,8 @@ func TestCommandReconciliation(t *testing.T) {
 }
 
 func TestCatalogPages(t *testing.T) {
-	pipe := &inputPipe{}
-	p := &process{stdin: pipe, wire: make(chan packet, 3)}
+	pipe := &bytes.Buffer{}
+	p := &process{writeJSON: json.NewEncoder(pipe).Encode, wire: make(chan packet, 3)}
 	p.wire <- packet{ID: json.RawMessage("1"), Result: json.RawMessage(`{"data":[{"model":"one","isDefault":true}],"nextCursor":"next"}`)}
 	p.wire <- packet{ID: json.RawMessage("2"), Result: json.RawMessage(`{"data":[{"model":"two","supportedReasoningEfforts":[{"reasoningEffort":"low"}]}]}`)}
 	var out core.Listing
@@ -82,5 +83,24 @@ func TestCatalogPages(t *testing.T) {
 	var request struct{ Params object }
 	if err := json.Unmarshal(pipe.Bytes(), &request); err != nil || request.Params["threadId"] != "id" || request.Params["serverName"] != "target" {
 		t.Fatal(err, request)
+	}
+}
+
+func TestTerminalCommands(t *testing.T) {
+	list, err := New(t.TempDir()).(core.Lister).List(t.Context(), core.ListQuery{Kinds: []core.CapabilityKind{core.CapCommand}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, c := range list.Items {
+		if seen[c.Name] || c.Kind != core.CapCommand || c.Description == "" || c.Terminal != (c.Name != "review" && c.Name != "compact") {
+			t.Fatal(c)
+		}
+		seen[c.Name] = true
+	}
+	for _, name := range []string{"model", "permissions", "status", "mcp", "exit", "new", "compact", "review", "pwd", "rc", "stop"} {
+		if !seen[name] {
+			t.Fatal("missing", name)
+		}
 	}
 }

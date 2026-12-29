@@ -79,8 +79,9 @@ function screen(store: IndexStore, host: string, thread: string, node: HTMLEleme
     opening = loading = false
   }
   function fail(message: string) {
-    release(true)
-    show('终端连接失败 · ' + message, true)
+    const exited = message === 'terminal exited'
+    release(!exited)
+    show(exited ? '终端已退出' : '终端连接失败 · ' + message, true)
   }
   // Use the raw connection notification even if two index updates coalesce
   // in a frame. Channel numbers can be reused by a new connection.
@@ -193,7 +194,7 @@ export function TerminalView({ store, host, thread, command }: {
   return <div className="terminal-view">
     <div ref={root} className="terminal-host" />
     {message && <div className="terminal-overlay" role="status">{message}
-      {failed && <button onClick={() => session.current?.retry()}>重新连接</button>}
+      {failed && <button onClick={() => session.current?.retry()}>{message === '终端已退出' ? '重新打开' : '重新连接'}</button>}
     </div>}
   </div>
 }

@@ -29,6 +29,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		}
 		switch e.Kind {
 		case core.EvReady:
+			t.NativeID = l.session.NativeID()
 			c.edit(l).ready = true
 			if t.LoadRequested {
 				t.LoadRequested = false
@@ -37,6 +38,21 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 				}
 			}
 			t.Blocked = false
+		case core.EvSettings:
+			// Preserve explicit choices queued for the next delivery.
+			if next := e.Settings; next != nil {
+				old := t.Effective
+				if t.Model == old.Model {
+					t.Model = next.Model
+				}
+				if t.Permission == old.Permission {
+					t.Permission = next.Permission
+				}
+				if t.Effort == old.Effort {
+					t.Effort = next.Effort
+				}
+				t.Effective = *next
+			}
 		case core.EvState:
 			t.Blocked = e.State == core.StateBlocked
 		case core.EvTurnStarted:

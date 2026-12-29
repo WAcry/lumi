@@ -248,7 +248,7 @@ func (s *Server) SetInstances(instances map[string]core.Instance, defaultID stri
 		i := instances[id]
 		s.instances = append(s.instances, InstanceInfo{
 			ID: id, Harness: i.Harness, Name: i.Name, Color: i.Color,
-			Terminal: i.Harness == core.HarnessClaude || i.Harness == "fake" && i.FakeTerminal,
+			Terminal: i.Harness == core.HarnessClaude || i.Harness == core.HarnessCodex || i.Harness == "fake" && i.FakeTerminal,
 		})
 	}
 }

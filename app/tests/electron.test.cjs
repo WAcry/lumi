@@ -243,6 +243,7 @@ test('conversation, Markdown, tools, changes, decisions and stop in Electron', a
   assert.match(await pane.locator('.tool pre').textContent(), /3 项测试通过/)
   await screenshot('tools')
   await send(page, 'script:diff')
+  await pane.locator('.markdown').filter({ hasText: '已将免运费门槛改为包含' }).waitFor()
   const diff = pane.locator('.diff')
   await diff.getByText('+2').waitFor()
   assert.match(await diff.innerText(), /−1/)

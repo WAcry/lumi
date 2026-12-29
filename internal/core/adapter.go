@@ -58,7 +58,7 @@ type SessionSpec struct {
 //     drains Events.
 type Session interface {
 	// NativeID is the harness's own session id (Claude session UUID, Codex
-	// thread id). It is known before Open returns.
+	// thread id). Known at Open, it may change on a later EvReady.
 	NativeID() string
 
 	Events() <-chan Event
@@ -112,9 +112,10 @@ var ErrBusy = errors.New("session is busy")
 // of clients can watch it and a reconnecting client gets a full repaint.
 type Terminal interface {
 	// Attach returns bytes that repaint the current screen and the live
-	// output that follows them, with no gap or overlap. If a subscriber
-	// falls behind, out is closed; the client attaches again for a repaint.
-	Attach() (repaint []byte, out <-chan []byte, cancel func())
+	// output that follows them, with no gap or overlap. A nil chunk means
+	// overflow: attach again before canceling the old subscription. A
+	// closed channel ends this viewer. Always cancel a successful attach.
+	Attach() (repaint []byte, out <-chan []byte, cancel func(), err error)
 	Write(p []byte) (int, error)
 	Resize(cols, rows int) error
 	// Text is the current screen as plain text, for detection and tests.

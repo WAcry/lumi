@@ -230,9 +230,9 @@ type screen struct {
 	attached chan struct{}
 }
 
-func (s screen) Attach() ([]byte, <-chan []byte, func()) {
+func (s screen) Attach() ([]byte, <-chan []byte, func(), error) {
 	s.attached <- struct{}{}
-	return []byte("screen"), s.out, func() {}
+	return []byte("screen"), s.out, func() {}, nil
 }
 func (screen) Write(p []byte) (int, error) { return len(p), nil }
 func (screen) Resize(int, int) error       { return nil }
@@ -241,6 +241,7 @@ func TestTerminalOverflow(t *testing.T) {
 	scr := screen{make(chan []byte), make(chan struct{}, 2)}
 	term := &terminal{term: scr, done: make(chan struct{}), ready: make(chan struct{}, 1)}
 	p := &peer{stream: &stream{done: make(chan struct{})}, low: make(chan *terminal, 1)}
+	must(t, term.subscribe())
 	go term.pump(p)
 	defer term.close()
 	<-scr.attached
@@ -251,7 +252,7 @@ func TestTerminalOverflow(t *testing.T) {
 		t.Fatal("no repaint")
 	}
 	// The pump has replaced the pending output before accepting the next bytes.
-	scr.out <- nil
+	scr.out <- []byte{}
 	if got := string((<-p.low).pop().Data); got != "screen" {
 		t.Fatal(len(got))
 	}

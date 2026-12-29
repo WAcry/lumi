@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WAcry/lumi/internal/adapter/terminal"
 	"github.com/WAcry/lumi/internal/core"
 )
 
@@ -117,7 +118,7 @@ func command(spec core.SessionSpec, id, mod, url string) (*exec.Cmd, error) {
 	}
 	cmd := exec.Command(cmp.Or(spec.Instance.Binary, "claude"), args...)
 	cmd.Dir = spec.Cwd
-	cmd.Env = append(spec.Env[:len(spec.Env):len(spec.Env)], "LUMI_BRIDGE="+url)
+	cmd.Env = append(spec.Env[:len(spec.Env):len(spec.Env)], "LUMI_BRIDGE="+url, "CLAUDE_CODE_DISABLE_AGENT_VIEW=1")
 	if spec.Instance.ConfigDir != "" {
 		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+spec.Instance.ConfigDir)
 	}
@@ -135,9 +136,10 @@ type session struct {
 	restartCmd        *exec.Cmd
 	fullDeclined      bool
 	processDone       chan struct{}
+	idMu              sync.RWMutex // NativeID must stay readable while the event queue is full.
 	id                string
 	cwd               string
-	term              *terminal
+	term              *terminal.Terminal
 	proc              *os.Process
 	events            chan core.Event
 	done              chan struct{}
@@ -185,20 +187,24 @@ func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session
 		unmount()
 		return nil, err
 	}
-	p, proc, err := launch(cmd)
+	p, proc, err := terminal.Launch(cmd)
 	if err != nil {
 		unmount()
 		return nil, err
 	}
 	s.proc = proc
-	s.term = newTerminal(p)
-	go s.term.read()
+	s.term = terminal.New(p)
+	go s.term.ReadLoop()
 	go s.watchStartup(s.processDone)
 	go s.wait(unmount)
 	return s, nil
 }
 
-func (s *session) NativeID() string          { return s.id }
+func (s *session) NativeID() string {
+	s.idMu.RLock()
+	defer s.idMu.RUnlock()
+	return s.id
+}
 func (s *session) Events() <-chan core.Event { return s.events }
 func (s *session) Terminal() core.Terminal   { return s.term }
 
@@ -233,14 +239,14 @@ func (s *session) wait(unmount func()) {
 	}
 	if cmd := s.restartCmd; cmd != nil && !s.closing {
 		s.restartCmd = nil
-		var p ptyDevice
+		var p terminal.Device
 		var proc *os.Process
-		p, proc, err = launch(cmd)
+		p, proc, err = terminal.Launch(cmd)
 		if err == nil {
 			s.proc = proc
 			s.processDone = make(chan struct{})
 			s.state, s.ready = "", false
-			s.term.replace(p)
+			s.term.Replace(p)
 			s.mu.Unlock()
 			go s.watchStartup(s.processDone)
 			go s.wait(unmount)
@@ -252,7 +258,7 @@ func (s *session) wait(unmount func()) {
 		s.resolve(id)
 	}
 	exit := core.Event{Kind: core.EvExited}
-	if !s.closing {
+	if !s.closing && (err != nil || !state.Success() || !s.ready || s.turn != "" || s.state != core.StateIdle) {
 		exit.Error = "Claude Code exited unexpectedly"
 		if err != nil {
 			exit.Error += ": " + err.Error()
@@ -265,7 +271,7 @@ func (s *session) wait(unmount func()) {
 	close(s.events)
 	s.mu.Unlock()
 	unmount()
-	s.term.close()
+	s.term.Close()
 }
 
 func (s *session) Interrupt(ctx context.Context) error {

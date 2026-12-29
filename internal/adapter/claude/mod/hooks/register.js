@@ -1,4 +1,4 @@
-let base
+let base, sessionId
 const hidden = new Set()
 let overrides = {}
 
@@ -95,7 +95,8 @@ async function poll($) {
     await $.clock.sleep(100)
   }
   if (!mcp.isConnected) await post($, 'notice', { text: mcp.message })
-  await post($, 'ready', { id: await $.session.id(), ...await settings($) })
+  sessionId = await $.session.id()
+  await post($, 'ready', { id: sessionId, ...await settings($) })
   for (;;) {
     try {
       const r = await $.http.fetch(base + 'poll')
@@ -118,7 +119,15 @@ export function register(on) {
     $.clock.after(10, () => { poll($) })
     return next(e)
   })
-  on('session.state', ($, e, next) => {
+  on('session.state', async ($, e, next) => {
+    // /clear can switch IDs without firing session.start again (2.1.358).
+    if (sessionId && e.status === 'idle') {
+      const id = await $.session.id()
+      if (id !== sessionId) {
+        sessionId = id
+        await post($, 'ready', { id, ...await settings($) })
+      }
+    }
     post($, 'state', { status: e.status })
     return next(e)
   })

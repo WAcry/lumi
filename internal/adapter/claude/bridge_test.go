@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WAcry/lumi/internal/adapter/terminal"
 	"github.com/WAcry/lumi/internal/core"
 )
 
@@ -40,7 +41,7 @@ func TestCommand(t *testing.T) {
 	if !slices.Equal(cmd.Args, want) {
 		t.Fatalf("args %q", cmd.Args)
 	}
-	if !slices.Equal(cmd.Env, []string{"KEEP=one", "CLAUDE_CONFIG_DIR=old", "LUMI_BRIDGE=http://test/", "CLAUDE_CONFIG_DIR=C config"}) {
+	if !slices.Equal(cmd.Env, []string{"KEEP=one", "CLAUDE_CONFIG_DIR=old", "LUMI_BRIDGE=http://test/", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1", "CLAUDE_CONFIG_DIR=C config"}) {
 		t.Fatalf("env %q", cmd.Env)
 	}
 	data, err := os.ReadFile(cmd.Args[8])
@@ -153,10 +154,10 @@ func TestRequestWithdrawn(t *testing.T) {
 func TestTrustPromptChanged(t *testing.T) {
 	s := testSession()
 	pty := &testPTY{}
-	s.term = newTerminal(pty)
-	defer s.term.close()
+	s.term = terminal.New(pty)
+	defer s.term.Close()
 	s.ask(core.Request{ID: "folder", Kind: core.RequestTrust})
-	s.term.feed([]byte("WARNING: Claude Code running in Bypass Permissions mode\r\n> No, exit\r\n  Yes, I accept\r\nenter to confirm"))
+	s.term.Feed([]byte("WARNING: Claude Code running in Bypass Permissions mode\r\n> No, exit\r\n  Yes, I accept\r\nenter to confirm"))
 	if err := s.Resolve(t.Context(), "folder", core.Resolution{Allow: true}); err == nil || pty.Len() != 0 {
 		t.Fatalf("stale trust answer: %v, wrote %q", err, pty.String())
 	}

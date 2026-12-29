@@ -40,6 +40,7 @@ func feed(s *session, method, fields string) {
 func TestSelfTurnAndStream(t *testing.T) {
 	s := testSession()
 	feed(s, "turn/started", `"turn":{"id":"t","status":"inProgress"}`)
+	feed(s, "item/started", `"item":{"type":"reasoning"}`)
 	if e := next(t, s, core.EvTurnStarted); e.Origin != core.OriginSelf || e.TurnID != "t" {
 		t.Fatal(e)
 	}
@@ -63,7 +64,7 @@ func TestSelfTurnAndStream(t *testing.T) {
 	if e := next(t, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || e.Text != "x" || s.turn != "" {
 		t.Fatal(e)
 	}
-	feed(s, "turn/started", `"turn":{"id":"u"}`)
+	feed(s, "turn/started", `"turn":{"id":"u","items":[{"type":"reasoning"}]}`)
 	next(t, s, core.EvTurnStarted)
 	feed(s, "error", `"error":{"message":"quota"}`)
 	if e := next(t, s, core.EvNotice); e.Error != "quota" {
@@ -83,11 +84,11 @@ func TestInputAcknowledgement(t *testing.T) {
 	steer := &submission{Input: core.Input{Origin: core.OriginAgent, Text: "reply"}, turn: "t", ack: make(chan error, 1)}
 	s.inputs = []*submission{user, steer}
 	feed(s, "turn/started", `"turn":{"id":"t"}`)
+	fields := fmt.Sprintf(`"item":{"type":"userMessage","id":"u","clientId":%q}`, marker)
+	feed(s, "item/started", fields)
 	if e := next(t, s, core.EvTurnStarted); e.Origin != core.OriginUser {
 		t.Fatal(e)
 	}
-	fields := fmt.Sprintf(`"item":{"type":"userMessage","id":"u","clientId":%q}`, marker)
-	feed(s, "item/started", fields)
 	feed(s, "item/completed", `"item":{"type":"userMessage","clientId":"other"}`)
 	feed(s, "item/completed", `"item":{"type":"functionCallOutput","namespace":"other","kind":"delegation","output":"reply"}`)
 	if len(s.events) != 0 {
@@ -181,5 +182,26 @@ func TestRequests(t *testing.T) {
 		if done := next(t, s, core.EvRequestResolved); done.Request.ID != e.Request.ID || len(s.events) != 0 {
 			t.Fatal(done)
 		}
+	}
+}
+
+func TestNativeMessageAndConcurrentSteer(t *testing.T) {
+	s := testSession()
+	sub := &submission{Input: core.Input{Text: "from Lumi", Origin: core.OriginUser, Steer: true}, clientID: "mine", turn: "t", ack: make(chan error, 1)}
+	s.inputs = []*submission{sub}
+	feed(s, "turn/started", `"turn":{"id":"t"}`)
+	input := `"item":{"id":"native","type":"userMessage","clientId":"other","content":[{"type":"text","text":"本机"},{"type":"text","text":"second"}]}`
+	feed(s, "item/started", input)
+	feed(s, "item/completed", input)
+	feed(s, "item/completed", input)
+	if e := next(t, s, core.EvTurnStarted); e.Origin != core.OriginUser {
+		t.Fatal(e)
+	}
+	if e := next(t, s, core.EvInput); e.Origin != core.OriginUser || e.Text != "本机\nsecond" || len(e.Markers) != 0 || len(s.events) != 0 || len(sub.ack) != 0 {
+		t.Fatal(e)
+	}
+	feed(s, "item/completed", `"item":{"id":"lumi","type":"userMessage","clientId":"mine"}`)
+	if e := next(t, s, core.EvInput); e.Text != sub.Text || len(sub.ack) != 1 {
+		t.Fatal(e)
 	}
 }

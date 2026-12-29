@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"runtime"
 	"slices"
 	"time"
 
@@ -41,8 +42,11 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 	var out core.Listing
 	want := func(k core.CapabilityKind) bool { return len(q.Kinds) == 0 || slices.Contains(q.Kinds, k) }
 	if want(core.CapCommand) {
-		for _, name := range []string{"compact", "review"} {
-			out.Items = append(out.Items, core.Capability{Kind: core.CapCommand, Name: name, Scope: "builtin"})
+		for _, cmd := range commands {
+			if (cmd.name == "app" && runtime.GOOS != "darwin" && runtime.GOOS != "windows") || (cmd.name == "setup-default-sandbox" && runtime.GOOS != "windows") {
+				continue
+			}
+			out.Items = append(out.Items, core.Capability{Kind: core.CapCommand, Name: cmd.name, Description: cmd.description, Scope: "builtin", Terminal: cmd.name != "review" && cmd.name != "compact"})
 		}
 	}
 	var s *session
@@ -72,7 +76,7 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 			return errClosed
 		}
 		if i.proc == nil {
-			p, err := launch(ctx, i.cfg, i.env)
+			p, err := i.launch(ctx)
 			if err != nil {
 				return err
 			}

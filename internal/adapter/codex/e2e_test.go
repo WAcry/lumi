@@ -351,7 +351,7 @@ func TestCLIRecovery(t *testing.T) {
 	other := openSession(t, ctx, a, spec)
 	x := submit(t, ctx, other, core.OriginLumi, "Fourth", false)
 	checkContains(t, ctx, other, x)
-	if err := other.do(ctx, func(p *process) error { return p.cmd.Process.Kill() }); err != nil {
+	if err := other.do(ctx, func(p *process) error { return p.server.kill() }); err != nil {
 		t.Fatal(err)
 	}
 	cut := expect(t, ctx, other, core.EvTurnCompleted)

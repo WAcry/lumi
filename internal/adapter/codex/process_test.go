@@ -3,15 +3,19 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/WAcry/lumi/internal/core"
+	"github.com/gorilla/websocket"
 )
-
-type inputPipe struct{ bytes.Buffer }
-
-func (*inputPipe) Close() error { return nil }
 
 func TestOpenSettings(t *testing.T) {
 	for _, resume := range []bool{false, true} {
@@ -31,8 +35,8 @@ func TestOpenSettings(t *testing.T) {
 			want["model"], want["cwd"] = s.spec.Settings.Model, s.spec.Cwd
 			config["features.multi_agent_v2"], config["agents.enabled"] = false, false
 		}
-		in := &inputPipe{}
-		p := &process{stdin: in, wire: make(chan packet, 2)}
+		in := &bytes.Buffer{}
+		p := &process{writeJSON: json.NewEncoder(in).Encode, wire: make(chan packet, 2)}
 		s.instance.proc = p
 		p.wire <- packet{Method: "turn/started", Params: json.RawMessage(`{"threadId":"s","turn":{"id":"goal"}}`)}
 		p.wire <- packet{ID: json.RawMessage("1"), Result: json.RawMessage(`{"thread":{"id":"s"}}`)}
@@ -51,6 +55,7 @@ func TestOpenSettings(t *testing.T) {
 			t.Fatal("missing id or lost interleaved notification")
 		}
 		s.instance.dispatch(p.queue[0])
+		s.notify("item/started", notification{TurnID: "goal", Item: item{Type: "reasoning"}})
 		if e := next(t, s, core.EvTurnStarted); e.Origin != core.OriginSelf {
 			t.Fatal(e)
 		}
@@ -73,5 +78,77 @@ func TestContainsOnlyInputs(t *testing.T) {
 		if got := tc.item.contains(id); got != tc.want {
 			t.Fatalf("%s: got %v", tc.item.Type, got)
 		}
+	}
+}
+
+func TestPrivateSocket(t *testing.T) {
+	home := t.TempDir()
+	path, err := socketPath(home)
+	if err != nil || filepath.Dir(path) != filepath.Join(home, "run") || !strings.HasSuffix(path, ".sock") {
+		t.Fatal(path, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Dir(path))
+		if err != nil || info.Mode().Perm() != 0700 {
+			t.Fatal(info, err)
+		}
+	}
+	if _, err := socketPath(""); err == nil {
+		t.Fatal("missing home accepted")
+	}
+	if _, err := socketPath(filepath.Join(home, strings.Repeat("长", 36))); err == nil || !strings.Contains(err.Error(), "socket path too long") {
+		t.Fatal(err)
+	}
+}
+
+func TestFragmentedRPC(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ws")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	payload := strings.Repeat("世", 10000)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Sec-WebSocket-Extensions") != "" || r.Header.Get("x-codex-websocket-compression") != "" {
+			t.Error("compression negotiated")
+		}
+		u := websocket.Upgrader{WriteBufferSize: 256}
+		ws, err := u.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer ws.Close()
+		writer, err := ws.NextWriter(websocket.TextMessage)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		data, _ := json.Marshal(object{"method": payload})
+		for len(data) > 0 {
+			n := min(100, len(data))
+			if _, err := writer.Write(data[:n]); err != nil {
+				t.Error(err)
+				return
+			}
+			data = data[n:]
+		}
+		if err := writer.Close(); err != nil {
+			t.Error(err)
+		}
+	})}
+	go server.Serve(ln)
+	defer server.Close()
+	conn, err := dial(t.Context(), path, "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	p := &process{conn: conn, wire: make(chan packet, 1)}
+	p.read()
+	if msg := <-p.wire; msg.Method != payload {
+		t.Fatal("fragmented message lost", p.err)
 	}
 }

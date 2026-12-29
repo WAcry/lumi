@@ -58,7 +58,7 @@ removes the inbox entry. Session readiness still comes from the adapter.
 `status.instances` lists the available harness instances in id order, including
 built-ins, as `{id, harness, name?, color?, terminal}`. `status.default` is the default
 instance id. Launch arguments, environment and other private configuration
-are never included. `terminal` is a boolean. Claude always provides a native
+are never included. `terminal` is a boolean. Claude and Codex always provide a native
 terminal. Fake instances opt into an echo-only terminal with `fakeTerminal:true`
 when running the test daemon with `LUMI_FAKE=1`.
 
@@ -89,7 +89,9 @@ images waits for the idle prompt.
 Omitted fields retain their values. Set a string to `""` to use the harness
 default. Permission presets are `ask`, `edits`, `auto` and `full`. Changes apply
 on the next turn. `ready` and `turn.started` events may carry the actual
-`settings` reported by the adapter.
+`settings` reported by the adapter. A `settings` event carries changes
+reported by another Codex client. The index reflects these updates and
+preserves any pending selection for the next delivery.
 
 ### Discovery and storage
 
@@ -101,7 +103,10 @@ for all kinds. `server` restricts tools to one MCP server. Items have `kind`,
 and `terminal`. `partial:true` means unavailable data, including an adapter
 without a lister (`items:[]`). Results are cached per daemon, instance, cwd,
 session and filters for 30 seconds. Changes to the daemon, user or project
-configuration files invalidate cached listings.
+configuration files invalidate cached listings. A command with `terminal:true`
+opens the terminal and pre-fills `/name` without Enter. Codex `compact` and
+`review` use dedicated RPCs. The TUI decides which other commands are
+available for the current platform, account and features.
 
 `fs.search` matches a case-insensitive subsequence of each relative path.
 Paths use forward slashes and `type` is `file` or `directory`. The default
@@ -199,8 +204,21 @@ still waits for explicit user input.
 
 `term.open {thread}` returns a connection-local channel. Use
 `term.resize {channel,cols,rows}` after fitting and `term.close {channel}` to
-release it without stopping the process. Terminal output starts with a full repaint. Send raw keystrokes on the same
+release it. Terminal output starts with a full repaint. Send raw keystrokes on the same
 channel. Over 256 KiB of backlog triggers a repaint. Terminal operations are
 scoped to the connection and never deduplicated. Open a new channel with a
 new command id after reconnecting. A full input queue closes only that channel
 and sends a control frame with `t:"error"`, `channel` and an `error` object.
+
+The first viewer of a Codex session starts a native TUI connected to the
+same private app-server and thread as the conversation. Viewers share the
+PTY. Closing the last channel stops the TUI and leaves the session loaded.
+An independent TUI exit ends each channel with
+`{"t":"error","channel":1,"error":{"code":"terminal","message":"terminal exited","layer":"adapter"}}`.
+Open a fresh channel to start another TUI. A launch error fails `term.open`.
+A repaint restores the visible screen, not the entire scrollback.
+
+Claude's PTY stays alive without viewers. Native session changes produce
+a notice and update the persisted resume ID. A clean idle exit unloads the
+session. Send new input or use `thread.load` to resume. The fake terminal
+accepts `/exit` followed by Enter to simulate a TUI exit without unloading.
