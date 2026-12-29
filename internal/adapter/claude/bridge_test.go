@@ -149,3 +149,15 @@ func TestRequestWithdrawn(t *testing.T) {
 		t.Fatal("accepted late answer")
 	}
 }
+
+func TestTrustPromptChanged(t *testing.T) {
+	s := testSession()
+	pty := &testPTY{}
+	s.term = newTerminal(pty)
+	defer s.term.close()
+	s.ask(core.Request{ID: "folder", Kind: core.RequestTrust})
+	s.term.feed([]byte("WARNING: Claude Code running in Bypass Permissions mode\r\n> No, exit\r\n  Yes, I accept\r\nenter to confirm"))
+	if err := s.Resolve(t.Context(), "folder", core.Resolution{Allow: true}); err == nil || pty.Len() != 0 {
+		t.Fatalf("stale trust answer: %v, wrote %q", err, pty.String())
+	}
+}

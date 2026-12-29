@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"time"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -129,7 +130,7 @@ func (s *session) switchMode(ctx context.Context, target core.Permission) error 
 		if target != core.PermissionFull {
 			return fmt.Errorf("Claude Code could not switch to %s (mode %s)", target, status.Mode)
 		}
-		return s.resumeFull(ctx)
+		return s.resumeFull(ctx, permission(status.Mode))
 	}
 	s.mu.Lock()
 	s.effective.Permission = target
@@ -137,10 +138,20 @@ func (s *session) switchMode(ctx context.Context, target core.Permission) error 
 	return nil
 }
 
-// The default Shift+Tab cycle cannot enter bypassPermissions. Do not
-// opt every session into bypass up front: it prompts for consent even
-// in manual mode. Leave that prompt to the native terminal.
-func (s *session) resumeFull(ctx context.Context) error {
+// Caller holds mu. Before the first turn there's no transcript to resume.
+func (s *session) resumeCommand(p core.Permission) (*exec.Cmd, error) {
+	spec := s.spec
+	spec.Settings = s.chosen
+	spec.Settings.Permission = p
+	if s.hasHistory {
+		spec.NativeID = s.id
+	}
+	return command(spec, s.id, s.mod, s.url)
+}
+
+// The default Shift+Tab cycle cannot enter bypassPermissions. Opting in
+// up front prompts for consent even in manual mode.
+func (s *session) resumeFull(ctx context.Context, previous core.Permission) error {
 	s.mu.Lock()
 	if s.closing || s.exited {
 		s.mu.Unlock()
@@ -150,20 +161,16 @@ func (s *session) resumeFull(ctx context.Context) error {
 		s.mu.Unlock()
 		return core.ErrBusy
 	}
-	spec := s.spec
-	spec.Settings = s.chosen
-	spec.Settings.Permission = core.PermissionFull
-	if s.hasHistory {
-		spec.NativeID = s.id
-	}
-	cmd, err := command(spec, s.id, s.mod, s.url)
+	cmd, err := s.resumeCommand(core.PermissionFull)
 	if err != nil {
 		s.mu.Unlock()
 		return err
 	}
 	ready := make(chan struct{})
+	s.effective.Permission = cmp.Or(previous, s.effective.Permission)
+	s.fullDeclined = false
 	s.restarted, s.restartCmd = ready, cmd
-	s.emit(core.Event{Kind: core.EvNotice, Text: "Restarting Claude Code for full access. Check the terminal for native confirmation."})
+	s.emit(core.Event{Kind: core.EvNotice, Text: "Restarting Claude Code for full access."})
 	go s.shutdown(s.proc, s.processDone)
 	s.mu.Unlock()
 	select {
@@ -174,6 +181,9 @@ func (s *session) resumeFull(ctx context.Context) error {
 	case <-ready:
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if s.fullDeclined {
+			return errors.New("the user declined full access for Claude Code")
+		}
 		if s.effective.Permission != core.PermissionFull {
 			return errors.New("Claude Code did not enable full access")
 		}
