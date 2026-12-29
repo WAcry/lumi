@@ -145,46 +145,60 @@ func TestClaudeFullResume(t *testing.T) {
 	}
 	h.spec.Settings.Permission = core.PermissionAsk
 	h.open()
-	h.submit(core.Input{Text: "Before", Origin: core.OriginUser})
+	h.submit(core.Input{Text: "Before", Origin: core.OriginUser, Settings: core.Settings{Permission: core.PermissionEdits}})
 	h.finish()
 	id := h.NativeID()
 	term := h.Terminal()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		done <- h.Submit(ctx, core.Input{Text: "After", Origin: core.OriginUser, Settings: core.Settings{Permission: core.PermissionFull, Effort: "low"}})
-	}()
-	confirmed := false
-	for {
-		select {
-		case err := <-done:
-			if err != nil {
+	for _, step := range []string{"decline", "accept", "remembered"} {
+		t.Log(step)
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		done := make(chan error, 1)
+		in := core.Input{Text: step, Origin: core.OriginUser, Settings: core.Settings{Permission: core.PermissionFull, Effort: "low"}}
+		go func() { done <- h.Submit(ctx, in) }()
+		if e := h.wait(core.EvNotice); e.Text != "Restarting Claude Code for full access." {
+			t.Fatal(e)
+		}
+		if step != "remembered" {
+			q := h.wait(core.EvRequest, core.EvReady).Request
+			if q == nil || q.Kind != core.RequestTrust || q.Title != "Allow Claude Code to run without asking for permission?" || !strings.Contains(q.Detail, h.spec.Cwd) {
+				t.Fatalf("bypass request %+v", q)
+			}
+			if err := h.Resolve(ctx, q.ID, core.Resolution{Allow: step == "accept"}); err != nil {
 				t.Fatal(err, term.Text())
 			}
-			if h.NativeID() != id || h.Terminal() != term {
-				t.Fatal("lost session or terminal")
-			}
-			start := h.wait(core.EvTurnStarted)
-			if start.Settings.Permission != core.PermissionFull {
-				t.Fatal(start.Settings)
-			}
-			h.finish()
-			h.close()
-			return
-		case <-time.After(120 * time.Millisecond):
-			screen := term.Text()
-			if !confirmed && strings.Contains(screen, "Bypass Permissions mode") && strings.Contains(screen, "Yes, I accept") && strings.Contains(screen, "No, exit") {
-				confirmed = true
-				// Simulate a person accepting the native dialog only in this
-				// isolated, stub-backed test process.
-				term.Write([]byte("\x1b[B"))
-				time.Sleep(250 * time.Millisecond)
-				term.Write([]byte("\r"))
+			if resolved := h.wait(core.EvRequestResolved); resolved.Request.ID != q.ID {
+				t.Fatal(resolved)
 			}
 		}
+		ready := h.wait(core.EvReady, core.EvInput)
+		err := <-done
+		cancel()
+		if ready.Kind != core.EvReady || h.NativeID() != id || h.Terminal() != term || ready.Settings == nil {
+			t.Fatal("lost session, terminal or settings", ready)
+		}
+		if step == "decline" {
+			if err == nil || !strings.Contains(err.Error(), "user declined") || ready.Settings.Permission != core.PermissionEdits {
+				t.Fatal(err, ready.Settings)
+			}
+			h.submit(core.Input{Text: "Still here", Origin: core.OriginUser})
+			h.finish()
+			continue
+		}
+		if err != nil || ready.Settings.Permission != core.PermissionFull {
+			t.Fatal(err, ready.Settings, term.Text())
+		}
+		if start := h.wait(core.EvTurnStarted); start.Settings == nil || start.Settings.Permission != core.PermissionFull || start.Settings.Effort != "low" {
+			t.Fatal(start.Settings)
+		}
+		h.finish()
+		if step == "accept" {
+			h.submit(core.Input{Text: "Back to manual", Origin: core.OriginUser, Settings: core.Settings{Permission: core.PermissionAsk}})
+			h.finish()
+		}
 	}
+	h.close()
 }
+
 func TestClaudeLocalCommand(t *testing.T) {
 	h := setup(t)
 	if h.spec.Instance.ConfigDir == "" {

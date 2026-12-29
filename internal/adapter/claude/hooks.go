@@ -41,6 +41,7 @@ type hookInput struct {
 
 type request struct {
 	kind   core.RequestKind
+	bypass bool
 	answer chan core.Resolution
 }
 
@@ -74,8 +75,9 @@ func (s *session) Resolve(ctx context.Context, id string, r core.Resolution) err
 		return errors.New("unknown or resolved Claude Code request")
 	}
 	if q.kind == core.RequestTrust {
+		done := s.processDone
 		s.mu.Unlock()
-		return s.answerTrust(ctx, r.Allow)
+		return s.answerTrust(ctx, r.Allow, q.bypass, done)
 	}
 	q.answer <- r
 	s.resolve(id)

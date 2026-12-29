@@ -89,3 +89,22 @@ func TestTrustScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestBypassScreen(t *testing.T) {
+	dialog := "WARNING: Claude Code running in Bypass Permissions mode\n > No, exit\n   Yes, I accept\n enter to confirm · esc to cancel"
+	if seen, yes := bypassScreen(dialog); !seen || yes {
+		t.Error("wrong default")
+	}
+	selected := strings.NewReplacer("> No", "  No", "  Yes", "❯ Yes").Replace(dialog)
+	if seen, yes := bypassScreen(selected); !seen || !yes {
+		t.Error("didn't see Yes")
+	}
+	for _, part := range []string{"Bypass Permissions mode", "No, exit", "Yes, I accept", ">", "enter to confirm"} {
+		if seen, _ := bypassScreen(strings.Replace(dialog, part, "", 1)); seen {
+			t.Errorf("matched without %q", part)
+		}
+	}
+	if seen, _ := trustScreen(dialog); seen {
+		t.Error("folder approval could answer bypass consent")
+	}
+}

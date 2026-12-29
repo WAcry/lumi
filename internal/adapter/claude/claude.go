@@ -133,6 +133,7 @@ type session struct {
 	hasHistory        bool
 	restarted         chan struct{}
 	restartCmd        *exec.Cmd
+	fullDeclined      bool
 	processDone       chan struct{}
 	id                string
 	cwd               string
@@ -192,7 +193,7 @@ func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session
 	s.proc = proc
 	s.term = newTerminal(p)
 	go s.term.read()
-	go s.watchStartup()
+	go s.watchStartup(s.processDone)
 	go s.wait(unmount)
 	return s, nil
 }
@@ -218,6 +219,18 @@ func (s *session) wait(unmount func()) {
 	state, err := s.proc.Wait()
 	s.mu.Lock()
 	close(s.processDone)
+	// "No, exit" ends Claude with status 1, including when answered natively.
+	// Keep the original submit waiting for the previous mode to be ready.
+	if !s.closing && s.restarted != nil && s.restartCmd == nil && err == nil && state.ExitCode() == 1 {
+		for id, q := range s.requests {
+			if q.bypass {
+				s.resolve(id)
+				s.fullDeclined = true
+				s.restartCmd, err = s.resumeCommand(s.effective.Permission)
+				break
+			}
+		}
+	}
 	if cmd := s.restartCmd; cmd != nil && !s.closing {
 		s.restartCmd = nil
 		var p ptyDevice
@@ -229,7 +242,7 @@ func (s *session) wait(unmount func()) {
 			s.state, s.ready = "", false
 			s.term.replace(p)
 			s.mu.Unlock()
-			go s.watchStartup()
+			go s.watchStartup(s.processDone)
 			go s.wait(unmount)
 			return
 		}
