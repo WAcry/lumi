@@ -13,13 +13,14 @@ const cardHeight = 56
 const slot = (row: Row) => row.kind === 'request' ? cardHeight + 4 : rowHeight
 const rowId = (key: string) => 'row-' + encodeURIComponent(key)
 
-export function ThreadTree({ store, appearance }: { store: IndexStore, appearance: Appearance }) {
+export function ThreadTree({ store, appearance, selected }: {
+  store: IndexStore, appearance: Appearance, selected?: { host: string, thread: string }
+}) {
   const indexes = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [closed, setClosed] = useState(new Set(['archive']))
   const rows = useMemo(() => flatten(indexes, closed), [indexes, closed])
   const positions = useMemo(() => new Map(rows.map((r, i) => [r.key, i])), [rows])
   const [cursor, setCursor] = useState('')
-  const [selected, setSelected] = useState('')
   const [drag, setDrag] = useState('')
   const [menu, setMenu] = useState<MenuState>()
   const [now, setNow] = useState(Date.now)
@@ -61,10 +62,8 @@ export function ThreadTree({ store, appearance }: { store: IndexStore, appearanc
   }
   function open(row: Row, newPane: boolean) {
     if (!row.thread) return toggle(row)
-    setSelected(row.thread.id)
-    // Until the pane strip lands, expose the navigation intent and selection.
     box.current?.dispatchEvent(new CustomEvent('lumi-open', {
-      bubbles: true, detail: { host: row.index!.host, thread: row.thread.id, newPane },
+      bubbles: true, detail: { host: row.index!.host, thread: row.thread.id, request: row.attention?.request?.id, newPane },
     }))
   }
   const key = useEffectEvent((e: KeyboardEvent) => {
@@ -114,7 +113,7 @@ export function ThreadTree({ store, appearance }: { store: IndexStore, appearanc
             data-kind={row.kind} data-active={current === item.index} data-thread={thread?.id}
             data-dim={thread?.loaded === false || connection?.state === 'reconnecting'}
             aria-expanded={row.expanded} aria-level={row.depth + 1}
-            aria-selected={thread ? selected === thread.id && !row.attention : undefined}
+            aria-selected={thread ? selected?.thread === thread.id && selected.host === row.index?.host && !row.attention : undefined}
             style={{
               height: row.kind === 'request' ? cardHeight : rowHeight, transform: 'translateY(' + item.start + 'px)',
               paddingLeft: row.kind === 'request' ? undefined : 10 + Math.max(0, row.depth - 1) * 14,

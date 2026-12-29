@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from 'lucide-react'
 import type { Appearance } from '../shared/messages'
 import type { IndexStore } from './indexStore'
 import { ThreadTree } from './ThreadTree'
+import { color, Pane } from './pane/Pane'
+import type { Target } from './threadStore'
 
 interface Props {
   store: IndexStore
@@ -11,6 +13,10 @@ interface Props {
 }
 
 export function App({ store, appearance, mac }: Props) {
+  const [selected, select] = useState<Target & { host: string, thread: string }>()
+  const accent = useSyncExternalStore(store.subscribe, () => selected
+    ? color(appearance, selected.host, store.getSnapshot().find(m => m.host === selected.host)?.threads.get(selected.thread))
+    : appearance.accent)
   const [width, setWidth] = useState(240)
   const [collapsed, setCollapsed] = useState(false)
   const [peek, setPeek] = useState(false)
@@ -39,9 +45,15 @@ export function App({ store, appearance, mac }: Props) {
       setError((event as CustomEvent<string>).detail)
       timer = window.setTimeout(() => setError(''), 4500)
     }
+    function open(event: Event) {
+      select((event as CustomEvent).detail)
+      setPeek(false)
+    }
+    window.addEventListener('lumi-open', open)
     window.addEventListener('keydown', key)
     window.addEventListener('lumi-error', notify)
     return () => {
+      window.removeEventListener('lumi-open', open)
       window.removeEventListener('keydown', key)
       window.removeEventListener('lumi-error', notify)
       clearTimeout(timer)
@@ -49,7 +61,7 @@ export function App({ store, appearance, mac }: Props) {
     }
   }, [])
 
-  const style = { '--accent': appearance.accent, '--width': width + 'px' } as CSSProperties
+  const style = { '--accent': accent, '--width': width + 'px' } as CSSProperties
   return <div className="frame" style={style} data-mac={mac} data-collapsed={collapsed}
     data-peek={peek} data-resizing={resizing}>
     <div className="drag-region" />
@@ -69,7 +81,7 @@ export function App({ store, appearance, mac }: Props) {
       <button className="search" aria-disabled="true">
         <Search size={15} />搜索或新建…<kbd>{mac ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
-      <ThreadTree store={store} appearance={appearance} />
+      <ThreadTree store={store} appearance={appearance} selected={selected} />
       <footer>
         <button aria-label="新建线程" aria-disabled="true"><Plus size={18} /></button>
         <button aria-label="设置" aria-disabled="true"><Settings /></button>
@@ -87,7 +99,10 @@ export function App({ store, appearance, mac }: Props) {
         onLostPointerCapture={() => setResizing(false)}
       />
     </aside>
-    <main><section className="card">选择一个线程</section></main>
+    <main>{selected
+      ? <Pane key={selected.host + '/' + selected.thread} store={store} appearance={appearance}
+          host={selected.host} threadId={selected.thread} target={selected} close={() => select(undefined)} />
+      : <section className="card">选择一个线程</section>}</main>
     {error && <div className="error" role="alert">{error}</div>}
   </div>
 }

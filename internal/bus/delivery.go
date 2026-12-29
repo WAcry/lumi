@@ -366,14 +366,15 @@ func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 		for i, m := range c.Pending {
 			if accepted, checked := found[m.ID]; checked && m.State == ledger.Delivering {
 				if accepted {
-					c.ack(i)
 					origin := core.OriginAgent
 					if m.From == User {
 						origin = core.OriginUser
 					} else if m.From == lumi {
 						origin = core.OriginLumi
 					}
-					c.record(id, core.Event{Kind: core.EvInput, Origin: origin, Markers: []core.MessageID{m.ID}, Text: m.Text, Parts: m.Parts})
+					e := core.Event{Kind: core.EvInput, Origin: origin, Markers: []core.MessageID{m.ID}, Text: m.Text}
+					c.ack(i, &e)
+					c.record(id, e)
 				} else {
 					c.Pending[i].State = ledger.Stored
 				}

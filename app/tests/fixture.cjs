@@ -44,7 +44,7 @@ function buildApprovalFixture(dir) {
   return out
 }
 
-async function fixture(t, count = 0, devURL = '') {
+async function fixture(t, count = 0, devURL = '', prepare) {
   const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
   const dir = tmp.path
   let app, server
@@ -87,6 +87,7 @@ async function fixture(t, count = 0, devURL = '') {
     }
   }
   await start()
+  await prepare?.(cli, env)
   if (count === 30) {
     for (const [i, task] of ['echo', 'run', 'echo', 'approval', 'questions'].entries()) {
       cli('send', seeded[i].id, task)

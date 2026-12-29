@@ -83,6 +83,17 @@ type Event struct {
 	Settings *Settings `json:"settings,omitempty"`
 	// Parts preserves a person's original chips on EvInput for history and replay.
 	Parts []Part `json:"parts,omitempty"`
+	// Delivered preserves each non-user message in an EvInput batch, without
+	// the source labels and framing sent to the model.
+	Delivered []Delivered `json:"delivered,omitempty"`
+}
+
+type Delivered struct {
+	ID      MessageID `json:"id"`
+	From    ThreadID  `json:"from"`
+	Kind    string    `json:"kind"`
+	ReplyTo MessageID `json:"replyTo,omitempty"`
+	Text    string    `json:"text"`
 }
 
 // State is what the harness itself reports about its session.
