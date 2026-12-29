@@ -2,6 +2,9 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { fixture } = require('./fixture.cjs')
 
+// Tracked files: rewrite them only when asked (LUMI_SCREENSHOTS=1).
+const shots = !!process.env.LUMI_SCREENSHOTS
+
 async function screenshots({ app, page }, name) {
   for (const theme of ['light', 'dark']) {
     await app.evaluate(({ nativeTheme }, value) => { nativeTheme.themeSource = value }, theme)
@@ -12,7 +15,7 @@ async function screenshots({ app, page }, name) {
       await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {})))
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     })
-    await page.screenshot({ path: 'screenshots/' + name + '-' + theme + '.png', scale: 'css', animations: 'disabled' })
+    await page.screenshot({ path: shots && 'screenshots/' + name + '-' + theme + '.png', scale: 'css', animations: 'disabled' })
   }
 }
 

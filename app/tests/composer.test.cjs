@@ -64,6 +64,9 @@ async function setup(t, count = 0) {
   return { ...f, id, other, box, press, text, chip, menu, option, field, inputs, pick }
 }
 
+// Tracked files: rewrite them only when asked (LUMI_SCREENSHOTS=1).
+const shots = !!process.env.LUMI_SCREENSHOTS
+
 async function screenshots({ app, page }, name) {
   await page.mouse.move(20, 80)
   for (const theme of ['light', 'dark']) {
@@ -73,7 +76,7 @@ async function screenshots({ app, page }, name) {
       await document.fonts.ready
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
     })
-    const png = await page.screenshot({ path: 'screenshots/composer' + name + '-' + theme + '.png',
+    const png = await page.screenshot({ path: shots && 'screenshots/composer' + name + '-' + theme + '.png',
       scale: 'css', animations: 'disabled' })
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 720])
   }

@@ -16,7 +16,7 @@ npm test
 - `dev` 启动 Vite 和 Electron，渲染进程支持 React Fast Refresh 和 CSS 热更新。改主进程或 preload 后重启开发命令。
 - `build` 构建仓库的 `cmd/lumid` 到 `resources/`，检查 TypeScript，输出到 `dist/`。用 `npx electron .` 打开生产构建。指定 `LUMI_BIN` 可以跳过 Go 构建并使用已有程序。
 - `LUMI_HOME` 默认是用户目录下的 `.lumi`。`LUMI_REMOTES` 是逗号分隔的 SSH 主机名或 URI，例如 `ssh://lumi@127.0.0.1:2222,workbox`。远程需已安装 lumid。可用 `LUMI_SSH` 指定 SSH 程序。
-- `test` 会重新构建、运行单元和 Electron 测试、更新下方六张截图。测试使用独立临时目录，将默认实例和线程都明确设为 `fake`，并清空远程列表。手动开发时仅设置 `LUMI_FAKE=1` 会注册假适配器，仍需指定 `-H fake` 或配置默认实例。
+- `test` 会重新构建、运行单元和 Electron 测试。设置 `LUMI_SCREENSHOTS=1` 时才会重写 [screenshots](screenshots/) 里的截图。测试使用独立临时目录，将默认实例和线程都明确设为 `fake`，并清空远程列表。手动开发时仅设置 `LUMI_FAKE=1` 会注册假适配器，仍需指定 `-H fake` 或配置默认实例。
 
 ## 目录
 
