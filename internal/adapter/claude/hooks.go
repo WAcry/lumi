@@ -1,0 +1,187 @@
+package claude
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/WAcry/lumi/internal/core"
+)
+
+func hookSettings(url string) []byte {
+	hooks := map[string]any{}
+	for _, event := range []string{"PermissionRequest", "PreToolUse", "Interrupt", "StopFailure", "Notification", "PreCompact", "PostCompact"} {
+		timeout := 10
+		if event == "PermissionRequest" || event == "PreToolUse" {
+			timeout = 86400
+		}
+		group := map[string]any{"hooks": []any{map[string]any{"type": "http", "url": url, "timeout": timeout}}}
+		if event == "PreToolUse" {
+			group["matcher"] = "^AskUserQuestion$"
+		}
+		hooks[event] = []any{group}
+	}
+	data, _ := json.Marshal(map[string]any{"hooks": hooks})
+	return data
+}
+
+type hookInput struct {
+	Event          string          `json:"hook_event_name"`
+	Agent          string          `json:"agent_id"`
+	Tool           string          `json:"tool_name"`
+	Input          json.RawMessage `json:"tool_input"`
+	Summary        string          `json:"compact_summary"`
+	Details        string          `json:"error_details"`
+	Message, Error string
+}
+
+type request struct {
+	kind   core.RequestKind
+	answer chan core.Resolution
+}
+
+// The model receives a permission denial as a tool error, with no other
+// indication that a person refused it.
+const declined = "The user declined this tool call in Lumi."
+
+func (s *session) ask(r core.Request) *request {
+	q := &request{kind: r.Kind, answer: make(chan core.Resolution, 1)}
+	s.requests[r.ID] = q
+	s.emit(core.Event{Kind: core.EvRequest, TurnID: s.turn, Request: &r})
+	return q
+}
+
+func (s *session) resolve(id string) {
+	if q := s.requests[id]; q != nil {
+		delete(s.requests, id)
+		close(q.answer)
+		s.emit(core.Event{Kind: core.EvRequestResolved, TurnID: s.turn, Request: &core.Request{ID: id, Kind: q.kind}})
+	}
+}
+
+func (s *session) Resolve(ctx context.Context, id string, r core.Resolution) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	q := s.requests[id]
+	if q == nil {
+		s.mu.Unlock()
+		return errors.New("unknown or resolved Claude Code request")
+	}
+	if q.kind == core.RequestTrust {
+		s.mu.Unlock()
+		return s.answerTrust(ctx, r.Allow)
+	}
+	q.answer <- r
+	s.resolve(id)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *session) hook(w http.ResponseWriter, r *http.Request) {
+	var h hookInput
+	if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if h.Event == "PermissionRequest" || h.Event == "PreToolUse" {
+		if response := s.approve(r.Context(), h); response != nil {
+			json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": response})
+			return
+		}
+	} else if h.Agent == "" {
+		s.mu.Lock()
+		switch h.Event {
+		case "Interrupt":
+			if s.turn != "" {
+				s.interrupted = true
+			}
+		case "StopFailure":
+			if s.turn != "" {
+				s.failure = cmp.Or(h.Details, h.Error)
+			}
+		case "Notification":
+			s.emit(core.Event{Kind: core.EvNotice, Text: h.Message})
+		case "PreCompact":
+			s.emit(core.Event{Kind: core.EvNotice, Text: "Compacting conversation"})
+		case "PostCompact":
+			s.emit(core.Event{Kind: core.EvCompacted, Text: h.Summary})
+		}
+		s.mu.Unlock()
+	}
+	w.Write([]byte("{}"))
+}
+
+func (s *session) approve(ctx context.Context, h hookInput) map[string]any {
+	req := core.Request{ID: rand.Text(), Kind: core.RequestPermission, Tool: h.Tool, Title: h.Tool, Detail: string(h.Input)}
+	if h.Event == "PreToolUse" {
+		if h.Tool != "AskUserQuestion" {
+			return nil
+		}
+		req.Kind = core.RequestQuestion
+		var in struct {
+			Questions []struct {
+				Header, Question string
+				Options          []core.Option
+				MultiSelect      bool
+			}
+		}
+		if json.Unmarshal(h.Input, &in) != nil || len(in.Questions) == 0 {
+			return nil
+		}
+		for _, q := range in.Questions {
+			req.Questions = append(req.Questions, core.Question{Header: q.Header, Text: q.Question, Options: q.Options, Multi: q.MultiSelect})
+		}
+		req.Title = req.Questions[0].Text
+	} else {
+		var in struct {
+			Command  string
+			FilePath string `json:"file_path"`
+		}
+		json.Unmarshal(h.Input, &in)
+		if detail := cmp.Or(in.Command, in.FilePath); detail != "" {
+			req.Title += ": " + strings.SplitN(detail, "\n", 2)[0]
+		}
+	}
+	s.mu.Lock()
+	if s.exited || s.closing {
+		s.mu.Unlock()
+		return nil
+	}
+	q := s.ask(req)
+	s.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		// The hook was withdrawn or timed out.
+		s.mu.Lock()
+		s.resolve(req.ID)
+		s.mu.Unlock()
+		return nil
+	case r, ok := <-q.answer:
+		if !ok {
+			return nil
+		}
+		out := map[string]any{"hookEventName": h.Event}
+		if req.Kind == core.RequestQuestion {
+			var input map[string]any
+			json.Unmarshal(h.Input, &input)
+			input["answers"] = r.Answers
+			out["permissionDecision"] = "allow"
+			out["updatedInput"] = input
+		} else {
+			decision := map[string]string{"behavior": "allow"}
+			if !r.Allow {
+				decision["behavior"] = "deny"
+				decision["message"] = strings.TrimSpace(declined + " " + r.Message)
+			}
+			out["decision"] = decision
+		}
+		return out
+	}
+}
