@@ -1,0 +1,38 @@
+# Running the phase 0 daemon
+
+`lumid serve` runs in the foreground. Use `lumid serve --detach` to start
+a persistent local daemon. The SSH entry point `lumid attach` starts it on
+demand. Keep stdout free for protocol frames. The log is `logs/lumid.log`
+under `LUMI_HOME` (default `~/.lumi`).
+
+The optional `config.json` in that directory can define an instance per
+account and a wake limit per tree. For example
+
+```json
+{
+  "default": "claude",
+  "wakeBudget": 30,
+  "instances": [
+    {
+      "id": "work",
+      "name": "Work",
+      "harness": "codex",
+      "configDir": "/home/me/.codex-work",
+      "env": {"EXAMPLE": "secret:WORK_VALUE"}
+    }
+  ]
+}
+```
+
+Use `-H work` to select this instance. Built-in ids match the registered
+harness names. The daemon resolves `secret:WORK_VALUE` from its own environment.
+Configuration changes take effect at daemon startup.
+
+For offline development set `LUMI_HOME` to a fresh temporary directory and
+`LUMI_FAKE=1` before starting the daemon. `lumid new -H fake "hello"` uses
+the echo adapter. A non-default Windows home has its own named pipe.
+
+Run `go run ./scripts/dist` from the module root. `lumid remote install HOST`
+looks for the Linux or macOS binary beside the CLI, in its `dist` subdirectory,
+then in `./dist`. The SSH host needs a POSIX shell, `uname`, and either
+`sha256sum` or `shasum`. `LUMI_SSH` can select a test ssh executable.

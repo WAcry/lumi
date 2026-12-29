@@ -50,7 +50,7 @@ done | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1nr -k2,2nr -k3,3nr | h
 
 func Dial(ctx context.Context, host string) (io.ReadWriteCloser, error) {
 	command := `v=$(` + latest + `)
-exec "$HOME/.lumi/bin/` + "$" + "{v:-" + proto.Version + "}" + `/lumid" attach`
+exec "$HOME/.lumi/bin/${v:-` + proto.Version + `}/lumid" attach`
 	cmd, err := ssh(ctx, host, command)
 	if err != nil {
 		return nil, err

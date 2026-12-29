@@ -32,7 +32,7 @@ func adapters(home string) map[core.Harness]core.Adapter {
 	return registry
 }
 
-func Serve(ctx context.Context, home string) error {
+func Serve(ctx context.Context, home string) (err error) {
 	logs := filepath.Join(home, "logs")
 	if err := os.MkdirAll(logs, 0700); err != nil {
 		return err
@@ -45,6 +45,11 @@ func Serve(ctx context.Context, home string) error {
 	old := slog.Default()
 	defer slog.SetDefault(old)
 	slog.SetDefault(slog.New(slog.NewTextHandler(log, nil)))
+	defer func() {
+		if err != nil {
+			slog.Error("daemon stopped", "error", err)
+		}
+	}()
 	ln, err := listen(home)
 	if err != nil {
 		return err

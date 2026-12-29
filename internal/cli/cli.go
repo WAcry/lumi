@@ -72,7 +72,12 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return conn.Close()
+		// Wait for configuration, migrations and recovery to finish.
+		client, err := proto.Connect(conn)
+		if err != nil {
+			return err
+		}
+		return client.Close()
 	case "attach":
 		if len(args) != 0 || host != "" {
 			return errors.New(usage)
