@@ -24,7 +24,7 @@ commands, subscriptions, `thread.page`, `thread.around`, `caps.list`, `fs.search
 
 | op | args | result |
 |---|---|---|
-| status | {} | version, machine, connections, threads |
+| status | {} | version, machine, connections, threads, instances, default |
 | thread.create | task or parts, optional harness (instance id), model, effort, permission, cwd, name | thread id |
 | thread.send | to, message or parts, optional urgent | message id |
 | thread.configure | thread, settings | true |
@@ -53,6 +53,11 @@ commands, subscriptions, `thread.page`, `thread.around`, `caps.list`, `fs.search
 removes the inbox entry. Session readiness still comes from the adapter.
 
 ### Composer and settings
+
+`status.instances` lists the available harness instances in id order, including
+built-ins, as `{id, harness, name?, color?}`. `status.default` is the default
+instance id. Launch arguments, environment and other private configuration
+are never included.
 
 People can supply a `parts` array in place of a task or message. Each element
 has a `kind` and the fields below. The rendered text concatenates parts exactly

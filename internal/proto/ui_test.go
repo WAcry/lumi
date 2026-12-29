@@ -16,6 +16,23 @@ import (
 	"github.com/WAcry/lumi/internal/ledger"
 )
 
+func TestStatusPublicInstances(t *testing.T) {
+	s := setup(t)
+	s.SetInstances(map[string]core.Instance{
+		"work": {Harness: fake.Harness, Name: "Work", Color: "#abcdef",
+			Env: map[string]string{"TOKEN": "private"}, Args: []string{"private"}, Binary: "private", ConfigDir: "private"},
+		"fake": {Harness: fake.Harness},
+	}, "work")
+	var status struct {
+		Default   string
+		Instances json.RawMessage
+	}
+	must(t, connect(t, s).Call("status", nil, &status))
+	if status.Default != "work" || string(status.Instances) != `[{"id":"fake","harness":"fake"},{"id":"work","harness":"fake","name":"Work","color":"#abcdef"}]` {
+		t.Fatal("unexpected instance metadata")
+	}
+}
+
 func TestDraftAndDevicePreferences(t *testing.T) {
 	s := setup(t)
 	c := connect(t, s)

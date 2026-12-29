@@ -1,0 +1,175 @@
+import { EditorState } from '@codemirror/state'
+import { EditorView, keymap, placeholder } from '@codemirror/view'
+import { history, historyKeymap, standardKeymap, insertNewline } from '@codemirror/commands'
+import { initial, label, read, replace, restoreDeleted, threadMime, type Inline, type Target } from './parts'
+import { suggestions, type Menu } from './suggest'
+
+declare global {
+  interface Window { getPathForFile(file: File): string }
+}
+
+interface Actions {
+  changed(state: EditorState): void
+  send(): void
+  attach(file: File): void
+  error(message: string): void
+  menu(menu?: Menu): void
+}
+
+// An external clipboard must not be able to invent invisible reference bindings.
+const clipboardMime = 'application/x-lumi-parts'
+let clipboard: { token: string, host: string, parts: Inline[] } | undefined
+
+export function mount(parent: HTMLElement, parts: Inline[], target: () => Target, actions: Actions) {
+  let composing = false, pending = 0
+  const blocked = (): boolean => composing || view.compositionStarted
+  function state(parts: Inline[]): EditorState {
+    const { field, ...content } = initial(parts, target)
+    return EditorState.create({
+      ...content,
+      extensions: [
+        field, restoreDeleted, history(), EditorState.lineSeparator.of('\n'), EditorView.lineWrapping,
+        keymap.of([...historyKeymap, ...standardKeymap]), placeholder('输入消息…'),
+        EditorView.contentAttributes.of({ 'aria-label': '消息', 'aria-multiline': 'true', 'aria-autocomplete': 'list' }),
+        EditorView.updateListener.of(update => {
+          if (blocked() || (!update.docChanged && !update.selectionSet)) return
+          if (update.docChanged) actions.changed(update.state)
+          if (update.transactions.some(tr => tr.isUserEvent('input.lumi'))) menu.close()
+          else void menu.update()
+        }),
+      ],
+    })
+  }
+  const view = new EditorView({ parent, state: state(parts) })
+  const menu = suggestions(view, target, actions.menu, blocked)
+  const events = new AbortController()
+  const capture = { capture: true, signal: events.signal }
+  const selection = () => view.state.selection.main
+  const insert = (parts: Inline[], { from, to }: { from: number, to: number } = selection()) =>
+    replace(view, target, from, to, parts)
+  view.contentDOM.addEventListener('blur', menu.close, capture)
+  parent.addEventListener('compositionstart', () => {
+    composing = true
+    menu.close()
+  }, capture)
+  parent.addEventListener('compositionend', () => {
+    composing = false
+    pending = requestAnimationFrame(() => {
+      if (!blocked()) {
+        actions.changed(view.state)
+        void menu.update()
+      }
+    })
+  }, capture)
+  parent.addEventListener('beforeinput', e => {
+    // Chromium can emit a non-composing paragraph edit during IME confirmation.
+    if (blocked() && (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak')) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  }, capture)
+  parent.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229 || blocked()) {
+      if (e.key === 'Enter') e.stopPropagation()
+      return
+    }
+    const newline = e.key === 'Enter' && e.shiftKey
+    const handled = !newline && menu.key(e.key)
+    if (!handled && e.key !== 'Enter') return
+    e.preventDefault()
+    e.stopPropagation()
+    if (newline) insertNewline(view)
+    else if (!handled && !e.repeat) actions.send()
+  }, capture)
+
+  function addFiles(files: FileList, range: { from: number, to: number } = selection()) {
+    const paths: Inline[] = []
+    for (const file of files) {
+      if (file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name)) actions.attach(file)
+      else if (target().host) actions.error('远程线程只能接收本机图片')
+      else {
+        const path = window.getPathForFile(file)
+        if (path) {
+          if (paths.length) paths.push({ kind: 'text', text: ' ' })
+          paths.push({ kind: 'file', path })
+        } else actions.error('无法获取本机文件路径')
+      }
+    }
+    if (paths.length) insert(paths, range)
+    view.focus()
+  }
+
+  for (const kind of ['copy', 'cut', 'paste'] as const) parent.addEventListener(kind, e => {
+    const data = e.clipboardData
+    if (!data || blocked()) return
+    const { from, to } = selection()
+    if (kind === 'paste') {
+      if (data.files.length) addFiles(data.files)
+      else if (clipboard && clipboard.host === target().host && data.getData(clipboardMime) === clipboard.token) {
+        insert(clipboard.parts)
+      } else if (data.types.includes('text/plain')) {
+        insert([{ kind: 'text', text: data.getData('text/plain').replaceAll('\r\n', '\n').replaceAll('\r', '\n') }])
+      } else return
+    } else {
+      if (from === to) return
+      const parts = read(view.state, from, to)
+      data.setData('text/plain', parts.map(p => label(p, target())).join(''))
+      clipboard = undefined
+      if (parts.some(p => p.kind !== 'text')) {
+        clipboard = { host: target().host, token: crypto.randomUUID(), parts }
+        data.setData(clipboardMime, clipboard.token)
+      }
+      if (kind === 'cut') insert([])
+    }
+    e.preventDefault()
+    e.stopPropagation()
+  }, capture)
+
+  const cursor = document.createElement('div')
+  cursor.className = 'composer-caret'
+  const hide = () => cursor.remove()
+  for (const kind of ['dragover', 'drop'] as const) parent.addEventListener(kind, e => {
+    const data = e.dataTransfer
+    if (!data || (!data.types.includes(threadMime) && !data.types.includes('Files'))) return
+    e.preventDefault()
+    e.stopPropagation()
+    hide()
+    if (blocked()) return
+    const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }, false)
+    if (kind === 'dragover') {
+      data.dropEffect = 'copy'
+      const rect = view.coordsAtPos(pos)
+      if (rect) {
+        cursor.style.left = rect.left + 'px'
+        cursor.style.top = rect.top + 'px'
+        cursor.style.height = rect.bottom - rect.top + 'px'
+        parent.append(cursor)
+      }
+    } else if (data.types.includes(threadMime)) {
+      const id = data.getData(threadMime)
+      if (!target().threads.has(id)) return actions.error('只能引用同一台机器上的线程')
+      view.focus()
+      insert([{ kind: 'thread', id }], { from: pos, to: pos })
+    } else addFiles(data.files, { from: pos, to: pos })
+  }, capture)
+  parent.addEventListener('dragleave', hide, capture)
+  document.addEventListener('dragend', hide, capture)
+
+  return {
+    view, addFiles, blocked,
+    reset(parts: Inline[] = []) {
+      menu.close()
+      view.setState(state(parts))
+      actions.changed(view.state)
+    },
+    destroy() {
+      events.abort()
+      cancelAnimationFrame(pending)
+      hide()
+      menu.close()
+      view.destroy()
+    },
+  }
+}
+
+export type Editor = ReturnType<typeof mount>

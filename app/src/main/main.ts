@@ -41,11 +41,12 @@ function connect(win: BrowserWindow) {
       return
     }
     const client = clients.get(data?.host)
-    if (data?.t === 'cmd') {
+    if (data?.t === 'cmd' || data?.t === 'upload') {
       const fail = (error: string) => send({ t: 'res', id: data.id, ok: false, error })
       if (!client) return fail('未知机器')
-      if (!OPS.has(data.op) || typeof data.args !== 'object' || !data.args) return fail('不支持的操作')
-      client.command(data.op, data.args).then(
+      if (data.t === 'cmd' && (!OPS.has(data.op) || typeof data.args !== 'object' || !data.args)) return fail('不支持的操作')
+      const result = data.t === 'upload' ? client.upload(data.name, data.data) : client.command(data.op, data.args)
+      result.then(
         result => send({ t: 'res', id: data.id, ok: true, result }),
         error => fail(error.message))
     } else if ((data?.t === 'sub' || data?.t === 'unsub') && client && TOPIC.test(data.topic)) {

@@ -1,0 +1,417 @@
+const assert = require('node:assert/strict')
+const { test } = require('node:test')
+const { createConnection } = require('node:net')
+const { join, resolve } = require('node:path')
+const { readFileSync, writeFileSync, readdirSync } = require('node:fs')
+const { setTimeout: delay } = require('node:timers/promises')
+const { address } = require('../dist/main/transport')
+const { Client } = require('../dist/main/client')
+const { fixture } = require('./fixture.cjs')
+
+// Read the actual ledger through a second connection, independent of the renderer.
+async function snapshot(dir, topic) {
+  const { promise, resolve, reject } = Promise.withResolvers()
+  const client = new Client(() => {
+    const socket = createConnection(address(dir))
+    return { input: socket, output: socket, close: () => socket.destroy() }
+  }, update => {
+    if (update.t === 'snapshot') resolve(update.data)
+    if (update.t === 'connection' && update.error) reject(Error(update.error))
+  })
+  client.subscribe(topic)
+  client.start()
+  const timer = setTimeout(() => reject(Error('snapshot timeout')), 5000)
+  try { return await promise } finally { clearTimeout(timer); client.close() }
+}
+
+async function until(fn) {
+  for (let i = 0; i < 100; i++) {
+    const result = await fn()
+    if (result) return result
+    await delay(40)
+  }
+  assert.fail('timed out waiting for ' + fn)
+}
+
+async function setup(t, count = 0) {
+  const f = await fixture(t, count)
+  const { dir, page, cli } = f
+  const create = name => {
+    const id = cli('new', '-H', 'fake', '-C', process.cwd(), 'echo')
+    cli('rename', id, name)
+    return id
+  }
+  const other = count ? f.seeded[2].id : create('tests')
+  const id = count ? f.seeded[1].id : create('shipping-fix')
+  await page.locator('[data-thread="' + id + '"]').first().waitFor()
+  await page.evaluate(id => { location.hash = 'composer/' + id }, id)
+  const box = page.locator('.cm-content')
+  await box.focus()
+  const press = key => page.keyboard.press(key)
+  const text = text => page.keyboard.insertText(text)
+  const chip = kind => page.locator('.chip[data-kind=' + kind + ']')
+  const menu = page.getByRole('listbox')
+  const option = kind => menu.locator('[data-kind=' + kind + ']').first()
+  const field = kind => page.locator('.composer-pill[data-field=' + kind + ']')
+  const inputs = async (thread = id) => (await snapshot(dir, 'thread/' + thread)).filter(e => e.kind === 'input')
+  async function pick(query, kind, key = 'Enter') {
+    await text(query)
+    await option(kind).waitFor()
+    if (key === 'click') await option(kind).click()
+    else await press(key)
+    await chip(kind).waitFor()
+  }
+  return { ...f, id, other, box, press, text, chip, menu, option, field, inputs, pick }
+}
+
+async function screenshots({ app, page }, name) {
+  await page.mouse.move(20, 80)
+  for (const theme of ['light', 'dark']) {
+    await app.evaluate(({ nativeTheme }, theme) => { nativeTheme.themeSource = theme }, theme)
+    await page.emulateMedia({ colorScheme: theme })
+    await page.evaluate(async () => {
+      await document.fonts.ready
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+    })
+    const png = await page.screenshot({ path: 'screenshots/composer' + name + '-' + theme + '.png',
+      scale: 'css', animations: 'disabled' })
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 720])
+  }
+}
+
+async function pasteImage({ page, press }) {
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 128
+    canvas.height = 88
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#f9e4d7'
+    ctx.fillRect(0, 0, 128, 88)
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(12, 12, 104, 64)
+    ctx.fillStyle = '#d97a4a'
+    for (const [i, height] of [12, 28, 20, 44, 32].entries()) ctx.fillRect(24 + i * 17, 68 - height, 12, height)
+    const png = await new Promise(resolve => canvas.toBlob(resolve))
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+  })
+  await press('Control+v')
+  await page.locator('.chip[data-kind=image] img').waitFor()
+}
+
+test('composer menus, chips, atomic undo, image paste, draft reload and durable parts', async t => {
+  const f = await setup(t)
+  const { page, box, text, menu, option, press, pick, chip, other, inputs } = f
+  for (const word of ['a@b.co', 'C:\\src\\$foo', '/dir/@foo', '\n/compact']) {
+    await text(word)
+    assert.equal(await menu.count(), 0)
+    await press('Control+a')
+    await press('Backspace')
+  }
+  await pick('$rev', 'skill', 'Tab')
+  await press('Backspace')
+  assert.equal(await chip('skill').count(), 0)
+  await press('Control+z')
+  await chip('skill').waitFor()
+  await press('Control+Home')
+  await text('前缀')
+  await page.getByRole('alert').waitFor()
+  assert.equal(await page.getByRole('button', { name: '发送' }).isDisabled(), true)
+  await press('Control+z')
+  await press('Control+End')
+  await text(' $')
+  await option('tool').waitFor()
+  assert.equal(await option('skill').count(), 0)
+  await press('Escape')
+  await press('Backspace')
+  await text('检查 ')
+  await pick('@package.json', 'file', 'click')
+  await text('，用 ')
+  await pick('$look', 'tool')
+  await text(' 核对，再请 ')
+  await pick('@tsts', 'thread')
+  assert.equal(await chip('thread').innerText(), 'tests')
+  await pasteImage(f)
+  await text(' 通知 @')
+  await option('thread').waitFor()
+  await option('file').waitFor()
+  await press('ArrowDown')
+  await press('ArrowUp')
+  assert.equal(await option('thread').getAttribute('aria-selected'), 'true')
+  await screenshots(f, '')
+  await press('Escape')
+  await press('Backspace')
+  await page.reload()
+  await chip('file').waitFor()
+  await chip('image').waitFor()
+  await box.focus()
+  await press('Control+End')
+  await text('维护者')
+  await press('Enter')
+  await page.locator('.cm-placeholder').waitFor()
+  const stored = await until(async () => (await inputs()).find(e => e.parts?.length))
+  const image = stored.parts.at(-1)
+  assert.equal(image.kind, 'image')
+  assert.match(image.id, /^blob_/)
+  assert.equal(readFileSync(image.path)[0], 137)
+  assert.deepEqual(stored.parts.slice(0, -1), [
+    { kind: 'skill', name: 'review', path: 'skills/review/SKILL.md' },
+    { kind: 'text', text: ' 检查 ' },
+    { kind: 'file', path: resolve('package.json') },
+    { kind: 'text', text: '，用 ' },
+    { kind: 'tool', name: 'lookup', server: 'demo' },
+    { kind: 'text', text: ' 核对，再请 ' },
+    { kind: 'thread', id: other },
+    { kind: 'text', text: ' 通知 维护者' },
+  ])
+  assert.deepEqual(f.errors, [])
+})
+
+test('late file results, debounced draft save and renamed reference', async t => {
+  const { page, text, press, menu, pick, chip, cli, other, errors } = await setup(t)
+  // Hold the first request at the port. Both responses come from the real daemon.
+  await page.evaluate(() => {
+    const post = MessagePort.prototype.postMessage
+    window.saved = []
+    MessagePort.prototype.postMessage = function(message, ...args) {
+      if (message?.op === 'draft.put') window.saved.push(message.args.parts)
+      if (message?.op === 'fs.search' && message.args.query === 'pack') {
+        window.release = () => post.call(this, message)
+      } else post.call(this, message, ...args)
+    }
+  })
+  await text('@pack')
+  await text('age-lock')
+  await menu.getByText('package-lock.json', { exact: true }).waitFor()
+  await page.evaluate(() => window.release())
+  await page.waitForFunction(() => window.saved.length > 0)
+  assert.deepEqual(await page.evaluate(() => window.saved), [[{ kind: 'text', text: '@package-lock' }]])
+  assert.equal(await menu.getByText('package.json', { exact: true }).count(), 0)
+  await press('Escape')
+  await press('Control+a')
+  await pick('@tests', 'thread')
+  cli('rename', other, 'regression')
+  await chip('thread').filter({ hasText: 'regression' }).waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('configure, command, partial tools, new thread draft and creation', async t => {
+  const f = await setup(t)
+  const { page, press, field, inputs, box, text, option, pick, dir, id } = f
+  const select = page.getByLabel('选择线程')
+  const set = async (kind, name) => {
+    await field(kind).click()
+    await page.locator('.settings-popup').getByRole('button', { name, exact: true }).click()
+  }
+  await field('model').getByText('echo · 默认').waitFor()
+  await set('model', 'echo-plus')
+  await set('effort', 'high')
+  await set('permission', '自动接受编辑')
+  const selected = { model: 'echo-plus', effort: 'high', permission: 'edits' }
+  const summary = async id => (await snapshot(dir, 'index')).threads.find(t => t.id === id)
+  assert.deepEqual((await summary(id)).settings, selected)
+  await page.reload()
+  await field('permission').getByText('自动接受编辑').waitFor()
+  await box.focus()
+  await pick('/comp', 'command')
+  await text(' 整理当前进度')
+  await field('permission').click()
+  await screenshots(f, '-permission')
+  await press('Escape')
+  await box.focus()
+  await press('Enter')
+  await page.locator('.cm-placeholder').waitFor()
+  const command = await until(async () => (await inputs()).find(e => e.parts?.length))
+  assert.deepEqual(command.parts[0], { kind: 'command', name: 'compact' })
+  await set('model', '默认')
+  assert.equal((await summary(id)).settings.model, undefined)
+  await select.selectOption('new')
+  await field('instance').getByText('fake').waitFor()
+  await field('model').getByText('echo · 默认').waitFor()
+  await screenshots(f, '-new')
+  await field('cwd').click()
+  const input = page.getByLabel('工作目录')
+  await input.fill(dir)
+  await input.press('Enter')
+  await box.focus()
+  await text('$')
+  await option('server').click()
+  await page.getByText('会话加载后才能列出工具').waitFor()
+  await press('Escape')
+  await press('Backspace')
+  await text('新任务')
+  await set('effort', 'high')
+  await select.selectOption(id)
+  await page.locator('.composer[data-thread="' + id + '"] .cm-placeholder').waitFor()
+  await select.selectOption('new')
+  await box.getByText('新任务').waitFor()
+  await page.getByRole('button', { name: '发送' }).click()
+  const created = await until(async () => {
+    const key = await select.inputValue()
+    return key !== id && key !== 'new' && key
+  })
+  const next = await summary(created)
+  assert.equal(next.cwd, dir)
+  assert.equal(next.settings.effort, 'high')
+  assert.equal(next.instance, 'fake')
+  assert.deepEqual((await inputs(created))[0].parts, [{ kind: 'text', text: '新任务' }])
+  assert.deepEqual(f.errors, [])
+})
+
+test('IME never sends or completes a chip until commit, Shift+Enter inserts one newline', async t => {
+  const { page, menu, press, text, box, inputs, errors } = await setup(t)
+  const cdp = await page.context().newCDPSession(page)
+  const compose = text => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+  await page.evaluate(() => {
+    window.keys = []
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Enter') window.keys.push([e.isTrusted, e.isComposing])
+    }, true)
+  })
+  for (const [steps, result] of [[['@', '@ni', '@nihao'], '你好'], [['$', '$に', '$にほん'], '日本']]) {
+    for (const step of steps) {
+      await compose(step)
+      assert.equal(await menu.count(), 0)
+    }
+    await press('Enter')
+    assert.equal(await menu.count(), 0)
+    await cdp.send('Input.insertText', { text: result })
+    await box.getByText(result).first().waitFor()
+    await text(' ')
+  }
+  assert.deepEqual(await page.evaluate(() => window.keys), [[true, true], [true, true]])
+  assert.equal(await box.locator('.cm-line').count(), 1)
+  assert.equal((await inputs()).length, 1)
+  await text('@')
+  await menu.waitFor()
+  await compose('に')
+  assert.equal(await menu.count(), 0)
+  await cdp.send('Input.insertText', { text: '日' })
+  await press('Escape')
+  await press('Shift+Enter')
+  await text('完成')
+  await press('Enter')
+  const stored = await until(async () => (await inputs()).find(e => e.parts?.length))
+  assert.equal(stored.parts[0].text, '你好 日本 @日\n完成')
+  assert.deepEqual(errors, [])
+})
+
+test('thread and disk file drops use actual coordinates and absolute paths', async t => {
+  const { page, box, press, text, other, chip, inputs, errors, dir } = await setup(t)
+  const cdp = await page.context().newCDPSession(page)
+  const drop = async (data, x, y) => {
+    const dispatch = type => cdp.send('Input.dispatchDragEvent', { type, x, y, data: { dragOperationsMask: 1, ...data } })
+    await dispatch('dragEnter')
+    await dispatch('dragOver')
+    const caret = await page.locator('.composer-caret').boundingBox()
+    assert(caret && Math.abs(caret.x - x) < 2)
+    await dispatch('drop')
+    assert.equal(await page.locator('.composer-caret').count(), 0)
+  }
+  await text('Left Right')
+  const { x, y } = await box.locator('.cm-line').evaluate(line => {
+    const range = document.createRange()
+    range.setStart(line.firstChild, 5)
+    range.collapse(true)
+    const rect = range.getBoundingClientRect()
+    return { x: rect.x + 0.5, y: rect.y + rect.height / 2 }
+  })
+  await drop({ items: [{ mimeType: 'application/x-lumi-thread', data: other }] }, x, y)
+  await chip('thread').waitFor()
+  assert.equal(await box.textContent(), 'Left testsRight')
+  await press('Control+z')
+  assert.equal(await box.textContent(), 'Left Right')
+  await press('Control+y')
+  await chip('thread').waitFor()
+  await drop({ items: [], files: [resolve('package.json')] }, x, y)
+  await chip('file').waitFor()
+  // A real disk image crossing two frame boundaries. Check both removal and bytes.
+  const large = Buffer.alloc(2 ** 21 + 15)
+  Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64').copy(large)
+  const path = join(dir, 'large.png')
+  writeFileSync(path, large)
+  await drop({ items: [], files: [path] }, x, y)
+  await chip('image').waitFor()
+  const blobs = join(dir, 'blobs')
+  const [name] = readdirSync(blobs)
+  assert(readFileSync(join(blobs, name)).equals(large))
+  await page.getByRole('button', { name: '移除图片' }).click()
+  await box.focus()
+  await press('Enter')
+  const stored = await until(async () => (await inputs()).find(e => e.parts?.length))
+  assert.deepEqual(stored.parts, [
+    { kind: 'text', text: 'Left ' }, { kind: 'file', path: resolve('package.json') },
+    { kind: 'thread', id: other }, { kind: 'text', text: 'Right' },
+  ])
+  assert.deepEqual(errors, [])
+})
+
+test('running turn uses steer preference and observed turn for interrupt', async t => {
+  const { page, text, press, box, inputs, cli, id, errors } = await setup(t, 30)
+  const toggle = page.getByRole('switch')
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+  await page.getByRole('button', { name: '模型' }).click()
+  await page.getByRole('button', { name: 'echo-plus' }).click()
+  await page.getByLabel('下回合生效').waitFor()
+  await toggle.click()
+  await page.reload()
+  await page.locator('[role=switch][aria-checked=false]').waitFor()
+  await toggle.click()
+  await box.focus()
+  await text('更新计划')
+  await press('Enter')
+  await until(async () => (await inputs()).some(e => e.parts?.[0]?.text === '更新计划'))
+  await page.getByRole('button', { name: '发送' }).waitFor()
+  cli('send', id, 'run')
+  await page.getByRole('button', { name: '停止' }).click()
+  await page.getByRole('button', { name: '发送' }).waitFor()
+  assert.match(cli('log', id), /interrupted/)
+  assert.deepEqual(errors, [])
+})
+
+test('trusted 1 MiB log paste stays editable and intact', async t => {
+  const { page, box, press, errors } = await setup(t)
+  const samples = []
+  for (let i = 0; i < 6; i++) {
+    await press('Control+a')
+    await page.evaluate(async () => {
+      window.payload = ('0123456789abcdef'.repeat(8).slice(1) + '\n').repeat(8192)
+      await navigator.clipboard.writeText(window.payload)
+      window.measurement = new Promise(done => {
+        const long = []
+        const observer = new PerformanceObserver(list => long.push(...list.getEntries()))
+        observer.observe({ type: 'longtask' })
+        let start, sync
+        document.addEventListener('paste', e => {
+          start = performance.now()
+          const trusted = e.isTrusted
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            const end = performance.now()
+            setTimeout(() => {
+              long.push(...observer.takeRecords())
+              observer.disconnect()
+              const tasks = long.filter(e => e.startTime < end && e.startTime + e.duration > start)
+              done({ trusted, sync, frame: end - start, longest: Math.max(0, ...tasks.map(e => e.duration)) })
+            }, 60)
+          }))
+        }, { capture: true, once: true })
+        document.querySelector('.composer-editor').addEventListener('paste', () => {
+          sync = performance.now() - start
+        }, { capture: true, once: true })
+      })
+    })
+    await press('Control+v')
+    const result = await page.evaluate(() => window.measurement)
+    assert(result.trusted && Number.isFinite(result.sync))
+    if (i) samples.push(result)
+    assert(await box.evaluate(node => node.clientHeight > 1000))
+    assert(await page.locator('.composer-card').evaluate(card => card.clientHeight <= innerHeight * .4))
+    await press('Control+a')
+    await press('Control+c')
+    assert(await page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll('\r\n', '\n') === window.payload))
+  }
+  await press('Backspace')
+  const median = key => samples.map(row => row[key]).sort((a, b) => a - b)[2].toFixed(1)
+  t.diagnostic('1 MiB paste, 5 runs (ms): median sync ' + median('sync') + ', median two rAF ' + median('frame') +
+    ', max two rAF ' + Math.max(...samples.map(s => s.frame)).toFixed(1) + ', longest task ' + Math.max(...samples.map(s => s.longest)))
+  assert.deepEqual(errors, [])
+})
