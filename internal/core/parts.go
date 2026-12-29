@@ -12,7 +12,7 @@ type Part struct {
 	Kind PartKind `json:"kind"`
 	// Text: PartText.
 	Text string `json:"text,omitempty"`
-	// ID: the thread id of PartThread.
+	// ID: the thread id of PartThread or the uploaded blob id of PartImage.
 	ID string `json:"id,omitempty"`
 	// Path: PartFile (absolute, on the thread's machine), PartSkill (as the
 	// harness listed it) and PartImage (the uploaded file).

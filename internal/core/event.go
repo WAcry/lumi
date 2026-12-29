@@ -81,6 +81,8 @@ type Event struct {
 	// Settings: on EvReady and EvTurnStarted, the settings in effect, with
 	// fields Lumi left empty filled in from the harness where known.
 	Settings *Settings `json:"settings,omitempty"`
+	// Parts preserves a person's original chips on EvInput for history and replay.
+	Parts []Part `json:"parts,omitempty"`
 }
 
 // State is what the harness itself reports about its session.

@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +22,8 @@ type Server struct {
 	DB            *ledger.DB
 	Bus           *bus.Bus
 	Machine       Machine
+	List          func(context.Context, core.ListQuery) (core.Listing, error)
+	files         fileCache
 	ping, timeout time.Duration
 	connections   atomic.Int64
 	commands      sync.Map // command id -> *pendingCommand
@@ -43,6 +44,8 @@ func NewServer(db *ledger.DB) *Server {
 type peer struct {
 	*stream
 	server  *Server
+	device  string
+	upload  *upload
 	high    chan Frame
 	low     chan *terminal
 	subs    map[string]*subscription
@@ -89,6 +92,7 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 	var hello struct {
 		T        string `json:"t"`
 		Protocol [2]int `json:"protocol"`
+		Device   string `json:"device"`
 	}
 	if json.Unmarshal(f.Data, &hello) != nil || hello.T != "hello" || hello.Protocol[0] > 1 || hello.Protocol[1] < 1 {
 		WriteFrame(p, control(map[string]any{"t": "error", "error": Error{"protocol", "no common protocol", "connection"}}))
@@ -98,6 +102,8 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 		return
 	}
 	s.connections.Add(1)
+	p.device = hello.Device
+	var cancelSearch context.CancelFunc
 	defer s.connections.Add(-1)
 	go p.writer()
 	go p.heartbeat()
@@ -117,6 +123,10 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 		if err != nil {
 			return
 		}
+		if f.Channel == BlobChannel {
+			p.receiveBlob(ctx, f.Data)
+			continue
+		}
 		if f.Channel != 0 {
 			if term := p.terminal(f.Channel); term != nil {
 				select {
@@ -135,7 +145,19 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 		case "pong":
 		case "cmd":
 			switch m.Op {
-			case "thread.interrupt", "request.resolve", "term.resize":
+			case "blob.put":
+				p.beginBlob(m)
+			case "fs.search":
+				if cancelSearch != nil {
+					cancelSearch()
+				}
+				search, stopSearch := context.WithCancel(ctx)
+				cancelSearch = stopSearch
+				go func() {
+					defer stopSearch()
+					p.command(search, m)
+				}()
+			case "thread.interrupt", "request.resolve", "term.resize", "caps.list", "thread.page", "thread.around":
 				go p.command(ctx, m)
 			default:
 				p.command(ctx, m)
@@ -208,15 +230,31 @@ type Status struct {
 	Threads     int     `json:"threads"`
 }
 type CommandArgs struct {
-	Thread     core.ThreadID   `json:"thread"`
-	Turn       int             `json:"turn,omitempty"`
-	Request    string          `json:"request"`
-	Reason     string          `json:"reason"`
-	Resolution core.Resolution `json:"resolution"`
-	Answers    []string        `json:"answers,omitempty"`
-	Channel    uint32          `json:"channel"`
-	Cols       int             `json:"cols"`
-	Rows       int             `json:"rows"`
+	Thread     core.ThreadID         `json:"thread"`
+	Before     int64                 `json:"before,omitempty"`
+	Message    core.MessageID        `json:"message,omitempty"`
+	Limit      int                   `json:"limit,omitempty"`
+	Settings   *bus.SettingsPatch    `json:"settings,omitempty"`
+	Name       string                `json:"name,omitempty"`
+	Pinned     bool                  `json:"pinned"`
+	Order      int                   `json:"order,omitempty"`
+	Archived   bool                  `json:"archived"`
+	Instance   string                `json:"instance,omitempty"`
+	Cwd        string                `json:"cwd,omitempty"`
+	Kinds      []core.CapabilityKind `json:"kinds,omitempty"`
+	Server     string                `json:"server,omitempty"`
+	Query      string                `json:"query,omitempty"`
+	Key        string                `json:"key,omitempty"`
+	Value      json.RawMessage       `json:"value,omitempty"`
+	Parts      json.RawMessage       `json:"parts,omitempty"`
+	Turn       int                   `json:"turn,omitempty"`
+	Request    string                `json:"request"`
+	Reason     string                `json:"reason"`
+	Resolution core.Resolution       `json:"resolution"`
+	Answers    []string              `json:"answers,omitempty"`
+	Channel    uint32                `json:"channel"`
+	Cols       int                   `json:"cols"`
+	Rows       int                   `json:"rows"`
 }
 
 type response struct {
@@ -229,15 +267,23 @@ type pendingCommand struct {
 	response response
 }
 
-func (p *peer) command(ctx context.Context, m Packet) {
-	reply := func(r response) {
-		p.send(control(Packet{T: "res", ID: m.ID, OK: r.Error == nil, Result: r.Result, Error: r.Error}))
+func (p *peer) respond(id string, r response) {
+	f := control(Packet{T: "res", ID: id, OK: r.Error == nil, Result: r.Result, Error: r.Error})
+	if len(f.Data) > MaxFrame-4 {
+		f = control(Packet{T: "res", ID: id, Error: &Error{"command", "result exceeds 1 MiB", "lumid"}})
 	}
+	p.send(f)
+}
+
+func (p *peer) command(ctx context.Context, m Packet) {
+	id := m.ID
+	reply := func(r response) { p.respond(id, r) }
 	if m.ID == "" {
 		reply(response{Error: &Error{"command", "command id required", "lumid"}})
 		return
 	}
-	if strings.HasPrefix(m.Op, "term.") {
+	switch m.Op {
+	case "thread.page", "thread.around", "caps.list", "fs.search", "prefs.get", "draft.get", "term.open", "term.close", "term.resize":
 		r, _ := p.execute(ctx, m)
 		reply(r)
 		if m.Op == "term.open" && r.Error == nil {
@@ -246,6 +292,9 @@ func (p *peer) command(ctx context.Context, m Packet) {
 			go t.writeInput(p)
 		}
 		return
+	}
+	if m.Op == "prefs.put" {
+		m.ID = string(ledger.JSON([]string{"prefs.put", p.device, id}))
 	}
 	// A duplicate can wait for the original without blocking this reader.
 	s := p.server
@@ -268,7 +317,9 @@ func (p *peer) command(ctx context.Context, m Packet) {
 			var saved bool
 			cmd.response, saved = p.execute(ctx, m)
 			if !saved && ctx.Err() == nil {
-				err = s.Bus.SaveCommand(m.ID, ledger.JSON(cmd.response))
+				err = s.Bus.Persist(func(db *ledger.DB) error {
+					return db.SaveCommand(m.ID, ledger.JSON(cmd.response))
+				})
 			}
 		}
 	}
@@ -302,26 +353,71 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	case "status":
 		return result(Status{Version, s.Machine, s.connections.Load(), len(b.Index().Threads)}, nil)
 	case "thread.create":
-		var a bus.Spawn
+		var a bus.UserSpawn
 		if err := json.Unmarshal(m.Args, &a); err != nil {
 			return result(nil, err)
 		}
 		if a.Cwd == "" {
 			a.Cwd, _ = os.Getwd()
 		}
-		return committed(b.Create(bus.User, a, m.ID))
+		return committed(b.CreateUser(a, m.ID))
 	case "thread.send":
-		var a bus.Send
+		var a bus.UserSend
 		if err := json.Unmarshal(m.Args, &a); err != nil {
 			return result(nil, err)
 		}
-		return committed(b.Send(bus.User, a, m.ID))
+		return committed(b.SendUser(a, m.ID))
+	case "blob.put":
+		return committed(p.storeBlob(m))
 	}
 	var a CommandArgs
 	if err := json.Unmarshal(m.Args, &a); err != nil {
 		return result(nil, err)
 	}
 	switch m.Op {
+	case "thread.page", "thread.around":
+		return result(s.history(m.Op, a))
+	case "thread.configure":
+		if a.Settings == nil {
+			return result(nil, errors.New("settings required"))
+		}
+		return committed(true, b.Configure(a.Thread, *a.Settings, m.ID))
+	case "thread.rename":
+		return committed(true, b.Rename(a.Thread, a.Name, m.ID))
+	case "thread.pin":
+		return committed(true, b.Pin(a.Thread, a.Pinned, a.Order, m.ID))
+	case "thread.archive":
+		return committed(true, b.Archive(a.Thread, a.Archived, m.ID))
+	case "caps.list":
+		return result(s.capabilities(ctx, a))
+	case "fs.search":
+		return result(s.files.search(ctx, a.Cwd, a.Query, a.Limit))
+	case "draft.get", "draft.put":
+		if _, _, err := b.Lookup(a.Thread); err != nil {
+			return result(nil, err)
+		}
+		if m.Op == "draft.get" {
+			return result(s.DB.Draft(a.Thread))
+		}
+		if len(a.Parts) == 0 || a.Parts[0] != '[' || len(a.Parts) > bus.MaxMessage {
+			return result(nil, errors.New("draft parts must be an array up to 256 KiB"))
+		}
+		return committed(true, b.Persist(func(db *ledger.DB) error {
+			return db.PutDraft(m.ID, a.Thread, a.Parts)
+		}))
+	case "prefs.get", "prefs.put":
+		if p.device == "" || a.Key == "" {
+			return result(nil, errors.New("device and preference key required"))
+		}
+		if m.Op == "prefs.get" {
+			return result(s.DB.Pref(p.device, a.Key))
+		}
+		if len(a.Value) == 0 || len(a.Value) > bus.MaxMessage {
+			return result(nil, errors.New("preference value required, up to 256 KiB"))
+		}
+		return committed(true, b.Persist(func(db *ledger.DB) error {
+			return db.PutPref(m.ID, p.device, a.Key, a.Value)
+		}))
 	case "thread.stop":
 		return committed(true, b.Stop(bus.User, a.Thread, a.Reason, m.ID))
 	case "budget.reset":
@@ -356,4 +452,24 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	default:
 		return result(nil, fmt.Errorf("unknown command %q", m.Op))
 	}
+}
+
+func (s *Server) capabilities(ctx context.Context, a CommandArgs) (core.Listing, error) {
+	q := core.ListQuery{Instance: core.Instance{ID: a.Instance}, Cwd: a.Cwd, Kinds: a.Kinds, Server: a.Server}
+	if a.Thread != "" {
+		if a.Instance != "" || a.Cwd != "" {
+			return core.Listing{}, errors.New("specify thread or instance and cwd")
+		}
+		t, session, err := s.Bus.Lookup(a.Thread)
+		if err != nil {
+			return core.Listing{}, err
+		}
+		q.Instance.ID, q.Cwd, q.Session = t.Instance, t.Cwd, session
+	} else if a.Instance == "" || a.Cwd == "" {
+		return core.Listing{}, errors.New("thread or instance and cwd required")
+	}
+	if s.List == nil {
+		return core.Listing{Items: []core.Capability{}, Partial: true}, nil
+	}
+	return s.List(ctx, q)
 }

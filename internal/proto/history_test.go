@@ -1,0 +1,141 @@
+package proto
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/WAcry/lumi/internal/bus"
+	"github.com/WAcry/lumi/internal/core"
+	"github.com/WAcry/lumi/internal/ledger"
+)
+
+func TestTailAndPage(t *testing.T) {
+	s := setup(t)
+	id, err := s.Bus.Create(bus.User, bus.Spawn{Task: "history"}, "")
+	must(t, err)
+	topic := "thread/" + string(id)
+	c := connect(t, s)
+	sub := func(n int64) Packet {
+		must(t, c.send(control(Packet{T: "sub", Topic: topic, Tail: n})))
+		return next(t, c)
+	}
+	if p := sub(1); p.T != "snapshot" || p.Seq != 0 || string(p.Data) != "[]" {
+		t.Fatal(p)
+	}
+	if p := sub(-1); p.Error == nil {
+		t.Fatal("accepted negative tail")
+	}
+	records := make([]ledger.Record, 262)
+	for i := range records {
+		records[i] = ledger.Record{Topic: topic, Data: ledger.JSON(core.Event{Kind: core.EvMessage, Offset: i + 1})}
+	}
+	must(t, s.DB.Commit(ledger.State{}, ledger.State{}, nil, records, "", nil))
+	for _, tc := range []struct{ tail, first int64 }{{1, 262}, {5, 258}, {257, 6}, {500, 1}} {
+		want := tc.first
+		for p := sub(tc.tail); ; p = next(t, c) {
+			var data []core.Event
+			must(t, json.Unmarshal(p.Data, &data))
+			if p.T != "snapshot" || p.First != want || len(data) == 0 {
+				t.Fatal(tc, p.T, p.First, want)
+			}
+			for _, e := range data {
+				if int64(e.Offset) != want {
+					t.Fatal(e.Offset, want)
+				}
+				want++
+			}
+			if p.Seq != want-1 {
+				t.Fatal("bad snapshot cursor", p.Seq, want)
+			}
+			if !p.More {
+				break
+			}
+		}
+		if want != 263 {
+			t.Fatal("incomplete tail", want)
+		}
+	}
+	must(t, s.Bus.Stop(bus.User, id, "done", ""))
+	if p := next(t, c); p.T != "ev" || p.Seq != 263 {
+		t.Fatal("live gap", p)
+	}
+	for _, tc := range []struct{ before, limit, first, seq int }{{1, 5, 0, 0}, {2, 500, 1, 1}, {100, 3, 97, 99}, {500, 1, 263, 263}, {264, 500, 1, 263}} {
+		var h History
+		must(t, c.CallID("page", "thread.page", CommandArgs{Thread: id, Before: int64(tc.before), Limit: tc.limit}, &h))
+		if int(h.First) != tc.first || int(h.Seq) != tc.seq || h.Events == nil {
+			t.Fatal(tc, h.First, h.Seq)
+		}
+		for i, raw := range h.Events {
+			var e core.Event
+			must(t, json.Unmarshal(raw, &e))
+			if e.Kind == core.EvMessage && e.Offset != tc.first+i {
+				t.Fatal("history gap", i, e.Offset)
+			}
+		}
+	}
+	if cached, err := s.DB.Command("page"); err != nil || cached != nil {
+		t.Fatal("cached page", err)
+	}
+	if err := c.Call("thread.page", CommandArgs{Thread: id, Before: 1}, nil); err == nil {
+		t.Fatal("zero limit")
+	}
+}
+
+func TestAroundAndFrameBudget(t *testing.T) {
+	s, start := sessions(t)
+	session := start(nil)
+	id := session.Spec.Thread
+	session.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})
+	waitFor(t, func() bool { return s.Bus.Index().Threads[0].State == ledger.Idle })
+	c := connect(t, s)
+	var msg core.MessageID
+	parts := []core.Part{{Kind: core.PartCommand, Name: "compact"}}
+	must(t, c.Call("thread.send", map[string]any{"to": id, "parts": parts}, &msg))
+	in := <-session.Inputs
+	args := CommandArgs{Thread: id, Message: msg, Limit: 3}
+	if err := c.CallID("around", "thread.around", args, nil); err == nil {
+		t.Fatal("pending message found")
+	}
+	session.Emit(core.Event{Kind: core.EvTurnStarted})
+	session.Emit(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Markers: in.Markers})
+	session.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})
+	waitFor(t, func() bool { return s.Bus.Index().Threads[0].State == ledger.Idle })
+	for _, limit := range []int{1, 3, 500} {
+		args.Limit = limit
+		var h History
+		must(t, c.CallID("around", "thread.around", args, &h))
+		if h.Anchor != 6 || int64(len(h.Events)) != h.Seq-h.First+1 || len(h.Events) != min(limit, 7) {
+			t.Fatal(h)
+		}
+		if !bytes.Contains(h.Events[h.Anchor-h.First], []byte(`"parts":[{"kind":"command","name":"compact"}]`)) {
+			t.Fatal(string(h.Events[h.Anchor-h.First]))
+		}
+	}
+	if cached, err := s.DB.Command("around"); err != nil || cached != nil {
+		t.Fatal("cached around", err)
+	}
+	topic := "thread/" + string(id)
+	for _, n := range []int{600000, 600000, MaxFrame + 1} {
+		session.Emit(core.Event{Kind: core.EvMessage, Text: strings.Repeat("y", n)})
+	}
+	waitFor(t, func() bool { _, last, _ := s.DB.Bounds(topic); return last == 10 })
+	var h History
+	must(t, c.Call("thread.page", CommandArgs{Thread: id, Before: 11, Limit: 10}, &h))
+	if h.First != 10 || len(h.Events) != 1 || !bytes.Contains(h.Events[0], []byte(`"truncated":true`)) {
+		t.Fatal(h.First, h.Seq)
+	}
+	must(t, c.Call("thread.page", CommandArgs{Thread: id, Before: h.First, Limit: 10}, &h))
+	if h.First != 9 || h.Seq != 9 {
+		t.Fatal(h.First, h.Seq)
+	}
+	must(t, c.Call("thread.around", args, &h))
+	if h.Anchor != 6 || h.Seq != 8 || h.First != 1 {
+		t.Fatal(h.First, h.Anchor, h.Seq)
+	}
+	args.Message = core.NewMessageID()
+	if err := c.Call("thread.around", args, nil); err == nil {
+		t.Fatal("unknown message accepted")
+	}
+}

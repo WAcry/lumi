@@ -21,7 +21,9 @@ import (
 
 const usage = `lumid serve [--detach] | attach | remote install HOST
 lumid [--host HOST] status | ls | inbox
-lumid [--host HOST] new [-H INSTANCE] [-C DIR] [-m MODEL] TASK
+lumid [--host HOST] new [-H INSTANCE] [-C DIR] [-m MODEL] [-e EFFORT] TASK
+lumid [--host HOST] configure THREAD [-m MODEL] [-e EFFORT] [-p ask|edits|auto|full]
+lumid [--host HOST] rename THREAD NAME | pin THREAD [-order N] [-off] | archive THREAD [-off]
 lumid [--host HOST] send THREAD TEXT | log THREAD [-f] | term THREAD
 lumid [--host HOST] allow|deny REQUEST [REASON] | answer REQUEST ANSWER...
 lumid [--host HOST] interrupt|stop THREAD | budget reset THREAD`
@@ -131,6 +133,7 @@ func execute(c *proto.Client, op string, args []string, isRemote bool, out io.Wr
 		fs.StringVar(&a.Harness, "H", "", "harness or instance")
 		fs.StringVar(&a.Cwd, "C", "", "working directory")
 		fs.StringVar(&a.Model, "m", "", "model")
+		fs.StringVar(&a.Effort, "e", "", "reasoning effort")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -151,6 +154,56 @@ func execute(c *proto.Client, op string, args []string, isRemote bool, out io.Wr
 		}
 		fmt.Fprintln(out, id)
 		return nil
+	case "configure":
+		if len(args) < 2 {
+			break
+		}
+		fs := flag.NewFlagSet(op, flag.ContinueOnError)
+		model := fs.String("m", "", "model")
+		effort := fs.String("e", "", "reasoning effort")
+		permission := fs.String("p", "", "permission preset")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 || fs.NFlag() == 0 {
+			break
+		}
+		arg.Settings = &bus.SettingsPatch{}
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "m":
+				arg.Settings.Model = model
+			case "e":
+				arg.Settings.Effort = effort
+			case "p":
+				arg.Settings.Permission = (*core.Permission)(permission)
+			}
+		})
+		return c.Call("thread.configure", arg, nil)
+	case "rename":
+		if len(args) != 2 {
+			break
+		}
+		arg.Name = args[1]
+		return c.Call("thread.rename", arg, nil)
+	case "pin", "archive":
+		if len(args) == 0 {
+			break
+		}
+		fs := flag.NewFlagSet(op, flag.ContinueOnError)
+		off := fs.Bool("off", false, "undo "+op)
+		if op == "pin" {
+			fs.IntVar(&arg.Order, "order", 0, "pin order")
+		}
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			break
+		}
+		arg.Pinned = op == "pin" && !*off
+		arg.Archived = op == "archive" && !*off
+		return c.Call("thread."+op, arg, nil)
 	case "send":
 		if len(args) != 2 {
 			break
@@ -240,7 +293,11 @@ func tree(out io.Writer, threads []bus.Summary, parent core.ThreadID, indent str
 		if t.Parent != parent {
 			continue
 		}
-		fmt.Fprintf(out, "%s%s  %s  %s %s  %s\n", indent, t.ID, t.Name, t.Harness, t.Model, t.Status)
+		model := t.Effective.Model
+		if model == "" {
+			model = t.Model
+		}
+		fmt.Fprintf(out, "%s%s  %s  %s %s  %s\n", indent, t.ID, t.Name, t.Harness, model, t.Status)
 		tree(out, threads, t.ID, indent+"  ")
 	}
 }

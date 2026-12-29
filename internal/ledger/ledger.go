@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"time"
 
@@ -29,28 +31,32 @@ const (
 )
 
 type Thread struct {
-	ID       core.ThreadID  `json:"id"`
-	Machine  core.MachineID `json:"machine"`
-	Parent   core.ThreadID  `json:"parent,omitempty"`
-	Root     core.ThreadID  `json:"root"`
-	Depth    int            `json:"depth"`
-	Name     string         `json:"name"`
-	Instance string         `json:"instance"`
-	Harness  core.Harness   `json:"harness"`
-	Model    string         `json:"model"`
-	Effort   string         `json:"effort"`
-	Cwd      string         `json:"cwd"`
-	State    string         `json:"state"`
-	Loaded   bool           `json:"loaded"`
-	Problem  string         `json:"problem,omitempty"`
-	Requests []core.Request `json:"requests,omitempty"`
-	Blocked  bool           `json:"blocked,omitempty"`
-	Held     bool           `json:"held,omitempty"`
-	Wakes    int            `json:"wakes,omitempty"`
-	Paused   bool           `json:"paused,omitempty"`
-	NativeID string         `json:"native_id,omitempty"`
-	Turn     int            `json:"turn"`
-	Created  time.Time      `json:"created"`
+	ID            core.ThreadID  `json:"id"`
+	Machine       core.MachineID `json:"machine"`
+	Parent        core.ThreadID  `json:"parent,omitempty"`
+	Root          core.ThreadID  `json:"root"`
+	Depth         int            `json:"depth"`
+	Name          string         `json:"name"`
+	Instance      string         `json:"instance"`
+	Harness       core.Harness   `json:"harness"`
+	core.Settings                // Keep model and effort at the top level of existing ledger rows.
+	Effective     core.Settings  `json:"effective"`
+	Activity      time.Time      `json:"activity"`
+	Pinned        bool           `json:"pinned"`
+	Order         int            `json:"order"`
+	Archived      bool           `json:"archived"`
+	Cwd           string         `json:"cwd"`
+	State         string         `json:"state"`
+	Loaded        bool           `json:"loaded"`
+	Problem       string         `json:"problem,omitempty"`
+	Requests      []core.Request `json:"requests,omitempty"`
+	Blocked       bool           `json:"blocked,omitempty"`
+	Held          bool           `json:"held,omitempty"`
+	Wakes         int            `json:"wakes,omitempty"`
+	Paused        bool           `json:"paused,omitempty"`
+	NativeID      string         `json:"native_id,omitempty"`
+	Turn          int            `json:"turn"`
+	Created       time.Time      `json:"created"`
 }
 
 type Message struct {
@@ -58,6 +64,8 @@ type Message struct {
 	From         core.ThreadID  `json:"sender"`
 	To           core.ThreadID  `json:"recipient"`
 	Text         string         `json:"body"`
+	Parts        []core.Part    `json:"parts,omitempty"`
+	ContextSeq   int64          `json:"context_seq,omitempty"`
 	Kind         string         `json:"kind"`
 	NeedsReply   bool           `json:"needs_reply"`
 	Urgent       bool           `json:"urgent"`
@@ -87,6 +95,7 @@ func (s State) Clone() State {
 type DB struct {
 	*sql.DB
 	Machine core.MachineID
+	BlobDir string
 }
 
 func Open(path string) (*DB, error) {
@@ -118,9 +127,15 @@ func Open(path string) (*DB, error) {
  CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,result BLOB,expires INTEGER);
  CREATE INDEX IF NOT EXISTS expiry ON commands(expires);
  CREATE TABLE IF NOT EXISTS cursors(reader TEXT,target TEXT,seq INTEGER,PRIMARY KEY(reader,target));
+ CREATE TABLE IF NOT EXISTS drafts(thread TEXT PRIMARY KEY,parts TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS prefs(device TEXT,key TEXT,value TEXT NOT NULL,PRIMARY KEY(device,key));
+ CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,refs INTEGER DEFAULT 0,expires INTEGER NOT NULL);
+ UPDATE threads SET data=json_set(data,'$.activity',coalesce(
+   (SELECT data->>'at' FROM events WHERE topic='thread/'||threads.id ORDER BY seq DESC LIMIT 1),
+   data->>'created')) WHERE data->>'activity' IS NULL;
  INSERT INTO machine SELECT ? WHERE NOT EXISTS (SELECT 1 FROM machine);
  `, core.NewMachineID())
-	d := &DB{DB: db}
+	d := &DB{DB: db, BlobDir: filepath.Join(filepath.Dir(path), "blobs")}
 	if err == nil {
 		err = db.QueryRow("SELECT id FROM machine").Scan(&d.Machine)
 	}
@@ -184,9 +199,10 @@ func scanJSON(r *sql.Rows, v any) error {
 }
 
 type Record struct {
-	Topic string          `json:"topic"`
-	Seq   int64           `json:"seq"`
-	Data  json.RawMessage `json:"ev"`
+	Topic   string           `json:"topic"`
+	Seq     int64            `json:"seq"`
+	Data    json.RawMessage  `json:"ev"`
+	Markers []core.MessageID `json:"-"` // input ids acknowledged by this event
 }
 
 func JSON(v any) json.RawMessage {
@@ -207,14 +223,6 @@ func (d *DB) Commit(old, next State, changed []Thread, events []Record, cmd stri
 	defer tx.Rollback()
 	for _, t := range changed {
 		if _, err = tx.Exec("INSERT INTO threads VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", t.ID, string(JSON(t))); err != nil {
-			return err
-		}
-	}
-	for i, m := range next.Pending {
-		if i < len(old.Pending) && old.Pending[i] == m {
-			continue
-		}
-		if _, err = tx.Exec("INSERT INTO messages VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", m.ID, string(JSON(m))); err != nil {
 			return err
 		}
 	}
@@ -239,13 +247,35 @@ func (d *DB) Commit(old, next State, changed []Thread, events []Record, cmd stri
 			}
 		}
 	}
+	ack := make(map[core.MessageID]int64)
 	for i, e := range events {
 		err = tx.QueryRow(`INSERT INTO events SELECT ?,coalesce(max(seq),0)+1,? FROM events WHERE topic=? RETURNING seq`, e.Topic, string(e.Data), e.Topic).Scan(&events[i].Seq)
 		if err != nil {
 			return err
 		}
+		for _, id := range e.Markers {
+			ack[id] = events[i].Seq
+		}
 		if e.Topic == "index" && events[i].Seq%256 == 0 {
 			if _, err = tx.Exec("DELETE FROM events WHERE topic='index' AND seq<=?", events[i].Seq-1024); err != nil {
+				return err
+			}
+		}
+	}
+	for i := range next.Pending {
+		m := &next.Pending[i]
+		added := i >= len(old.Pending)
+		if !added && reflect.DeepEqual(old.Pending[i], *m) {
+			continue
+		}
+		if m.State == InContext && m.ContextSeq == 0 {
+			m.ContextSeq = ack[m.ID]
+		}
+		if _, err = tx.Exec("INSERT INTO messages VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", m.ID, string(JSON(m))); err != nil {
+			return err
+		}
+		if added || m.State == Settled {
+			if err = updateBlobs(tx, m, added); err != nil {
 				return err
 			}
 		}
@@ -275,25 +305,49 @@ func storeCommand(tx *sql.Tx, id string, data []byte) error {
 	return err
 }
 func (d *DB) SaveCommand(id string, data []byte) error {
+	return d.save(id, data, "")
+}
+
+func (d *DB) save(id string, data []byte, query string, args ...any) error {
 	tx, err := d.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if query != "" {
+		if _, err = tx.Exec(query, args...); err != nil {
+			return err
+		}
+	}
 	if err = storeCommand(tx, id, data); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 func (d *DB) Bounds(topic string) (first, last int64, err error) {
-	err = d.QueryRow("SELECT coalesce(min(seq),0),coalesce(max(seq),0) FROM events WHERE topic=?", topic).Scan(&first, &last)
+	err = d.QueryRow(`SELECT coalesce((SELECT min(seq) FROM events WHERE topic=?),0),
+		coalesce((SELECT max(seq) FROM events WHERE topic=?),0)`, topic, topic).Scan(&first, &last)
 	return
 }
 
 // Page releases the SQLite connection between chunks so a large replay
 // neither pins the writer nor loads the entire session into memory.
 func (d *DB) Page(topic string, since, through int64) ([]Record, error) {
-	rows, err := d.Query("SELECT seq,data FROM events WHERE topic=? AND seq>? AND seq<=? ORDER BY seq LIMIT 256", topic, since, through)
+	return d.readPage(topic, "SELECT seq,data FROM events WHERE topic=? AND seq>? AND seq<=? ORDER BY seq LIMIT 256", topic, since, through)
+}
+
+// Before reads from the cursor backwards so even a byte-limited page ends
+// immediately before it. After reads forwards from the same index.
+func (d *DB) Before(topic string, before int64, limit int) ([]Record, error) {
+	return d.readPage(topic, "SELECT seq,data FROM events WHERE topic=? AND seq<? ORDER BY seq DESC LIMIT ?", topic, before, limit)
+}
+
+func (d *DB) After(topic string, after int64, limit int) ([]Record, error) {
+	return d.readPage(topic, "SELECT seq,data FROM events WHERE topic=? AND seq>? ORDER BY seq LIMIT ?", topic, after, limit)
+}
+
+func (d *DB) readPage(topic, query string, args ...any) ([]Record, error) {
+	rows, err := d.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -42,7 +42,7 @@ func (r *rig) startBus() {
 	db, err := ledger.Open(r.path)
 	check(r.T, err)
 	r.Bus, err = Open(db, Config{Default: "fake", Instances: map[string]core.Instance{"fake": {Harness: fake.Harness}}, Open: func(ctx context.Context, t Thread) (core.Session, func(), error) {
-		s, err := r.adapter.Open(ctx, core.SessionSpec{Thread: t.ID, NativeID: t.NativeID})
+		s, err := r.adapter.Open(ctx, core.SessionSpec{Thread: t.ID, NativeID: t.NativeID, Settings: t.Settings})
 		return s, nil, err
 	}})
 	check(r.T, err)

@@ -87,6 +87,7 @@ func Serve(ctx context.Context, home string) (err error) {
 	}
 	defer loop.Close()
 	server := proto.NewServer(db)
+	server.List = capabilityLister(home, instances, registry)
 	ready := make(chan struct{})
 	open := func(ctx context.Context, t bus.Thread) (core.Session, func(), error) {
 		select {
@@ -108,7 +109,7 @@ func Serve(ctx context.Context, home string) (err error) {
 		}
 		url, remove := loop.Mount(mcp.Handler(server.Bus, t.ID))
 		s, err := registry[inst.Harness].Open(ctx, core.SessionSpec{
-			Thread: t.ID, Instance: inst, Cwd: t.Cwd, Settings: core.Settings{Model: t.Model, Effort: t.Effort}, NativeID: t.NativeID,
+			Thread: t.ID, Instance: inst, Cwd: t.Cwd, Settings: t.Settings, NativeID: t.NativeID,
 			Env: env, MCPURL: url, Instructions: mcp.Instructions, Loopback: loop, StateDir: dir,
 		})
 		return s, remove, err
@@ -119,6 +120,31 @@ func Serve(ctx context.Context, home string) (err error) {
 	}
 	defer server.Bus.Close()
 	close(ready)
+	maintain := func() {
+		if err := server.Bus.AutoArchive(cfg.ArchiveAfterDays); err != nil {
+			slog.Error("archive threads", "error", err)
+		}
+		if err := server.Bus.CleanBlobs(time.Now()); err != nil {
+			slog.Error("clean blobs", "error", err)
+		}
+	}
+	maintain()
+	ctx, cancel := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	defer func() { cancel(); <-stopped }()
+	go func() {
+		defer close(stopped)
+		tick := time.NewTicker(time.Hour)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				maintain()
+			}
+		}
+	}()
 	slog.Info("listening", "machine", db.Machine, "version", proto.Version)
 	defer slog.Info("shutting down")
 	return server.Serve(ctx, ln)

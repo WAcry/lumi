@@ -12,6 +12,7 @@ account and a wake limit per tree. For example
 {
   "default": "claude",
   "wakeBudget": 30,
+  "archiveAfterDays": 7,
   "instances": [
     {
       "id": "work",
@@ -27,6 +28,9 @@ account and a wake limit per tree. For example
 Use `-H work` to select this instance. Built-in ids match the registered
 harness names. The daemon resolves `secret:WORK_VALUE` from its own environment.
 Configuration changes take effect at daemon startup.
+Set `archiveAfterDays` to zero to disable automatic archiving. The default
+is seven days. An idle tree is kept visible while any member is pinned,
+active, waiting for a person or has unsettled messages.
 
 For offline development set `LUMI_HOME` to a fresh temporary directory and
 `LUMI_FAKE=1` before starting the daemon. `lumid new -H fake "hello"` uses

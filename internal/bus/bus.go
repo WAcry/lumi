@@ -50,12 +50,13 @@ type Bus struct {
 // A change is private until Commit succeeds. Effects run after commit.
 type change struct {
 	ledger.State
-	events  []ledger.Record
-	after   []func()
-	updates map[*live]*progress
-	cmd     string
-	result  any
-	now     time.Time
+	events   []ledger.Record
+	after    []func()
+	updates  map[*live]*progress
+	cmd      string
+	result   any
+	now      time.Time
+	activity map[ID]time.Time
 }
 
 func Open(db *ledger.DB, cfg Config) (*Bus, error) {
@@ -97,14 +98,15 @@ func (b *Bus) fatal(err error) error {
 	return err
 }
 
-// SaveCommand persists results for commands without a state transition.
-func (b *Bus) SaveCommand(id string, data []byte) error {
+// Persist applies the same stop-on-commit-failure rule to commands that
+// write the ledger without changing the scheduler's working set.
+func (b *Bus) Persist(write func(*ledger.DB) error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.Err(); err != nil {
 		return err
 	}
-	if err := b.db.SaveCommand(id, data); err != nil {
+	if err := write(b.db); err != nil {
 		return b.fatal(err)
 	}
 	return nil
@@ -138,6 +140,14 @@ func (b *Bus) update(fn func(*change) error) error {
 	}
 	c.checkCycles()
 	next := b.plan(c)
+	for id, at := range c.activity {
+		t := c.Threads[id]
+		if !at.IsZero() {
+			t.Activity = at
+			c.Threads[id] = t
+		}
+		c.reveal(id)
+	}
 	var changed []Thread
 	for id, t := range c.Threads {
 		old := b.state.Threads[id]
@@ -183,7 +193,21 @@ func (c *change) record(id ID, e core.Event) {
 	if e.At.IsZero() {
 		e.At = c.now
 	}
-	c.events = append(c.events, ledger.Record{Topic: "thread/" + string(id), Data: ledger.JSON(e)})
+	c.touch(id, e.At)
+	r := ledger.Record{Topic: "thread/" + string(id), Data: ledger.JSON(e)}
+	if e.Kind == core.EvInput {
+		r.Markers = e.Markers
+	}
+	c.events = append(c.events, r)
+}
+
+func (c *change) touch(id ID, at time.Time) {
+	if c.activity == nil {
+		c.activity = make(map[ID]time.Time)
+	}
+	if _, ok := c.activity[id]; !ok || !at.IsZero() {
+		c.activity[id] = at
+	}
 }
 
 type Spawn struct {
@@ -197,16 +221,36 @@ type Spawn struct {
 }
 
 func (b *Bus) Create(from ID, a Spawn, cmd string) (ID, error) {
+	return b.create(from, UserSpawn{Spawn: a}, cmd)
+}
+
+// Keep the agent-facing Spawn and Send schemas text-only.
+type UserSpawn struct {
+	Spawn
+	Parts      []core.Part     `json:"parts,omitempty"`
+	Permission core.Permission `json:"permission,omitempty"`
+}
+
+func (b *Bus) CreateUser(a UserSpawn, cmd string) (ID, error) {
+	return b.create(User, a, cmd)
+}
+
+func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 	id := core.NewThreadID()
 	err := b.update(func(c *change) error {
-		if strings.TrimSpace(a.Task) == "" {
-			return errors.New("task required")
+		m, err := b.message(c, from, a.Task, a.Parts, "task")
+		if err != nil {
+			return err
+		}
+		if err = permission(a.Permission); err != nil {
+			return err
 		}
 		if a.Wake != "" && a.Wake != "each" && a.Wake != "all" {
 			return errors.New("wake must be each or all")
 		}
-		t := Thread{ID: id, Root: id, Machine: b.db.Machine, Name: a.Name, Model: a.Model, Effort: a.Effort, Cwd: a.Cwd, Instance: a.Harness, State: ledger.Idle, Created: c.now}
-		m := Message{From: from, To: id, Text: a.Task, Kind: "task"}
+		t := Thread{ID: id, Root: id, Machine: b.db.Machine, Name: a.Name, Cwd: a.Cwd, Instance: a.Harness, State: ledger.Idle, Created: c.now, Activity: c.now,
+			Settings: core.Settings{Model: a.Model, Effort: a.Effort, Permission: a.Permission}}
+		m.To = id
 		if from != User {
 			p, ok := c.Threads[from]
 			if !ok || p.State == ledger.Stopped {
@@ -259,22 +303,33 @@ type Send struct {
 }
 
 func (b *Bus) Send(from ID, a Send, cmd string) (core.MessageID, error) {
+	return b.send(from, UserSend{Send: a}, cmd)
+}
+
+type UserSend struct {
+	Send
+	Parts []core.Part `json:"parts,omitempty"`
+}
+
+func (b *Bus) SendUser(a UserSend, cmd string) (core.MessageID, error) {
+	return b.send(User, a, cmd)
+}
+
+func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 	var id core.MessageID
 	err := b.update(func(c *change) error {
 		if !can(c.State, from, a.To) || c.Threads[from].State == ledger.Stopped {
 			return errors.New("unknown or inaccessible thread")
 		}
-		if len(a.Message) > 256<<10 {
-			return errors.New("message exceeds 256 KiB; send a shorter message")
-		}
-		if strings.TrimSpace(a.Message) == "" {
-			return errors.New("message required")
+		m, err := b.message(c, from, a.Message, a.Parts, "message")
+		if err != nil {
+			return err
 		}
 		t := c.Threads[a.To]
 		if t.State == ledger.Stopped {
 			return errors.New("thread stopped")
 		}
-		m := Message{From: from, To: a.To, Text: a.Message, NeedsReply: a.NeedsReply, Urgent: a.Urgent, ReplyTo: a.ReplyTo, Kind: "message"}
+		m.To, m.NeedsReply, m.Urgent, m.ReplyTo = a.To, a.NeedsReply, a.Urgent, a.ReplyTo
 		if from == User {
 			if a.NeedsReply || a.ReplyTo != "" {
 				return errors.New("user input cannot set reply fields")
@@ -301,6 +356,7 @@ func (b *Bus) Send(from ID, a Send, cmd string) (core.MessageID, error) {
 	return id, err
 }
 func (c *change) store(m Message) core.MessageID {
+	c.touch(m.To, time.Time{})
 	m.ID = core.NewMessageID()
 	m.State = ledger.Stored
 	m.StoredAt = c.now
@@ -414,6 +470,11 @@ func (c *change) ack(i int) {
 	m.State = ledger.InContext
 	m.ContextAt = c.now
 	c.grant(m.From, m.To, m.Text)
+	for _, p := range m.Parts {
+		if p.Kind == core.PartThread {
+			c.Grants[ledger.Grant{Reader: m.To, Target: ID(p.ID)}] = true
+		}
+	}
 }
 func (c *change) complete(id ID, e core.Event, unread bool) {
 	waiting := unread || slices.ContainsFunc(c.Pending, func(m Message) bool { return m.From == id && open(m) })

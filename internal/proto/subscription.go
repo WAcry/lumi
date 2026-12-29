@@ -120,6 +120,10 @@ func (s *Server) Publish(e ledger.Record) {
 
 func (p *peer) subscribe(m Packet) {
 	s := p.server
+	if m.Tail < 0 || m.Tail != 0 && m.Topic == "index" {
+		p.send(control(Packet{T: "error", Topic: m.Topic, Error: &Error{"topic", "tail requires a thread and a positive count", "lumid"}}))
+		return
+	}
 	if old := p.subs[m.Topic]; old != nil {
 		s.unsubscribe(old)
 	}
@@ -186,6 +190,8 @@ func (p *peer) subscribe(m Packet) {
 			var since int64
 			if !snapshot {
 				since = *m.Since
+			} else if m.Tail > 0 {
+				since = max(0, seq-m.Tail)
 			}
 			for {
 				records, err := s.DB.Page(m.Topic, since, seq)
@@ -198,6 +204,10 @@ func (p *peer) subscribe(m Packet) {
 					return
 				}
 				page := make([]json.RawMessage, 0, len(records))
+				var first int64
+				if len(records) > 0 {
+					first = records[0].Seq
+				}
 				for _, e := range records {
 					since = e.Seq
 					if snapshot {
@@ -206,7 +216,7 @@ func (p *peer) subscribe(m Packet) {
 						return
 					}
 				}
-				if snapshot && !send(Packet{T: "snapshot", Topic: m.Topic, Seq: since, Turn: turn, Data: ledger.JSON(page), More: since < seq}) {
+				if snapshot && !send(Packet{T: "snapshot", Topic: m.Topic, First: first, Seq: since, Turn: turn, Data: ledger.JSON(page), More: since < seq}) {
 					return
 				}
 				if since == seq {
