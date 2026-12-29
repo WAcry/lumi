@@ -26,6 +26,13 @@ func TestMain(m *testing.M) {
 	if home == "" || home != os.Getenv("LUMI_HOME") {
 		os.Exit(m.Run())
 	}
+	if slices.Equal(os.Args[1:], []string{"serve", "--detach"}) {
+		if err := cli.Run(context.Background(), os.Args[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "serve" {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
@@ -63,6 +70,8 @@ func TestMain(m *testing.M) {
 		return
 	}
 	sh := exec.Command(os.Getenv("LUMI_TEST_SHELL"), "-c", command)
+	// The client's test home is local. As with ssh, don't forward it to sh.
+	sh.Env = append(os.Environ(), "LUMI_HOME=")
 	sh.Stdin = os.Stdin
 	sh.Stdout = os.Stdout
 	sh.Stderr = os.Stderr
@@ -92,6 +101,8 @@ func run(t *testing.T, args ...string) string {
 }
 func TestAttachOverSSH(t *testing.T) {
 	home := helper(t)
+	// Exercise the Unix fallback. Gate 4 covers the user's login shell.
+	t.Setenv("SHELL", "")
 	t.Cleanup(func() {
 		if err := os.WriteFile(filepath.Join(home, "finish"), nil, 0600); err != nil {
 			t.Error(err)

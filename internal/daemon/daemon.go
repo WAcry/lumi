@@ -163,7 +163,7 @@ func Connect(ctx context.Context, home string, start bool) (net.Conn, error) {
 	}
 }
 func Attach(ctx context.Context, home string, in io.Reader, out io.Writer) error {
-	conn, err := Connect(ctx, home, true)
+	conn, err := attachConn(ctx, home)
 	if err != nil {
 		return err
 	}
