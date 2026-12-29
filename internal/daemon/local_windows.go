@@ -44,3 +44,7 @@ func dial(ctx context.Context, home string) (net.Conn, error) {
 func detached() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP, HideWindow: true}
 }
+
+func attachConn(ctx context.Context, home string) (net.Conn, error) {
+	return Connect(ctx, home, true)
+}

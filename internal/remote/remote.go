@@ -43,14 +43,17 @@ func (t *tunnel) Close() error {
 	return t.cmd.Wait()
 }
 
+// Resolve the data directory on the remote machine, just as attach does.
+const binDir = `"${LUMI_HOME:-$HOME/.lumi}/bin"`
+
 // Select the newest installed numeric release. sort -V is absent on some Macs.
-const latest = `for bin in "$HOME"/.lumi/bin/*/lumid; do
+const latest = `for bin in ` + binDir + `/*/lumid; do
  if test -x "$bin"; then v=$(basename "$(dirname "$bin")"); printf '%s\n' "$v"; fi
 done | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1nr -k2,2nr -k3,3nr | head -n1`
 
 func Dial(ctx context.Context, host string) (io.ReadWriteCloser, error) {
 	command := `v=$(` + latest + `)
-exec "$HOME/.lumi/bin/${v:-` + proto.Version + `}/lumid" attach`
+exec ` + binDir + `/"${v:-` + proto.Version + `}/lumid" attach`
 	cmd, err := ssh(ctx, host, command)
 	if err != nil {
 		return nil, err
@@ -159,7 +162,7 @@ func Install(ctx context.Context, host string) (string, error) {
 		return "", err
 	}
 	digest := fmt.Sprintf("%x", h.Sum(nil))
-	dir := `"$HOME/.lumi/bin/` + proto.Version + `"`
+	dir := binDir + "/" + proto.Version
 	existing, err := query(ctx, host, hash+"if test -x "+dir+"/lumid; then digest "+dir+"/lumid; fi")
 	if err != nil {
 		return "", err
