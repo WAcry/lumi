@@ -82,14 +82,12 @@ func (b *Bus) Load(id ID, cmd string) error {
 		if t.State == ledger.Stopped {
 			return errors.New("thread stopped")
 		}
-		if !t.Loaded && b.live[id] == nil {
+		if !t.Loaded && b.live[id] == nil && t.State != ledger.Queued {
 			if t.State == ledger.Failed {
 				// Retrying uncertain delivery requires explicit user input.
-				if slices.ContainsFunc(c.Pending, func(m Message) bool {
+				t.RetryHeld = slices.ContainsFunc(c.Pending, func(m Message) bool {
 					return m.To == id && (m.State == ledger.Stored || m.State == ledger.Delivering)
-				}) {
-					return errors.New("thread has failed delivery pending")
-				}
+				})
 				t.State, t.Problem = ledger.Idle, ""
 			}
 			t.LoadRequested = true
@@ -113,7 +111,8 @@ func (b *Bus) plan(c *change) time.Time {
 	for _, t := range ordered(c.State) {
 		id := t.ID
 		l := b.live[id]
-		if t.State == ledger.Stopped || t.State == ledger.Failed || t.Blocked || len(t.Requests) > 0 {
+		if t.State == ledger.Stopped || t.State == ledger.Failed || t.Blocked || len(t.Requests) > 0 ||
+			t.RetryHeld && !t.LoadRequested {
 			continue
 		}
 		// A clean exit can unblock pending input. Plan against the new

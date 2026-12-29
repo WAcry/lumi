@@ -193,8 +193,9 @@ the same per-tree concurrency limit as delivery. It never supplies input,
 increments a turn or spends the wake budget. Repeat calls are harmless. A
 successful response means accepted. Follow the index through queued and
 starting to loaded and idle (or running if other work arrived). Startup
-requests may need approval first. Stopped threads and failed sessions with
-uncertain delivery cannot be resumed by this operation.
+requests may need approval first. Stopped threads stay stopped. Loading
+a failed session does not authorize a retry of pending input. Such delivery
+still waits for explicit user input.
 
 `term.open {thread}` returns a connection-local channel. Use
 `term.resize {channel,cols,rows}` after fitting and `term.close {channel}` to

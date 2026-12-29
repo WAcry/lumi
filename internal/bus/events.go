@@ -40,6 +40,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		case core.EvState:
 			t.Blocked = e.State == core.StateBlocked
 		case core.EvTurnStarted:
+			t.LoadRequested = false
 			t.State = ledger.Running
 			t.Turn++
 			c.edit(l).active = true

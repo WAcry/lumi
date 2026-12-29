@@ -4,6 +4,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
 
@@ -62,6 +63,26 @@ func TestLoadRespectsTreeLimit(t *testing.T) {
 		r.quiet(r.ready(root))
 		if r.state.Threads[root].State != ledger.Idle {
 			r.Fatal("load did not release slot")
+		}
+	})
+}
+
+func TestLoadDoesNotRetryFailedDelivery(t *testing.T) {
+	run(t, func(r *rig) {
+		id := r.create(User, "")
+		s := r.ready(id)
+		first := r.input(s)
+		s.Emit(core.Event{Kind: core.EvExited, Error: "lost during submit"})
+		synctest.Wait()
+		check(r.T, r.Load(id, "inspect"))
+		s = r.ready(id)
+		r.quiet(s)
+		if got := r.state.Threads[id]; got.State != ledger.Idle || !got.Loaded {
+			r.Fatal(got)
+		}
+		r.send(User, id, "retry")
+		if got := r.input(s); got.Markers[0] != first.Markers[0] {
+			r.Fatal(got)
 		}
 	})
 }
