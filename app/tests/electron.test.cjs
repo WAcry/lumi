@@ -232,7 +232,10 @@ test('conversation, Markdown, tools, changes, decisions and stop in Electron', a
   await name.press('Enter')
   await threadRow(page, id).getByText('运费计算').waitFor()
   await send(page, 'script:tools')
+  // Wait for the turn to finish so the group is not re-rendered mid-click.
+  await pane.locator('.markdown').filter({ hasText: '3 项测试全部通过' }).waitFor()
   await pane.getByText('运行了 2 个命令，读了 2 个文件').click()
+  await pane.locator('.tool').nth(3).waitFor()
   assert.equal(await pane.locator('.tool').count(), 4)
   assert.equal(await pane.locator('.tool pre').count(), 0)
   await pane.getByText('Shell: npm test').click()

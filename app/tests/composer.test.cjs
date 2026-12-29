@@ -218,7 +218,7 @@ test('configure, command, partial tools, new thread draft and creation', async t
     await field(kind).click()
     await page.locator('.settings-popup').getByRole('button', { name, exact: true }).click()
   }
-  await field('model').getByText('echo · 默认').waitFor()
+  await field('model').getByText('echo', { exact: true }).waitFor()
   await set('model', 'echo-plus')
   await set('effort', 'high')
   await set('permission', '自动接受编辑')
@@ -242,7 +242,7 @@ test('configure, command, partial tools, new thread draft and creation', async t
   assert.equal((await summary(id)).settings.model, undefined)
   await f.openNew()
   await field('instance').getByText('fake').waitFor()
-  await field('model').getByText('echo · 默认').waitFor()
+  await field('model').getByText('echo', { exact: true }).waitFor()
   await screenshots(f, '-new')
   await field('cwd').click()
   const input = page.getByLabel('工作目录')

@@ -72,6 +72,7 @@
 .composer-pill:disabled { opacity: 1; padding-inline: 4px; background: none; }
 .composer-pill[aria-expanded=true] { color: var(--ink); background: var(--hover); }
 .composer-pill .dot { background: var(--accent); }
+.composer-how .composer-pill:not([data-inherited]) { color: var(--ink); }
 .composer-where .composer-pill:not([data-field=cwd]) { flex-shrink: 0; max-width: 32%; }
 .composer-pill[data-field=cwd] span { direction: rtl; text-align: left; }
 .composer-pill span, .composer-pop button span, .choices [role=option] span, .choices small {
@@ -134,6 +135,6 @@
 @container (max-width: 640px) {
   .composer-settings { flex-wrap: wrap; }
   .composer-where { flex-basis: 100%; }
-  .composer-how { flex-wrap: wrap; }
+  .composer-how { max-width: 100%; }
   .permission-segments { flex-wrap: wrap; }
 }

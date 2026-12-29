@@ -86,10 +86,12 @@ export function SettingsRow({ target, recent, settings, change, configure, child
     if (field !== 'permission') setOpen(undefined)
   }
 
-  function pill(field: Field, title: string, icon: ReactNode, text: string, readonly = false, dot = false) {
+  function pill(field: Field, title: string, icon: ReactNode, text: string, readonly = false, dot = false, set = true) {
     const display = field === 'cwd' && text.length > 40 ? text.replace(/^.*([\\/][^\\/]+)$/, '…$1') : text
     return <button type="button" className="composer-pill" data-field={field} key={field} disabled={readonly}
-      title={title + ' · ' + text + (dot ? ' · 下回合生效' : '')} aria-label={title} aria-expanded={open === field}
+      data-inherited={!set || undefined}
+      title={title + ' · ' + text + (set ? '' : ' · 默认') + (dot ? ' · 下回合生效' : '')}
+      aria-label={title} aria-expanded={open === field}
       onClick={() => { setOpen(open === field ? undefined : field); setPath(cwd) }}>
       {icon}<span><bdi>{display}</bdi></span>{dot && <i className="dot" aria-label="下回合生效" />}
       {!readonly && <ChevronDown size={12} />}
@@ -98,10 +100,11 @@ export function SettingsRow({ target, recent, settings, change, configure, child
 
   function how(field: keyof Settings, icon: ReactNode) {
     const value = selected[field]
-    const text = value ? value + (settings[field] ? '' : ' · 默认') : names[field] + ' · 默认'
+    // Inherited values read quieter than explicit ones; the tooltip says 默认.
+    const text = value || names[field]
     const dot = thread?.state === 'running' && (field in pending ||
       !!settings[field] && !!effective?.[field] && settings[field] !== effective[field])
-    return pill(field, names[field], icon, text, false, dot)
+    return pill(field, names[field], icon, text, false, dot, !!settings[field])
   }
 
   function options(field: Field, values: string[], current = '', labels?: string[]) {

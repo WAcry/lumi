@@ -142,7 +142,9 @@ function Conversation({ history, data, ctx, remember }: {
   history: ThreadStore, data: ReturnType<ThreadStore['getSnapshot']>, ctx: Context
 }) {
   const box = useRef<HTMLDivElement>(null)
+  const top = useRef(0)
   const [away, setAway] = useState(!!data.position.id)
+  const left = useRef(away)
   const { rows, streams, position, historical } = data
   const first = useRef(data.first)
   useLayoutEffect(() => { first.current = data.first }, [data.first])
@@ -154,7 +156,7 @@ function Conversation({ history, data, ctx, remember }: {
     count: rows.length, getScrollElement: () => box.current,
     getItemKey: useCallback(i => rows[i].id, [rows]),
     estimateSize: i => rows[i].kind === 'turn' ? 28 : rows[i].kind === 'user' ? 55 : 64,
-    overscan: 8, anchorTo: reading ? 'start' : 'end', followOnAppend: !away && !historical,
+    overscan: 8, anchorTo: reading ? 'start' : 'end', followOnAppend: !away && !historical && !left.current,
     scrollEndThreshold: 0, scrollPaddingStart: -(position.offset ?? 0),
   })
   const last = useRef<typeof position>(undefined)
@@ -167,24 +169,44 @@ function Conversation({ history, data, ctx, remember }: {
     else v.scrollToIndex(index, { align: 'center' })
   }, [v, position, rows])
 
-  // A taller composer shrinks the viewport without a scroll event. Content
-  // can also reflow before the virtualizer receives the new viewport size.
+  // Following the tail. Growth never leaves the bottom: a scroll event can
+  // report a gap only because content grew after the last write. Moving up
+  // leaves; reaching the bottom rejoins. Wheel and keys also leave directly,
+  // since a follow write in the same frame can hide their upward step.
+  const follow = !away && !historical
+  function stick() {
+    const el = box.current
+    if (el && !left.current && el.scrollTop + el.clientHeight < el.scrollHeight) el.scrollTop = el.scrollHeight
+  }
+  function leave(el: HTMLElement) {
+    v.cancelScroll()
+    if (el.scrollHeight <= el.clientHeight) return
+    left.current = true
+    setAway(true)
+  }
+  // After every commit, so a frame sampled before the next ResizeObserver
+  // tick is already at the bottom.
+  useLayoutEffect(() => { if (follow) stick() })
+  // A taller composer shrinks the viewport without a commit or a scroll event.
   useLayoutEffect(() => {
-    if (away || historical) return
+    if (!follow) return
     const el = box.current!
-    const observer = new ResizeObserver(() => {
-      if (el.scrollTop + el.clientHeight < el.scrollHeight) el.scrollTop = el.scrollHeight
-    })
+    const observer = new ResizeObserver(stick)
     observer.observe(el)
     observer.observe(el.firstElementChild!)
     return () => observer.disconnect()
-  }, [away, historical])
+  }, [follow])
 
   return <div className="conversation">
     <div className="transcript" ref={box} role="region" aria-label="对话" tabIndex={0}
       data-first={data.first} onScroll={e => {
         const el = e.currentTarget
-        const reading = el.scrollHeight - el.clientHeight > el.scrollTop
+        const gap = el.scrollHeight - el.clientHeight - el.scrollTop
+        // A virtualizer correction can step up a few pixels; a reader's step is larger.
+        if (gap < 1) left.current = false
+        else if (el.scrollTop < top.current - 2) left.current = true
+        top.current = el.scrollTop
+        const reading = left.current
         setAway(reading)
         const item = (reading || historical) && v.getVirtualItemForOffset(el.scrollTop)
         if (item) {
@@ -194,8 +216,8 @@ function Conversation({ history, data, ctx, remember }: {
         if (el.scrollTop < 240) history.older()
         if (historical && v.getDistanceFromEnd() < 240) history.newer()
       }}
-      onWheel={e => { if (e.deltaY < 0) v.cancelScroll() }}
-      onKeyDown={e => { if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) v.cancelScroll() }}
+      onWheel={e => { if (e.deltaY < 0) leave(e.currentTarget) }}
+      onKeyDown={e => { if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) leave(e.currentTarget) }}
       onPointerDown={() => v.cancelScroll()}>
       <div className="timeline" style={{ height: v.getTotalSize() }}>
         {v.getVirtualItems().map(item => {
