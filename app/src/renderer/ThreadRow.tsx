@@ -1,5 +1,5 @@
 import { Bell, CircleAlert, CircleDashed, CirclePause, CircleSmall, LoaderCircle } from 'lucide-react'
-import { age, attentionText, status, type Row } from '../shared/sidebar'
+import { age, allowLabel, attentionText, requestText, status, type Row } from '../shared/sidebar'
 import type { Appearance } from '../shared/messages'
 import type { IndexStore } from './indexStore'
 
@@ -37,14 +37,14 @@ export function ThreadRow({ row, appearance, now, store }: Props) {
       {dot}
       <span className="name" title={title}>{label}</span>
       {!approval && <span className="age">{age(t, now)}</span>}
-      <span className="what" title={title}>{approval ? q.title : attentionText(attention)}</span>
+      <span className="what" title={title}>{approval ? requestText(q) : attentionText(attention)}</span>
       {approval && <span className="actions">
         {[false, true].map(allow =>
           <button key={String(allow)} className={allow ? 'allow' : ''}
             onClick={e => {
               e.stopPropagation()
               store.send({ host, op: 'request.resolve', request: q.id, allow })
-            }}>{allow ? (q.kind === 'trust' ? '信任' : '允许') : '拒绝'}</button>)}
+            }}>{allow ? allowLabel(q) : '拒绝'}</button>)}
       </span>}
     </>
   }
