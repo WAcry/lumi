@@ -1,0 +1,4234 @@
+{
+  "info": {
+    "chromium": "156.0.8078.80",
+    "os": "10.0.26300",
+    "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+    "cores": 16,
+    "ramGiB": 15.855,
+    "node": "v25.2.1",
+    "packages": {
+      "@legendapp/list": "3.10.0",
+      "@tanstack/react-virtual": "3.15.5",
+      "react": "19.3.1",
+      "react-dom": "19.3.1",
+      "react-virtuoso": "4.18.28",
+      "virtua": "0.56.1"
+    },
+    "gzip": {
+      "tanstack": 12943,
+      "virtua": 4066,
+      "legend": 52427,
+      "virtuoso": 20402,
+      "css": 0
+    }
+  },
+  "parse": {
+    "bytes": 1048576,
+    "rows": 3977,
+    "p50": 1.2,
+    "p95": 1.7,
+    "max": 2.1
+  },
+  "runs": [
+    {
+      "name": "tanstack",
+      "round": 0,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.6,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 17.8,
+          "max": 18.3,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            }
+          ]
+        },
+        "heapMiB": 5.756,
+        "nodes": 67,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            56,
+            56
+          ],
+          "before": 56,
+          "id": 20199,
+          "y": -1148,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 316
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 18.7,
+            "dy": 0,
+            "firstMounted": 18.7,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 18.7
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 20.2,
+            "dy": 0,
+            "firstMounted": 20.2,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 20.2
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 22.5,
+            "dy": 0,
+            "firstMounted": 22.5,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 22.5
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 19,
+            "dy": 0,
+            "firstMounted": 19,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 19
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 20.6,
+            "dy": 0,
+            "firstMounted": 20.6,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 20.6
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 18.5,
+            "dy": 0.125,
+            "firstMounted": 18.5,
+            "blanks": 0,
+            "corrected": 0.125,
+            "correctedMs": 18.5
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 18.9,
+            "dy": 0,
+            "firstMounted": 18.9,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 18.9
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -15,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -15,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.3,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 18.1,
+          "max": 19.1,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            }
+          ]
+        },
+        "heapMiB": 17.931,
+        "nodes": 208,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -37
+          },
+          "removed": 2,
+          "corrected": 0,
+          "ms": 49.9
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 10.7
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.5
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.5
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.1
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.9
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.337,
+        "nodes": 169,
+        "errors": []
+      }
+    },
+    {
+      "name": "virtua",
+      "round": 0,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.5,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 17.8,
+          "max": 18.8,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 5.98,
+        "nodes": 27,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            56,
+            20
+          ],
+          "before": 20,
+          "id": 20199,
+          "y": -1184,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 280
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 32.8,
+            "dy": -0.25,
+            "firstMounted": 19.4,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 32.8
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 20.6,
+            "dy": -0.25,
+            "firstMounted": 20.6,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 20.6
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 22.2,
+            "dy": 0.25,
+            "firstMounted": 22.2,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 22.2
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 19.4,
+            "dy": 0.25,
+            "firstMounted": 19.4,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 19.4
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 18.1,
+            "dy": 0.25,
+            "firstMounted": 18.1,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 18.1
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 17.9,
+            "dy": 0.125,
+            "firstMounted": 17.9,
+            "blanks": 0,
+            "corrected": 0.125,
+            "correctedMs": 17.9
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 18,
+            "dy": 0.25,
+            "firstMounted": 18,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 18
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15.5,
+          "dy": 0.25,
+          "peak": 0.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.5,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 17.9,
+          "max": 19.1,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0.25,
+          "tails": [
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 18.922,
+        "nodes": 48,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -37.5
+          },
+          "removed": 2,
+          "corrected": -0.5,
+          "ms": 67.2
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.9
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.7
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 13.8
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.8
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.437,
+        "nodes": 178,
+        "errors": []
+      }
+    },
+    {
+      "name": "legend",
+      "round": 0,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.3,
+          "frames": 178,
+          "p50": 16.6,
+          "p95": 18.1,
+          "max": 18.8,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 18
+            }
+          ]
+        },
+        "heapMiB": 8.202,
+        "nodes": 172,
+        "errors": [],
+        "detached": {
+          "early": [
+            20,
+            76,
+            76
+          ],
+          "before": 76,
+          "id": 20199,
+          "y": -1128,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 336
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0.25,
+          "peak": 0.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 21.5,
+            "dy": -0.25,
+            "firstMounted": 21.5,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 21.5
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 21.3,
+            "dy": 0.25,
+            "firstMounted": 21.3,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 21.3
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 19.7,
+            "dy": 0.25,
+            "firstMounted": 19.7,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 19.7
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 18.2,
+            "dy": -0.25,
+            "firstMounted": 18.2,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 18.2
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 17.8,
+            "dy": -0.5,
+            "firstMounted": 17.8,
+            "blanks": 0,
+            "corrected": -0.5,
+            "correctedMs": 17.8
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 17,
+            "dy": 0.125,
+            "firstMounted": 17,
+            "blanks": 0,
+            "corrected": 0.125,
+            "correctedMs": 17
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 17.2,
+            "dy": 0,
+            "firstMounted": 17.2,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 17.2
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -15.25,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15.25,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -15.25,
+          "dy": -40,
+          "peak": 40,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2979.9,
+          "frames": 178,
+          "p50": 16.6,
+          "p95": 18.1,
+          "max": 18.7,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            }
+          ]
+        },
+        "heapMiB": 24.811,
+        "nodes": 496,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -36.75
+          },
+          "removed": 2,
+          "corrected": 0.375,
+          "ms": 65.1
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 31.3
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 31.9
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.9
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 32.1
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 8.938,
+        "nodes": 260,
+        "errors": []
+      }
+    },
+    {
+      "name": "virtuoso",
+      "round": 0,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.3,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 18.2,
+          "max": 18.7,
+          "slow": 0,
+          "long": 0,
+          "late": 1,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 20.25,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 5.952,
+        "nodes": 28,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            56,
+            36
+          ],
+          "before": 36,
+          "id": 20199,
+          "y": -1168,
+          "dy": -260,
+          "peak": 260,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": -260,
+          "after": 36
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": -84,
+          "peak": 84,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 66.9,
+            "dy": 0.25,
+            "firstMounted": 19.9,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 66.9
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 50.5,
+            "dy": 0.25,
+            "firstMounted": 19.8,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 50.5
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 66,
+            "dy": 0.25,
+            "firstMounted": 22,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 66
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 84.3,
+            "dy": 0.25,
+            "firstMounted": 19.1,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 84.3
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 50.7,
+            "dy": 0.25,
+            "firstMounted": 35.8,
+            "blanks": 1,
+            "corrected": 0.25,
+            "correctedMs": 50.7
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 80.6,
+            "dy": 0.125,
+            "firstMounted": 36.1,
+            "blanks": 1,
+            "corrected": 0.125,
+            "correctedMs": 80.6
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 68.4,
+            "dy": 0.25,
+            "firstMounted": 36,
+            "blanks": 1,
+            "corrected": 0.25,
+            "correctedMs": 68.4
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -14.75,
+          "dy": 400,
+          "peak": 400,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": -0.25
+        },
+        "load": {
+          "id": 9015,
+          "y": -15,
+          "dy": 432.25,
+          "peak": 432.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -15,
+          "dy": 480,
+          "peak": 480,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.9,
+          "frames": 178,
+          "p50": 16.6,
+          "p95": 18.2,
+          "max": 19.5,
+          "slow": 0,
+          "long": 0,
+          "late": 36,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 20.25,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 18.363,
+        "nodes": 52,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -37
+          },
+          "removed": 2,
+          "corrected": 0,
+          "ms": 68.2
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 17.8
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 18.7
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.9
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.5
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.9
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.42,
+        "nodes": 179,
+        "errors": []
+      }
+    },
+    {
+      "name": "css",
+      "round": 0,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2980.8,
+          "frames": 178,
+          "p50": 16.6,
+          "p95": 17.7,
+          "max": 18.5,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0.5,
+          "tails": [
+            {
+              "gap": -0.5,
+              "tick": "90",
+              "rows": 400
+            }
+          ]
+        },
+        "heapMiB": 5.921,
+        "nodes": 3148,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            56,
+            56
+          ],
+          "before": 56,
+          "id": 20199,
+          "y": -1148.5,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 316
+        },
+        "repin": -0.5,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": null,
+            "dy": -295.75,
+            "firstMounted": 16.2,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 266.4
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": null,
+            "dy": -155.75,
+            "firstMounted": 16.6,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 268.6
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": null,
+            "dy": -155.75,
+            "firstMounted": 16.6,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 268.1
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": null,
+            "dy": -155.75,
+            "firstMounted": 16.3,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 266.3
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": null,
+            "dy": -75.75,
+            "firstMounted": 17.2,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 266.4
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": null,
+            "dy": 20.375,
+            "firstMounted": 17.3,
+            "blanks": 0,
+            "corrected": 0.375,
+            "correctedMs": 267.3
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": null,
+            "dy": 44.25,
+            "firstMounted": 17,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 267.7
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15.5,
+          "dy": 0.25,
+          "peak": 0.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2982.1,
+          "frames": 178,
+          "p50": 16.6,
+          "p95": 17.9,
+          "max": 18.5,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0.25,
+          "tails": [
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            },
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            },
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            },
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            }
+          ]
+        },
+        "heapMiB": 19.188,
+        "nodes": 12532,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8211,
+            "y": -33
+          },
+          "removed": 2,
+          "corrected": 0.25,
+          "ms": 63.3
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.7
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 17
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.9
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.3
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.6
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.223,
+        "nodes": 831,
+        "errors": []
+      }
+    },
+    {
+      "name": "legend",
+      "round": 1,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2979.7,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 17.9,
+          "max": 19.7,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 18
+            }
+          ]
+        },
+        "heapMiB": 8.2,
+        "nodes": 172,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            36,
+            56
+          ],
+          "before": 56,
+          "id": 20199,
+          "y": -1148,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 316
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0.25,
+          "peak": 0.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 21.3,
+            "dy": -0.25,
+            "firstMounted": 21.3,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 21.3
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 22.4,
+            "dy": 0.25,
+            "firstMounted": 22.4,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 22.4
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 19.8,
+            "dy": 0.25,
+            "firstMounted": 19.8,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 19.8
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 18.2,
+            "dy": -0.25,
+            "firstMounted": 18.2,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 18.2
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 16.8,
+            "dy": -0.5,
+            "firstMounted": 16.8,
+            "blanks": 0,
+            "corrected": -0.5,
+            "correctedMs": 16.8
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 17.1,
+            "dy": 0.125,
+            "firstMounted": 17.1,
+            "blanks": 0,
+            "corrected": 0.125,
+            "correctedMs": 17.1
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 17.3,
+            "dy": 0,
+            "firstMounted": 17.3,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 17.3
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -15.25,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15.25,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -15.25,
+          "dy": -40,
+          "peak": 40,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.2,
+          "frames": 178,
+          "p50": 16.6,
+          "p95": 18.1,
+          "max": 18.9,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            }
+          ]
+        },
+        "heapMiB": 24.796,
+        "nodes": 496,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -36.75
+          },
+          "removed": 2,
+          "corrected": 0.375,
+          "ms": 67.5
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 30.7
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.1
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 30.3
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.6
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 31.8
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 8.937,
+        "nodes": 260,
+        "errors": []
+      }
+    },
+    {
+      "name": "virtuoso",
+      "round": 1,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2980,
+          "frames": 178,
+          "p50": 16.6,
+          "p95": 18,
+          "max": 19.1,
+          "slow": 0,
+          "long": 0,
+          "late": 1,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 20.25,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 5.954,
+        "nodes": 28,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            36,
+            56
+          ],
+          "before": 56,
+          "id": 20199,
+          "y": -1148,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 316
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": -84,
+          "peak": 84,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 65.2,
+            "dy": 0.25,
+            "firstMounted": 17.3,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 65.2
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 51.3,
+            "dy": 0.25,
+            "firstMounted": 18.3,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 51.3
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 66.6,
+            "dy": 0.25,
+            "firstMounted": 21.6,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 66.6
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 85.5,
+            "dy": 0.25,
+            "firstMounted": 18.3,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 85.5
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 51.3,
+            "dy": 0.25,
+            "firstMounted": 36.1,
+            "blanks": 1,
+            "corrected": 0.25,
+            "correctedMs": 51.3
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 77.2,
+            "dy": 0.125,
+            "firstMounted": 35.6,
+            "blanks": 1,
+            "corrected": 0.125,
+            "correctedMs": 77.2
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 66.4,
+            "dy": 0.25,
+            "firstMounted": 36.1,
+            "blanks": 1,
+            "corrected": 0.25,
+            "correctedMs": 66.4
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -14.75,
+          "dy": 400,
+          "peak": 400,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": -0.25
+        },
+        "load": {
+          "id": 9015,
+          "y": -15,
+          "dy": 432.25,
+          "peak": 432.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -15,
+          "dy": 480,
+          "peak": 480,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2966.9,
+          "frames": 177,
+          "p50": 16.6,
+          "p95": 18.2,
+          "max": 19.3,
+          "slow": 0,
+          "long": 0,
+          "late": 52,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 20.25,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 18.363,
+        "nodes": 52,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -37
+          },
+          "removed": 2,
+          "corrected": 0,
+          "ms": 66.8
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.4
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 17.2
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.9
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 17
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.9
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.423,
+        "nodes": 179,
+        "errors": []
+      }
+    },
+    {
+      "name": "css",
+      "round": 1,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.8,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 17.9,
+          "max": 18.4,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0.5,
+          "tails": [
+            {
+              "gap": -0.5,
+              "tick": "90",
+              "rows": 400
+            }
+          ]
+        },
+        "heapMiB": 5.907,
+        "nodes": 3148,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            36,
+            56
+          ],
+          "before": 56,
+          "id": 20199,
+          "y": -1148.5,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 316
+        },
+        "repin": -0.5,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": null,
+            "dy": -295.75,
+            "firstMounted": 15.3,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 265.4
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": null,
+            "dy": -155.75,
+            "firstMounted": 16.4,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 266.8
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": null,
+            "dy": -155.75,
+            "firstMounted": 17.9,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 266.1
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": null,
+            "dy": -155.75,
+            "firstMounted": 16.7,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 266.9
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": null,
+            "dy": -75.75,
+            "firstMounted": 18,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 266.7
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": null,
+            "dy": 20.375,
+            "firstMounted": 19.5,
+            "blanks": 0,
+            "corrected": 0.375,
+            "correctedMs": 266.4
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": null,
+            "dy": 44.25,
+            "firstMounted": 16.5,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 266.4
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15.5,
+          "dy": 0.25,
+          "peak": 0.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2983.1,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 17.9,
+          "max": 19.1,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0.25,
+          "tails": [
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            },
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            },
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            },
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            }
+          ]
+        },
+        "heapMiB": 19.187,
+        "nodes": 12532,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8211,
+            "y": -33
+          },
+          "removed": 2,
+          "corrected": 0.25,
+          "ms": 74.8
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 10.7
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.4
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.2
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.2
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.8
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.271,
+        "nodes": 831,
+        "errors": []
+      }
+    },
+    {
+      "name": "tanstack",
+      "round": 1,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.5,
+          "frames": 178,
+          "p50": 16.6,
+          "p95": 17.8,
+          "max": 18.4,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            }
+          ]
+        },
+        "heapMiB": 5.751,
+        "nodes": 67,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            56,
+            56
+          ],
+          "before": 56,
+          "id": 20199,
+          "y": -1148,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 316
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 20,
+            "dy": 0,
+            "firstMounted": 20,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 20
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 20.4,
+            "dy": 0,
+            "firstMounted": 20.4,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 20.4
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 23.3,
+            "dy": 0,
+            "firstMounted": 23.3,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 23.3
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 19.7,
+            "dy": 0,
+            "firstMounted": 19.7,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 19.7
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 20.2,
+            "dy": 0,
+            "firstMounted": 20.2,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 20.2
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 19.3,
+            "dy": 0.125,
+            "firstMounted": 19.3,
+            "blanks": 0,
+            "corrected": 0.125,
+            "correctedMs": 19.3
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 19.6,
+            "dy": 0,
+            "firstMounted": 19.6,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 19.6
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -15,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -15,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.6,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 17.9,
+          "max": 18.6,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            }
+          ]
+        },
+        "heapMiB": 17.885,
+        "nodes": 208,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -37
+          },
+          "removed": 2,
+          "corrected": 0,
+          "ms": 48.8
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 10.4
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.7
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.9
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.1
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.7
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.337,
+        "nodes": 169,
+        "errors": []
+      }
+    },
+    {
+      "name": "virtua",
+      "round": 1,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2980.6,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 17.7,
+          "max": 18.9,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 5.979,
+        "nodes": 27,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            56,
+            20
+          ],
+          "before": 20,
+          "id": 20199,
+          "y": -1184,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 280
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 33.9,
+            "dy": -0.25,
+            "firstMounted": 20.3,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 33.9
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 19.5,
+            "dy": -0.25,
+            "firstMounted": 19.5,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 19.5
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 23.2,
+            "dy": 0.25,
+            "firstMounted": 23.2,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 23.2
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 19.6,
+            "dy": 0.25,
+            "firstMounted": 19.6,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 19.6
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 17.3,
+            "dy": 0.25,
+            "firstMounted": 17.3,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 17.3
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 18.5,
+            "dy": 0.125,
+            "firstMounted": 18.5,
+            "blanks": 0,
+            "corrected": 0.125,
+            "correctedMs": 18.5
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 18.1,
+            "dy": 0.25,
+            "firstMounted": 18.1,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 18.1
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15.5,
+          "dy": 0.25,
+          "peak": 0.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2982.2,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 18.1,
+          "max": 18.9,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0.25,
+          "tails": [
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 18.922,
+        "nodes": 48,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -37.5
+          },
+          "removed": 2,
+          "corrected": -0.5,
+          "ms": 66.9
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 18.1
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.7
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.4
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.428,
+        "nodes": 178,
+        "errors": []
+      }
+    },
+    {
+      "name": "css",
+      "round": 2,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2980.8,
+          "frames": 178,
+          "p50": 16.6,
+          "p95": 18,
+          "max": 18.5,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0.5,
+          "tails": [
+            {
+              "gap": -0.5,
+              "tick": "90",
+              "rows": 400
+            }
+          ]
+        },
+        "heapMiB": 5.923,
+        "nodes": 3148,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            36,
+            56
+          ],
+          "before": 56,
+          "id": 20199,
+          "y": -1148.5,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 316
+        },
+        "repin": -0.5,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": null,
+            "dy": -295.75,
+            "firstMounted": 16.4,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 266.3
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": null,
+            "dy": -155.75,
+            "firstMounted": 16.8,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 267.1
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": null,
+            "dy": -155.75,
+            "firstMounted": 18.1,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 267.5
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": null,
+            "dy": -155.75,
+            "firstMounted": 16.8,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 267.1
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": null,
+            "dy": -75.75,
+            "firstMounted": 16.8,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 267.4
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": null,
+            "dy": 20.375,
+            "firstMounted": 18.1,
+            "blanks": 0,
+            "corrected": 0.375,
+            "correctedMs": 267.1
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": null,
+            "dy": 44.25,
+            "firstMounted": 15.7,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 265.8
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15.5,
+          "dy": 0.25,
+          "peak": 0.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2983.4,
+          "frames": 178,
+          "p50": 16.8,
+          "p95": 17.9,
+          "max": 18.4,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0.25,
+          "tails": [
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            },
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            },
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            },
+            {
+              "gap": 0.25,
+              "tick": "90",
+              "rows": 400
+            }
+          ]
+        },
+        "heapMiB": 19.183,
+        "nodes": 12532,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8211,
+            "y": -33
+          },
+          "removed": 2,
+          "corrected": 0.25,
+          "ms": 61.5
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.2
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.7
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.2
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.1
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 400,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.6
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.227,
+        "nodes": 831,
+        "errors": []
+      }
+    },
+    {
+      "name": "tanstack",
+      "round": 2,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.3,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 18,
+          "max": 18.6,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            }
+          ]
+        },
+        "heapMiB": 5.746,
+        "nodes": 67,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            56,
+            56
+          ],
+          "before": 56,
+          "id": 20199,
+          "y": -1148,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 316
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 19.8,
+            "dy": 0,
+            "firstMounted": 19.8,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 19.8
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 21.2,
+            "dy": 0,
+            "firstMounted": 21.2,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 21.2
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 23.5,
+            "dy": 0,
+            "firstMounted": 23.5,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 23.5
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 18.8,
+            "dy": 0,
+            "firstMounted": 18.8,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 18.8
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 19.8,
+            "dy": 0,
+            "firstMounted": 19.8,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 19.8
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 19.7,
+            "dy": 0.125,
+            "firstMounted": 19.7,
+            "blanks": 0,
+            "corrected": 0.125,
+            "correctedMs": 19.7
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 20.5,
+            "dy": 0,
+            "firstMounted": 20.5,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 20.5
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -15,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -15,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.3,
+          "frames": 178,
+          "p50": 16.8,
+          "p95": 17.9,
+          "max": 18.3,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 6
+            }
+          ]
+        },
+        "heapMiB": 17.899,
+        "nodes": 208,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -37
+          },
+          "removed": 2,
+          "corrected": 0,
+          "ms": 50.2
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 17.5
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.3
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.2
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.4
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 46,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.4
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.341,
+        "nodes": 169,
+        "errors": []
+      }
+    },
+    {
+      "name": "virtua",
+      "round": 2,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2982.2,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 17.9,
+          "max": 18.4,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 5.991,
+        "nodes": 27,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            56,
+            20
+          ],
+          "before": 20,
+          "id": 20199,
+          "y": -1184,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 280
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 33.2,
+            "dy": -0.25,
+            "firstMounted": 19.8,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 33.2
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 19.4,
+            "dy": -0.25,
+            "firstMounted": 19.4,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 19.4
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 21.6,
+            "dy": 0.25,
+            "firstMounted": 21.6,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 21.6
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 20.5,
+            "dy": 0.25,
+            "firstMounted": 20.5,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 20.5
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 17.3,
+            "dy": 0.25,
+            "firstMounted": 17.3,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 17.3
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 18.6,
+            "dy": 0.125,
+            "firstMounted": 18.6,
+            "blanks": 0,
+            "corrected": 0.125,
+            "correctedMs": 18.6
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 17.4,
+            "dy": 0.25,
+            "firstMounted": 17.4,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 17.4
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15.5,
+          "dy": 0.25,
+          "peak": 0.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -14.75,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2982.1,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 18.2,
+          "max": 18.9,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0.25,
+          "tails": [
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": -0.25,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 18.925,
+        "nodes": 48,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -37.5
+          },
+          "removed": 2,
+          "corrected": -0.5,
+          "ms": 66.7
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.2
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 17.5
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.4
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.9
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.8
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.426,
+        "nodes": 178,
+        "errors": []
+      }
+    },
+    {
+      "name": "legend",
+      "round": 2,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2980.5,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 18.2,
+          "max": 19.4,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 18
+            }
+          ]
+        },
+        "heapMiB": 8.2,
+        "nodes": 172,
+        "errors": [],
+        "detached": {
+          "early": [
+            20,
+            76,
+            76
+          ],
+          "before": 76,
+          "id": 20199,
+          "y": -1128,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0,
+          "after": 336
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": 0.25,
+          "peak": 0.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 23.1,
+            "dy": -0.25,
+            "firstMounted": 23.1,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 23.1
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 22.4,
+            "dy": 0.25,
+            "firstMounted": 22.4,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 22.4
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 17.3,
+            "dy": 0.25,
+            "firstMounted": 17.3,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 17.3
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 18.1,
+            "dy": -0.25,
+            "firstMounted": 18.1,
+            "blanks": 0,
+            "corrected": -0.25,
+            "correctedMs": 18.1
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 17.1,
+            "dy": -0.5,
+            "firstMounted": 17.1,
+            "blanks": 0,
+            "corrected": -0.5,
+            "correctedMs": 17.1
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 17.8,
+            "dy": 0.125,
+            "firstMounted": 17.8,
+            "blanks": 0,
+            "corrected": 0.125,
+            "correctedMs": 17.8
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 18,
+            "dy": 0,
+            "firstMounted": 18,
+            "blanks": 0,
+            "corrected": 0,
+            "correctedMs": 18
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -15.25,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "load": {
+          "id": 9015,
+          "y": -15.25,
+          "dy": 0,
+          "peak": 0,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -15.25,
+          "dy": -40,
+          "peak": 40,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.4,
+          "frames": 178,
+          "p50": 16.7,
+          "p95": 18.4,
+          "max": 19.3,
+          "slow": 0,
+          "long": 0,
+          "late": 0,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 0,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 13
+            }
+          ]
+        },
+        "heapMiB": 24.81,
+        "nodes": 496,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -36.75
+          },
+          "removed": 2,
+          "corrected": 0.375,
+          "ms": 68
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 30.1
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16.9
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 29.9
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 16
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 76,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 31.6
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 8.936,
+        "nodes": 260,
+        "errors": []
+      }
+    },
+    {
+      "name": "virtuoso",
+      "round": 2,
+      "single": {
+        "miss": [
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2981.6,
+          "frames": 178,
+          "p50": 16.6,
+          "p95": 18,
+          "max": 19,
+          "slow": 0,
+          "long": 0,
+          "late": 12,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 20.25,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 5.952,
+        "nodes": 28,
+        "errors": [],
+        "detached": {
+          "early": [
+            0,
+            56,
+            36
+          ],
+          "before": 36,
+          "id": 20199,
+          "y": -1168,
+          "dy": -260,
+          "peak": 260,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": -260,
+          "after": 36
+        },
+        "repin": 0,
+        "prepend": {
+          "id": 201,
+          "y": -126,
+          "dy": -84,
+          "peak": 84,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        },
+        "jumps": [
+          {
+            "id": 13333,
+            "align": "center",
+            "cold": false,
+            "ms": 66.4,
+            "dy": 0.25,
+            "firstMounted": 19.3,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 66.4
+          },
+          {
+            "id": 2117,
+            "align": "start",
+            "cold": false,
+            "ms": 50.7,
+            "dy": 0.25,
+            "firstMounted": 19.1,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 50.7
+          },
+          {
+            "id": 9700,
+            "align": "start",
+            "cold": false,
+            "ms": 65.6,
+            "dy": 0.25,
+            "firstMounted": 22.7,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 65.6
+          },
+          {
+            "id": 9001,
+            "align": "start",
+            "cold": false,
+            "ms": 83.1,
+            "dy": 0.25,
+            "firstMounted": 18.1,
+            "blanks": 0,
+            "corrected": 0.25,
+            "correctedMs": 83.1
+          },
+          {
+            "id": 15555,
+            "align": "start",
+            "cold": true,
+            "ms": 50.3,
+            "dy": 0.25,
+            "firstMounted": 34.4,
+            "blanks": 1,
+            "corrected": 0.25,
+            "correctedMs": 50.3
+          },
+          {
+            "id": 7654,
+            "align": "center",
+            "cold": true,
+            "ms": 76,
+            "dy": 0.125,
+            "firstMounted": 34.3,
+            "blanks": 1,
+            "corrected": 0.125,
+            "correctedMs": 76
+          },
+          {
+            "id": 10670,
+            "align": "start",
+            "cold": true,
+            "ms": 67.8,
+            "dy": 0.25,
+            "firstMounted": 35.9,
+            "blanks": 1,
+            "corrected": 0.25,
+            "correctedMs": 67.8
+          }
+        ],
+        "expand": {
+          "id": 9001,
+          "y": -14.75,
+          "dy": 400,
+          "peak": 400,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": -0.25
+        },
+        "load": {
+          "id": 9015,
+          "y": -15,
+          "dy": 432.25,
+          "peak": 432.25,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0.25
+        },
+        "imageHeight": 360,
+        "resize": {
+          "id": 9003,
+          "y": -15,
+          "dy": 480,
+          "peak": 480,
+          "missing": 0,
+          "blanks": 0,
+          "corrected": 0
+        }
+      },
+      "multi": {
+        "miss": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "stream": {
+          "ticks": 90,
+          "elapsed": 2967.2,
+          "frames": 177,
+          "p50": 16.6,
+          "p95": 18.4,
+          "max": 19.3,
+          "slow": 0,
+          "long": 0,
+          "late": 76,
+          "missing": 0,
+          "blanks": 0,
+          "maxGap": 20.25,
+          "tails": [
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            },
+            {
+              "gap": 0,
+              "tick": "90",
+              "rows": 1
+            }
+          ]
+        },
+        "heapMiB": 18.337,
+        "nodes": 52,
+        "errors": [],
+        "remount": {
+          "saved": {
+            "id": 8213,
+            "y": -37
+          },
+          "removed": 2,
+          "corrected": 0,
+          "ms": 67.6
+        }
+      },
+      "tree": {
+        "end": {
+          "active": 19999,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15
+        },
+        "home": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 18.1
+        },
+        "collapsed": {
+          "active": 0,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.5
+        },
+        "next": {
+          "active": 100,
+          "length": 19901,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 14.6
+        },
+        "expanded": {
+          "active": 0,
+          "length": 20000,
+          "rows": 49,
+          "visible": true,
+          "selected": true,
+          "focused": true,
+          "drags": [],
+          "ms": 15.8
+        },
+        "drags": [
+          0
+        ],
+        "heapMiB": 5.412,
+        "nodes": 179,
+        "errors": []
+      }
+    }
+  ]
+}

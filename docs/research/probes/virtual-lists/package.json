@@ -1,0 +1,27 @@
+{
+  "name": "lumi-virtual-list-probe",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "bench": "npm run build && node run.mjs",
+    "dev": "vite",
+    "edges": "npm run build && node edges.mjs",
+    "summary": "node summarize.mjs"
+  },
+  "dependencies": {
+    "@legendapp/list": "3.10.0",
+    "@tanstack/react-virtual": "3.15.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-virtuoso": "4.18.28",
+    "virtua": "0.56.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "playwright": "1.66.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}
