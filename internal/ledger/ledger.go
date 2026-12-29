@@ -48,6 +48,7 @@ type Thread struct {
 	Cwd           string         `json:"cwd"`
 	State         string         `json:"state"`
 	Loaded        bool           `json:"loaded"`
+	LoadRequested bool           `json:"load_requested,omitempty"`
 	Problem       string         `json:"problem,omitempty"`
 	Requests      []core.Request `json:"requests,omitempty"`
 	Blocked       bool           `json:"blocked,omitempty"`

@@ -49,6 +49,7 @@ func (c *change) edit(l *live) *progress {
 
 func clearSession(t *Thread) {
 	t.Loaded = false
+	t.LoadRequested = false
 	t.Requests = nil
 	t.Blocked = false
 }
@@ -68,6 +69,35 @@ func (b *Bus) unload(id ID) {
 	if b.cfg.Clear != nil {
 		b.cfg.Clear(id)
 	}
+}
+
+// Load requests a process, without creating a message or resetting wake or
+// interrupt policies. The normal planner owns the slot until EvReady.
+func (b *Bus) Load(id ID, cmd string) error {
+	return b.update(func(c *change) error {
+		t, ok := c.Threads[id]
+		if !ok {
+			return errors.New("unknown thread")
+		}
+		if t.State == ledger.Stopped {
+			return errors.New("thread stopped")
+		}
+		if !t.Loaded && b.live[id] == nil {
+			if t.State == ledger.Failed {
+				// Retrying uncertain delivery requires explicit user input.
+				if slices.ContainsFunc(c.Pending, func(m Message) bool {
+					return m.To == id && (m.State == ledger.Stored || m.State == ledger.Delivering)
+				}) {
+					return errors.New("thread has failed delivery pending")
+				}
+				t.State, t.Problem = ledger.Idle, ""
+			}
+			t.LoadRequested = true
+			c.Threads[id] = t
+		}
+		c.cmd, c.result = cmd, true
+		return nil
+	})
 }
 
 // plan reserves slots and writes delivering markers in the same transaction as
@@ -118,12 +148,12 @@ func (b *Bus) plan(c *change) time.Time {
 			continue // A live submit waits for EvInput.
 		}
 		batch, due := c.batch(t)
-		if len(batch) == 0 && len(uncertain) == 0 {
+		if !t.LoadRequested && len(batch) == 0 && len(uncertain) == 0 {
 			continue
 		}
 		auto := len(batch) > 0 && c.Pending[batch[0]].From != User
 		root := c.Threads[t.Root]
-		if auto && len(uncertain) == 0 && root.Wakes >= b.cfg.Budget {
+		if !t.LoadRequested && auto && len(uncertain) == 0 && root.Wakes >= b.cfg.Budget {
 			root.Paused = true
 			c.Threads[root.ID] = root
 			if t.State == ledger.Starting || t.State == ledger.Queued {

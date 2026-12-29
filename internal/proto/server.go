@@ -234,10 +234,11 @@ func (p *peer) heartbeat() {
 
 // InstanceInfo is an allowlist. Never marshal the adapter's launch configuration.
 type InstanceInfo struct {
-	ID      string       `json:"id"`
-	Harness core.Harness `json:"harness"`
-	Name    string       `json:"name,omitempty"`
-	Color   string       `json:"color,omitempty"`
+	ID       string       `json:"id"`
+	Harness  core.Harness `json:"harness"`
+	Name     string       `json:"name,omitempty"`
+	Color    string       `json:"color,omitempty"`
+	Terminal bool         `json:"terminal"`
 }
 
 func (s *Server) SetInstances(instances map[string]core.Instance, defaultID string) {
@@ -245,7 +246,10 @@ func (s *Server) SetInstances(instances map[string]core.Instance, defaultID stri
 	s.instances = make([]InstanceInfo, 0, len(instances))
 	for _, id := range slices.Sorted(maps.Keys(instances)) {
 		i := instances[id]
-		s.instances = append(s.instances, InstanceInfo{id, i.Harness, i.Name, i.Color})
+		s.instances = append(s.instances, InstanceInfo{
+			ID: id, Harness: i.Harness, Name: i.Name, Color: i.Color,
+			Terminal: i.Harness == core.HarnessClaude || i.Harness == "fake" && i.FakeTerminal,
+		})
 	}
 }
 
@@ -449,6 +453,8 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		return committed(true, b.Persist(func(db *ledger.DB) error {
 			return db.PutPref(m.ID, p.device, a.Key, a.Value)
 		}))
+	case "thread.load":
+		return committed(true, b.Load(a.Thread, m.ID))
 	case "thread.stop":
 		return committed(true, b.Stop(bus.User, a.Thread, a.Reason, m.ID))
 	case "budget.reset":
