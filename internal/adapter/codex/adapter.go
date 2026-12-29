@@ -1,0 +1,345 @@
+// Package codex drives a private Codex app-server over stdio.
+package codex
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/WAcry/lumi/internal/core"
+)
+
+type adapter struct {
+	mu        sync.Mutex
+	instances map[string]*instance
+}
+
+func New(home string) core.Adapter {
+	return &adapter{instances: make(map[string]*instance)}
+}
+
+func (*adapter) Harness() core.Harness { return core.HarnessCodex }
+
+// One loop owns the process, its RPCs and all mutable session state. Model
+// turns run concurrently in Codex. No RPC waits for a turn to finish.
+type instance struct {
+	cfg      core.Instance
+	env      []string
+	ops      chan func()
+	proc     *process
+	sessions map[string]*session
+}
+
+func (a *adapter) instance(spec core.SessionSpec) *instance {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	id := spec.Instance.ID
+	if i := a.instances[id]; i != nil {
+		return i
+	}
+	i := &instance{
+		cfg: spec.Instance, env: slices.Clone(spec.Env),
+		ops: make(chan func()), sessions: make(map[string]*session),
+	}
+	a.instances[id] = i
+	go i.run()
+	return i
+}
+
+func (i *instance) do(ctx context.Context, f func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case i.ops <- func() { done <- f() }:
+		return <-done
+	}
+}
+
+func (i *instance) run() {
+	for {
+		var wire <-chan packet
+		if p := i.proc; p != nil {
+			for _, msg := range p.queue {
+				i.dispatch(msg)
+			}
+			p.queue = nil
+			if len(i.sessions) == 0 {
+				p.close()
+				i.proc = nil
+			} else {
+				wire = p.wire
+			}
+		}
+		select {
+		case op := <-i.ops:
+			op()
+		case msg, ok := <-wire:
+			if ok {
+				i.dispatch(msg)
+			} else {
+				i.restart()
+			}
+		}
+	}
+}
+
+func (i *instance) restart() {
+	cause := i.proc.err
+	i.proc.close()
+	for _, s := range i.sessions {
+		s.interrupted(cause)
+		s.emit(core.Event{Kind: core.EvNotice, Text: cause.Error() + ". Restarting Codex."})
+	}
+	ctx := context.Background()
+	var err error
+	i.proc, err = launch(ctx, i.cfg, i.env)
+	for _, s := range i.sessions {
+		if err != nil {
+			s.exit(err)
+		} else if err := s.open(ctx); err != nil {
+			s.exit(err)
+		}
+	}
+}
+
+type session struct {
+	instance *instance
+	spec     core.SessionSpec
+	events   chan core.Event
+
+	turn     string
+	active   bool
+	last     string
+	offsets  map[string]int
+	inputs   []*submission
+	requests map[string]*request
+	usage    core.Usage
+}
+
+func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
+	i := a.instance(spec)
+	s := &session{instance: i, spec: spec, events: make(chan core.Event, 128),
+		offsets: make(map[string]int), requests: make(map[string]*request)}
+	err := i.do(ctx, func() error {
+		if i.sessions[spec.NativeID] != nil {
+			return fmt.Errorf("codex thread %s already open", spec.NativeID)
+		}
+		if i.proc == nil {
+			p, err := launch(ctx, i.cfg, i.env)
+			if err != nil {
+				return err
+			}
+			i.proc = p
+		}
+		return s.open(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *session) open(ctx context.Context) error {
+	spec := s.spec
+	config := object{}
+	if !s.instance.cfg.KeepNativeSubagents {
+		config["features.multi_agent_v2"] = false
+		config["agents.enabled"] = false
+	}
+	if spec.MCPURL != "" {
+		// Codex exposes MCP instructions as the tool namespace description.
+		// A developerInstructions override would replace the user's own.
+		config["mcp_servers.lumi.url"] = spec.MCPURL
+	}
+	params := object{"config": config}
+	if spec.Cwd != "" {
+		params["cwd"] = spec.Cwd
+	}
+	if spec.Model != "" {
+		params["model"] = spec.Model
+	}
+	method := "thread/start"
+	if spec.NativeID != "" {
+		method = "thread/resume"
+		params["threadId"] = spec.NativeID
+		params["excludeTurns"] = true
+	}
+	var result struct {
+		Thread struct{ ID, HistoryMode string }
+	}
+	if err := s.instance.proc.call(ctx, method, params, &result); err != nil {
+		return err
+	}
+	id := result.Thread.ID
+	if id == "" || (spec.NativeID != "" && id != spec.NativeID) {
+		return fmt.Errorf("codex %s: unexpected thread id %q", method, id)
+	}
+	if spec.NativeID == "" {
+		// A newly allocated thread has no rollout until its first input.
+		// Hydrating the empty paginated history makes Codex persist it now,
+		// so a crash before Submit can still resume this exact ID.
+		if result.Thread.HistoryMode == "paginated" {
+			p := s.instance.proc
+			if err := p.call(ctx, "thread/read", object{"threadId": id, "includeTurns": true}, nil); err != nil {
+				_ = p.call(ctx, "thread/unsubscribe", object{"threadId": id}, nil)
+				return err
+			}
+		}
+		s.spec.NativeID = id
+	}
+	s.instance.sessions[id] = s
+	s.emit(core.Event{Kind: core.EvReady})
+	return nil
+}
+
+func (s *session) NativeID() string          { return s.spec.NativeID }
+func (s *session) Events() <-chan core.Event { return s.events }
+func (s *session) Terminal() core.Terminal   { return nil }
+
+func (s *session) emit(e core.Event) {
+	e.At = time.Now()
+	s.events <- e
+}
+
+var errClosed = errors.New("codex session closed")
+
+func (s *session) do(ctx context.Context, f func(*process) error) error {
+	return s.instance.do(ctx, func() error {
+		if s.instance.sessions[s.NativeID()] != s {
+			return errClosed
+		}
+		return f(s.instance.proc)
+	})
+}
+
+type submission struct {
+	core.Input
+	turn, clientID string
+	ack            chan error
+}
+
+func (s *session) Submit(ctx context.Context, in core.Input) error {
+	sub := &submission{Input: in, ack: make(chan error, 1)}
+	sub.Markers = slices.Clone(in.Markers)
+	err := s.do(ctx, func(p *process) error {
+		if !in.Steer && (s.active || s.turn != "" || len(s.inputs) > 0) {
+			return core.ErrBusy
+		}
+		params := object{"threadId": s.NativeID()}
+		if in.Origin == core.OriginUser {
+			params["input"] = []object{{"type": "text", "text": in.Text}}
+			// Preserve the original text. Codex persists this opaque ID
+			// alongside the message, including on a steer.
+			ids := make([]string, len(in.Markers))
+			for n, marker := range in.Markers {
+				ids[n] = string(marker)
+			}
+			sub.clientID = strings.Join(ids, ",")
+			if sub.clientID != "" {
+				params["clientUserMessageId"] = sub.clientID
+			}
+		} else {
+			params["input"] = []object{}
+			params["toolOutput"] = object{"name": "thread_message", "namespace": "lumi",
+				"kind": "delegation", "retain": true, "output": in.Text}
+		}
+		if s.spec.Effort != "" {
+			params["effort"] = s.spec.Effort
+		}
+		var result struct{ Turn struct{ ID string } }
+		if err := p.call(ctx, "turn/start", params, &result); err != nil {
+			return err
+		}
+		if result.Turn.ID == "" {
+			return errors.New("codex turn/start: missing turn id")
+		}
+		sub.turn = result.Turn.ID
+		s.inputs = append(s.inputs, sub)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// A successful turn/start can still be waiting for a tool boundary.
+	// Keep the instance loop free to handle approvals and interrupt.
+	select {
+	case err := <-sub.ack:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *session) Interrupt(ctx context.Context) error {
+	return s.do(ctx, func(p *process) error {
+		return s.interrupt(ctx, p)
+	})
+}
+
+func (s *session) interrupt(ctx context.Context, p *process) error {
+	id := s.turn
+	if id == "" && len(s.inputs) > 0 {
+		id = s.inputs[0].turn // turn/start returned before turn/started
+	}
+	if id == "" {
+		return nil
+	}
+	return p.call(ctx, "turn/interrupt", object{"threadId": s.NativeID(), "turnId": id}, nil)
+}
+
+func (s *session) Contains(ctx context.Context, marker core.MessageID) (bool, error) {
+	var found bool
+	err := s.do(ctx, func(p *process) error {
+		var r struct{ Thread struct{ Turns []turn } }
+		err := p.call(ctx, "thread/read", object{"threadId": s.NativeID(), "includeTurns": true}, &r)
+		if err != nil {
+			// Codex delays creating an on-disk rollout until the first input.
+			if strings.Contains(err.Error(), "is not materialized yet") {
+				return nil
+			}
+			return err
+		}
+		for _, t := range r.Thread.Turns {
+			for _, item := range t.Items {
+				if item.contains(marker) {
+					found = true
+					return nil
+				}
+			}
+		}
+		return nil
+	})
+	return found, err
+}
+
+func (s *session) Close(ctx context.Context) error {
+	err := s.do(ctx, func(p *process) error {
+		_ = s.interrupt(ctx, p)
+		err := p.call(ctx, "thread/unsubscribe", object{"threadId": s.NativeID()}, nil)
+		s.exit(nil)
+		return err
+	})
+	if err == errClosed {
+		return nil
+	}
+	return err
+}
+
+func (s *session) exit(err error) {
+	delete(s.instance.sessions, s.NativeID())
+	s.interrupted(errClosed)
+	e := core.Event{Kind: core.EvExited}
+	if err != nil {
+		e.Error = err.Error()
+	}
+	s.emit(e)
+	close(s.events)
+}
