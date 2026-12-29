@@ -1,0 +1,107 @@
+const { execFileSync, spawn } = require('node:child_process')
+const { once } = require('node:events')
+const fs = require('node:fs')
+const { tmpdir } = require('node:os')
+const { resolve, join } = require('node:path')
+const { _electron } = require('playwright')
+const { address } = require('../dist/main/transport')
+
+const exe = process.platform === 'win32' ? '.exe' : ''
+const binary = resolve(process.env.LUMI_BIN || 'resources/lumid' + exe)
+
+// Echo has no way to issue a request. Overlay only its Submit/Resolve methods
+// in the test build. Use real bus events and persist the adapter's decision so
+// a disappearing row alone cannot count as a successful approval.
+function buildApprovalFixture(dir) {
+  const source = resolve('../internal/adapter/fake/fake.go')
+  const submit = 's.Emit(core.Event{Kind: core.EvTextDelta,'
+  const resolved = 's.Emit(core.Event{Kind: core.EvRequestResolved,'
+  const original = fs.readFileSync(source, 'utf8')
+  if (!original.includes(submit) || !original.includes(resolved)) throw Error('fake adapter changed')
+  const overlay = join(dir, 'overlay.json')
+  const file = join(dir, 'fake.go')
+  fs.writeFileSync(file, original.replace(submit, `
+    switch in.Text {
+    case "run": return nil
+    case "approval":
+      s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
+        ID:"check", Kind:core.RequestPermission, Title:"go test ./...", Detail:"运行迁移测试"}})
+      return nil
+    case "questions":
+      s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
+        ID:"ask", Kind:core.RequestQuestion, Title:"发布说明", Questions:[]core.Question{
+          {Text:"发布到哪个版本？"}, {Text:"保留旧版说明吗？"}}}})
+      return nil
+    }
+    ` + submit).replace(resolved, `
+      decision := "denied"
+      if r.Allow { decision = "allowed" }
+      s.Emit(core.Event{Kind:core.EvMessage, ItemID:"decision", Text:decision})
+      ` + resolved))
+  fs.writeFileSync(overlay, JSON.stringify({ Replace: { [source]: file } }))
+  const out = join(dir, 'lumid-test' + exe)
+  execFileSync('go', ['build', '-overlay', overlay, '-o', out, '../cmd/lumid'])
+  return out
+}
+
+async function fixture(t, count = 0, devURL = '') {
+  const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
+  const dir = tmp.path
+  let app, server
+  t.after(async () => {
+    try { await app?.close() } finally {
+      await stop()
+      tmp.remove()
+    }
+  })
+  const bin = count === 30 ? buildApprovalFixture(dir) : binary
+  const env = {
+    ...process.env, LUMI_FAKE: '1', LUMI_HOME: dir, LUMI_BIN: bin,
+    LUMI_REMOTES: '', LUMI_DEV_URL: devURL,
+  }
+  delete env.ELECTRON_RUN_AS_NODE
+  fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
+    default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }],
+  }))
+  const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count)], { env })) : []
+  const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()
+  async function start() {
+    server = spawn(bin, ['serve'], { env, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true })
+    const { createConnection } = require('node:net')
+    const { setTimeout: delay } = require('node:timers/promises')
+    for (let i = 0; i < 200 && server.exitCode === null; i++) {
+      const socket = createConnection(address(dir))
+      try {
+        await once(socket, 'connect')
+        socket.destroy()
+        return
+      } catch { await delay(30) }
+    }
+    throw Error('lumid did not listen')
+  }
+  async function stop() {
+    if (server && server.exitCode === null && server.signalCode === null) {
+      const exit = once(server, 'exit')
+      server.kill('SIGKILL')
+      await exit
+    }
+  }
+  await start()
+  if (count === 30) {
+    for (const [i, task] of ['echo', 'run', 'echo', 'approval', 'questions'].entries()) {
+      cli('send', seeded[i].id, task)
+    }
+  }
+  app = await _electron.launch({
+    args: ['--force-device-scale-factor=1', '--user-data-dir=' + join(dir, 'profile'), '.'], env, timeout: 25000,
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(10000)
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
+  await page.locator('.dot[data-state=online]').waitFor()
+  return { app, page, start, stop, cli, errors, seeded }
+}
+
+module.exports = { fixture }
