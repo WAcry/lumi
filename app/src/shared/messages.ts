@@ -60,6 +60,9 @@ export type Snapshot = {
   t: 'snapshot'
   topic: string
   seq: number
+  // Thread snapshots: the first event's seq (0 when empty). With tail, history
+  // before it is fetched with thread.page.
+  first?: number
   more?: boolean
   turn?: number
   data: Index | ThreadEvent[]
@@ -79,12 +82,10 @@ export interface Appearance {
 export type MainMessage =
   | { t: 'init', mac: boolean, appearance: Appearance, hosts: string[] }
   | { t: 'update', host: string, update: Update }
-  | { t: 'error', message: string }
+  | { t: 'res', id: number, ok: boolean, result?: unknown, error?: string }
 
-export type Action = { host: string } & (
-  | { op: 'request.resolve', request: string, allow: boolean }
-  | { op: 'thread.archive', thread: string, archived: boolean }
-  | { op: 'thread.pin', thread: string, pinned: boolean, order: number }
-  | { op: 'thread.rename', thread: string, name: string }
-  | { op: 'thread.stop', thread: string }
-)
+// Renderer → main. Main forwards allowlisted ops; lumid validates arguments.
+export type ToMain =
+  | { t: 'cmd', id: number, host: string, op: string, args: object }
+  | { t: 'sub', host: string, topic: string, tail?: number }
+  | { t: 'unsub', host: string, topic: string }

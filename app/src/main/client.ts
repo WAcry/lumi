@@ -18,7 +18,9 @@ interface Pending {
 }
 
 interface Topic {
+  tail?: number
   seq?: number
+  first?: number
   pages?: Snapshot['data']
   offsets: Map<string, number>
 }
@@ -53,10 +55,17 @@ export class Client {
     this.connect()
   }
 
-  subscribe(topic: string) {
+  // tail limits a thread snapshot to its last events. Resubscribing after a
+  // reconnect resumes from the cursor; tail only matters for fresh snapshots.
+  subscribe(topic: string, tail?: number) {
     if (this.topics.has(topic)) return
-    this.topics.set(topic, { offsets: new Map() })
-    if (this.online) this.transport!.output.write(control({ t: 'sub', topic }))
+    this.topics.set(topic, { tail, offsets: new Map() })
+    if (this.online) this.transport!.output.write(control({ t: 'sub', topic, tail }))
+  }
+
+  unsubscribe(topic: string) {
+    if (!this.topics.delete(topic)) return
+    if (this.online) this.transport!.output.write(control({ t: 'unsub', topic }))
   }
 
   async command(op: string, args: object): Promise<unknown> {
@@ -160,7 +169,7 @@ export class Client {
       this.online = true
       this.delay = 250
       this.emit({ t: 'connection', state: 'online', machine: m.machine })
-      for (const [topic, sub] of this.topics) out.write(control({ t: 'sub', topic, since: sub.seq }))
+      for (const [topic, sub] of this.topics) out.write(control({ t: 'sub', topic, since: sub.seq, tail: sub.tail }))
       for (const command of this.pending.values()) out.write(command.bytes)
       return
     }
@@ -177,15 +186,18 @@ export class Client {
     if (!sub) return
     switch (m.t) {
       case 'snapshot':
+        if (!sub.pages) sub.first = m.first
         sub.pages = merge(sub.pages, m.data)
         if (m.more) return
         sub.seq = m.seq
         sub.offsets.clear()
-        this.emit({ ...m, data: sub.pages })
+        this.emit({ ...m, first: sub.first, data: sub.pages })
         sub.pages = undefined
         break
       case 'ev':
-        if (sub.seq === undefined || m.seq > sub.seq + 1) return this.reset(m.topic)
+        // Frames from a replaced subscription can still be in flight.
+        if (sub.seq === undefined) return
+        if (m.seq > sub.seq + 1) return this.reset(m.topic)
         if (m.seq <= sub.seq) return
         sub.seq = m.seq
         if ('kind' in m.ev) {
@@ -195,9 +207,10 @@ export class Client {
         this.emit(m)
         break
       case 'delta': {
+        if (sub.seq === undefined) return
         const offset = sub.offsets.get(m.item) ?? 0
         if (m.off < offset) return
-        if (m.off > offset || sub.seq === undefined) return this.reset(m.topic)
+        if (m.off > offset) return this.reset(m.topic)
         sub.offsets.set(m.item, offset + Buffer.byteLength(m.text))
         this.emit(m)
         break
@@ -208,8 +221,9 @@ export class Client {
   }
 
   private reset(topic: string) {
-    this.topics.set(topic, { offsets: new Map() })
+    const tail = this.topics.get(topic)?.tail
+    this.topics.set(topic, { tail, offsets: new Map() })
     this.emit({ t: 'reset', topic })
-    if (this.online) this.transport!.output.write(control({ t: 'sub', topic }))
+    if (this.online) this.transport!.output.write(control({ t: 'sub', topic, tail }))
   }
 }

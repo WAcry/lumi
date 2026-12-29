@@ -2,41 +2,21 @@ import { app, BrowserWindow, Menu, MessageChannelMain, nativeTheme } from 'elect
 import { join } from 'node:path'
 import { Client } from './client'
 import { appearance, dial, hosts } from './transport'
-import type { Action, MainMessage } from '../shared/messages'
+import type { MainMessage, ToMain } from '../shared/messages'
 
 const mac = process.platform === 'darwin'
 const overlay = () => ({
   height: 32, color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#f3edef' : '#1f1d22',
 })
 
-// Explicit allowlist, including arguments. Renderer messages are untrusted.
-async function dispatch(clients: Map<string, Client>, action: Action) {
-  const client = clients.get(action.host)
-  if (!client) throw new Error('未知机器')
-  if (action.op === 'request.resolve') {
-    if (typeof action.request === 'string' && typeof action.allow === 'boolean') {
-      return client.command(action.op, { request: action.request, resolution: { allow: action.allow } })
-    }
-  } else if (typeof action.thread === 'string') {
-    const thread = action.thread
-    switch (action.op) {
-      case 'thread.archive':
-        if (typeof action.archived === 'boolean') return client.command(action.op, { thread, archived: action.archived })
-        break
-      case 'thread.pin':
-        if (typeof action.pinned === 'boolean' && Number.isSafeInteger(action.order)) {
-          return client.command(action.op, { thread, pinned: action.pinned, order: action.order })
-        }
-        break
-      case 'thread.rename':
-        if (typeof action.name === 'string') return client.command(action.op, { thread, name: action.name })
-        break
-      case 'thread.stop':
-        return client.command(action.op, { thread })
-    }
-  }
-  throw new Error('无效操作')
-}
+// Ops the renderer may run. lumid validates every argument; terminal and
+// upload ops need main-process plumbing and are not forwarded as plain commands.
+const OPS = new Set([
+  'status', 'thread.create', 'thread.send', 'thread.configure', 'thread.rename', 'thread.pin',
+  'thread.archive', 'thread.page', 'thread.around', 'thread.interrupt', 'thread.stop', 'budget.reset',
+  'request.resolve', 'caps.list', 'fs.search', 'draft.get', 'draft.put', 'prefs.get', 'prefs.put',
+])
+const TOPIC = /^(index|thread\/thr_[0-9A-HJKMNP-TV-Z]{26})$/
 
 function connect(win: BrowserWindow) {
   const { port1, port2 } = new MessageChannelMain()
@@ -55,8 +35,19 @@ function connect(win: BrowserWindow) {
     port1.close()
   }
   port1.on('close', close)
-  port1.on('message', ({ data }) => {
-    dispatch(clients, data).catch(error => send({ t: 'error', message: error.message }))
+  port1.on('message', ({ data }: { data: ToMain }) => {
+    const client = clients.get(data?.host)
+    if (data?.t === 'cmd') {
+      const fail = (error: string) => send({ t: 'res', id: data.id, ok: false, error })
+      if (!client) return fail('未知机器')
+      if (!OPS.has(data.op) || typeof data.args !== 'object' || !data.args) return fail('不支持的操作')
+      client.command(data.op, data.args).then(
+        result => send({ t: 'res', id: data.id, ok: true, result }),
+        error => fail(error.message))
+    } else if ((data?.t === 'sub' || data?.t === 'unsub') && client && TOPIC.test(data.topic)) {
+      if (data.t === 'unsub') client.unsubscribe(data.topic)
+      else client.subscribe(data.topic, Number.isSafeInteger(data.tail) && data.tail! > 0 ? data.tail : undefined)
+    }
   })
   port1.start()
   win.webContents.postMessage('lumi', null, [port2])
@@ -64,7 +55,6 @@ function connect(win: BrowserWindow) {
   for (const host of machines) {
     const client = new Client(dial(host, binary), update => send({ t: 'update', host, update }))
     clients.set(host, client)
-    client.subscribe('index')
     client.start()
   }
   return close

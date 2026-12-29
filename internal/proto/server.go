@@ -164,6 +164,11 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 			}
 		case "sub":
 			p.subscribe(m)
+		case "unsub":
+			if sub := p.subs[m.Topic]; sub != nil {
+				delete(p.subs, m.Topic)
+				s.unsubscribe(sub)
+			}
 		default:
 			return
 		}

@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { LucideProvider } from 'lucide-react'
 import { App } from './App'
+import { bridge } from './bridge'
 import { indexStore } from './indexStore'
 import type { MainMessage } from '../shared/messages'
 import './style.css'
@@ -11,7 +12,7 @@ function receivePort(event: MessageEvent) {
   const port = event.ports[0]
   port.onmessage = ({ data }: MessageEvent<MainMessage>) => {
     if (data.t !== 'init') return
-    const store = indexStore(port, data.hosts, message => {
+    const store = indexStore(bridge(port), data.hosts, message => {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: message }))
     })
     createRoot(document.getElementById('root')!).render(

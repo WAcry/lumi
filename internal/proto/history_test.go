@@ -139,3 +139,26 @@ func TestAroundAndFrameBudget(t *testing.T) {
 		t.Fatal("unknown message accepted")
 	}
 }
+
+func TestUnsubscribe(t *testing.T) {
+	s := setup(t)
+	a, err := s.Bus.Create(bus.User, bus.Spawn{Task: "a"}, "")
+	must(t, err)
+	b, err := s.Bus.Create(bus.User, bus.Spawn{Task: "b"}, "")
+	must(t, err)
+	c := connect(t, s)
+	for _, id := range []core.ThreadID{a, b} {
+		must(t, c.send(control(Packet{T: "sub", Topic: "thread/" + string(id), Tail: 10})))
+		if p := next(t, c); p.T != "snapshot" {
+			t.Fatal(p)
+		}
+	}
+	must(t, c.send(control(Packet{T: "unsub", Topic: "thread/" + string(a)})))
+	must(t, c.send(control(Packet{T: "unsub", Topic: "thread/never"})))
+	must(t, s.Bus.Stop(bus.User, a, "done", ""))
+	must(t, s.Bus.Stop(bus.User, b, "done", ""))
+	// The connection stays open and only b's event arrives.
+	if p := next(t, c); p.T != "ev" || p.Topic != "thread/"+string(b) {
+		t.Fatal("unsubscribed topic still delivered", p.Topic)
+	}
+}

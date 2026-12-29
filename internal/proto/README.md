@@ -129,7 +129,7 @@ Cleanup runs on startup and hourly.
 ## Topics
 
 Send `{"t":"sub","topic":"index","since":42}` or use `thread/<id>`.
-A subscription replaces the previous one for that topic. A retained cursor
+A subscription replaces the previous one for that topic. Send `{"t":"unsub","topic":"…"}` to stop one; unknown topics are ignored. A retained cursor
 replays `{"t":"ev","topic":"index","seq":43,"ev":{…}}` strictly after it.
 Omit the cursor or send an expired cursor for `{"t":"snapshot","topic":"index","seq":43,"data":{…}}`.
 For both topics, concatenate consecutive pages while `more:true`. Continue
