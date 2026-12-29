@@ -12,7 +12,9 @@ import (
 
 func (b *Bus) event(id ID, l *live, e core.Event) {
 	if e.Kind == core.EvTextDelta {
-		if b.cfg.Delta != nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.ctx.Err() == nil && b.live[id] == l && b.cfg.Delta != nil {
 			b.cfg.Delta(id, e)
 		}
 		return
@@ -25,13 +27,14 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		c.record(id, e)
 		switch e.Kind {
 		case core.EvReady:
-			l.ready = true
+			c.edit(l).ready = true
 			t.Blocked = false
 		case core.EvState:
 			t.Blocked = e.State == core.StateBlocked
 		case core.EvTurnStarted:
 			t.State = ledger.Running
 			t.Turn++
+			c.edit(l).active = true
 		case core.EvRequest:
 			if e.Request != nil {
 				t.Requests = append(slices.Clone(t.Requests), *e.Request)
@@ -39,30 +42,37 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		case core.EvRequestResolved:
 			if e.Request != nil {
 				t.Requests = slices.DeleteFunc(slices.Clone(t.Requests), func(q core.Request) bool { return q.ID == e.Request.ID })
-				delete(l.resolving, e.Request.ID)
+				c.after = append(c.after, func() { delete(l.resolving, e.Request.ID) })
 			}
 		case core.EvInput:
+			auto := false
 			for i, m := range c.Pending {
 				if m.To == id && m.State == ledger.Delivering && slices.Contains(e.Markers, m.ID) {
 					c.ack(i)
+					auto = auto || m.From != User
+				}
+			}
+			if auto {
+				if t.ID == t.Root {
+					t.Wakes++
+				} else {
+					root := c.Threads[t.Root]
+					root.Wakes++
+					c.Threads[t.Root] = root
 				}
 			}
 			if e.Origin == core.OriginUser {
 				t.Held = false
 				if len(e.Markers) == 0 {
 					c.grant(User, id, e.Text)
-					c.reset(t.Root)
-					if t.ID == t.Root {
-						t.Wakes = 0
-						t.Paused = false
-					}
+					c.userInput(&t)
 				}
 			}
 		case core.EvTurnCompleted:
 			t.State = ledger.Idle
 			t.Blocked = false
-			unread, _ := c.batch(t)
-			l.flush = len(unread) > 0
+			p := c.edit(l)
+			p.active = false
 			switch e.Outcome {
 			case core.OutcomeInterrupted:
 				t.Held = true
@@ -73,7 +83,9 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 					t.Problem = "turn failed"
 				}
 			}
-			c.complete(id, e)
+			unread, _ := c.batch(t)
+			p.flush = len(unread) > 0 && (c.Pending[unread[0]].From == User || c.Threads[t.Root].Wakes < b.cfg.Budget)
+			c.complete(id, e, p.flush)
 		}
 		c.Threads[id] = t
 	})
@@ -82,17 +94,21 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 func (b *Bus) session(id ID) (core.Session, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if l := b.live[id]; l != nil && l.session != nil {
+	if l := b.live[id]; b.ctx.Err() == nil && l != nil && l.session != nil {
 		return l.session, nil
 	}
 	return nil, errors.New("session not loaded")
 }
 
-func (b *Bus) Interrupt(ctx context.Context, id ID) error {
-	s, err := b.session(id)
-	if err != nil {
-		return err
+func (b *Bus) Interrupt(ctx context.Context, id ID, turn int) error {
+	b.mu.Lock()
+	t, l := b.state.Threads[id], b.live[id]
+	if b.ctx.Err() != nil || l == nil || !l.active || t.State != ledger.Running || t.Turn != turn {
+		b.mu.Unlock()
+		return errors.New("turn already ended")
 	}
+	s := l.session
+	b.mu.Unlock()
 	return s.Interrupt(ctx)
 }
 func (b *Bus) Terminal(id ID) (core.Terminal, error) {
@@ -115,7 +131,7 @@ func (b *Bus) Resolve(ctx context.Context, key string, r core.Resolution, answer
 	l := b.live[id]
 	qs := b.state.Threads[id].Requests
 	i := slices.IndexFunc(qs, func(q core.Request) bool { return q.ID == qid })
-	if l == nil || i < 0 || l.resolving[qid] {
+	if b.ctx.Err() != nil || l == nil || i < 0 || l.resolving[qid] {
 		b.mu.Unlock()
 		return errors.New("request not pending")
 	}

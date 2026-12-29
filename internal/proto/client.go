@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
@@ -104,6 +105,45 @@ func (c *Client) Next() (Frame, error) {
 }
 func (c *Client) Subscribe(topic string, since *int64) error {
 	return c.send(control(map[string]any{"t": "sub", "topic": topic, "since": since}))
+}
+
+// Index subscribes and joins both arrays from all snapshot pages.
+func (c *Client) Index() (bus.Index, error) {
+	var x bus.Index
+	if err := c.Subscribe("index", nil); err != nil {
+		return x, err
+	}
+	for {
+		f, err := c.next()
+		if err != nil {
+			return x, err
+		}
+		var p Packet
+		if f.Channel == 0 {
+			if err := json.Unmarshal(f.Data, &p); err != nil {
+				return x, err
+			}
+		}
+		if p.Topic != "index" {
+			c.pending = append(c.pending, f)
+			continue
+		}
+		if p.Error != nil {
+			return x, p.Error
+		}
+		if p.T != "snapshot" {
+			return x, errors.New("index snapshot interrupted")
+		}
+		var page bus.Index
+		if err := json.Unmarshal(p.Data, &page); err != nil {
+			return x, err
+		}
+		x.Threads = append(x.Threads, page.Threads...)
+		x.Inbox = append(x.Inbox, page.Inbox...)
+		if !p.More {
+			return x, nil
+		}
+	}
 }
 func (c *Client) Keys(channel uint32, p []byte) error { return c.send(Frame{channel, p}) }
 

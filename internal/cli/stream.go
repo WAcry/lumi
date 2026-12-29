@@ -148,6 +148,13 @@ func terminal(out io.Writer, c *proto.Client, id core.ThreadID) error {
 				done <- err
 				return
 			}
+			if f.Channel == 0 {
+				var p proto.Packet
+				if json.Unmarshal(f.Data, &p) == nil && p.Channel == ch && p.Error != nil {
+					done <- p.Error
+					return
+				}
+			}
 			if f.Channel == ch {
 				if _, err = out.Write(f.Data); err != nil {
 					done <- err

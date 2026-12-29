@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,8 +25,7 @@ type Server struct {
 	Machine       Machine
 	ping, timeout time.Duration
 	connections   atomic.Int64
-	channel       atomic.Uint32
-	commands      sync.Map // command id -> completion channel
+	commands      sync.Map // command id -> *pendingCommand
 	mu            sync.Mutex
 	subscribers   map[*subscription]bool
 	deltas        map[deltaKey]Packet
@@ -42,11 +42,13 @@ func NewServer(db *ledger.DB) *Server {
 
 type peer struct {
 	*stream
-	server *Server
-	high   chan Frame
-	low    chan *terminal
-	subs   map[string]*subscription
-	terms  map[uint32]*terminal
+	server  *Server
+	high    chan Frame
+	low     chan *terminal
+	subs    map[string]*subscription
+	termsMu sync.Mutex
+	channel uint32
+	terms   map[uint32]*terminal
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -54,12 +56,19 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go func() { <-ctx.Done(); ln.Close() }()
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-s.Bus.Done():
+			cancel()
+		}
+		ln.Close()
+	}()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return s.Bus.Err()
 			}
 			return err
 		}
@@ -68,6 +77,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 }
 func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 	p := &peer{stream: newStream(rw, s.timeout), server: s, high: make(chan Frame, 16), low: make(chan *terminal, 16), subs: make(map[string]*subscription), terms: make(map[uint32]*terminal)}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	stop := context.AfterFunc(ctx, func() { p.Close() })
 	defer stop()
 	defer p.Close()
@@ -94,9 +105,12 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 		for _, sub := range p.subs {
 			s.unsubscribe(sub)
 		}
-		for _, term := range p.terms {
+		p.termsMu.Lock()
+		for id, term := range p.terms {
+			delete(p.terms, id)
 			term.close()
 		}
+		p.termsMu.Unlock()
 	}()
 	for {
 		f, err := p.read()
@@ -104,9 +118,11 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 			return
 		}
 		if f.Channel != 0 {
-			if term := p.terms[f.Channel]; term != nil {
-				if _, err = term.term.Write(f.Data); err != nil {
-					return
+			if term := p.terminal(f.Channel); term != nil {
+				select {
+				case term.input <- f.Data:
+				default:
+					p.closeTerminal(f.Channel, errors.New("terminal input queue full"))
 				}
 			}
 			continue
@@ -118,7 +134,12 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 		switch m.T {
 		case "pong":
 		case "cmd":
-			p.command(ctx, m)
+			switch m.Op {
+			case "thread.interrupt", "request.resolve", "term.resize":
+				go p.command(ctx, m)
+			default:
+				p.command(ctx, m)
+			}
 		case "sub":
 			p.subscribe(m)
 		default:
@@ -188,6 +209,7 @@ type Status struct {
 }
 type CommandArgs struct {
 	Thread     core.ThreadID   `json:"thread"`
+	Turn       int             `json:"turn,omitempty"`
 	Request    string          `json:"request"`
 	Reason     string          `json:"reason"`
 	Resolution core.Resolution `json:"resolution"`
@@ -202,127 +224,136 @@ type response struct {
 	Error  *Error          `json:"error,omitempty"`
 }
 
+type pendingCommand struct {
+	done     chan struct{}
+	response response
+}
+
 func (p *peer) command(ctx context.Context, m Packet) {
-	s := p.server
-	var r response
-	// Serialize only duplicate ids. An adapter blocked on a native prompt
-	// must not delay commands for the other sessions.
-	done := make(chan struct{})
-	if prior, loaded := s.commands.LoadOrStore(m.ID, done); loaded {
-		select {
-		case <-prior.(chan struct{}):
-		case <-p.done:
-			return
+	reply := func(r response) {
+		p.send(control(Packet{T: "res", ID: m.ID, OK: r.Error == nil, Result: r.Result, Error: r.Error}))
+	}
+	if m.ID == "" {
+		reply(response{Error: &Error{"command", "command id required", "lumid"}})
+		return
+	}
+	if strings.HasPrefix(m.Op, "term.") {
+		r, _ := p.execute(ctx, m)
+		reply(r)
+		if m.Op == "term.open" && r.Error == nil {
+			t := p.terminal(p.channel)
+			go t.pump(p)
+			go t.writeInput(p)
 		}
-	} else {
-		defer func() { s.commands.Delete(m.ID); close(done) }()
+		return
+	}
+	// A duplicate can wait for the original without blocking this reader.
+	s := p.server
+	cmd := &pendingCommand{done: make(chan struct{})}
+	if prior, loaded := s.commands.LoadOrStore(m.ID, cmd); loaded {
+		go func(prev *pendingCommand) {
+			select {
+			case <-ctx.Done():
+			case <-prev.done:
+				reply(prev.response)
+			}
+		}(prior.(*pendingCommand))
+		return
 	}
 	cached, err := s.DB.Command(m.ID)
-	if err == nil && m.ID == "" {
-		err = errors.New("command id required")
-	}
 	if err == nil {
 		if cached != nil {
-			err = json.Unmarshal(cached, &r)
-			if err == nil && m.Op == "term.open" && r.Error == nil {
-				var a CommandArgs
-				var id uint32
-				json.Unmarshal(m.Args, &a)
-				json.Unmarshal(r.Result, &id)
-				if p.terms[id] == nil {
-					err = p.attach(a.Thread, id)
-				}
-			}
+			err = json.Unmarshal(cached, &cmd.response)
 		} else {
-			var result any
-			var failure error
-			layer := "lumid"
-			result, failure = p.execute(ctx, m, &layer)
-			if failure != nil {
-				r.Error = &Error{"command", failure.Error(), layer}
-			} else {
-				r.Result = ledger.JSON(result)
-			}
-			// Bus mutations already cached success in the same SQLite transaction.
-			if failure != nil || !(m.Op == "thread.create" || m.Op == "thread.send" || m.Op == "thread.stop" || m.Op == "budget.reset") {
-				err = s.DB.SaveCommand(m.ID, ledger.JSON(r))
+			var saved bool
+			cmd.response, saved = p.execute(ctx, m)
+			if !saved && ctx.Err() == nil {
+				err = s.Bus.SaveCommand(m.ID, ledger.JSON(cmd.response))
 			}
 		}
 	}
 	if err != nil {
-		r = response{Error: &Error{"command", err.Error(), "lumid"}}
+		cmd.response = response{Error: &Error{"command", err.Error(), "lumid"}}
 	}
-	p.send(control(Packet{T: "res", ID: m.ID, OK: r.Error == nil, Result: r.Result, Error: r.Error}))
-	if m.Op == "term.open" && r.Error == nil {
-		var id uint32
-		json.Unmarshal(r.Result, &id)
-		t := p.terms[id]
-		if t != nil && !t.started {
-			t.started = true
-			go t.pump(p)
-		}
-	}
+	close(cmd.done)
+	s.commands.Delete(m.ID)
+	reply(cmd.response)
 }
 
-func (p *peer) execute(ctx context.Context, m Packet, layer *string) (any, error) {
+// The bool reports whether the bus committed the result with its mutation.
+func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	s := p.server
 	b := s.Bus
+	layer := "lumid"
+	result := func(v any, err error) (response, bool) {
+		if err != nil {
+			return response{Error: &Error{"command", err.Error(), layer}}, false
+		}
+		return response{Result: ledger.JSON(v)}, false
+	}
+	committed := func(v any, err error) (response, bool) {
+		r, _ := result(v, err)
+		return r, err == nil
+	}
+	if err := ctx.Err(); err != nil {
+		return result(nil, err)
+	}
 	switch m.Op {
 	case "status":
-		return Status{Version, s.Machine, s.connections.Load(), len(b.Index().Threads)}, nil
+		return result(Status{Version, s.Machine, s.connections.Load(), len(b.Index().Threads)}, nil)
 	case "thread.create":
 		var a bus.Spawn
 		if err := json.Unmarshal(m.Args, &a); err != nil {
-			return nil, err
+			return result(nil, err)
 		}
 		if a.Cwd == "" {
 			a.Cwd, _ = os.Getwd()
 		}
-		return b.Create(bus.User, a, m.ID)
+		return committed(b.Create(bus.User, a, m.ID))
 	case "thread.send":
 		var a bus.Send
 		if err := json.Unmarshal(m.Args, &a); err != nil {
-			return nil, err
+			return result(nil, err)
 		}
-		return b.Send(bus.User, a, m.ID)
+		return committed(b.Send(bus.User, a, m.ID))
 	}
 	var a CommandArgs
 	if err := json.Unmarshal(m.Args, &a); err != nil {
-		return nil, err
+		return result(nil, err)
 	}
 	switch m.Op {
 	case "thread.stop":
-		return true, b.Stop(bus.User, a.Thread, a.Reason, m.ID)
+		return committed(true, b.Stop(bus.User, a.Thread, a.Reason, m.ID))
 	case "budget.reset":
-		return true, b.Reset(a.Thread, m.ID)
+		return committed(true, b.Reset(a.Thread, m.ID))
 	case "thread.interrupt":
-		*layer = "adapter"
-		return true, b.Interrupt(ctx, a.Thread)
+		if a.Turn <= 0 {
+			return result(nil, errors.New("turn required"))
+		}
+		layer = "adapter"
+		return result(true, b.Interrupt(ctx, a.Thread, a.Turn))
 	case "request.resolve":
-		*layer = "adapter"
-		return true, b.Resolve(ctx, a.Request, a.Resolution, a.Answers)
+		layer = "adapter"
+		return result(true, b.Resolve(ctx, a.Request, a.Resolution, a.Answers))
 	case "term.open":
-		id := s.channel.Add(1)
-		for p.terms[id] != nil {
-			id = s.channel.Add(1)
+		p.channel++
+		return result(p.channel, p.attach(a.Thread, p.channel))
+	case "term.close":
+		if !p.closeTerminal(a.Channel, nil) {
+			return result(nil, errors.New("unknown terminal channel"))
 		}
-		return id, p.attach(a.Thread, id)
-	case "term.close", "term.resize":
-		t := p.terms[a.Channel]
+		return result(true, nil)
+	case "term.resize":
+		t := p.terminal(a.Channel)
 		if t == nil {
-			return nil, errors.New("unknown terminal channel")
+			return result(nil, errors.New("unknown terminal channel"))
 		}
-		if m.Op == "term.resize" {
-			if a.Cols <= 0 || a.Rows <= 0 {
-				return nil, errors.New("invalid terminal size")
-			}
-			*layer = "adapter"
-			return true, t.term.Resize(a.Cols, a.Rows)
+		if a.Cols <= 0 || a.Rows <= 0 {
+			return result(nil, errors.New("invalid terminal size"))
 		}
-		delete(p.terms, a.Channel)
-		t.close()
-		return true, nil
+		layer = "adapter"
+		return result(true, t.term.Resize(a.Cols, a.Rows))
 	default:
-		return nil, fmt.Errorf("unknown command %q", m.Op)
+		return result(nil, fmt.Errorf("unknown command %q", m.Op))
 	}
 }

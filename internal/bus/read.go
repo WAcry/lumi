@@ -14,25 +14,27 @@ import (
 
 // Subscribe captures a consistent high-water mark and registers the live
 // receiver under the commit lock. History can then be sent without that lock.
-func (b *Bus) Subscribe(topic string, since *int64, register func()) (seq int64, snapshot bool, data any, err error) {
+func (b *Bus) Subscribe(topic string, since *int64, register func()) (seq int64, snapshot bool, data Index, turn int, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if topic != "index" {
 		id, ok := strings.CutPrefix(topic, "thread/")
-		if _, found := b.state.Threads[ID(id)]; !ok || !found {
-			return 0, false, nil, errors.New("unknown topic")
+		t, found := b.state.Threads[ID(id)]
+		if !ok || !found {
+			return 0, false, Index{}, 0, errors.New("unknown topic")
 		}
+		turn = t.Turn
 	}
 	first, last, err := b.db.Bounds(topic)
 	if err != nil {
-		return 0, false, nil, err
+		return 0, false, Index{}, 0, err
 	}
 	snapshot = since == nil || *since < first-1 || *since > last
 	if snapshot && topic == "index" {
 		data = index(b.state)
 	}
 	register()
-	return last, snapshot, data, nil
+	return last, snapshot, data, turn, nil
 }
 func (b *Bus) Read(from, to ID, mode, item string) (string, error) {
 	b.mu.Lock()

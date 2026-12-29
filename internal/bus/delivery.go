@@ -20,12 +20,54 @@ const (
 )
 
 type live struct {
-	ctx                         context.Context
-	cancel                      context.CancelFunc
-	session                     core.Session
+	ctx       context.Context
+	cancel    context.CancelFunc
+	session   core.Session
+	resolving map[string]bool
+	progress
+}
+
+// The planner sees the new flags immediately. Only a successful commit
+// publishes them to the session and starts any resulting work.
+type progress struct {
 	ready, checking, submitting bool
-	flush                       bool
-	resolving                   map[string]bool
+	flush, active               bool
+	recover                     []core.MessageID
+}
+
+func (c *change) edit(l *live) *progress {
+	if p := c.updates[l]; p != nil {
+		return p
+	}
+	if c.updates == nil {
+		c.updates = make(map[*live]*progress)
+	}
+	p := l.progress
+	c.updates[l] = &p
+	return &p
+}
+
+func clearSession(t *Thread) {
+	t.Loaded = false
+	t.Requests = nil
+	t.Blocked = false
+}
+
+func (b *Bus) scheduleUnload(c *change, t *Thread) {
+	clearSession(t)
+	id := t.ID
+	c.after = append(c.after, func() { b.unload(id) })
+}
+
+func (b *Bus) unload(id ID) {
+	if l := b.live[id]; l != nil {
+		delete(b.live, id)
+		clear(l.resolving)
+		l.cancel()
+	}
+	if b.cfg.Clear != nil {
+		b.cfg.Clear(id)
+	}
 }
 
 // plan reserves slots and writes delivering markers in the same transaction as
@@ -41,30 +83,39 @@ func (b *Bus) plan(c *change) time.Time {
 	for _, t := range ordered(c.State) {
 		id := t.ID
 		l := b.live[id]
-		if t.State == ledger.Stopped {
-			if l != nil {
-				c.after = append(c.after, func() { delete(b.live, id); l.cancel() })
-			}
+		if t.State == ledger.Stopped || t.State == ledger.Failed || t.Blocked || len(t.Requests) > 0 {
 			continue
 		}
-		if t.State == ledger.Failed || t.Blocked || len(t.Requests) > 0 {
-			continue
-		}
-		if l != nil && (!l.ready || l.checking || l.submitting) {
-			continue
+		// A clean exit can unblock pending input. Plan against the new
+		// unloaded state even though the old session still awaits commit.
+		if l != nil && l.session != nil && !t.Loaded {
+			l = nil
 		}
 		var uncertain []core.MessageID
+		var flush bool
+		if l != nil {
+			p := c.updates[l]
+			if p == nil {
+				p = &l.progress
+			}
+			if !p.ready || p.checking || p.submitting {
+				continue
+			}
+			if len(p.recover) > 0 {
+				markers := p.recover
+				c.edit(l).checking = true
+				c.after = append(c.after, func() { b.workers.Go(func() { b.reconcile(id, l, markers) }) })
+				continue
+			}
+			flush = p.flush
+		}
 		for _, m := range c.Pending {
 			if m.To == id && m.State == ledger.Delivering {
 				uncertain = append(uncertain, m.ID)
 			}
 		}
 		if len(uncertain) > 0 && l != nil {
-			// Only a reopened session needs reconciliation. A live submit waits for EvInput.
-			if t.State == ledger.Starting {
-				c.after = append(c.after, func() { l.checking = true; b.workers.Go(func() { b.reconcile(id, l, uncertain) }) })
-			}
-			continue
+			continue // A live submit waits for EvInput.
 		}
 		batch, due := c.batch(t)
 		if len(batch) == 0 && len(uncertain) == 0 {
@@ -83,7 +134,7 @@ func (b *Bus) plan(c *change) time.Time {
 			}
 			continue
 		}
-		if l != nil && !l.flush && due.After(c.now) {
+		if l != nil && !flush && due.After(c.now) {
 			if next.IsZero() || due.Before(next) {
 				next = due
 			}
@@ -100,12 +151,8 @@ func (b *Bus) plan(c *change) time.Time {
 		}
 		if l == nil {
 			c.status(id, ledger.Starting)
-			c.after = append(c.after, func() { b.start(t) })
+			c.after = append(c.after, func() { b.start(t, uncertain) })
 			continue
-		}
-		if auto {
-			root.Wakes++
-			c.Threads[root.ID] = root
 		}
 		in := c.input(t, batch)
 		c.status(id, ledger.Running)
@@ -139,9 +186,9 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 		if t.Held || busy && !m.Urgent {
 			continue
 		}
-		if m.Kind != "task" && m.WakeGroup != "" && slices.ContainsFunc(c.Pending, func(q Message) bool {
+		if m.Kind != "task" && m.WakeGroup != "" && (busy && m.WakeGroup == fmt.Sprintf("%s/%d", t.ID, t.Turn) || slices.ContainsFunc(c.Pending, func(q Message) bool {
 			return q.Kind == "task" && q.WakeGroup == m.WakeGroup && open(q)
-		}) {
+		})) {
 			continue
 		}
 		if first.IsZero() {
@@ -164,13 +211,16 @@ func (c *change) input(t Thread, batch []int) core.Input {
 	in := core.Input{Steer: t.State == ledger.Running, Origin: core.OriginLumi}
 	var parts []string
 	replies := map[ID]bool{}
+	fresh := false
 	for _, i := range batch {
 		m := c.Pending[i]
 		if m.Kind == "reply" {
 			replies[m.From] = true
+			// On redelivery the original note is already in the batch.
+			fresh = fresh || m.DeliveringAt.IsZero()
 		}
 	}
-	if len(replies) > 0 {
+	if fresh {
 		var siblings []string
 		for _, child := range ordered(c.State) {
 			if child.Parent == t.ID && !replies[child.ID] && (child.State == ledger.Running || child.State == ledger.Starting) {
@@ -208,9 +258,9 @@ func (c *change) input(t Thread, batch []int) core.Input {
 	return in
 }
 
-func (b *Bus) start(t Thread) {
+func (b *Bus) start(t Thread, markers []core.MessageID) {
 	ctx, cancel := context.WithCancel(b.ctx)
-	l := &live{ctx: ctx, cancel: cancel, resolving: make(map[string]bool)}
+	l := &live{ctx: ctx, cancel: cancel, resolving: make(map[string]bool), progress: progress{recover: markers}}
 	b.live[t.ID] = l
 	b.workers.Go(func() {
 		defer cancel()
@@ -226,7 +276,7 @@ func (b *Bus) start(t Thread) {
 			if b.live[t.ID] != l {
 				return
 			}
-			l.session = s
+			c.after = append(c.after, func() { l.session = s })
 			u := c.Threads[t.ID]
 			u.NativeID = s.NativeID()
 			u.Loaded = true
@@ -270,12 +320,9 @@ func (b *Bus) exited(id ID, l *live, e core.Event) {
 		if b.live[id] != l {
 			return
 		}
-		delete(b.live, id)
 		c.record(id, e)
 		t := c.Threads[id]
-		t.Loaded = false
-		t.Requests = nil
-		t.Blocked = false
+		b.scheduleUnload(c, &t)
 		if e.Error != "" || t.State == ledger.Running || t.State == ledger.Starting {
 			t.State = ledger.Failed
 			t.Problem = e.Error
@@ -300,27 +347,29 @@ func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 		if b.live[id] != l {
 			return
 		}
-		l.checking = false
+		p := c.edit(l)
+		p.checking = false
+		p.recover = nil
 		if err != nil {
 			t := c.Threads[id]
 			t.State = ledger.Failed
 			t.Problem = err.Error()
-			t.Loaded = false
+			b.scheduleUnload(c, &t)
 			c.Threads[id] = t
-			delete(b.live, id)
-			l.cancel()
 			return
 		}
 		for i, m := range c.Pending {
-			if m.To == id && m.State == ledger.Delivering {
-				if found[m.ID] {
+			if accepted, checked := found[m.ID]; checked && m.State == ledger.Delivering {
+				if accepted {
 					c.ack(i)
 				} else {
 					c.Pending[i].State = ledger.Stored
 				}
 			}
 		}
-		c.status(id, ledger.Idle)
+		if c.Threads[id].State == ledger.Starting {
+			c.status(id, ledger.Idle)
+		}
 	})
 }
 
@@ -330,7 +379,7 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 		if b.live[id] != l {
 			return
 		}
-		l.submitting = false
+		c.edit(l).submitting = false
 		if err == nil {
 			return
 		}
@@ -341,22 +390,13 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 					c.Pending[i].State = ledger.Stored
 				}
 			}
-			if in.Origin != core.OriginUser {
-				r := c.Threads[t.Root]
-				if r.Wakes > 0 {
-					r.Wakes--
-				}
-				c.Threads[t.Root] = r
-			}
 			return
 		}
 		// An I/O error can follow acceptance. Reopen and check Contains on retry.
 		t.State = ledger.Failed
 		t.Problem = err.Error()
-		t.Loaded = false
+		b.scheduleUnload(c, &t)
 		c.record(id, core.Event{Kind: core.EvNotice, Error: t.Problem})
 		c.Threads[id] = t
-		delete(b.live, id)
-		l.cancel()
 	})
 }

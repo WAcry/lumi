@@ -48,15 +48,22 @@ func TestFraming(t *testing.T) {
 }
 
 func setup(t *testing.T) *Server {
+	return setupWithSession(t, func(s *fake.Session) core.Session { return s })
+}
+
+func setupWithSession(t *testing.T, wrap func(*fake.Session) core.Session) *Server {
 	home := t.TempDir()
 	t.Setenv("LUMI_HOME", home)
 	db, err := ledger.Open(filepath.Join(home, "lumi.db"))
 	must(t, err)
 	s := NewServer(db)
 	a := &fake.Adapter{}
-	s.Bus, err = bus.Open(db, bus.Config{Instances: map[string]core.Instance{"fake": {Harness: fake.Harness}}, Default: "fake", Publish: s.Publish, Delta: s.Delta, Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
+	s.Bus, err = bus.Open(db, bus.Config{Instances: map[string]core.Instance{"fake": {Harness: fake.Harness}}, Default: "fake", Publish: s.Publish, Delta: s.Delta, Clear: s.Clear, Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
 		session, err := a.Open(ctx, core.SessionSpec{Thread: th.ID})
-		return session, nil, err
+		if err != nil {
+			return nil, nil, err
+		}
+		return wrap(session.(*fake.Session)), nil, nil
 	}})
 	must(t, err)
 	t.Cleanup(func() { s.Bus.Close(); db.Close() })

@@ -16,6 +16,7 @@ import (
 	"github.com/WAcry/lumi/internal/cli"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/daemon"
+	"github.com/WAcry/lumi/internal/ledger"
 	"github.com/WAcry/lumi/internal/proto"
 )
 
@@ -151,6 +152,62 @@ func TestAttachOverSSH(t *testing.T) {
 	run(t, "stop", id)
 	if got = run(t, "--host=test-host", "ls"); !strings.Contains(got, "stopped") {
 		t.Fatal(got)
+	}
+}
+
+func TestDaemonExitsOnCommitFailure(t *testing.T) {
+	home := helper(t)
+	db, err := ledger.Open(filepath.Join(home, "lumi.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec("CREATE TRIGGER fail BEFORE INSERT ON threads BEGIN SELECT RAISE(ABORT, 'disk failure'); END")
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "serve")
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		if cmd.ProcessState == nil {
+			cmd.Wait()
+		}
+	}()
+	for {
+		conn, err := daemon.Connect(ctx, home, false)
+		if err == nil {
+			c, err := proto.Connect(conn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = c.Call("thread.create", map[string]string{"harness": "fake", "task": "test"}, nil)
+			c.Close()
+			if err == nil {
+				t.Fatal("command succeeded")
+			}
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil || err == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Fatal("expected exit 1", err, ctx.Err())
+	}
+	data, err := os.ReadFile(filepath.Join(home, "exited"))
+	if err != nil || !bytes.Contains(data, []byte("disk failure")) {
+		t.Fatal(string(data), err)
 	}
 }
 
