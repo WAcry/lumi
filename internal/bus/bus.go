@@ -74,8 +74,8 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 			switch t.State {
 			case ledger.Running, ledger.Starting:
 				t.State = ledger.Idle
-				c.record(id, core.Event{Kind: core.EvNotice, Text: "被重启打断"})
-				c.note(id, "lumid 重启了，你上一回合被打断，请继续。", "")
+				c.record(id, core.Event{Kind: core.EvNotice, Text: "Interrupted by a lumid restart"})
+				c.note(id, "lumid restarted and cut off your last turn. Continue where you left off.", "")
 			}
 			c.Threads[id] = t
 		}
@@ -160,13 +160,13 @@ func (c *change) record(id ID, e core.Event) {
 }
 
 type Spawn struct {
-	Task    string `json:"task"`
-	Harness string `json:"harness,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
-	Cwd     string `json:"cwd,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Wake    string `json:"wake,omitempty"`
+	Task    string `json:"task" jsonschema:"Self-contained instructions: goal, context, constraints, what to report. The new thread cannot see your conversation."`
+	Harness string `json:"harness,omitempty" jsonschema:"claude, codex or a harness instance id. Default: the same as yours."`
+	Model   string `json:"model,omitempty" jsonschema:"Model id. Default: the harness default."`
+	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, if the harness supports it."`
+	Cwd     string `json:"cwd,omitempty" jsonschema:"Working directory. Default: yours."`
+	Name    string `json:"name,omitempty" jsonschema:"Short label for people, such as reviewer."`
+	Wake    string `json:"wake,omitempty" jsonschema:"each (default): its result wakes you when it arrives. all: one wake when every thread you spawn with wake=all in this turn has finished."`
 }
 
 func (b *Bus) Create(from ID, a Spawn, cmd string) (ID, error) {
@@ -223,11 +223,11 @@ func (b *Bus) Create(from ID, a Spawn, cmd string) (ID, error) {
 }
 
 type Send struct {
-	To         ID             `json:"to"`
+	To         ID             `json:"to" jsonschema:"Thread id (thr_...)."`
 	Message    string         `json:"message"`
-	NeedsReply bool           `json:"needs_reply,omitempty"`
-	Urgent     bool           `json:"urgent,omitempty"`
-	ReplyTo    core.MessageID `json:"reply_to,omitempty"`
+	NeedsReply bool           `json:"needs_reply,omitempty" jsonschema:"Ask for an answer. The reply wakes you."`
+	Urgent     bool           `json:"urgent,omitempty" jsonschema:"Enter its current turn at the next tool boundary instead of waiting until it is idle."`
+	ReplyTo    core.MessageID `json:"reply_to,omitempty" jsonschema:"Id of the message you are answering (msg_...)."`
 }
 
 func (b *Bus) Send(from ID, a Send, cmd string) (core.MessageID, error) {
@@ -331,7 +331,7 @@ func (b *Bus) Stop(from, id ID, reason, cmd string) error {
 			t.Blocked = false
 			t.Problem = ""
 			c.Threads[key] = t
-			c.record(key, core.Event{Kind: core.EvNotice, Text: "已停止 " + reason})
+			c.record(key, core.Event{Kind: core.EvNotice, Text: strings.TrimSpace("Stopped. " + reason)})
 		}
 		c.settleStopped(from)
 		c.cmd = cmd
@@ -347,7 +347,7 @@ func (c *change) settleStopped(by ID) {
 		}
 		c.settle(i, "stopped")
 		if m.NeedsReply && m.From != by && c.Threads[m.From].State != ledger.Stopped {
-			c.note(m.From, label(c.Threads[m.To])+" 已停止。", m.WakeGroup)
+			c.note(m.From, label(c.Threads[m.To])+" was stopped before it answered.", m.WakeGroup)
 		}
 	}
 }

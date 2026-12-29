@@ -123,7 +123,7 @@ func execute(c *proto.Client, op string, args []string, isRemote bool, out io.Wr
 		if err := c.Call("status", nil, &s); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "lumid %s  %s (%s/%s)  %s\n连接 %d  线程 %d\n", s.Version, s.Machine.Name, s.Machine.OS, s.Machine.Arch, s.Machine.ID, s.Connections, s.Threads)
+		fmt.Fprintf(out, "lumid %s  %s (%s/%s)  %s\nconnections %d  threads %d\n", s.Version, s.Machine.Name, s.Machine.OS, s.Machine.Arch, s.Machine.ID, s.Connections, s.Threads)
 		return nil
 	case "new":
 		fs := flag.NewFlagSet("new", flag.ContinueOnError)

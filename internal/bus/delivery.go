@@ -178,7 +178,7 @@ func (c *change) input(t Thread, batch []int) core.Input {
 			}
 		}
 		if len(siblings) > 0 {
-			c.note(t.ID, strings.Join(siblings, "、")+" 仍在运行。这个结果会改变它们的前提吗？需要就转发。", "")
+			c.note(t.ID, "Still running: "+strings.Join(siblings, ", ")+". Does this result change their premise? If so, forward what they need.", "")
 			batch = append(batch, len(c.Pending)-1)
 		}
 	}

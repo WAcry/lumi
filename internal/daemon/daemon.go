@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/WAcry/lumi/internal/adapter/claude"
+	"github.com/WAcry/lumi/internal/adapter/codex"
 	"github.com/WAcry/lumi/internal/adapter/fake"
 	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
@@ -24,7 +26,8 @@ import (
 
 func adapters(home string) map[core.Harness]core.Adapter {
 	registry := map[core.Harness]core.Adapter{
-		// Integration: core.HarnessClaude: claude.New(home), core.HarnessCodex: codex.New(home).
+		core.HarnessClaude: claude.New(home),
+		core.HarnessCodex:  codex.New(home),
 	}
 	if os.Getenv("LUMI_FAKE") == "1" {
 		registry[fake.Harness] = &fake.Adapter{Echo: true}

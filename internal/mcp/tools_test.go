@@ -63,7 +63,7 @@ func TestScopedTools(t *testing.T) {
 	}
 	call("thread_read", map[string]any{"thread": other}, true)
 	text := call("thread_spawn", map[string]any{"task": "work"}, false)
-	child := strings.Split(text, "\n")[0]
+	child := core.ThreadRef.FindString(text)
 	if !strings.Contains(text, wake) {
 		t.Fatal(text)
 	}

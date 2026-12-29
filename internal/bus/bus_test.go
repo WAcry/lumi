@@ -271,7 +271,7 @@ func TestFailureAndStop(t *testing.T) {
 		}
 		check(t, r.Stop(User, a, "stop", ""))
 		time.Sleep(debounce)
-		if !strings.Contains(r.input(root).Text, "已停止") || r.field(task.Markers[0], "outcome") != "stopped" || r.field(grand.Markers[0], "outcome") != "stopped" {
+		if !strings.Contains(r.input(root).Text, "was stopped") || r.field(task.Markers[0], "outcome") != "stopped" || r.field(grand.Markers[0], "outcome") != "stopped" {
 			t.Fatal("stop propagation")
 		}
 	})
@@ -356,7 +356,7 @@ func TestRequestAndBudget(t *testing.T) {
 		done(child, "result")
 		time.Sleep(debounce)
 		r.quiet(root)
-		if len(r.Index().Inbox) != 1 || !strings.Contains(r.Index().Inbox[0].Title, "用完") {
+		if len(r.Index().Inbox) != 1 || !strings.Contains(r.Index().Inbox[0].Title, "budget used up") {
 			t.Fatal(r.Index())
 		}
 		r.send(User, a, "reset")
@@ -420,7 +420,7 @@ func TestRecovery(t *testing.T) {
 				}
 				time.Sleep(debounce)
 				note := r.input(resumed)
-				if !strings.Contains(note.Text, "重启") || len(note.Markers) != 1 {
+				if !strings.Contains(note.Text, "lumid restarted") || len(note.Markers) != 1 {
 					t.Fatal(note)
 				}
 				if r.state.Threads[idle].Loaded || len(r.adapter.Opened) != 0 {
@@ -448,7 +448,7 @@ func TestRecoveryStartingAndPending(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(debounce)
 		for _, session := range []*fake.Session{root, child} {
-			if in := r.input(session); len(in.Markers) != 2 || !strings.Contains(in.Text, "重启") {
+			if in := r.input(session); len(in.Markers) != 2 || !strings.Contains(in.Text, "lumid restarted") {
 				t.Fatal(in)
 			}
 		}
@@ -561,7 +561,7 @@ func TestStopByParentAndRestartSettlement(t *testing.T) {
 		r.restart()
 		resumed := r.ready(p)
 		time.Sleep(debounce)
-		if !strings.Contains(r.input(resumed).Text, "已停止") || r.field(task.Markers[0], "outcome") != "stopped" {
+		if !strings.Contains(r.input(resumed).Text, "was stopped") || r.field(task.Markers[0], "outcome") != "stopped" {
 			r.Fatal("missing recovery notice")
 		}
 	})

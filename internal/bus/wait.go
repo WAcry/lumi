@@ -30,10 +30,15 @@ type Index struct {
 	Inbox   []Attention `json:"inbox"`
 }
 
-func label(t Thread) string { return string(t.ID) + "（" + t.Name + "）" }
+func label(t Thread) string {
+	if t.Name == "" {
+		return string(t.ID)
+	}
+	return string(t.ID) + " (" + t.Name + ")"
+}
 func describe(s ledger.State, t Thread) Summary {
 	a := Summary{ID: t.ID, Parent: t.Parent, Name: t.Name, Harness: t.Harness, Model: t.Model, State: t.State, Loaded: t.Loaded}
-	a.Status = map[string]string{ledger.Starting: "启动中", ledger.Queued: "排队中", ledger.Idle: "空闲", ledger.Running: "运行中", ledger.Stopped: "已停止", ledger.Failed: "出错：" + t.Problem}[t.State]
+	a.Status = map[string]string{ledger.Starting: "starting", ledger.Queued: "queued", ledger.Idle: "idle", ledger.Running: "running", ledger.Stopped: "stopped", ledger.Failed: "failed: " + t.Problem}[t.State]
 	if t.State == ledger.Stopped {
 		return a
 	}
@@ -45,34 +50,34 @@ func describe(s ledger.State, t Thread) Summary {
 			}
 		}
 		if len(targets) > 0 {
-			a.Status = "在等 " + strings.Join(targets, "、")
+			a.Status = "waiting for " + strings.Join(targets, ", ")
 		}
 		if t.Held {
-			a.Status = "已中断，等你发消息"
+			a.Status = "interrupted by the user"
 		}
 	}
 	alert := func(title string) { a.Status = title; a.Inbox = append(a.Inbox, Attention{Thread: t.ID, Title: title}) }
 	if s.Threads[t.Root].Paused {
-		a.Status = "已暂停：自动唤醒次数用完"
+		a.Status = "paused: automatic wake budget used up"
 		if t.ID == t.Root {
 			alert(a.Status)
 		}
 	}
 	if t.Problem != "" {
 		if t.State == ledger.Failed {
-			alert("出错：" + t.Problem)
+			alert("failed: " + t.Problem)
 		} else {
 			alert(t.Problem)
 		}
 	}
 	if t.Blocked {
-		alert("等你处理原生终端")
+		alert("needs the user in its terminal")
 	}
 	for _, q := range t.Requests {
 		q.ID = string(t.ID) + "/" + q.ID
-		title := "等你批准：" + q.Title
+		title := "needs approval: " + q.Title
 		if q.Kind == core.RequestQuestion {
-			title = "等你回答：" + q.Title
+			title = "needs an answer: " + q.Title
 		}
 		a.Status = title
 		a.Inbox = append(a.Inbox, Attention{t.ID, title, &q})
@@ -169,7 +174,7 @@ func (c *change) checkCycles() {
 	}
 }
 
-const cycleProblem = "等你处理：线程循环等待"
+const cycleProblem = "threads are waiting on each other"
 
 func (c *change) cycle(key string, ring []Message) {
 	first := 0
@@ -193,5 +198,5 @@ func (c *change) cycle(key string, ring []Message) {
 		c.Threads[t.ID] = t
 		return
 	}
-	c.Nudges[key] = c.note(t.ID, fmt.Sprintf("循环等待。%s 在等你，回复时用 reply_to=%s。", label(c.Threads[owed.From]), owed.ID), "")
+	c.Nudges[key] = c.note(t.ID, fmt.Sprintf("Threads are waiting on each other. %s is waiting for your reply: answer with thread_send reply_to=%s.", label(c.Threads[owed.From]), owed.ID), "")
 }
