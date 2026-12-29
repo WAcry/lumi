@@ -24,7 +24,9 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			return
 		}
 		t := c.Threads[id]
-		c.record(id, e)
+		if (e.Kind == core.EvReady || e.Kind == core.EvTurnStarted) && e.Settings != nil {
+			t.Effective = *e.Settings
+		}
 		switch e.Kind {
 		case core.EvReady:
 			c.edit(l).ready = true
@@ -49,6 +51,9 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			for i, m := range c.Pending {
 				if m.To == id && m.State == ledger.Delivering && slices.Contains(e.Markers, m.ID) {
 					c.ack(i)
+					if m.From == User {
+						e.Text, e.Parts = m.Text, m.Parts
+					}
 					auto = auto || m.From != User
 				}
 			}
@@ -87,6 +92,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			p.flush = len(unread) > 0 && (c.Pending[unread[0]].From == User || c.Threads[t.Root].Wakes < b.cfg.Budget)
 			c.complete(id, e, p.flush)
 		}
+		c.record(id, e)
 		c.Threads[id] = t
 	})
 }
@@ -153,6 +159,17 @@ func (b *Bus) Resolve(ctx context.Context, key string, r core.Resolution, answer
 		b.mu.Lock()
 		delete(l.resolving, qid)
 		b.mu.Unlock()
+	} else if q.Kind == core.RequestTrust {
+		// Approval dismisses the startup dialog. Native readiness (and its
+		// request.resolved event) can arrive much later.
+		return b.update(func(c *change) error {
+			if b.live[id] == l && l.resolving[qid] {
+				t := c.Threads[id]
+				t.Requests = slices.DeleteFunc(slices.Clone(t.Requests), func(q core.Request) bool { return q.ID == qid })
+				c.Threads[id] = t
+			}
+			return nil
+		})
 	}
 	return err
 }

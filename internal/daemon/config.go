@@ -13,9 +13,10 @@ import (
 )
 
 type Config struct {
-	Default   string          `json:"default"`
-	Budget    int             `json:"wakeBudget"`
-	Instances []core.Instance `json:"instances"`
+	Default          string          `json:"default"`
+	Budget           int             `json:"wakeBudget"`
+	ArchiveAfterDays int             `json:"archiveAfterDays"`
+	Instances        []core.Instance `json:"instances"`
 }
 
 func Home() (string, error) {
@@ -29,7 +30,7 @@ func Home() (string, error) {
 	return filepath.Join(dir, ".lumi"), nil
 }
 func loadConfig(home string) (Config, error) {
-	cfg := Config{Default: "claude", Budget: 30}
+	cfg := Config{Default: "claude", Budget: 30, ArchiveAfterDays: 7}
 	data, err := os.ReadFile(filepath.Join(home, "config.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, nil

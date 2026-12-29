@@ -75,6 +75,7 @@ type Error struct {
 func (e *Error) Error() string { return e.Layer + ": " + e.Message }
 
 type Packet struct {
+	blob    []byte          // assembled binary payload, never encoded into JSON
 	Channel uint32          `json:"channel,omitempty"`
 	Turn    int             `json:"turn,omitempty"`
 	More    bool            `json:"more,omitempty"`
@@ -87,6 +88,8 @@ type Packet struct {
 	Error   *Error          `json:"error,omitempty"`
 	Topic   string          `json:"topic,omitempty"`
 	Since   *int64          `json:"since,omitempty"`
+	Tail    int64           `json:"tail,omitempty"`
+	First   int64           `json:"first,omitempty"`
 	Seq     int64           `json:"seq"`
 	Ev      json.RawMessage `json:"ev,omitempty"`
 	Data    json.RawMessage `json:"data,omitempty"`

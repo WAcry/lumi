@@ -178,7 +178,11 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 			continue
 		}
 		if m.From == User {
-			if !busy || m.Urgent {
+			// Claude expands file and image attachments only at the idle prompt.
+			attachments := t.Harness == core.HarnessClaude && slices.ContainsFunc(m.Parts, func(p core.Part) bool {
+				return p.Kind == core.PartFile || p.Kind == core.PartImage
+			})
+			if !busy || m.Urgent && !attachments {
 				return []int{i}, time.Time{}
 			}
 			continue
@@ -208,7 +212,7 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 	return batch, due
 }
 func (c *change) input(t Thread, batch []int) core.Input {
-	in := core.Input{Steer: t.State == ledger.Running, Origin: core.OriginLumi}
+	in := core.Input{Steer: t.State == ledger.Running, Origin: core.OriginLumi, Settings: t.Settings}
 	var parts []string
 	replies := map[ID]bool{}
 	fresh := false
@@ -240,13 +244,14 @@ func (c *change) input(t Thread, batch []int) core.Input {
 		if m.From == User {
 			in.Origin = core.OriginUser
 			in.Text = m.Text
+			in.Parts = slices.Clone(m.Parts)
 			return in
 		}
 		attrs := fmt.Sprintf(`id="%s" from="%s"`, m.ID, m.From)
 		if m.From != lumi {
 			in.Origin = core.OriginAgent
 			p := c.Threads[m.From]
-			attrs += fmt.Sprintf(` from-name="%s" harness="%s" model="%s"`, html.EscapeString(p.Name), p.Harness, html.EscapeString(p.Model))
+			attrs += fmt.Sprintf(` from-name="%s" harness="%s" model="%s"`, html.EscapeString(p.Name), p.Harness, html.EscapeString(model(p)))
 		}
 		attrs += fmt.Sprintf(` kind="%s"`, m.Kind)
 		if m.ReplyTo != "" {
@@ -362,6 +367,13 @@ func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 			if accepted, checked := found[m.ID]; checked && m.State == ledger.Delivering {
 				if accepted {
 					c.ack(i)
+					origin := core.OriginAgent
+					if m.From == User {
+						origin = core.OriginUser
+					} else if m.From == lumi {
+						origin = core.OriginLumi
+					}
+					c.record(id, core.Event{Kind: core.EvInput, Origin: origin, Markers: []core.MessageID{m.ID}, Text: m.Text, Parts: m.Parts})
 				} else {
 					c.Pending[i].State = ledger.Stored
 				}

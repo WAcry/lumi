@@ -2,6 +2,8 @@ package proto
 
 import (
 	"encoding/json"
+	"errors"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/WAcry/lumi/internal/bus"
@@ -10,6 +12,73 @@ import (
 
 // Reserve room for the packet envelope and page delimiters, as in ledger.Page.
 const pageLimit = MaxFrame - 1024
+
+type History struct {
+	First  int64             `json:"first"`
+	Seq    int64             `json:"seq"`
+	Anchor int64             `json:"anchor,omitempty"`
+	Events []json.RawMessage `json:"events"`
+}
+
+func (s *Server) history(op string, a CommandArgs) (History, error) {
+	page := History{Events: []json.RawMessage{}}
+	if a.Limit <= 0 {
+		return page, errors.New("positive limit required")
+	}
+	if _, _, err := s.Bus.Lookup(a.Thread); err != nil {
+		return page, err
+	}
+	topic := "thread/" + string(a.Thread)
+	cursor := a.Before
+	var newer []ledger.Record
+	var err error
+	if op == "thread.around" {
+		page.Anchor, err = s.DB.ContextSeq(a.Thread, a.Message)
+		if err != nil {
+			return page, err
+		}
+		cursor = page.Anchor + 1
+		newer, err = s.DB.After(topic, page.Anchor, a.Limit-1)
+		if err != nil {
+			return page, err
+		}
+	} else if cursor <= 0 {
+		return page, errors.New("positive before required")
+	}
+	older, err := s.DB.Before(topic, cursor, a.Limit)
+	if err != nil {
+		return page, err
+	}
+	// Grow outwards from the anchor. Stop each side independently at the
+	// frame boundary, never skipping a large event to include a smaller one.
+	var right []json.RawMessage
+	room := pageLimit
+	for len(page.Events)+len(right) < a.Limit && (len(older) > 0 || len(newer) > 0) {
+		left := len(newer) == 0 || len(older) > 0 && len(page.Events) <= len(right)+1
+		side := &newer
+		if left {
+			side = &older
+		}
+		e := (*side)[0]
+		raw := wireEvent(e.Data)
+		if len(raw) > room {
+			*side = nil
+			continue
+		}
+		room -= len(raw) + 1
+		*side = (*side)[1:]
+		if left {
+			page.First = e.Seq
+			page.Events = append(page.Events, raw)
+		} else {
+			right = append(right, raw)
+		}
+		page.Seq = max(page.Seq, e.Seq)
+	}
+	slices.Reverse(page.Events)
+	page.Events = append(page.Events, right...)
+	return page, nil
+}
 
 func sendIndex(index bus.Index, seq int64, send func(Packet) bool) bool {
 	type page struct {

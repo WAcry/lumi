@@ -3,41 +3,128 @@
 Both directions use the same byte stream. A frame begins with a big-endian
 uint32 length (4 to 1048576 inclusive, excluding itself), then a big-endian
 uint32 channel and the payload. Channel 0 carries UTF-8 JSON, one object per
-frame. Other channels carry terminal bytes. Ignore unknown fields.
+frame. Channel 4294967295 carries image uploads. Other nonzero channels carry
+terminal bytes. Ignore unknown fields.
 
 Send `{"t":"hello","protocol":[1,1],"client":"lumid-cli/0.1.0","device":"name"}`.
 The range is inclusive. Expect `{"t":"welcome","protocol":1,"server":"0.1.0","machine":{"id":"…","name":"…","os":"…","arch":"…"}}`
 or `{"t":"error","error":{"code":"protocol","message":"…","layer":"connection"}}` and EOF.
-Answer `{"t":"ping"}` with `{"t":"pong"}`. The server pings every 10 seconds.
-Either end closes after 30 seconds without a frame. Show unknown status until reconnected.
+Use a stable device id for preferences. Answer `{"t":"ping"}` with `{"t":"pong"}`.
+The server pings every 10 seconds. Either end closes after 30 seconds without
+a frame. Show unknown status until reconnected.
 
 ## Commands
 
 Send `{"t":"cmd","id":"unique","op":"thread.send","args":{"to":"thr_…","message":"hello"}}`.
 Receive `{"t":"res","id":"unique","ok":true,"result":"msg_…"}` or `ok:false` and an
-`error` object as above. Except for terminal operations, retry with the same id and arguments within 24 hours.
-Thread names keep the first 100 characters. Messages may be at most 256 KiB.
+`error` object as above. Responses may arrive out of order. Match them by id.
+Retry mutations with the same id and arguments within 24 hours. Terminal
+commands, subscriptions, `thread.page`, `thread.around`, `caps.list`, `fs.search`,
+`draft.get` and `prefs.get` bypass the command cache.
 
 | op | args | result |
 |---|---|---|
 | status | {} | version, machine, connections, threads |
-| thread.create | task, optional harness (instance id), model, effort, cwd, name | thread id |
-| thread.send | to, message | message id |
+| thread.create | task or parts, optional harness (instance id), model, effort, permission, cwd, name | thread id |
+| thread.send | to, message or parts, optional urgent | message id |
+| thread.configure | thread, settings | true |
+| thread.rename | thread, name | true |
+| thread.pin | thread, pinned (boolean), order (integer) | true |
+| thread.archive | thread, archived (boolean) | true |
+| thread.page | thread, before, limit | first, seq, events |
+| thread.around | thread, message (message id), limit | first, seq, anchor, events |
 | thread.interrupt | thread, turn (the number observed in the snapshot or summary) | true |
 | budget.reset | thread | true |
 | thread.stop | thread, optional reason | true |
 | request.resolve | request (full inbox id), resolution {allow, message?, answers?} | true |
+| caps.list | instance and cwd, or thread, optional kinds and server | items, partial? |
+| fs.search | cwd, query, optional limit | array of {path, type} |
+| blob.put | name, size, sha256, then binary frames | id, path |
+| draft.get | thread | parts array, initially [] |
+| draft.put | thread, parts | true |
+| prefs.get | key | JSON value, initially null |
+| prefs.put | key, value | true |
 | term.open | thread | channel number |
 | term.resize | channel, cols, rows | true |
 | term.close | channel | true |
 
-Answers maps question text to the answer. The CLI can also supply top-level
-`answers` as an ordered string array. Terminal output starts with a full repaint.
-Send raw keystrokes on the same channel. Over 256 KiB of backlog triggers a repaint.
-Terminal operations are scoped to the connection and never deduplicated.
-Open a new channel with a new command id after reconnecting. A full input queue
-closes only that channel and sends a control frame with `t:"error"`, `channel`
-and an `error` object.
+`answers` maps question text to the answer. The CLI can also supply top-level
+`answers` as an ordered string array. A successful trust decision immediately
+removes the inbox entry. Session readiness still comes from the adapter.
+
+### Composer and settings
+
+People can supply a `parts` array in place of a task or message. Each element
+has a `kind` and the fields below. The rendered text concatenates parts exactly
+in order. Include any spaces required between chips as text.
+
+| kind | fields | rendered text |
+|---|---|---|
+| text | text | unchanged |
+| thread | id of an existing thread on this machine | thr_… |
+| file | path (absolute on this machine) | path in double quotes if it contains spaces |
+| skill | name, path as listed | `$name` |
+| tool | server, name | `server/name` |
+| command | name | `/name` |
+| image | name, id from blob.put or its exact path | `[image: name]` |
+
+At most one skill or command is allowed. It must be the first part after
+blank text. The daemon resolves image ids to uploaded paths before committing.
+The rendered message and the stored parts array each have a 256 KiB limit.
+The `input` event carries the original parts with resolved paths, plain `text`
+and message ids in `markers`. Agent tools accept text only. `urgent:true`
+requests steering during a running turn. Claude input containing files or
+images waits for the idle prompt.
+
+`thread.configure` patches the selected `settings`, for example
+`{"thread":"thr_…","settings":{"model":"echo-plus","effort":"high","permission":"edits"}}`.
+Omitted fields retain their values. Set a string to `""` to use the harness
+default. Permission presets are `ask`, `edits`, `auto` and `full`. Changes apply
+on the next turn. `ready` and `turn.started` events may carry the actual
+`settings` reported by the adapter.
+
+### Discovery and storage
+
+`caps.list` queries the configured adapter. A thread selects its instance, cwd
+and current session if loaded. Listing never loads a thread. `kinds` filters
+by `model`, `permission`, `skill`, `command`, `server` or `tool`. Omit it to ask
+for all kinds. `server` restricts tools to one MCP server. Items have `kind`,
+`name` and optional `server`, `path`, `description`, `scope`, `efforts`, `default`
+and `terminal`. `partial:true` means unavailable data, including an adapter
+without a lister (`items:[]`). Results are cached per daemon, instance, cwd,
+session and filters for 30 seconds. Changes to the daemon, user or project
+configuration files invalidate cached listings.
+
+`fs.search` matches a case-insensitive subsequence of each relative path.
+Paths use forward slashes and `type` is `file` or `directory`. The default
+limit is 50. The server caches file lists for five seconds per cwd. Git lists
+tracked and nonignored untracked files. The fallback walks at most eight
+levels and 20000 entries. A new search cancels any pending search on the
+same connection. Discard replies for superseded ids.
+
+Drafts belong to threads on their hosting daemon. Preferences belong to the
+handshake device on the local daemon. Use a nonempty key such as `layout`.
+A draft parts array or a preference value may contain up to 256 KiB of JSON.
+Save `[]` to clear a draft. References are validated at send time.
+
+### Binary image upload
+
+1. Send `{"t":"cmd","id":"u1","op":"blob.put","args":{"name":"photo.png","size":12345,"sha256":"…"}}`
+   with the exact byte count (1 byte to 20 MiB) and 64 hexadecimal SHA-256 digits.
+2. Immediately send exactly that many raw bytes on channel `0xffffffff`,
+   split into payloads of at most 1048572 bytes each. One upload may be in
+   progress per connection. Other channels remain usable. There is no initial
+   acknowledgement or end marker. A disconnect discards incomplete data.
+3. Wait for the ordinary `res` for `u1`. To retry, resend the command and all
+   bytes with the same id. The daemon checks the digest and file signature
+   against the extension (PNG, JPEG, GIF or WebP) and stores the file under
+   `~/.lumi/blobs/` with a random basename and the original extension.
+4. Use the returned `{"id":"blob_…","path":"…"}` (absolute path) in a part
+   such as `{"kind":"image","id":"blob_…","name":"photo.png"}`.
+
+Unreferenced uploads expire after 24 hours. Any unsettled message keeps its
+images alive. The last settlement starts a seven-day retention period.
+Cleanup runs on startup and hourly.
 
 ## Topics
 
@@ -45,16 +132,56 @@ Send `{"t":"sub","topic":"index","since":42}` or use `thread/<id>`.
 A subscription replaces the previous one for that topic. A retained cursor
 replays `{"t":"ev","topic":"index","seq":43,"ev":{…}}` strictly after it.
 Omit the cursor or send an expired cursor for `{"t":"snapshot","topic":"index","seq":43,"data":{…}}`.
-Index data contains `threads` and `inbox` arrays. Each index event replaces one
-summary by id including all its inbox entries (absent means empty).
-A thread snapshot carries an array of core events and a top-level numeric `turn`
-matching the thread summary. A stale interrupt fails with "turn already ended".
-For both topics, concatenate consecutive pages while `more:true`. Join the two
-index arrays separately. Continue from the final seq. Index request titles and
-details are previews. The thread topic carries the full request. An event too
-large for one frame has shortened fields and `truncated:true` on the wire only.
+For both topics, concatenate consecutive pages while `more:true`. Continue
+from the final seq. An event too large for one frame has shortened fields and
+`truncated:true` on the wire only.
+
+### Index
+
+Index data contains `threads` and `inbox` arrays. Join the two arrays
+separately across pages. Each index event replaces one summary by id including
+all its inbox entries (absent means empty). Request titles and details are
+previews. The thread topic carries the full request.
+
+Each summary includes `id`, optional `parent`, `name` (up to 100 characters),
+`harness`, `instance`, `cwd`, `state`, `status`, `turn`, `loaded`, optional `inbox`,
+`activity` (RFC 3339 timestamp of the latest durable event, initially creation),
+`settings` (selected), `effective` (last reported), `model` (effective model
+with selected model as fallback), `pinned`, `order` and `archived`. For each
+unselected setting show the corresponding effective value.
+
+`thread.archive` affects the selected subtree. A new message or durable
+event reveals its thread and ancestors. At startup and hourly the daemon
+archives idle root threads with their descendants after `archiveAfterDays`
+in `config.json` (default 7, zero disables). Activity, pinned members, pending
+messages and requests keep the tree visible.
+
+### Thread history
+
+A thread snapshot contains a `data` array of core events and a top-level
+numeric `turn` matching the summary. A stale interrupt fails with "turn already
+ended". Use `{"t":"sub","topic":"thread/thr_…","tail":500}` for only the last
+500 events followed by live updates. A valid `since` takes precedence over
+`tail`. Omit `tail` for a full snapshot. Each nonempty frame gives the
+inclusive `first` and `seq` of its array. An empty snapshot has `seq:0`.
+
+`thread.page` returns events strictly before `before`. Use the earliest
+loaded `first` as the next cursor. `thread.around` centers on the input
+event for `message` in this thread. Its `anchor` is that event's seq. A
+message still awaiting confirmation has no position and returns an error.
+Both commands take a positive `limit`, return chronological `events` with
+inclusive `first` and `seq`, and may return fewer entries to fit one frame.
+At the start of history the result is `{"first":0,"seq":0,"events":[]}`.
 
 `{"t":"delta","topic":"thread/…","item":"…","off":0,"text":"…"}` carries transient
 UTF-8 text, coalesced for about 25 ms. Append at the matching byte length, ignore
 earlier offsets. The final message event replaces the partial text. On a gap or
 `{"t":"reset","topic":"…"}` discard local state and subscribe without a cursor.
+
+## Terminals
+
+Terminal output starts with a full repaint. Send raw keystrokes on the same
+channel. Over 256 KiB of backlog triggers a repaint. Terminal operations are
+scoped to the connection and never deduplicated. Open a new channel with a
+new command id after reconnecting. A full input queue closes only that channel
+and sends a control frame with `t:"error"`, `channel` and an `error` object.

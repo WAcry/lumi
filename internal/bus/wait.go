@@ -4,22 +4,31 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
 
 type Summary struct {
-	ID      ID           `json:"id"`
-	Parent  ID           `json:"parent,omitempty"`
-	Name    string       `json:"name"`
-	Harness core.Harness `json:"harness"`
-	Model   string       `json:"model"`
-	State   string       `json:"state"`
-	Turn    int          `json:"turn"`
-	Loaded  bool         `json:"loaded"`
-	Status  string       `json:"status"`
-	Inbox   []Attention  `json:"inbox,omitempty"`
+	ID        ID            `json:"id"`
+	Parent    ID            `json:"parent,omitempty"`
+	Name      string        `json:"name"`
+	Harness   core.Harness  `json:"harness"`
+	Model     string        `json:"model"`
+	Instance  string        `json:"instance"`
+	Cwd       string        `json:"cwd"`
+	Activity  time.Time     `json:"activity"`
+	Settings  core.Settings `json:"settings"`
+	Effective core.Settings `json:"effective"`
+	Pinned    bool          `json:"pinned"`
+	Order     int           `json:"order"`
+	Archived  bool          `json:"archived"`
+	State     string        `json:"state"`
+	Turn      int           `json:"turn"`
+	Loaded    bool          `json:"loaded"`
+	Status    string        `json:"status"`
+	Inbox     []Attention   `json:"inbox,omitempty"`
 }
 type Attention struct {
 	Thread  ID            `json:"thread"`
@@ -47,8 +56,16 @@ func shorten(text string, limit int) string {
 	return text
 }
 
+func model(t Thread) string {
+	if t.Effective.Model != "" {
+		return t.Effective.Model
+	}
+	return t.Model
+}
+
 func describe(s ledger.State, t Thread) Summary {
-	a := Summary{ID: t.ID, Parent: t.Parent, Name: t.Name, Harness: t.Harness, Model: t.Model, State: t.State, Turn: t.Turn, Loaded: t.Loaded}
+	a := Summary{ID: t.ID, Parent: t.Parent, Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
+		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived}
 	a.Status = map[string]string{ledger.Starting: "starting", ledger.Queued: "queued", ledger.Idle: "idle", ledger.Running: "running", ledger.Stopped: "stopped", ledger.Failed: "failed: " + t.Problem}[t.State]
 	if t.State == ledger.Stopped {
 		return a
