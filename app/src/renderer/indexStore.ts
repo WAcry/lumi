@@ -1,4 +1,4 @@
-import type { Update } from '../shared/messages'
+import type { Status, Update } from '../shared/messages'
 import { applyUpdate, type MachineIndex } from '../shared/sidebar'
 import type { Bridge } from './bridge'
 
@@ -16,7 +16,7 @@ export function indexStore(bridge: Bridge, hosts: string[], onError: (message: s
   }))
   const listeners = new Set<() => void>()
   const dirty = new Map<string, MachineIndex>()
-  const receive = (host: string, update: Update) => {
+  function writable(host: string) {
     if (!dirty.size) requestAnimationFrame(() => {
       snapshot = snapshot.map(index => dirty.get(index.host) ?? index)
       dirty.clear()
@@ -26,15 +26,35 @@ export function indexStore(bridge: Bridge, hosts: string[], onError: (message: s
       const index = snapshot.find(x => x.host === host)!
       dirty.set(host, { ...index, threads: new Map(index.threads) })
     }
-    applyUpdate(dirty.get(host)!, update)
+    return dirty.get(host)!
   }
-  for (const host of hosts) bridge.subscribe(host, 'index', update => receive(host, update))
+  for (const host of hosts) bridge.subscribe(host, 'index', update => {
+    const index = writable(host)
+    applyUpdate(index, update)
+    if (update.t === 'connection' && update.state === 'online') {
+      bridge.command<Status>(host, 'status').then(status => {
+        const current = writable(host)
+        if (current.connection === update) current.status = status
+      }, () => onError('无法读取实例列表'))
+    }
+  })
   return {
     bridge,
     getSnapshot: () => snapshot,
     subscribe(notify: () => void) {
       listeners.add(notify)
       return () => listeners.delete(notify)
+    },
+    pin(host: string, thread: string, pinned = true) {
+      let order = 0
+      if (pinned) {
+        for (const index of snapshot) {
+          for (const other of index.threads.values()) {
+            if (other.pinned) order = Math.max(order, (other.order ?? 0) + 1)
+          }
+        }
+      }
+      this.send({ host, thread, op: 'thread.pin', pinned, order })
     },
     // Fire-and-forget sidebar actions; failures surface as a toast.
     send({ host, op, ...args }: Action) {

@@ -1,6 +1,6 @@
-# Lumi 桌面端 · 阶段 1 外壳与侧边栏
+# Lumi 桌面端 · 阶段 1
 
-基于 `968aa19`。这一步可以连上 lumid、浏览线程树、处理批准请求。右侧只保留“选择一个线程”的占位卡片。
+连接本机和远程 lumid，在横向条带中并排阅读对话、派发任务和处理请求。
 
 ## 运行
 
@@ -24,7 +24,7 @@ npm test
 | --- | --- |
 | [src/main](src/main/) | 窗口、preload、MessagePort、连接和协议客户端 |
 | [src/shared](src/shared/) | 消息类型、index 更新、树形展开和状态文字 |
-| [src/renderer](src/renderer/) | React 外壳、index store、虚拟树、行、右键菜单和主题 |
+| [src/renderer](src/renderer/) | React 外壳、index store、虚拟树、窗格条带、对话和输入框 |
 | [scripts](scripts/) | 构建 lumid、启动 Vite 和 Electron |
 | [tests](tests/) | 协议、侧边栏单测，Go 账本夹具和 Playwright 测试 |
 | [screenshots](screenshots/) | Windows 上的 1200 × 720 CSS px 页面截图 |
@@ -35,9 +35,16 @@ npm test
 - `transport.ts` 集中读取远程列表。本机用 Windows 命名管道或 Unix socket。非默认 Windows 目录用小写绝对路径的 SHA-256 前 8 字节作十六进制后缀。拨号失败时每次断线期间只发起一次 `serve --detach`。远程复用 Go 的 SSH 参数和数字版本选择脚本，通过标准输入输出通信。
 - `client.ts` 完成协议 1 握手、ping/pong 和 30 秒收帧超时。断线后从 250 ms 起指数退避，上限 15 秒。每个命令使用随机 UUID。等待响应期间重连会重发同一份字节，最长等 120 秒。终端命令不重试，目标机器 ID 改变时废弃旧命令和游标。
 - 每个 topic 独立保留游标。分页结束才发布完整快照，index 的两个数组分别合并。增量按序号替换摘要及其待办。线程 delta 按 UTF-8 字节偏移接受连续片段、丢弃重复片段。收到 reset 或发现缺口就清空该 topic 并无游标重订。重连时从最后完整游标续订，未完成文本前缀由服务端重放。
-- preload 只转交专用 MessagePort。主进程限定操作和参数，只从本机配置提取颜色。渲染进程开启沙箱和上下文隔离，没有 Node API。index store 每帧最多通知一次，React 用 `useSyncExternalStore` 订阅。折叠只重算行数组，行键区分机器、区域和线程，固定行高 32 px，`scrollEndThreshold: 0`。
+- preload 转交专用 MessagePort 和本机文件路径接口。主进程限定操作和参数。每台机器上线时，index store 通过 `status` 取得公开的实例信息和默认实例。渲染进程开启沙箱和上下文隔离，没有 Node API。index store 每帧最多通知一次，React 用 `useSyncExternalStore` 订阅。折叠只重算行数组，行键区分机器、区域和线程，固定行高 32 px，`scrollEndThreshold: 0`。
 
-## 验证
+## 窗格条带
+
+- 单击线程替换当前窗格，中键或 Ctrl/⌘+单击在右边插入。已打开的线程会直接获得焦点。用 Ctrl+Alt+←/→ 切换窗格，用 + 或 Ctrl/⌘+N 回到新建线程输入框。
+- 自动宽度随窗口变化，最多两栏平分可视区。拖动缝隙调整左栏，双击让相邻两栏等宽。横向滚动可用触控板或 Shift+滚轮。
+- 把线程行、标题栏或线程芯片拖到缝隙或条带两端即可插入或移动，拖到卡片中央替换内容，拖到输入框插入同机引用，拖到置顶区置顶。系统文件可以放到整个窗格上。
+- 可见、聚焦、运行中和有待处理请求的窗格以及最近离开的 8 个窗格保持挂载。其余窗格离开视口 1.5 秒后卸载对话和输入框，退订线程。布局、焦点、横向滚动和阅读锚点通过本机 lumid 的 `layout` 偏好按设备保存，防抖 500 ms。阅读旧页时按事件序号直接取页，用记录 ID 和像素偏移恢复位置。
+
+## 外壳与侧边栏初版验证
 
 2026-12-29，Windows 11 x64，Node 25.2.1，Go 1.27.5，Electron 45.8.2。干净安装后 `npm test` 通过 11 项，包括 8 项协议、数据和导航逻辑单测，以及 3 项 Playwright `_electron` 端到端测试。没有运行真实 AI 模型。
 
@@ -64,6 +71,10 @@ npm test
 | 首屏 | [first-light.png](screenshots/first-light.png) | [first-dark.png](screenshots/first-dark.png) |
 | 30 个线程和 2 条待办 | [threads-light.png](screenshots/threads-light.png) | [threads-dark.png](screenshots/threads-dark.png) |
 | 折叠后从左缘浮出 | [peek-light.png](screenshots/peek-light.png) | [peek-dark.png](screenshots/peek-dark.png) |
+| 双窗格 | [strip-two-light.png](screenshots/strip-two-light.png) | [strip-two-dark.png](screenshots/strip-two-dark.png) |
+| 四窗格横向滚动 | [strip-four-light.png](screenshots/strip-four-light.png) | [strip-four-dark.png](screenshots/strip-four-dark.png) |
+| 拖到缝隙插入 | [strip-insert-light.png](screenshots/strip-insert-light.png) | [strip-insert-dark.png](screenshots/strip-insert-dark.png) |
+| 拖到卡片替换 | [strip-replace-light.png](screenshots/strip-replace-light.png) | [strip-replace-dark.png](screenshots/strip-replace-dark.png) |
 
 ## 依赖和许可证
 
@@ -89,6 +100,5 @@ npm test
 
 ## 与草图的差异和待定项
 
-- 按设计正文选 240 px 侧栏、6 px 实例点。Windows 给原生按钮留 32 px 渐变区，macOS 使用 hiddenInset。占位卡片无聚焦描边。只做默认密度，未接设置、命令栏、新建线程、终端和实际窗格。单击、回车、中键和 Ctrl+单击会选中线程并发出打开意图，拖拽只提供源数据。
-- 基线不提供活动时间、置顶和归档字段。无活动时间时保留服务端顺序并留空时间，无置顶或归档信息时隐藏对应分组、停用相关操作。自动归档由新 lumid 执行。测试中只有一个 fake 实例，截图中的色点因此一致。
-- 远端 index 暂无自定义实例色，当前按 harness 配色，未知类型沿用默认色。后续建议由 lumid 在摘要或实例列表下发公开颜色。需要确认远程自定义颜色的来源，当前实现无阻塞项。
+- 默认 240 px 侧栏、6 px 实例点。Windows 给原生按钮留 32 px 渐变区，macOS 使用 hiddenInset。目前只做默认密度，未接设置、命令栏和终端。
+- 跨机器测试用两份私有 fake 账本，通过本机连接替代 SSH。四路流式测试在 1820 × 720 的 Electron 窗口里同时显示四栏，以相邻 rAF 的实际间隔和长任务记录验收。

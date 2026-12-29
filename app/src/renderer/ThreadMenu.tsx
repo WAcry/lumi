@@ -17,17 +17,6 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
   const { host, connection } = menu.row.index!
   const offline = connection.state !== 'online'
   const thread = t.id
-  function pin() {
-    let order = 0
-    if (!t.pinned) {
-      for (const index of store.getSnapshot()) {
-        for (const other of index.threads.values()) {
-          if (other.pinned) order = Math.max(order, (other.order ?? 0) + 1)
-        }
-      }
-    }
-    store.send({ host, thread, op: 'thread.pin', pinned: !t.pinned, order })
-  }
   useEffect(() => { dialog.current?.showModal() }, [])
   return <dialog ref={dialog} className="menu" onClose={dismiss}
     style={{ left: Math.min(menu.x, innerWidth - 210), top: Math.min(menu.y, innerHeight - 220) }}
@@ -41,7 +30,7 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
     </form> : <div onClick={e => {
       if ((e.target as HTMLElement).matches('button:not(.rename)')) dialog.current?.close()
     }}>
-      <button disabled={offline || t.pinned === undefined} onClick={pin}>
+      <button disabled={offline || t.pinned === undefined} onClick={() => store.pin(host, thread, !t.pinned)}>
         {t.pinned ? '取消置顶' : '置顶'}
       </button>
       <button className="rename" disabled={offline || t.pinned === undefined}

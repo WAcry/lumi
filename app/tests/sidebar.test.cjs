@@ -1,6 +1,17 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { applyUpdate, flatten, status } = require('../dist/shared/sidebar')
+const { applyUpdate, color, flatten, status } = require('../dist/shared/sidebar')
+
+test('instance colours are scoped to the host, with thread and harness fallbacks', () => {
+  const local = { default: 'dev', instances: [{ id: 'dev', color: '#abcdef', harness: 'claude' }] }
+  const remote = { ...local, instances: [{ ...local.instances[0], color: '#badbee' }] }
+  const thread = { instance: 'dev', harness: 'claude' }
+  assert.equal(color(thread, local), '#abcdef')
+  assert.equal(color(thread, remote), '#badbee')
+  assert.equal(color({ ...thread, color: '#abc123' }, remote), '#abc123')
+  assert.equal(color(thread), '#d97a4a')
+  assert.equal(color({ harness: 'codex' }, remote), '#4a7fd9')
+})
 
 const online = { t: 'connection', state: 'online', machine: { name: 'box' } }
 const index = host => ({ host, connection: online, threads: new Map() })

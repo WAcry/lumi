@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronRight } from 'lucide-react'
-import type { Appearance } from '../shared/messages'
+import { dragThread, dropped, threadMime } from './strip/drag'
 import { flatten, type Row } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
 import { ThreadRow } from './ThreadRow'
@@ -13,8 +13,8 @@ const cardHeight = 56
 const slot = (row: Row) => row.kind === 'request' ? cardHeight + 4 : rowHeight
 const rowId = (key: string) => 'row-' + encodeURIComponent(key)
 
-export function ThreadTree({ store, appearance, selected }: {
-  store: IndexStore, appearance: Appearance, selected?: { host: string, thread: string }
+export function ThreadTree({ store, selected }: {
+  store: IndexStore, selected?: { host: string, thread: string | null }
 }) {
   const indexes = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [closed, setClosed] = useState(new Set(['archive']))
@@ -39,6 +39,17 @@ export function ThreadTree({ store, appearance, selected }: {
     },
   })
   const visible = v.getVirtualItems()
+  const pin = {
+    onDragOver(e: React.DragEvent) {
+      if (e.dataTransfer.types.includes(threadMime)) e.preventDefault()
+    },
+    onDrop(e: React.DragEvent) {
+      const item = dropped(e.dataTransfer, store)
+      if (!item) return
+      e.preventDefault()
+      store.pin(item.host, item.thread)
+    },
+  }
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
@@ -100,6 +111,7 @@ export function ThreadTree({ store, appearance, selected }: {
   }, [])
 
   return <>
+    {!positions.has('pinned') && <div className="pin-target heading" {...pin}>置顶</div>}
     <div ref={box} className="tree" role="tree" tabIndex={0} aria-label="线程"
       aria-activedescendant={visible.some(item => item.index === current) ? rowId(active.key) : undefined}>
       <div className="rows" style={{ height: v.getTotalSize() }}>
@@ -119,9 +131,10 @@ export function ThreadTree({ store, appearance, selected }: {
               paddingLeft: row.kind === 'request' ? undefined : 10 + Math.max(0, row.depth - 1) * 14,
             }}
             draggable={!!thread}
+            {...(row.kind === 'pinned' || row.parent === 'pinned' ? pin : {})}
             onDragStart={e => {
               if (!thread) return
-              e.dataTransfer.setData('application/x-lumi-thread', thread.id)
+              dragThread(e.dataTransfer, row.index!.host, thread.id)
               setDrag(row.key)
             }}
             onDragEnd={() => setDrag('')}
@@ -150,7 +163,7 @@ export function ThreadTree({ store, appearance, selected }: {
                 <span className="offline" title={connection.error}>
                   {connection.state === 'connecting' ? '连接中…' : '重连中…'}
                 </span>}
-            </> : <ThreadRow row={row} store={store} appearance={appearance} now={now} />}
+            </> : <ThreadRow row={row} store={store} now={now} />}
           </div>
         })}
       </div>

@@ -4,7 +4,9 @@ import { EditorState, StateEffect, StateField, type Range } from '@codemirror/st
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import { invertedEffects, isolateHistory } from '@codemirror/commands'
 import type { IndexStore } from '../indexStore'
-import type { Summary } from '../../shared/messages'
+import { color } from '../../shared/sidebar'
+import { dragThread } from '../strip/drag'
+import type { Status, Summary } from '../../shared/messages'
 import './chips.css'
 
 export type ImagePart = { kind: 'image', id: string, name: string, path?: string }
@@ -16,13 +18,12 @@ export type Chip =
   | { kind: 'command', name: string }
 export type Inline = { kind: 'text', text: string } | Chip
 export type Part = Inline | ImagePart
-export interface Instance { id: string, harness: string, name?: string, color?: string }
 export interface Target {
   store: IndexStore
   host: string
   cwd: string
   instance: string
-  instances: Instance[]
+  status?: Status
   thread?: Summary
   threads: Map<string, Summary>
 }
@@ -42,10 +43,6 @@ export function list({ store, host, instance, cwd, thread }: Target, kinds: stri
   return store.bridge.command<{ items: Capability[], partial?: boolean }>(host, 'caps.list', { ...scope, kinds, server })
 }
 
-export function color(thread: Summary | undefined, instances: Instance[]) {
-  return thread?.color || instances.find(i => i.id === thread?.instance)?.color ||
-    (thread?.harness === 'codex' ? '#4a7fd9' : thread?.harness === 'claude' ? '#d97a4a' : 'var(--accent)')
-}
 export function label(part: Inline, target: Target) {
   switch (part.kind) {
     case 'text': return part.text
@@ -61,14 +58,13 @@ export function label(part: Inline, target: Target) {
   }
 }
 
-export const threadMime = 'application/x-lumi-thread'
 const icons = { file: File, skill: Sparkle, tool: Plug, command: SquareSlash }
 const roots = new WeakMap<HTMLElement, { root: Root, part: Chip }>()
 
 function renderChip(root: Root, part: Chip, target: Target) {
   const text = label(part, target)
   if (part.kind === 'thread') {
-    const dot = color(target.threads.get(part.id), target.instances)
+    const dot = color(target.threads.get(part.id), target.status)
     root.render(<><span className="dot" style={{ backgroundColor: dot }} />{text}</>)
   } else {
     const Icon = icons[part.kind]
@@ -99,7 +95,7 @@ class ChipWidget extends WidgetType {
       node.draggable = true
       node.ondragstart = e => {
         e.stopPropagation()
-        e.dataTransfer!.setData(threadMime, part.id)
+        dragThread(e.dataTransfer!, target.host, part.id)
       }
     }
     renderChip(root, part, target)

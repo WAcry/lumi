@@ -75,13 +75,11 @@ export type Update = Snapshot
   | { t: 'reset', topic: string }
   | { t: 'connection', state: 'connecting' | 'online' | 'reconnecting', machine?: Machine, error?: string }
 
-export interface Appearance {
-  accent: string
-  colors: Record<string, string>
-}
+export interface Instance { id: string, harness: string, name?: string, color?: string }
+export interface Status { instances: Instance[], default: string }
 
 export type MainMessage =
-  | { t: 'init', mac: boolean, appearance: Appearance, hosts: string[] }
+  | { t: 'init', mac: boolean, hosts: string[] }
   | { t: 'update', host: string, update: Update }
   | { t: 'res', id: number, ok: boolean, result?: unknown, error?: string }
 

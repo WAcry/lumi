@@ -1,3 +1,4 @@
+const assert = require('node:assert/strict')
 const { execFileSync, spawn } = require('node:child_process')
 const { once } = require('node:events')
 const fs = require('node:fs')
@@ -44,27 +45,9 @@ function buildApprovalFixture(dir) {
   return out
 }
 
-async function fixture(t, count = 0, devURL = '', prepare) {
-  const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
-  const dir = tmp.path
-  let app, server
-  t.after(async () => {
-    try { await app?.close() } finally {
-      await stop()
-      tmp.remove()
-    }
-  })
-  const bin = count === 30 ? buildApprovalFixture(dir) : binary
-  const env = {
-    ...process.env, LUMI_FAKE: '1', LUMI_HOME: dir, LUMI_BIN: bin,
-    LUMI_REMOTES: '', LUMI_DEV_URL: devURL,
-  }
-  delete env.ELECTRON_RUN_AS_NODE
-  fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
-    default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }],
-  }))
-  const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count)], { env })) : []
-  const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()
+function daemon(env) {
+  let server
+  const { LUMI_HOME: dir, LUMI_BIN: bin } = env
   async function start() {
     server = spawn(bin, ['serve'], { env, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true })
     const { createConnection } = require('node:net')
@@ -86,23 +69,72 @@ async function fixture(t, count = 0, devURL = '', prepare) {
       await exit
     }
   }
+  return { start, stop }
+}
+
+async function fixture(t, count = 0, devURL = '', prepare) {
+  const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
+  const dir = tmp.path
+  let app
+  t.after(async () => {
+    try { await app?.close() } finally {
+      await stop()
+      tmp.remove()
+    }
+  })
+  const bin = count === 30 ? buildApprovalFixture(dir) : binary
+  const env = {
+    ...process.env, LUMI_FAKE: '1', LUMI_HOME: dir, LUMI_BIN: bin,
+    LUMI_REMOTES: '', LUMI_DEV_URL: devURL,
+  }
+  delete env.ELECTRON_RUN_AS_NODE
+  fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
+    default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }],
+  }))
+  const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count)], { env })) : []
+  const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()
+  const { start, stop } = daemon(env)
   await start()
-  await prepare?.(cli, env)
+  await prepare?.(cli, env, seeded)
   if (count === 30) {
     for (const [i, task] of ['echo', 'run', 'echo', 'approval', 'questions'].entries()) {
       cli('send', seeded[i].id, task)
     }
   }
-  app = await _electron.launch({
-    args: ['--force-device-scale-factor=1', '--user-data-dir=' + join(dir, 'profile'), '.'], env, timeout: 25000,
-  })
-  const page = await app.firstWindow()
-  page.setDefaultTimeout(10000)
   const errors = []
-  page.on('pageerror', error => errors.push(error.message))
-  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
-  await page.locator('.dot[data-state=online]').waitFor()
-  return { app, page, start, stop, cli, errors, seeded, dir }
+  async function launch() {
+    await app?.close()
+    app = await _electron.launch({
+      args: ['--force-device-scale-factor=1', '--user-data-dir=' + join(dir, 'profile'), '.'], env, timeout: 25000,
+    })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(10000)
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
+    await page.locator('.dot[data-state=online]').waitFor()
+    return page
+  }
+  const page = await launch()
+  return { app, page, launch, start, stop, cli, errors, seeded, dir }
 }
 
-module.exports = { fixture }
+async function settle(page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {})))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+}
+
+async function screenshots({ app, page }, name) {
+  for (const theme of ['light', 'dark']) {
+    await app.evaluate(({ nativeTheme }, value) => { nativeTheme.themeSource = value }, theme)
+    await page.emulateMedia({ colorScheme: theme })
+    await page.waitForFunction(value => matchMedia('(prefers-color-scheme: ' + value + ')').matches, theme)
+    await settle(page)
+    const png = await page.screenshot({ path: process.env.LUMI_SCREENSHOTS === '1' && 'screenshots/' + name + '-' + theme + '.png', scale: 'css', animations: 'disabled' })
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 720])
+  }
+}
+
+module.exports = { daemon, fixture, settle, screenshots }

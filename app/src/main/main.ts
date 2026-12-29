@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, MessageChannelMain, nativeTheme, shell } from 'electron'
 import { join } from 'node:path'
 import { Client } from './client'
-import { appearance, dial, hosts } from './transport'
+import { dial, hosts } from './transport'
 import type { MainMessage, ToMain } from '../shared/messages'
 
 const mac = process.platform === 'darwin'
@@ -56,7 +56,7 @@ function connect(win: BrowserWindow) {
   })
   port1.start()
   win.webContents.postMessage('lumi', null, [port2])
-  send({ t: 'init', mac, appearance: appearance(), hosts: machines })
+  send({ t: 'init', mac, hosts: machines })
   for (const host of machines) {
     const client = new Client(dial(host, binary), update => send({ t: 'update', host, update }))
     clients.set(host, client)

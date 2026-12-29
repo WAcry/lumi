@@ -33,11 +33,17 @@ button:disabled { opacity: .4; }
 button:not(:disabled, [aria-disabled]):hover { background-color: var(--hover); }
 svg { flex: none; }
 
+@property --frame-color {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #d97a4a;
+}
 .frame {
+  transition: --frame-color 240ms;
   --wash: linear-gradient(170deg,
-    color-mix(in srgb, var(--accent) 24%, #fff6ed),
-    color-mix(in srgb, var(--accent) 35%, #fff0ef) 45%,
-    color-mix(in srgb, var(--accent) 40%, #f4e3ff));
+    color-mix(in srgb, var(--frame-color) 24%, #fff6ed),
+    color-mix(in srgb, var(--frame-color) 35%, #fff0ef) 45%,
+    color-mix(in srgb, var(--frame-color) 40%, #f4e3ff));
   background: var(--wash);
   height: 100dvh;
   padding: 6px;
@@ -222,9 +228,9 @@ footer button { width: 28px; height: 28px; }
   }
   .frame {
     --wash: linear-gradient(170deg,
-      color-mix(in srgb, var(--accent) 26%, #171519),
-      color-mix(in srgb, var(--accent) 18%, #1b191e) 45%,
-      color-mix(in srgb, var(--accent) 15%, #241e2c));
+      color-mix(in srgb, var(--frame-color) 26%, #171519),
+      color-mix(in srgb, var(--frame-color) 18%, #1b191e) 45%,
+      color-mix(in srgb, var(--frame-color) 15%, #241e2c));
   }
 }
 @media (prefers-reduced-motion: reduce) {

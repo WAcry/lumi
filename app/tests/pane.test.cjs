@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { threadStore } = require('../src/renderer/threadStore.ts')
 
-function harness(t, command) {
+function harness(t, command, anchor) {
   let frame, receive, notifications = 0, stopped = false
   global.requestAnimationFrame = fn => {
     assert.equal(frame, undefined, 'scheduled more than one commit')
@@ -22,7 +22,7 @@ function harness(t, command) {
       return () => { stopped = true }
     },
   }
-  const store = threadStore(bridge, 'here', 'worker', assert.fail)
+  const store = threadStore(bridge, 'here', 'worker', assert.fail, () => anchor)
   const stop = store.subscribe(() => { notifications++ })
   return {
     store, receive,
@@ -37,6 +37,24 @@ function harness(t, command) {
     count: () => notifications,
   }
 }
+
+test('restore seeks directly to an older record and keeps its pixel offset', async t => {
+  const h = harness(t, async (host, op, args) => {
+    assert.equal(op, 'thread.page')
+    assert.equal(args.before, 202)
+    return { first: 102, seq: 102, events: [{ kind: 'input', origin: 'agent',
+      delivered: [{ id: 'task', from: 'reviewer', text: 'old' }] }] }
+  }, { id: 'task', offset: 11, seq: 102 })
+  h.snapshot(9501, { kind: 'message', text: 'tail' })
+  assert.equal(h.flush().restoring, true)
+  await Promise.resolve()
+  const restored = h.flush()
+  assert.deepEqual(restored.position, { id: 'task', offset: 11 })
+  assert.ok(restored.historical)
+  h.store.latest()
+  assert.equal(h.flush().rows[0].text, 'tail')
+  h.stop()
+})
 
 test('one notification per frame, stable streamed row, replayed prefix and reset', async t => {
   const page = Promise.withResolvers()

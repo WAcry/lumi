@@ -26,7 +26,8 @@ interface Props {
 }
 
 export function SettingsRow({ target, recent, settings, change, configure, children }: Props) {
-  const { host, cwd, instance, instances, thread, store } = target
+  const { host, cwd, instance, thread, store } = target
+  const instances = target.status?.instances ?? []
   const [caps, setCaps] = useState<Capability[]>([])
   const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState<Field>()

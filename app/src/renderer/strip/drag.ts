@@ -1,0 +1,26 @@
+import type { IndexStore } from '../indexStore'
+
+export const threadMime = 'application/x-lumi-thread'
+
+// The drag store is protected until drop. Keep the source machine in this
+// window so id-only drags still have the right colour and host.
+export let source: { host: string, thread: string } | undefined
+export function dragThread(data: DataTransfer, host: string, thread: string) {
+  data.setData(threadMime, thread)
+  source = { host, thread }
+  document.documentElement.dataset.draggingThread = ''
+}
+
+function clear() {
+  source = undefined
+  delete document.documentElement.dataset.draggingThread
+}
+document.addEventListener('dragend', clear, true)
+document.addEventListener('drop', () => setTimeout(clear), true)
+
+export function dropped(data: DataTransfer, store: IndexStore) {
+  const thread = data.getData(threadMime)
+  if (thread === source?.thread) return source
+  const machine = store.getSnapshot().find(m => m.threads.has(thread))
+  if (machine) return { host: machine.host, thread }
+}

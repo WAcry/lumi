@@ -68,6 +68,7 @@ export type Row = { id: string, seq: number } & (
 type Entry = { seq: number, ev: Wire }
 interface Page { first: number, seq: number, events: Wire[], anchor?: number }
 export interface Target { request?: string, message?: string }
+export interface Anchor { id: string, seq: number, offset: number }
 
 // Only a page boundary needs a replay. Live events replace the affected rows
 // immutably, including Claude completions that omit the original tool detail.
@@ -203,7 +204,8 @@ class History {
 }
 
 const limit = 200
-export function threadStore(bridge: Bridge, host: string, thread: string, fail: (e: Error) => void) {
+export function threadStore(bridge: Bridge, host: string, thread: string, fail: (e: Error) => void,
+  anchor?: () => Anchor | undefined) {
   const listeners = new Set<() => void>()
   let live = new History(), view = live
   let rows: Row[] = []
@@ -211,14 +213,15 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
   let frame = 0, generation = 0, epoch = 0
   let olderPending = false, newerPending = false
   let ready = false
-  let position: { id?: string } = {}
+  let restoring = false
+  let position: { id?: string, offset?: number } = {}
   function read() {
     if (view.dirty) {
       rows = view.rows.slice()
       view.dirty = false
     }
     return { rows, streams: new Map(streams), first: view.first, historical: view !== live,
-      usage: live.usage, ready, position, epoch }
+      usage: live.usage, ready, restoring, position, epoch }
   }
   let snapshot = read()
   function notify() {
@@ -229,13 +232,14 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     })
   }
 
-  function show(history: History, id?: string) {
+  function show(history: History, id?: string, offset?: number) {
     generation++
     epoch++
+    restoring = false
     olderPending = newerPending = false
     view = history
     view.dirty = true
-    position = { id }
+    position = { id, offset }
     notify()
   }
 
@@ -250,6 +254,11 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           live.page({ first: update.first ?? 1, seq: update.seq, events: update.data })
         }
         show(live)
+        const saved = ready && anchor?.()
+        if (saved) {
+          restoring = true
+          void restore(saved)
+        }
         break
       case 'ev': {
         const event = update.ev as Wire
@@ -274,6 +283,36 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
 
   const page = (before: number, count = limit) =>
     bridge.command<Page>(host, 'thread.page', { thread, before, limit: count })
+
+  // Seek by sequence even for records with non-numeric ids. Keep a separate
+  // window if the reader is far behind the subscribed tail.
+  async function restore(saved: Anchor) {
+    const token = generation
+    let next = live
+    try {
+      if (saved.seq < live.first) {
+        let window = await page(Math.min(saved.seq + limit / 2, live.first))
+        if (token !== generation) return
+        // A byte-limited page can stop short of a large record.
+        if (window.first > saved.seq) window = await page(saved.seq + 1)
+        if (token !== generation) return
+        next = new History()
+        next.page(window)
+        if (next.seq + 1 === live.first) {
+          next.join(live)
+          live = next
+        }
+      }
+      const row = next.rows.find(row => row.id === saved.id) ?? next.rows.find(row => row.seq === saved.seq)
+      if (row) show(next, row.id, saved.offset)
+      else show(live)
+    } catch (e) {
+      if (token === generation) {
+        show(live)
+        fail(e as Error)
+      }
+    }
+  }
   async function older() {
     if (olderPending || view.first <= 1 || snapshot.first !== view.first) return
     olderPending = true

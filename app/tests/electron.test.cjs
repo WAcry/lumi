@@ -2,28 +2,10 @@ const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { test } = require('node:test')
-const { fixture } = require('./fixture.cjs')
+const { fixture, settle, screenshots } = require('./fixture.cjs')
 
 // Tracked files: rewrite them only when asked (LUMI_SCREENSHOTS=1).
-const shots = !!process.env.LUMI_SCREENSHOTS
-
-async function settle(page) {
-  await page.evaluate(async () => {
-    await document.fonts.ready
-    await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {})))
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-  })
-}
-
-async function screenshots({ app, page }, name) {
-  for (const theme of ['light', 'dark']) {
-    await app.evaluate(({ nativeTheme }, value) => { nativeTheme.themeSource = value }, theme)
-    await page.emulateMedia({ colorScheme: theme })
-    await page.waitForFunction(value => matchMedia('(prefers-color-scheme: ' + value + ')').matches, theme)
-    await settle(page)
-    await page.screenshot({ path: shots && 'screenshots/' + name + '-' + theme + '.png', scale: 'css', animations: 'disabled' })
-  }
-}
+const shots = process.env.LUMI_SCREENSHOTS === '1'
 
 test('private lumid, renderer isolation, reconnect and resume', async t => {
   const f = await fixture(t)

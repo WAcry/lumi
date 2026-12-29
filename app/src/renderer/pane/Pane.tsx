@@ -1,10 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, ArrowUpRight, X } from 'lucide-react'
-import type { Appearance, Summary } from '../../shared/messages'
-import { status, type MachineIndex } from '../../shared/sidebar'
+import type { Summary } from '../../shared/messages'
+import { color, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
-import { threadStore, type Part, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
+import { threadStore, type Anchor, type Part, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
+import { dragThread } from '../strip/drag'
 import { Markdown } from './Markdown'
 import { Tools, Diff } from './Tools'
 import { RequestCard, type Resolution } from './RequestCard'
@@ -15,23 +16,19 @@ interface Props {
   host: string
   threadId: string
   store: IndexStore
-  appearance: Appearance
-  target: Target
+  target?: Target
+  anchor?: Anchor
+  remember(anchor?: Anchor): void
   close(): void
 }
 type Thread = Summary & { cwd?: string }
-
-export function color(appearance: Appearance, host: string, thread?: Summary) {
-  return thread?.color || (!host && thread?.instance && appearance.colors[thread.instance])
-    || (thread && appearance.colors[thread.harness]) || appearance.accent
-}
 
 function fail(error: Error) {
   window.dispatchEvent(new CustomEvent('lumi-error', { detail: error.message }))
 }
 
-function Header({ thread, usage, store, index, appearance, close }: {
-  thread: Thread, usage?: Usage, store: IndexStore, index: MachineIndex, appearance: Appearance, close(): void
+export function Header({ thread, usage, store, index, close }: {
+  thread: Thread, usage?: Usage, store: IndexStore, index: MachineIndex, close(): void
 }) {
   const [editing, setEditing] = useState(false)
   const [now, setNow] = useState(Date.now)
@@ -44,8 +41,9 @@ function Header({ thread, usage, store, index, appearance, close }: {
   const used = usage?.contextTokens ?? 0
   const max = usage?.contextWindow
   const label = used ? '上下文 · ' + used.toLocaleString() + (max ? ' / ' + max.toLocaleString() : '') + ' tokens' : '尚无上下文用量'
-  return <div className="pane-header">
-    <span className="dot" style={{ backgroundColor: color(appearance, host, thread) }} />
+  return <div className="pane-header" draggable={!editing}
+    onDragStart={e => dragThread(e.dataTransfer, host, thread.id)}>
+    <span className="dot" style={{ backgroundColor: color(thread, index.status) }} />
     {editing ? <input autoFocus aria-label="线程名" defaultValue={thread.name} maxLength={100}
       onFocus={e => e.target.select()} onBlur={() => setEditing(false)} onKeyDown={e => {
         if (e.nativeEvent.isComposing) return
@@ -78,28 +76,28 @@ interface Context {
   store: IndexStore
   index: MachineIndex
   thread: Thread
-  appearance: Appearance
   outcomes: Map<string, string>
   resolve(id: string, answer: Resolution, outcome: string): Promise<void>
 }
 
 function Chip({ part, ctx }: { part: Part, ctx: Context }) {
   if (part.kind === 'text') return part.text
-  const { index, appearance } = ctx
+  const { index } = ctx
   const sender = part.kind === 'thread' ? index.threads.get(part.id) : undefined
   const label = part.kind === 'thread' ? sender?.name || part.id
     : part.kind === 'file' ? relative(part.path, ctx.thread.cwd)
     : part.kind === 'skill' ? '$' + part.name
     : part.kind === 'tool' ? part.server + ' · ' + part.name
     : part.kind === 'command' ? '/' + part.name : part.name
-  return <span className="chip" data-kind={part.kind}>
-    {part.kind === 'thread' && <span className="dot" style={{ backgroundColor: color(appearance, index.host, sender) }} />}
+  return <span className="chip" data-kind={part.kind} draggable={part.kind === 'thread'}
+    onDragStart={e => { if (part.kind === 'thread') dragThread(e.dataTransfer, index.host, part.id) }}>
+    {part.kind === 'thread' && <span className="dot" style={{ backgroundColor: color(sender, index.status) }} />}
     {label}
   </span>
 }
 
 const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, partial?: string, ctx: Context }) {
-  const { thread, index, appearance, store } = ctx
+  const { thread, index, store } = ctx
   switch (row.kind) {
     case 'user':
       return <div className="user-message">{row.parts?.length
@@ -108,7 +106,7 @@ const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, p
       const { from, replyTo, text } = row.message
       const sender = index.threads.get(from)
       const harness = sender?.harness === 'claude' ? 'Claude' : sender?.harness === 'codex' ? 'Codex' : sender?.harness
-      const accent = color(appearance, index.host, sender)
+      const accent = color(sender, index.status)
       return <div className="agent-message" style={{ borderColor: accent }}>
         <button style={{ color: accent }} onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
           detail: { host: index.host, thread: from, message: replyTo },
@@ -139,11 +137,12 @@ const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, p
   }
 })
 
-function Conversation({ history, data, ctx }: {
+function Conversation({ history, data, ctx, remember }: {
+  remember(anchor?: Anchor): void
   history: ThreadStore, data: ReturnType<ThreadStore['getSnapshot']>, ctx: Context
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const [away, setAway] = useState(false)
+  const [away, setAway] = useState(!!data.position.id)
   const { rows, streams, position, historical } = data
   const first = useRef(data.first)
   useLayoutEffect(() => { first.current = data.first }, [data.first])
@@ -156,22 +155,42 @@ function Conversation({ history, data, ctx }: {
     getItemKey: useCallback(i => rows[i].id, [rows]),
     estimateSize: i => rows[i].kind === 'turn' ? 28 : rows[i].kind === 'user' ? 55 : 64,
     overscan: 8, anchorTo: reading ? 'start' : 'end', followOnAppend: !away && !historical,
-    scrollEndThreshold: 0,
+    scrollEndThreshold: 0, scrollPaddingStart: -(position.offset ?? 0),
   })
   const last = useRef<typeof position>(undefined)
   useLayoutEffect(() => {
     if (!rows.length || last.current === position) return
     last.current = position
     const index = rows.findIndex(row => row.id === position.id)
-    if (index < 0 || index === rows.length - 1) v.scrollToEnd()
+    if (index >= 0 && position.offset !== undefined) v.scrollToIndex(index, { align: 'start' })
+    else if (index < 0 || index === rows.length - 1) v.scrollToEnd()
     else v.scrollToIndex(index, { align: 'center' })
   }, [v, position, rows])
+
+  // A taller composer shrinks the viewport without a scroll event. Content
+  // can also reflow before the virtualizer receives the new viewport size.
+  useLayoutEffect(() => {
+    if (away || historical) return
+    const el = box.current!
+    const observer = new ResizeObserver(() => {
+      if (el.scrollTop + el.clientHeight < el.scrollHeight) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(el)
+    observer.observe(el.firstElementChild!)
+    return () => observer.disconnect()
+  }, [away, historical])
 
   return <div className="conversation">
     <div className="transcript" ref={box} role="region" aria-label="对话" tabIndex={0}
       data-first={data.first} onScroll={e => {
         const el = e.currentTarget
-        setAway(el.scrollHeight - el.clientHeight > el.scrollTop)
+        const reading = el.scrollHeight - el.clientHeight > el.scrollTop
+        setAway(reading)
+        const item = (reading || historical) && v.getVirtualItemForOffset(el.scrollTop)
+        if (item) {
+          const { id, seq } = rows[item.index]
+          remember({ id, seq, offset: el.scrollTop - item.start })
+        } else remember()
         if (el.scrollTop < 240) history.older()
         if (historical && v.getDistanceFromEnd() < 240) history.newer()
       }}
@@ -189,43 +208,43 @@ function Conversation({ history, data, ctx }: {
         })}
       </div>
     </div>
-    {(historical || away) && <button className="latest" onClick={() => historical ? history.latest() : v.scrollToEnd()}>
+    {(historical || away) && <button className="latest" onClick={() => {
+      remember()
+      if (historical) history.latest()
+      else v.scrollToEnd()
+    }}>
       <ArrowDown size={14} />新消息
     </button>}
   </div>
 }
 
-export function Pane({ host, threadId, store, appearance, target, close }: Props) {
+export function Pane({ host, threadId, store, target, close, anchor, remember }: Props) {
   const index = useSyncExternalStore(store.subscribe, () => store.getSnapshot().find(m => m.host === host)!)
   const thread = index.threads.get(threadId)
-  const history = useMemo(() => threadStore(store.bridge, host, threadId, fail), [store, host, threadId])
+  const saved = useRef(anchor)
+  const history = useMemo(() => threadStore(store.bridge, host, threadId, fail, () => saved.current), [store, host, threadId])
   const data = useSyncExternalStore(history.subscribe, history.getSnapshot)
   const [outcomes, setOutcomes] = useState(new Map<string, string>())
   const ctx = useMemo((): Context => ({
-    index, thread: thread!, store, appearance, outcomes,
+    index, thread: thread!, store, outcomes,
     async resolve(request, resolution, outcome) {
       try {
         await store.bridge.command(host, 'request.resolve', { request, resolution })
         setOutcomes(prev => new Map(prev).set(request, outcome))
       } catch (e) { fail(e as Error) }
     },
-  }), [index, thread, store, host, appearance, outcomes])
+  }), [index, thread, store, host, outcomes])
   useEffect(() => {
-    if (data.ready) history.navigate(target)
-  }, [target, data.ready, history])
-  if (!thread) return <section className="card">等待线程信息…</section>
-  return <section className="card pane" data-thread={threadId}>
+    if (data.ready && !data.restoring && target) void history.navigate(target)
+  }, [target, data.ready, data.restoring, history])
+  if (!thread) return null
+  return <>
     <Header {...ctx} close={close} usage={data.usage} />
-    <Conversation key={data.epoch} data={data} history={history} ctx={ctx} />
+    {data.restoring ? <div className="conversation" /> :
+      <Conversation key={data.epoch} data={data} history={history} ctx={ctx} remember={value => {
+        saved.current = value
+        remember(value)
+      }} />}
     <Composer store={store} host={host} thread={thread} />
-  </section>
-}
-
-// The empty pane. Once the thread exists, the same spot becomes its conversation.
-export function NewPane({ store, created }: { store: IndexStore, created(host: string, id: string): void }) {
-  return <section className="card pane" data-new>
-    <div className="pane-header"><strong>新建线程</strong></div>
-    <div className="conversation" />
-    <Composer store={store} host="" onCreated={created} />
-  </section>
+  </>
 }

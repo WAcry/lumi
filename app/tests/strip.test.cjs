@@ -1,0 +1,384 @@
+const assert = require('node:assert/strict')
+const { test } = require('node:test')
+const { resolve } = require('node:path')
+const { mkdirSync, writeFileSync } = require('node:fs')
+const { createConnection } = require('node:net')
+const { setTimeout: delay } = require('node:timers/promises')
+const { address } = require('../dist/main/transport')
+const { Client } = require('../dist/main/client')
+const { daemon, fixture, settle, screenshots } = require('./fixture.cjs')
+
+const row = (page, id) => page.locator('.row[data-kind=thread][data-thread="' + id + '"]').last()
+const pane = (page, id) => page.locator('.pane[data-thread="' + id + '"]')
+const order = page => page.locator('.pane').evaluateAll(cards => cards.map(card => card.dataset.thread ?? null))
+const focused = page => page.locator('.pane[data-focused=true]').getAttribute('data-thread')
+const widths = page => page.locator('.pane').evaluateAll(cards => cards.map(card => card.getBoundingClientRect().width))
+
+async function connect(t, dir) {
+  const ready = Promise.withResolvers()
+  const client = new Client(() => {
+    const socket = createConnection(address(dir))
+    return { input: socket, output: socket, close: () => socket.destroy() }
+  }, update => {
+    if (update.state === 'online') ready.resolve()
+    if (update.error) ready.reject(Error(update.error))
+  })
+  t.after(() => client.close())
+  client.start()
+  await ready.promise
+  return client
+}
+
+async function saved(client, predicate) {
+  for (let i = 0; i < 60; i++) {
+    const layout = await client.command('prefs.get', { key: 'layout' })
+    if (layout && predicate(layout)) return layout
+    await delay(50)
+  }
+  assert.fail('layout was not saved')
+}
+
+async function history(cli, id, count) {
+  cli('send', id, 'script:long ' + count)
+  for (let i = 0; i < 100; i++) {
+    const log = cli('log', id)
+    if (log.includes('第 ' + count + ' 批验证完成') && log.endsWith('turn.completed done')) return
+    await delay(100)
+  }
+  assert.fail('fake history did not finish')
+}
+
+async function anchor(box) {
+  return box.evaluate(el => {
+    const top = el.getBoundingClientRect().top
+    const row = [...el.querySelectorAll('.record')].find(r => r.getBoundingClientRect().bottom > top)
+    return { id: row.dataset.id, offset: top - row.getBoundingClientRect().top }
+  })
+}
+
+async function drag(page, source, x, y) {
+  const rect = await source.boundingBox()
+  await page.mouse.move(rect.x + 42, rect.y + 14)
+  await page.mouse.down()
+  await page.mouse.move(x, y, { steps: 10 })
+  await page.mouse.move(x, y)
+}
+
+async function resize(page, i, delta) {
+  const gap = page.locator('.gap').nth(i)
+  await gap.hover()
+  const { x, width } = await gap.boundingBox()
+  const before = (await widths(page))[i]
+  await page.mouse.move(x + width / 2, 300)
+  await page.mouse.down()
+  await page.mouse.move(x + width / 2 + delta, 300, { steps: 5 })
+  await page.waitForFunction(([i, w]) => document.querySelectorAll('.pane')[i].getBoundingClientRect().width === w,
+    [i, Math.max(360, before + delta)])
+  await page.mouse.up()
+}
+
+test('two panes, live resize, drag hints, overflowing strip, keyboard and new pane', async t => {
+  const f = await fixture(t, 8)
+  const { page, errors, cli, seeded } = f
+  const [a, b, c, d, e] = seeded.map(s => s.id)
+  for (const [id, script] of [[a, 'tools'], [b, 'markdown'], [c, 'diff'], [d, 'approve']]) cli('send', id, 'script:' + script)
+  await row(page, a).click()
+  await row(page, b).click({ modifiers: ['Control'] })
+  await pane(page, b).locator('.shiki').nth(2).waitFor()
+  await pane(page, a).locator('.turn').waitFor()
+  assert.deepEqual(await order(page), [a, b])
+  assert.equal(await focused(page), b)
+  const [left, right] = await widths(page)
+  assert.equal(left, right)
+  assert.equal(left * 2 + 6, await page.locator('main').evaluate(el => el.clientWidth))
+  assert.equal(await page.locator('.strip-indicator').isVisible(), false)
+  await page.mouse.move(600, 20)
+  await screenshots(f, 'strip-two')
+  await resize(page, 0, 80)
+  assert.deepEqual(await widths(page), [left + 80, right])
+  await page.locator('.gap').dblclick()
+  assert.deepEqual(await widths(page), [left + 40, right + 40])
+  await resize(page, 0, -240)
+  assert.deepEqual(await widths(page), [360, right + 40])
+
+  const gap = await page.locator('.gap').boundingBox()
+  await drag(page, row(page, c), gap.x + gap.width / 2, 280)
+  await page.locator('[data-drop=before]').waitFor()
+  await screenshots(f, 'strip-insert')
+  await page.mouse.up()
+  await pane(page, c).locator('.diff').waitFor()
+  assert.deepEqual(await order(page), [a, c, b])
+  await drag(page, row(page, d), 460, 300)
+  await page.locator('[data-drop=replace]').waitFor()
+  await screenshots(f, 'strip-replace')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await page.locator('[data-drop]').waitFor({ state: 'detached' })
+  assert.deepEqual(await order(page), [a, c, b])
+
+  await row(page, d).click({ button: 'middle' })
+  await pane(page, d).locator('.decision').waitFor()
+  await page.locator('.strip-indicator').waitFor()
+  assert.deepEqual(await order(page), [a, c, d, b])
+  await row(page, a).click({ modifiers: ['Control'] })
+  assert.deepEqual(await order(page), [a, c, d, b])
+  assert.equal(await focused(page), a)
+  assert.equal(await page.locator('.strip').evaluate(el => el.scrollLeft), 0)
+  await page.keyboard.press('Control+Alt+ArrowRight')
+  assert.equal(await focused(page), c)
+  await page.keyboard.press('Control+Alt+ArrowLeft')
+  assert.equal(await focused(page), a)
+  await page.keyboard.press('Control+s')
+  await page.waitForFunction(() => document.querySelector('main').clientWidth === innerWidth - 12)
+  await settle(page)
+  await resize(page, 1, -202)
+  await page.keyboard.press('Control+Alt+ArrowRight')
+  await page.keyboard.press('Control+Alt+ArrowRight')
+  await page.locator('.strip').evaluate(el => { el.scrollLeft += 160 })
+  await resize(page, 2, -202)
+  await page.locator('.strip').evaluate(el => { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2 })
+  await page.mouse.move(600, 20)
+  await screenshots(f, 'strip-four')
+  await page.keyboard.press('Control+s')
+  await page.locator('[data-collapsed=false]').waitFor()
+  await settle(page)
+  await row(page, b).click()
+  const box = await pane(page, b).boundingBox()
+  assert.ok(box.x + box.width <= 1194)
+  await page.keyboard.press('Control+n')
+  await page.locator('.pane[data-new] .cm-content:focus').waitFor()
+  await row(page, a).click()
+  await page.getByRole('button', { name: '新建线程' }).click()
+  await page.locator('.pane[data-new] .cm-content:focus').waitFor()
+  assert.deepEqual(await order(page), [a, c, d, b, null])
+  await row(page, e).click()
+  assert.deepEqual(await order(page), [a, c, d, b, e])
+  await pane(page, e).getByLabel('关闭窗格').click()
+  assert.equal(await focused(page), b)
+  assert.deepEqual(errors, [])
+})
+
+test('four visible panes stream concurrently without losing the bottom', async t => {
+  let client
+  const { page, app, errors, seeded } = await fixture(t, 8, '', async (_, env, seeded) => {
+    client = await connect(t, env.LUMI_HOME)
+    const panes = seeded.slice(0, 4).map(({ id }) => ({ thread: id, host: '', width: 380, view: 'chat' }))
+    await client.command('prefs.put', { key: 'layout', value: { panes, focused: 0, scroll: 0 } })
+  })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1820, 720))
+  await page.waitForFunction(() => document.querySelectorAll('.pane .cm-content').length === 4)
+  assert.equal(await page.locator('.strip').evaluate(el => el.clientWidth >= el.scrollWidth), true)
+  await settle(page)
+  await Promise.all(seeded.slice(0, 4).map(({ id }) => client.command('thread.send', { to: id, message: 'script:stream' })))
+  await page.waitForFunction(() => document.querySelectorAll('[data-writing=true]').length === 4)
+  const metrics = await page.evaluate(async () => {
+    const live = [...document.querySelectorAll('[data-writing=true]')]
+    const boxes = live.map(el => el.closest('.transcript'))
+    const previous = live.map(() => '')
+    const changes = live.map(() => 0)
+    const frames = [], tasks = []
+    const observer = new PerformanceObserver(list => tasks.push(...list.getEntries().map(t => t.duration)))
+    observer.observe({ type: 'longtask' })
+    const next = () => new Promise(resolve => requestAnimationFrame(() => resolve(performance.now())))
+    const start = performance.now()
+    let last = start, maxGap = 0
+    while (live.some(el => el.isConnected && el.dataset.writing === 'true') && last - start < 8000) {
+      const now = await next()
+      frames.push(now - last)
+      last = now
+      for (const [i, box] of boxes.entries()) {
+        maxGap = Math.max(maxGap, box.scrollHeight - box.clientHeight - box.scrollTop)
+        const text = live[i].textContent
+        if (text !== previous[i]) changes[i]++
+        previous[i] = text
+      }
+    }
+    await next()
+    tasks.push(...observer.takeRecords().map(t => t.duration))
+    observer.disconnect()
+    frames.sort((a, b) => a - b)
+    const p = q => +frames[Math.ceil(frames.length * q) - 1].toFixed(2)
+    return { panes: 4, frames: frames.length, changes, p50: p(.5), p95: p(.95), max: p(1), tasks, maxGap,
+      complete: previous.every(text => text.includes('第 50 组')) }
+  })
+  t.diagnostic(JSON.stringify(metrics))
+  assert.ok(metrics.complete && metrics.changes.every(n => n > 50))
+  assert.ok(metrics.p95 < 16.7)
+  assert.deepEqual(metrics.tasks, [])
+  assert.ok(metrics.maxGap <= 1)
+  assert.deepEqual(errors, [])
+})
+
+test('header moves, centre replaces, file drop on transcript, chip pins, edge scroll', async t => {
+  const { page, errors, seeded } = await fixture(t, 8)
+  const [a, b, c, d] = seeded.map(s => s.id)
+  await row(page, a).click()
+  await row(page, b).click({ modifiers: ['Control'] })
+  await drag(page, pane(page, b).locator('.pane-header'), 260, 300)
+  await page.mouse.up()
+  assert.deepEqual(await order(page), [b, a])
+  await drag(page, row(page, c), 400, 300)
+  await page.mouse.up()
+  await pane(page, c).locator('.cm-content').waitFor()
+  assert.deepEqual(await order(page), [c, a])
+  const cdp = await page.context().newCDPSession(page)
+  for (const type of ['dragEnter', 'dragOver', 'drop']) {
+    await cdp.send('Input.dispatchDragEvent', { type, x: 420, y: 300,
+      data: { items: [], files: [resolve('package.json')], dragOperationsMask: 1 } })
+  }
+  await pane(page, c).locator('.chip[data-kind=file]').waitFor()
+  await row(page, b).dragTo(pane(page, c).locator('.cm-content'))
+  const chip = pane(page, c).locator('.chip[data-kind=thread]')
+  await chip.waitFor()
+  await drag(page, chip, 120, 108)
+  const pin = await page.locator('.pin-target').boundingBox()
+  await page.mouse.move(pin.x + 15, pin.y + 10)
+  await page.mouse.up()
+  await page.locator('.row[data-kind=pinned]').waitFor()
+  assert.equal(await page.locator('.row[data-thread="' + b + '"]').count(), 2)
+  await row(page, d).click({ modifiers: ['Control'] })
+  await row(page, c).click()
+  await drag(page, row(page, a), 1180, 300)
+  await page.waitForFunction(() => document.querySelector('.strip').scrollLeft > 180)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  assert.deepEqual(errors, [])
+})
+
+test('viewport resize while pinned, older record and layout survive an Electron restart', async t => {
+  const { page, launch, cli, errors, dir, seeded } = await fixture(t, 8)
+  const client = await connect(t, dir)
+  const [a, b, c] = seeded.map(s => s.id)
+  await history(cli, a, 160)
+  await row(page, a).click()
+  const box = pane(page, a).locator('.transcript')
+  await box.locator('.markdown').filter({ hasText: '第 160 批验证完成' }).waitFor()
+  await settle(page)
+  const gap = () => box.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)
+  const height = await box.evaluate(el => el.clientHeight)
+  await pane(page, a).locator('.cm-content').fill('一\n二\n三\n四')
+  await settle(page)
+  assert.ok(await box.evaluate(el => el.clientHeight) < height)
+  assert.equal(await gap(), 0)
+  await row(page, b).click({ modifiers: ['Control'] })
+  await resize(page, 0, 60)
+  await settle(page)
+  assert.equal(await gap(), 0)
+  const first = Number(await box.getAttribute('data-first'))
+  await box.evaluate(el => { el.scrollTop = 150 })
+  await pane(page, a).locator('[data-first="' + (first - 200) + '"]').waitFor()
+  await box.evaluate(el => { el.scrollTop = 1151 })
+  await settle(page)
+  const position = await anchor(box)
+  assert.ok(+position.id < 301)
+  await row(page, c).click({ modifiers: ['Control'] })
+  const stored = await saved(client, value => value.panes.length === 3 && value.scroll > 0 && value.panes[0].anchor)
+  assert.equal(stored.panes[0].anchor.id, position.id)
+  assert.equal(stored.panes[0].anchor.offset, position.offset)
+  assert.deepEqual(stored.panes.map(p => p.width), [528, null, null])
+  const restarted = await launch()
+  await pane(restarted, c).locator('.cm-content').waitFor()
+  assert.deepEqual(await order(restarted), [a, b, c])
+  assert.equal(await focused(restarted), c)
+  assert.equal(await restarted.locator('.strip').evaluate(el => el.scrollLeft), stored.scroll)
+  await row(restarted, a).click()
+  const restored = pane(restarted, a)
+  await restored.locator('[data-id="' + position.id + '"]').waitFor()
+  await restored.locator('.cm-content').getByText('四').waitFor()
+  await settle(restarted)
+  assert.deepEqual(await anchor(restored.locator('.transcript')), position)
+  assert.deepEqual(errors, [])
+})
+
+test('remote status, cross-host drag, offline startup and reconnect with a second private lumid', async t => {
+  let remote
+  const { app, page, seeded, dir, errors } = await fixture(t, 8, '', async (_, env) => {
+    const home = resolve(env.LUMI_HOME, 'remote')
+    mkdirSync(home)
+    writeFileSync(resolve(home, 'config.json'), JSON.stringify({
+      default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#4a7fd9' }],
+    }))
+    remote = daemon({ ...env, LUMI_HOME: home })
+  })
+  const home = resolve(dir, 'remote')
+  const client = await connect(t, dir)
+  await remote.start()
+  try {
+    const other = await connect(t, home)
+    const id = await other.command('thread.create', { harness: 'fake', cwd: home, task: '远程任务' })
+    // Substitute only the SSH transport. Both protocols, indexes and status
+    // replies come from independent daemons with the same instance id.
+    await app.evaluate(({ app }, path) => {
+      const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/dist/main/main.js')
+      const transport = load('./transport')
+      const dial = transport.dial
+      transport.hosts = () => ['', 'remote']
+      transport.dial = (host, bin) => host ? () => {
+        const socket = load('node:net').createConnection(path)
+        return { input: socket, output: socket, close: () => socket.destroy() }
+      } : dial(host, bin)
+    }, address(home))
+    await page.reload()
+    const local = seeded[0].id
+    await row(page, local).click()
+    await row(page, id).click({ modifiers: ['Control'] })
+    await pane(page, id).locator('.cm-content').waitFor()
+    await settle(page)
+    const dot = el => el.locator('.dot').first().evaluate(el => getComputedStyle(el).backgroundColor)
+    assert.equal(await dot(row(page, id)), 'rgb(74, 127, 217)')
+    assert.equal(await dot(pane(page, id)), 'rgb(74, 127, 217)')
+    assert.equal(await dot(pane(page, local)), 'rgb(217, 122, 74)')
+    assert.equal(await page.locator('.frame').evaluate(el => el.style.getPropertyValue('--accent')), '#4a7fd9')
+    await row(page, id).dragTo(pane(page, local).locator('.cm-content'))
+    await pane(page, local).getByText('只能引用同一台机器上的线程').waitFor()
+    assert.equal(await pane(page, local).locator('.chip').count(), 0)
+    await saved(client, value => value.panes[1]?.host === 'remote')
+    await remote.stop()
+    await page.reload()
+    await pane(page, id).getByText('等待线程信息…').waitFor()
+    await remote.start()
+    await pane(page, id).locator('.cm-content').waitFor()
+    assert.equal(await dot(pane(page, id)), 'rgb(74, 127, 217)')
+    assert.deepEqual(errors, [])
+  } finally { await remote.stop() }
+})
+
+test('unload after 1.5s, retain recent eight, running and approval panes, restore draft and anchor', async t => {
+  const { page, cli, errors, seeded } = await fixture(t, 30)
+  const [a, running, , approval] = seeded.map(s => s.id)
+  await page.evaluate(() => {
+    const post = MessagePort.prototype.postMessage
+    window.unsubscribed = []
+    MessagePort.prototype.postMessage = function(message, ...args) {
+      if (message?.t === 'unsub') window.unsubscribed.push(message.topic)
+      post.call(this, message, ...args)
+    }
+  })
+  await history(cli, a, 20)
+  await row(page, a).click()
+  await row(page, running).click({ modifiers: ['Control'] })
+  const first = pane(page, a)
+  const box = first.locator('.transcript')
+  await box.locator('.markdown').filter({ hasText: '第 20 批验证完成' }).waitFor()
+  await first.locator('.cm-content').fill('留在这里')
+  await box.evaluate(el => { el.scrollTop = 600 })
+  await settle(page)
+  const position = await anchor(box)
+  await row(page, running).click()
+  await row(page, approval).click({ modifiers: ['Control'] })
+  const ids = await page.locator('.row[data-kind=thread]').evaluateAll(rows => rows.map(r => r.dataset.thread))
+  const rest = ids.filter(id => ![a, running, approval, seeded[4].id].includes(id)).slice(0, 10)
+  for (const id of rest) await row(page, id).click({ modifiers: ['Control'] })
+  assert.equal(await box.count(), 1)
+  await box.waitFor({ state: 'detached' })
+  assert.ok(await page.evaluate(id => window.unsubscribed.includes('thread/' + id), a))
+  assert.equal(await pane(page, running).locator('.transcript').count(), 1)
+  assert.equal(await pane(page, approval).locator('.transcript').count(), 1)
+  assert.equal(await page.locator('.transcript').count(), 12)
+  await row(page, a).click()
+  await first.locator('.cm-content').getByText('留在这里').waitFor()
+  await first.locator('[data-id="' + position.id + '"]').waitFor()
+  await settle(page)
+  assert.deepEqual(await anchor(box), position)
+  assert.deepEqual(errors, [])
+})

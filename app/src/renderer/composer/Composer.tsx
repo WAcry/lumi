@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ArrowUp, Image as ImageIcon, Paperclip, Square, X } from 'lucide-react'
 import type { EditorState } from '@codemirror/state'
 import type { Settings, Summary } from '../../shared/messages'
+import { color } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { mount, type Editor } from './editor'
-import { flags, read, refreshLabels, type Instance, type Part, type Target } from './parts'
+import { flags, read, refreshLabels, type Part, type Target } from './parts'
 import { Choices, type Menu } from './suggest'
 import { SettingsRow } from './SettingsRow'
 import './composer.css'
@@ -13,6 +14,8 @@ interface Props {
   store: IndexStore
   host: string
   thread?: Summary
+  autoFocus?: boolean
+  onColor?(color: string): void
   onCreated?(host: string, id: string): void
 }
 interface Draft {
@@ -22,7 +25,6 @@ interface Draft {
   settings: Settings
   parts: Part[]
 }
-interface Status { instances: Instance[], default: string }
 
 const draftKey = 'composer.new'
 const steerKey = 'composer.steer'
@@ -64,14 +66,14 @@ async function preview(file: File, id: string) {
   sessionStorage.setItem(id, canvas.toDataURL('image/webp'))
 }
 
-function Input({ store, thread, draft, onCreated }: Props & { draft: Draft }) {
+function Input({ store, thread, draft, autoFocus, onColor, onCreated }: Props & { draft: Draft }) {
   const { bridge } = store
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [where, setWhere] = useState(draft)
   const { host } = where
   const machine = machines.find(m => m.host === host)
   const online = machine?.connection.state === 'online'
-  const [status, setStatus] = useState<Status>()
+  const status = machine?.status
   const [steer, setSteer] = useState(true)
   const [images, setImages] = useState(() => draft.parts.filter(p => p.kind === 'image'))
   const [uploads, setUploads] = useState(0)
@@ -92,8 +94,9 @@ function Input({ store, thread, draft, onCreated }: Props & { draft: Draft }) {
     if (!thread && !where.cwd && cwd) setWhere(prev => ({ ...prev, cwd }))
   }, [cwd, thread, where.cwd])
   const instance = thread?.instance || where.instance || status?.default || ''
+  useLayoutEffect(() => { onColor?.(color({ instance }, status)) }, [onColor, instance, status])
   const settings = thread ? thread.settings ?? {} : where.settings
-  const target: Target = { store, thread, host, cwd, instance, instances: status?.instances ?? [],
+  const target: Target = { store, thread, host, cwd, instance, status,
     threads: machine?.threads ?? new Map() }
   const info = doc && flags(doc)
   useEffect(() => {
@@ -104,13 +107,6 @@ function Input({ store, thread, draft, onCreated }: Props & { draft: Draft }) {
   const disabled = !online || busy || !!uploads || !doc || info?.invalid ||
     (info?.empty && !images.length) || (!thread && !(instance && cwd))
 
-  useEffect(() => {
-    if (!online) return
-    let live = true
-    bridge.command<Status>(host, 'status').then(s => { if (live) setStatus(s) },
-      () => { if (live && !thread) setError('无法读取实例列表') })
-    return () => { live = false }
-  }, [host, online])
   useEffect(() => {
     if (!running) return
     let live = true
@@ -159,7 +155,6 @@ function Input({ store, thread, draft, onCreated }: Props & { draft: Draft }) {
       if (info?.reference || uploads || images.length) return setError('请先移除引用和图片，再切换机器')
       // Undo must not restore a reference from another machine.
       if (doc) editor.current?.reset(read(doc))
-      setStatus(undefined)
       setWhere({ ...where, host: value, settings: {}, instance: '', cwd: '' })
     } else if (field === 'instance' && value !== instance) {
       setWhere({ ...where, instance: value, settings: {} })
@@ -211,7 +206,7 @@ function Input({ store, thread, draft, onCreated }: Props & { draft: Draft }) {
     })
     editor.current = edit
     setDoc(edit.view.state)
-    if (!thread) edit.view.focus()
+    if (autoFocus) edit.view.focus()
     const persist = () => latest.current.flush()
     window.addEventListener('pagehide', persist)
     return () => {

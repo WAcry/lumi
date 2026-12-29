@@ -1,11 +1,9 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { homedir, userInfo } from 'node:os'
 import { join, resolve, win32 } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
-import type { Appearance } from '../shared/messages'
 
 export interface Transport {
   input: Readable
@@ -33,24 +31,6 @@ export function address(path = home) {
 export function hosts(remotes = process.env.LUMI_REMOTES ?? '') {
   const remote = remotes.split(',').map(x => x.trim()).filter(x => x && !x.startsWith('-'))
   return ['', ...new Set(remote)]
-}
-
-// Do not pass config.json to the renderer. Instances may contain env secrets.
-export function appearance(path = home): Appearance {
-  const colors: Record<string, string> = { claude: '#d97a4a', codex: '#4a7fd9' }
-  try {
-    const config = JSON.parse(readFileSync(join(path, 'config.json'), 'utf8'))
-    for (const inst of config.instances ?? []) {
-      if (typeof inst.id !== 'string') continue
-      const color = typeof inst.color === 'string' && /^#[a-f0-9]{6}$/i.test(inst.color)
-        ? inst.color : colors[inst.harness]
-      if (typeof color === 'string') colors[inst.id] = color
-    }
-    if (Object.hasOwn(colors, config.default)) return { colors, accent: colors[config.default] }
-  } catch {
-    // Missing config uses daemon defaults. Invalid config is reported by serve.
-  }
-  return { colors, accent: colors.claude }
 }
 
 // Keep these arguments and the numeric sort in sync with internal/remote.Dial.
