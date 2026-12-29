@@ -54,6 +54,9 @@ type SessionSpec struct {
 //   - Every Submit is followed by EvInput carrying its Markers once the
 //     harness confirms the text reached the context, or by an error.
 //   - Submit while a turn runs returns ErrBusy unless Input.Steer is set.
+//   - Submit may block until the harness confirms the input (for a steer,
+//     until the next tool boundary). Never call it from the goroutine that
+//     drains Events.
 type Session interface {
 	// NativeID is the harness's own session id (Claude session UUID, Codex
 	// thread id). It is known before Open returns.
