@@ -72,7 +72,7 @@ function daemon(env) {
   return { start, stop }
 }
 
-async function fixture(t, count = 0, devURL = '', prepare) {
+async function fixture(t, count = 0, devURL = '', prepare, fakeTerminal = false) {
   const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
   const dir = tmp.path
   let app
@@ -89,7 +89,7 @@ async function fixture(t, count = 0, devURL = '', prepare) {
   }
   delete env.ELECTRON_RUN_AS_NODE
   fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
-    default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }],
+    default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a', fakeTerminal }],
   }))
   const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count)], { env })) : []
   const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()

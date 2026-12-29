@@ -41,6 +41,19 @@
 .usage div { height: 4px; border-radius: var(--r-control); background: var(--faint); }
 .usage::before { content: ""; position: absolute; width: inherit; height: 4px; background: var(--line); border-radius: var(--r-control); }
 
+.view-switch { display: flex; padding: 2px; background: var(--wash-ink); border-radius: var(--r-row); }
+.view-switch button { height: 20px; }
+.view-switch button[aria-pressed=true] { color: var(--ink); background: var(--paper); box-shadow: 0 1px 3px #0001; }
+.decision button[aria-disabled=true] { opacity: .4; }
+.terminal-view { position: relative; min-height: 0; flex: 1; margin: 8px; }
+.terminal-host, .terminal-overlay { position: absolute; inset: 0; }
+.terminal-host .xterm { height: 100%; }
+.terminal-host .xterm .xterm-viewport { background: var(--paper); }
+.terminal-overlay {
+  display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px;
+  background: color-mix(in srgb, var(--paper) 84%, transparent); color: var(--muted); z-index: 4;
+}
+.terminal-overlay button { padding: 4px 12px; background: var(--wash-ink); }
 .conversation { flex: 1; position: relative; min-height: 0; }
 .transcript { height: 100%; overflow: auto; overflow-anchor: none; outline: none; }
 .timeline, .pane .composer { width: min(760px, 100% - 40px); margin: 0 auto; }

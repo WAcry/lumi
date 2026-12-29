@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowUpRight, X } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, MessageSquare, SquareTerminal, X } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
-import { color, status, type MachineIndex } from '../../shared/sidebar'
+import { color, hasTerminal, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadStore, type Anchor, type Part, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
 import { dragThread } from '../strip/drag'
@@ -10,9 +10,12 @@ import { Markdown } from './Markdown'
 import { Tools, Diff } from './Tools'
 import { RequestCard, type Resolution } from './RequestCard'
 import { Composer } from '../composer/Composer'
+import { TerminalView } from './TerminalView'
 import './pane.css'
 
 interface Props {
+  terminal: boolean
+  command?: { text: string }
   host: string
   threadId: string
   store: IndexStore
@@ -27,10 +30,19 @@ function fail(error: Error) {
   window.dispatchEvent(new CustomEvent('lumi-error', { detail: error.message }))
 }
 
-export function Header({ thread, usage, store, index, close }: {
+export function Header({ thread, usage, store, index, close, terminal = false }: {
+  terminal?: boolean
   thread: Thread, usage?: Usage, store: IndexStore, index: MachineIndex, close(): void
 }) {
   const [editing, setEditing] = useState(false)
+  const bar = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    function rename() {
+      if (bar.current?.closest('[data-focused=true]')) setEditing(true)
+    }
+    window.addEventListener('lumi-rename', rename)
+    return () => window.removeEventListener('lumi-rename', rename)
+  }, [])
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000)
@@ -41,7 +53,7 @@ export function Header({ thread, usage, store, index, close }: {
   const used = usage?.contextTokens ?? 0
   const max = usage?.contextWindow
   const label = used ? '上下文 · ' + used.toLocaleString() + (max ? ' / ' + max.toLocaleString() : '') + ' tokens' : '尚无上下文用量'
-  return <div className="pane-header" draggable={!editing}
+  return <div ref={bar} className="pane-header" draggable={!editing}
     onDragStart={e => dragThread(e.dataTransfer, host, thread.id)}>
     <span className="dot" style={{ backgroundColor: color(thread, index.status) }} />
     {editing ? <input autoFocus aria-label="线程名" defaultValue={thread.name} maxLength={100}
@@ -59,6 +71,14 @@ export function Header({ thread, usage, store, index, close }: {
     <div className="usage" title={label} aria-label={label}>
       <div style={{ width: (max ? Math.min(100, used / max * 100) : 0) + '%' }} />
     </div>
+    {hasTerminal(thread, index.status) && <div className="view-switch">
+      {([['对话', MessageSquare], ['终端', SquareTerminal]] as const).map(([label, Icon], i) =>
+        <button key={label} title={label} aria-label={label} aria-pressed={terminal === !!i}
+          disabled={!!i && thread.state === 'stopped'}
+          onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
+            detail: { host, thread: thread.id, view: i ? 'terminal' : 'chat' },
+          }))}><Icon size={14} /></button>)}
+    </div>}
     <button title="关闭" aria-label="关闭窗格" onClick={close}><X size={15} /></button>
   </div>
 }
@@ -169,6 +189,17 @@ function Conversation({ history, data, ctx, remember }: {
     else v.scrollToIndex(index, { align: 'center' })
   }, [v, position, rows])
 
+  const focused = useRef<typeof position>(undefined)
+  useLayoutEffect(() => {
+    if (!position.request || !position.id || focused.current === position) return
+    const card = box.current?.querySelector<HTMLElement>('[data-id="' + CSS.escape(position.id) + '"] .decision')
+    const action = card?.querySelector<HTMLElement>('button:enabled') ?? card?.querySelector<HTMLElement>('input')
+    if (action && box.current?.closest('[data-focused=true]')) {
+      focused.current = position
+      action.focus({ preventScroll: true })
+    }
+  })
+
   // Following the tail. Growth never leaves the bottom: a scroll event can
   // report a gap only because content grew after the last write. Moving up
   // leaves; reaching the bottom rejoins. Wheel and keys also leave directly,
@@ -240,7 +271,7 @@ function Conversation({ history, data, ctx, remember }: {
   </div>
 }
 
-export function Pane({ host, threadId, store, target, close, anchor, remember }: Props) {
+export function Pane({ terminal, command, host, threadId, store, target, close, anchor, remember }: Props) {
   const index = useSyncExternalStore(store.subscribe, () => store.getSnapshot().find(m => m.host === host)!)
   const thread = index.threads.get(threadId)
   const saved = useRef(anchor)
@@ -261,12 +292,14 @@ export function Pane({ host, threadId, store, target, close, anchor, remember }:
   }, [target, data.ready, data.restoring, history])
   if (!thread) return null
   return <>
-    <Header {...ctx} close={close} usage={data.usage} />
-    {data.restoring ? <div className="conversation" /> :
-      <Conversation key={data.epoch} data={data} history={history} ctx={ctx} remember={value => {
-        saved.current = value
-        remember(value)
-      }} />}
-    <Composer store={store} host={host} thread={thread} />
+    <Header {...ctx} close={close} usage={data.usage} terminal={terminal} />
+    {terminal ? <TerminalView store={store} host={host} thread={threadId} command={command} /> : <>
+      {data.restoring ? <div className="conversation" /> :
+        <Conversation key={data.epoch} data={data} history={history} ctx={ctx} remember={value => {
+          saved.current = value
+          remember(value)
+        }} />}
+      <Composer store={store} host={host} thread={thread} />
+    </>}
   </>
 }

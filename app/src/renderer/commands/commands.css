@@ -1,0 +1,41 @@
+.command-bar {
+  width: min(640px, 100% - 48px);
+  max-width: none;
+  max-height: 74vh;
+  margin: 20vh auto auto;
+  padding: 0;
+  border: 0;
+  outline: none;
+  border-radius: var(--r-overlay);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--paper) 72%, transparent);
+  backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: 0 16px 64px #0002, 0 4px 12px #0001, 0 0 0 1px #8882;
+  overflow: hidden;
+  opacity: 0;
+  scale: .98;
+  transition: opacity 120ms, scale 120ms, display 120ms allow-discrete, overlay 120ms allow-discrete;
+}
+.command-bar::backdrop { background: rgb(20 16 26 / 5%); }
+.command-bar[open] { opacity: 1; scale: 1; }
+@starting-style { .command-bar[open] { opacity: 0; scale: .98; } }
+.command-bar[data-mode=recent] { width: min(416px, 100% - 48px); margin: auto; max-height: 90vh; }
+.command-input {
+  display: flex; align-items: center; height: 48px; gap: 12px; padding: 0 16px; color: var(--muted);
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.command-input input { flex: 1; height: 100%; font-size: 16px; outline: none; color: var(--ink); }
+.command-results { max-height: min(calc(74vh - 48px), 462px); overflow: auto; padding: 8px; }
+[data-mode=recent] .command-results { max-height: 90vh; }
+.command-group { padding: 8px 10px 4px; font-weight: 600; font-size: 12px; color: var(--muted); }
+.command-results [role=option] {
+  height: 36px; display: flex; align-items: center; gap: 10px; border-radius: var(--r-row);
+  padding: 0 10px; white-space: nowrap;
+}
+.command-results [aria-selected=true] { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.command-results .dot { margin-inline: 4px; }
+.command-results :is(svg,small,kbd) { color: var(--muted); }
+.command-results :is(.command-name,.command-request,small) { text-overflow: ellipsis; overflow: hidden; }
+.command-results small { margin-left: auto; max-width: 54%; font-size: 12px; }
+.command-results kbd { padding: 1px 5px; border-radius: var(--r-control); box-shadow: 0 0 0 1px #8883; }
+.command-request { color: var(--amber-text); }

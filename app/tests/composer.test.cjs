@@ -9,16 +9,17 @@ const { Client } = require('../dist/main/client')
 const { fixture } = require('./fixture.cjs')
 
 // Read the actual ledger through a second connection, independent of the renderer.
-async function snapshot(dir, topic) {
+async function snapshot(dir, topic, draft) {
   const { promise, resolve, reject } = Promise.withResolvers()
   const client = new Client(() => {
     const socket = createConnection(address(dir))
     return { input: socket, output: socket, close: () => socket.destroy() }
   }, update => {
+    if (draft && update.state === 'online') resolve(client.command('draft.get', { thread: draft }))
     if (update.t === 'snapshot') resolve(update.data)
     if (update.t === 'connection' && update.error) reject(Error(update.error))
   })
-  client.subscribe(topic)
+  if (topic) client.subscribe(topic)
   client.start()
   const timer = setTimeout(() => reject(Error('snapshot timeout')), 5000)
   try { return await promise } finally { clearTimeout(timer); client.close() }
@@ -157,6 +158,11 @@ test('composer menus, chips, atomic undo, image paste, draft reload and durable 
   await screenshots(f, '')
   await press('Escape')
   await press('Backspace')
+  // Wait for the last debounced save, not a race between pagehide and reload.
+  await until(async () => {
+    const parts = await snapshot(f.dir, null, f.id)
+    return parts.at(-1)?.kind === 'image' && parts.at(-2)?.text === ' 通知 '
+  })
   await f.reload()
   await chip('file').waitFor()
   await chip('image').waitFor()

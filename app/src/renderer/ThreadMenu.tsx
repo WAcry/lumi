@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Row } from '../shared/sidebar'
+import { hasTerminal, type Row } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
 
 export interface MenuState { row: Row, x: number, y: number }
@@ -37,7 +37,10 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
         onClick={() => setRename(true)}>改名</button>
       <button disabled={offline || t.state === 'stopped'}
         onClick={() => store.send({ host, thread, op: 'thread.stop' })}>停止</button>
-      {t.harness === 'claude' && <button disabled>在终端打开</button>}
+      {hasTerminal(t, menu.row.index?.status) && <button disabled={t.state === 'stopped'}
+        onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
+          detail: { host, thread, view: 'terminal' },
+        }))}>在终端打开</button>}
       <button onClick={() => void navigator.clipboard.writeText(thread)}>复制 ID</button>
       <button disabled={offline || t.archived === undefined}
         onClick={() => store.send({ host, thread, op: 'thread.archive', archived: !t.archived })}>

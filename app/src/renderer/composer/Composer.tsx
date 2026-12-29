@@ -5,7 +5,7 @@ import type { Settings, Summary } from '../../shared/messages'
 import { color } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { mount, type Editor } from './editor'
-import { flags, read, refreshLabels, type Part, type Target } from './parts'
+import { flags, read, refreshLabels, replace, type Part, type Target } from './parts'
 import { Choices, type Menu } from './suggest'
 import { SettingsRow } from './SettingsRow'
 import './composer.css'
@@ -16,17 +16,19 @@ interface Props {
   thread?: Summary
   autoFocus?: boolean
   onColor?(color: string): void
+  onDestination?(destination: Destination): void
+  prefill?: { text: string, done(): void }
   onCreated?(host: string, id: string): void
 }
-interface Draft {
+export interface Destination {
   host: string
   cwd: string
   instance: string
   settings: Settings
-  parts: Part[]
 }
+interface Draft extends Destination { parts: Part[] }
 
-const draftKey = 'composer.new'
+export const draftKey = 'composer.new'
 const steerKey = 'composer.steer'
 
 export function Composer(props: Props) {
@@ -66,7 +68,7 @@ async function preview(file: File, id: string) {
   sessionStorage.setItem(id, canvas.toDataURL('image/webp'))
 }
 
-function Input({ store, thread, draft, autoFocus, onColor, onCreated }: Props & { draft: Draft }) {
+function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestination, prefill }: Props & { draft: Draft }) {
   const { bridge } = store
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [where, setWhere] = useState(draft)
@@ -96,6 +98,9 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated }: Props & 
   const instance = thread?.instance || where.instance || status?.default || ''
   useLayoutEffect(() => { onColor?.(color({ instance }, status)) }, [onColor, instance, status])
   const settings = thread ? thread.settings ?? {} : where.settings
+  useLayoutEffect(() => {
+    if (!thread) onDestination?.({ host, cwd, instance, settings })
+  }, [onDestination, thread, host, cwd, instance, settings])
   const target: Target = { store, thread, host, cwd, instance, status,
     threads: machine?.threads ?? new Map() }
   const info = doc && flags(doc)
@@ -131,7 +136,8 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated }: Props & 
     if (!doc || timer.current === undefined) return
     clearTimeout(timer.current)
     timer.current = undefined
-    save([...read(doc), ...images])
+    // A slash choice can edit and unmount in the same React commit.
+    save([...read(editor.current?.view.state ?? doc), ...images])
   }
   function schedule() {
     clearTimeout(timer.current)
@@ -216,6 +222,18 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated }: Props & 
       editor.current = null
     }
   }, [])
+
+  useLayoutEffect(() => {
+    if (!prefill || !editor.current) return
+    const { view } = editor.current
+    const end = view.state.doc.length
+    // Preserve a draft (including its chips and images) when handing off.
+    replace(view, () => latest.current.target, end, end, [
+      { kind: 'text', text: (end ? '\n' : '') + prefill.text },
+    ])
+    view.focus()
+    prefill.done()
+  }, [prefill])
 
   return <div className="composer" data-thread={thread?.id}>
     {(info?.invalid || error) && <div role="alert">{info?.invalid ? '技能或命令只能有一个，且必须放在消息开头' : error}</div>}

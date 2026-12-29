@@ -9,6 +9,10 @@ export interface MachineIndex {
   status?: Status
 }
 
+export function hasTerminal(thread: Summary, status?: Status) {
+  return status?.instances.some(i => i.id === thread.instance && i.terminal) ?? false
+}
+
 export function color(thread?: { color?: string, instance?: string, harness?: string }, status?: Status,
   accent = 'var(--default-accent)') {
   const id = thread ? thread.instance : status?.default
