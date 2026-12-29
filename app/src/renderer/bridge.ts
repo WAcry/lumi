@@ -38,6 +38,7 @@ export function bridge(port: MessagePort) {
         post({ t: 'cmd', id, host, op, args })
       })
     },
+    open(url: string) { post({ t: 'open', url }) },
     subscribe(host: string, topic: string, listener: Listener, tail?: number) {
       const k = key(host, topic)
       let listeners = topics.get(k)

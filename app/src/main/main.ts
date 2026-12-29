@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, MessageChannelMain, nativeTheme } from 'electron'
+import { app, BrowserWindow, Menu, MessageChannelMain, nativeTheme, shell } from 'electron'
 import { join } from 'node:path'
 import { Client } from './client'
 import { appearance, dial, hosts } from './transport'
@@ -36,6 +36,10 @@ function connect(win: BrowserWindow) {
   }
   port1.on('close', close)
   port1.on('message', ({ data }: { data: ToMain }) => {
+    if (data?.t === 'open') {
+      if (typeof data.url === 'string' && /^https?:\/\//i.test(data.url)) void shell.openExternal(data.url)
+      return
+    }
     const client = clients.get(data?.host)
     if (data?.t === 'cmd') {
       const fail = (error: string) => send({ t: 'res', id: data.id, ok: false, error })

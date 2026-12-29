@@ -89,3 +89,4 @@ export type ToMain =
   | { t: 'cmd', id: number, host: string, op: string, args: object }
   | { t: 'sub', host: string, topic: string, tail?: number }
   | { t: 'unsub', host: string, topic: string }
+  | { t: 'open', url: string } // http(s) links open in the system browser
