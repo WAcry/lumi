@@ -40,6 +40,22 @@ func (s *Server) broadcast(m Packet) {
 
 type deltaKey struct{ topic, item string }
 
+func (s *Server) Clear(id core.ThreadID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	topic := "thread/" + string(id)
+	for k := range s.partial {
+		if k.topic == topic {
+			delete(s.partial, k)
+		}
+	}
+	for k := range s.deltas {
+		if k.topic == topic {
+			delete(s.deltas, k)
+		}
+	}
+}
+
 func (s *Server) Delta(id core.ThreadID, e core.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -109,7 +125,7 @@ func (p *peer) subscribe(m Packet) {
 	}
 	sub := &subscription{topic: m.Topic, queue: make(chan Packet, 64), stop: make(chan struct{})}
 	var partial []Packet
-	seq, snapshot, data, err := s.Bus.Subscribe(m.Topic, m.Since, func() {
+	seq, snapshot, data, turn, err := s.Bus.Subscribe(m.Topic, m.Since, func() {
 		s.mu.Lock()
 		for k, text := range s.partial {
 			if k.topic != m.Topic {
@@ -142,12 +158,8 @@ func (p *peer) subscribe(m Packet) {
 			default:
 			}
 		}()
-		send := func(m Packet) bool {
+		enqueue := func(m Packet) bool {
 			f := control(m)
-			if len(f.Data) > MaxFrame-4 {
-				p.send(control(Packet{T: "error", Topic: m.Topic, Error: &Error{"frame", "event exceeds 1 MiB", "lumid"}}))
-				return false
-			}
 			select {
 			case <-p.done:
 				return false
@@ -157,8 +169,17 @@ func (p *peer) subscribe(m Packet) {
 				return true
 			}
 		}
-		if snapshot && data != nil {
-			if !send(Packet{T: "snapshot", Topic: m.Topic, Seq: seq, Data: ledger.JSON(data)}) {
+		send := func(m Packet) bool {
+			if m.T == "delta" {
+				return sendDelta(m, enqueue)
+			}
+			if m.T == "ev" {
+				m.Ev = wireEvent(m.Ev)
+			}
+			return enqueue(m)
+		}
+		if snapshot && m.Topic == "index" {
+			if !sendIndex(data, seq, send) {
 				return
 			}
 		} else {
@@ -180,12 +201,12 @@ func (p *peer) subscribe(m Packet) {
 				for _, e := range records {
 					since = e.Seq
 					if snapshot {
-						page = append(page, e.Data)
+						page = append(page, wireEvent(e.Data))
 					} else if !send(Packet{T: "ev", Topic: m.Topic, Seq: since, Ev: e.Data}) {
 						return
 					}
 				}
-				if snapshot && !send(Packet{T: "snapshot", Topic: m.Topic, Seq: since, Data: ledger.JSON(page), More: since < seq}) {
+				if snapshot && !send(Packet{T: "snapshot", Topic: m.Topic, Seq: since, Turn: turn, Data: ledger.JSON(page), More: since < seq}) {
 					return
 				}
 				if since == seq {

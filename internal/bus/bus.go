@@ -32,6 +32,7 @@ type Config struct {
 	Open    func(context.Context, Thread) (core.Session, func(), error)
 	Publish func(ledger.Record)
 	Delta   func(ID, core.Event)
+	Clear   func(ID)
 }
 
 type Bus struct {
@@ -39,7 +40,7 @@ type Bus struct {
 	db      *ledger.DB
 	cfg     Config
 	ctx     context.Context
-	cancel  context.CancelFunc
+	cancel  context.CancelCauseFunc
 	workers sync.WaitGroup
 	state   ledger.State
 	live    map[ID]*live
@@ -49,11 +50,12 @@ type Bus struct {
 // A change is private until Commit succeeds. Effects run after commit.
 type change struct {
 	ledger.State
-	events []ledger.Record
-	after  []func()
-	cmd    string
-	result any
-	now    time.Time
+	events  []ledger.Record
+	after   []func()
+	updates map[*live]*progress
+	cmd     string
+	result  any
+	now     time.Time
 }
 
 func Open(db *ledger.DB, cfg Config) (*Bus, error) {
@@ -64,13 +66,11 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 	if cfg.Budget <= 0 {
 		cfg.Budget = 30
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	b := &Bus{db: db, cfg: cfg, ctx: ctx, cancel: cancel, state: s, live: make(map[ID]*live)}
 	err = b.update(func(c *change) error {
 		for id, t := range c.Threads {
-			t.Loaded = false
-			t.Requests = nil
-			t.Blocked = false
+			clearSession(&t)
 			switch t.State {
 			case ledger.Running, ledger.Starting:
 				t.State = ledger.Idle
@@ -83,19 +83,44 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 		return nil
 	})
 	if err != nil {
-		cancel()
+		cancel(err)
 		return nil, err
 	}
 	return b, nil
 }
+func (b *Bus) Done() <-chan struct{} { return b.ctx.Done() }
+func (b *Bus) Err() error            { return context.Cause(b.ctx) }
+
+func (b *Bus) fatal(err error) error {
+	slog.Error("ledger commit failed, stopping bus", "error", err)
+	b.cancel(err)
+	return err
+}
+
+// SaveCommand persists results for commands without a state transition.
+func (b *Bus) SaveCommand(id string, data []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.Err(); err != nil {
+		return err
+	}
+	if err := b.db.SaveCommand(id, data); err != nil {
+		return b.fatal(err)
+	}
+	return nil
+}
+
 func (b *Bus) Close() {
 	b.mu.Lock()
-	b.cancel()
+	b.cancel(nil)
 	if b.timer != nil {
 		b.timer.Stop()
 	}
-	for _, l := range b.live {
-		l.cancel()
+	for id := range b.live {
+		t := b.state.Threads[id]
+		clearSession(&t)
+		b.state.Threads[id] = t
+		b.unload(id)
 	}
 	b.mu.Unlock()
 	b.workers.Wait()
@@ -105,7 +130,7 @@ func (b *Bus) update(fn func(*change) error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.ctx.Err() != nil {
-		return b.ctx.Err()
+		return b.Err()
 	}
 	c := &change{State: b.state.Clone(), now: time.Now().UTC()}
 	if err := fn(c); err != nil {
@@ -125,10 +150,16 @@ func (b *Bus) update(fn func(*change) error) error {
 		}
 	}
 	if err := b.db.Commit(b.state, c.State, changed, c.events, c.cmd, ledger.JSON(map[string]any{"result": c.result})); err != nil {
-		return err
+		return b.fatal(err)
 	}
 	c.Pending = slices.DeleteFunc(c.Pending, func(m Message) bool { return m.State == ledger.Settled })
 	b.state = c.State
+	for l, p := range c.updates {
+		l.progress = *p
+	}
+	for _, f := range c.after {
+		f()
+	}
 	if b.cfg.Publish != nil {
 		for _, e := range c.events {
 			b.cfg.Publish(e)
@@ -140,16 +171,12 @@ func (b *Bus) update(fn func(*change) error) error {
 	if !next.IsZero() {
 		b.timer = time.AfterFunc(time.Until(next), func() { b.apply(func(*change) {}) })
 	}
-	for _, f := range c.after {
-		f()
-	}
 	return nil
 }
 
 func (b *Bus) apply(fn func(*change)) {
-	if err := b.update(func(c *change) error { fn(c); return nil }); err != nil && !errors.Is(err, context.Canceled) {
-		slog.Error("bus transition", "error", err)
-	}
+	// update logs and stops the bus on commit failure.
+	b.update(func(c *change) error { fn(c); return nil })
 }
 
 func (c *change) record(id ID, e core.Event) {
@@ -213,6 +240,7 @@ func (b *Bus) Create(from ID, a Spawn, cmd string) (ID, error) {
 		if t.Name == "" {
 			t.Name = string(t.Harness)
 		}
+		t.Name = shorten(t.Name, 100)
 		c.Threads[id] = t
 		c.store(m)
 		c.cmd = cmd
@@ -236,6 +264,9 @@ func (b *Bus) Send(from ID, a Send, cmd string) (core.MessageID, error) {
 		if !can(c.State, from, a.To) || c.Threads[from].State == ledger.Stopped {
 			return errors.New("unknown or inaccessible thread")
 		}
+		if len(a.Message) > 256<<10 {
+			return errors.New("message exceeds 256 KiB; send a shorter message")
+		}
 		if strings.TrimSpace(a.Message) == "" {
 			return errors.New("message required")
 		}
@@ -248,13 +279,8 @@ func (b *Bus) Send(from ID, a Send, cmd string) (core.MessageID, error) {
 			if a.NeedsReply || a.ReplyTo != "" {
 				return errors.New("user input cannot set reply fields")
 			}
-			t.Held = false
-			t.Problem = ""
-			if t.State == ledger.Failed {
-				t.State = ledger.Idle
-			}
+			c.userInput(&t)
 			c.Threads[t.ID] = t
-			c.reset(t.Root)
 		}
 		if a.ReplyTo != "" {
 			i := slices.IndexFunc(c.Pending, func(q Message) bool {
@@ -289,6 +315,18 @@ func (c *change) settle(i int, outcome string) {
 	m.State = ledger.Settled
 	m.Outcome = outcome
 	m.SettledAt = c.now
+}
+func (c *change) userInput(t *Thread) {
+	t.Held = false
+	t.Problem = ""
+	if t.State == ledger.Failed {
+		t.State = ledger.Idle
+	}
+	if t.ID == t.Root {
+		t.Wakes, t.Paused = 0, false
+	} else {
+		c.reset(t.Root)
+	}
 }
 func (c *change) reset(root ID) {
 	r := c.Threads[root]
@@ -326,9 +364,7 @@ func (b *Bus) Stop(from, id ID, reason, cmd string) error {
 				continue
 			}
 			t.State = ledger.Stopped
-			t.Loaded = false
-			t.Requests = nil
-			t.Blocked = false
+			b.scheduleUnload(c, &t)
 			t.Problem = ""
 			c.Threads[key] = t
 			c.record(key, core.Event{Kind: core.EvNotice, Text: strings.TrimSpace("Stopped. " + reason)})
@@ -379,8 +415,8 @@ func (c *change) ack(i int) {
 	m.ContextAt = c.now
 	c.grant(m.From, m.To, m.Text)
 }
-func (c *change) complete(id ID, e core.Event) {
-	waiting := slices.ContainsFunc(c.Pending, func(m Message) bool { return m.From == id && open(m) })
+func (c *change) complete(id ID, e core.Event, unread bool) {
+	waiting := unread || slices.ContainsFunc(c.Pending, func(m Message) bool { return m.From == id && open(m) })
 	for i, m := range c.Pending {
 		if m.To != id || m.State != ledger.InContext {
 			continue

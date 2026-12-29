@@ -165,6 +165,21 @@ func execute(c *proto.Client, op string, args []string, isRemote bool, out io.Wr
 		if len(args) != 1 {
 			break
 		}
+		if op == "interrupt" {
+			x, err := c.Index()
+			if err != nil {
+				return err
+			}
+			for _, t := range x.Threads {
+				if t.ID == arg.Thread {
+					arg.Turn = t.Turn
+					break
+				}
+			}
+			if arg.Turn == 0 {
+				return errors.New("turn already ended")
+			}
+		}
 		return c.Call("thread."+op, arg, nil)
 	case "budget":
 		if len(args) != 2 || args[0] != "reset" {
@@ -189,15 +204,8 @@ func execute(c *proto.Client, op string, args []string, isRemote bool, out io.Wr
 		}
 		return c.Call("request.resolve", arg, nil)
 	case "ls", "inbox":
-		if err := c.Subscribe("index", nil); err != nil {
-			return err
-		}
-		msg, err := packet(c)
+		x, err := c.Index()
 		if err != nil {
-			return err
-		}
-		var x bus.Index
-		if err = json.Unmarshal(msg.Data, &x); err != nil {
 			return err
 		}
 		if op == "ls" {

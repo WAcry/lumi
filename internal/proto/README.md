@@ -15,14 +15,16 @@ Either end closes after 30 seconds without a frame. Show unknown status until re
 
 Send `{"t":"cmd","id":"unique","op":"thread.send","args":{"to":"thr_…","message":"hello"}}`.
 Receive `{"t":"res","id":"unique","ok":true,"result":"msg_…"}` or `ok:false` and an
-`error` object as above. Retry with the same id and arguments within 24 hours.
+`error` object as above. Except for terminal operations, retry with the same id and arguments within 24 hours.
+Thread names keep the first 100 characters. Messages may be at most 256 KiB.
 
 | op | args | result |
 |---|---|---|
 | status | {} | version, machine, connections, threads |
 | thread.create | task, optional harness (instance id), model, effort, cwd, name | thread id |
 | thread.send | to, message | message id |
-| thread.interrupt, budget.reset | thread | true |
+| thread.interrupt | thread, turn (the number observed in the snapshot or summary) | true |
+| budget.reset | thread | true |
 | thread.stop | thread, optional reason | true |
 | request.resolve | request (full inbox id), resolution {allow, message?, answers?} | true |
 | term.open | thread | channel number |
@@ -32,7 +34,10 @@ Receive `{"t":"res","id":"unique","ok":true,"result":"msg_…"}` or `ok:false` a
 Answers maps question text to the answer. The CLI can also supply top-level
 `answers` as an ordered string array. Terminal output starts with a full repaint.
 Send raw keystrokes on the same channel. Over 256 KiB of backlog triggers a repaint.
-Open a new channel after reconnecting.
+Terminal operations are scoped to the connection and never deduplicated.
+Open a new channel with a new command id after reconnecting. A full input queue
+closes only that channel and sends a control frame with `t:"error"`, `channel`
+and an `error` object.
 
 ## Topics
 
@@ -42,8 +47,12 @@ replays `{"t":"ev","topic":"index","seq":43,"ev":{…}}` strictly after it.
 Omit the cursor or send an expired cursor for `{"t":"snapshot","topic":"index","seq":43,"data":{…}}`.
 Index data contains `threads` and `inbox` arrays. Each index event replaces one
 summary by id including all its inbox entries (absent means empty).
-A thread snapshot is an array of core events. Concatenate consecutive pages while
-`more:true`. A thread event carries one core event. Continue from the final seq.
+A thread snapshot carries an array of core events and a top-level numeric `turn`
+matching the thread summary. A stale interrupt fails with "turn already ended".
+For both topics, concatenate consecutive pages while `more:true`. Join the two
+index arrays separately. Continue from the final seq. Index request titles and
+details are previews. The thread topic carries the full request. An event too
+large for one frame has shortened fields and `truncated:true` on the wire only.
 
 `{"t":"delta","topic":"thread/…","item":"…","off":0,"text":"…"}` carries transient
 UTF-8 text, coalesced for about 25 ms. Append at the matching byte length, ignore

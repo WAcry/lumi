@@ -179,7 +179,7 @@ func TestDebounceAndInterrupt(t *testing.T) {
 			t.Fatal(in)
 		}
 		ack(s, in)
-		check(t, r.Interrupt(t.Context(), id))
+		check(t, r.Interrupt(t.Context(), id, r.state.Threads[id].Turn))
 		synctest.Wait()
 		_, err := r.Send(child, Send{To: id, Message: "held", Urgent: true}, "")
 		check(t, err)
