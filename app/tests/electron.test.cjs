@@ -133,9 +133,17 @@ test('2,000 thread scroll in Electron', async t => {
   const { page, errors } = await fixture(t, 2000)
   const tree = page.getByRole('tree')
   await page.waitForFunction(() => document.querySelector('.rows').offsetHeight === 2001 * 32)
+  await tree.focus()
   await page.keyboard.press('End')
   await page.waitForFunction(() => document.querySelector('.tree').scrollTop > 63000)
-  assert.equal(await tree.evaluate(el => el === document.activeElement && !!el.getAttribute('aria-activedescendant')), true)
+  // The active descendant is set once the last row has rendered.
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.tree')
+    return el === document.activeElement && !!el.getAttribute('aria-activedescendant')
+  }, null, { timeout: 3000 }).catch(async () => {
+    const state = await tree.evaluate(el => ({ focused: el === document.activeElement, active: document.activeElement?.className, desc: el.getAttribute('aria-activedescendant') }))
+    assert.fail('tree not focused on the last row: ' + JSON.stringify(state))
+  })
   await page.keyboard.press('Home')
   await page.waitForFunction(() => document.querySelector('.tree').scrollTop === 0)
   const metrics = await tree.evaluate(async el => {

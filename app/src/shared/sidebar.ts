@@ -124,7 +124,7 @@ export function flatten(machines: MachineIndex[], closed: Set<string>) {
   return rows
 }
 
-function age(t: Summary, now: number) {
+export function age(t: Summary, now: number) {
   const time = activity(t)
   if (!time) return ''
   const minutes = Math.floor((now - time) / 60000)

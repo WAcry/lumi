@@ -17,11 +17,17 @@
   --mix: multiply;
   --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='120' height='120' filter='url(%23n)' opacity='.6'/></svg>");
   --shadow: 0 1px 3px rgb(0 0 0 / 8%), 0 6px 24px rgb(0 0 0 / 6%);
+  /* Radius scale (phase1.md §2.1). Nested shapes are concentric: inner = outer − inset. */
+  --r-control: 6px; /* buttons, pills, chips */
+  --r-row: 8px;     /* single-line rows, search, menu items */
+  --r-pane: 10px;   /* pane cards on the frame */
+  --r-card: 12px;   /* multi-line cards, menus, popovers, toasts */
+  --r-overlay: 16px; /* command bar */
 }
 * { box-sizing: border-box; }
 body { color: var(--ink); overflow: hidden; user-select: none; }
 button, input { color: inherit; font: inherit; border: none; background: none; padding: 0; }
-button { display: flex; align-items: center; justify-content: center; border-radius: 6px; }
+button { display: flex; align-items: center; justify-content: center; border-radius: var(--r-control); }
 button:focus-visible { outline: 1.5px solid var(--accent); }
 button:disabled { opacity: .4; }
 button:not(:disabled, [aria-disabled]):hover { background-color: var(--hover); }
@@ -57,7 +63,7 @@ main { display: flex; gap: 6px; height: 100%; margin-left: calc(var(--width) + 6
   display: grid;
   place-items: center;
   background: var(--paper);
-  border-radius: 10px;
+  border-radius: var(--r-pane);
   box-shadow: var(--shadow);
   color: var(--faint);
   font-size: 14.5px;
@@ -94,7 +100,7 @@ header { flex: none; height: 32px; app-region: drag; display: flex; justify-cont
 .search {
   flex: none;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--r-row);
   background: var(--search);
   color: var(--muted);
   gap: 8px;
@@ -116,7 +122,7 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--faint); }
   display: flex;
   align-items: center;
   gap: 8px;
-  border-radius: 8px;
+  border-radius: var(--r-row);
   padding-right: 10px;
   white-space: nowrap;
   transition: background-color 120ms;
@@ -125,8 +131,30 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--faint); }
 .row:hover, .tree:focus-visible .row[data-active=true] { background-color: var(--hover); }
 .tree:focus-visible .row[data-active=true] { outline: 1px solid var(--section); outline-offset: -1px; }
 .row[aria-selected=true] { background: var(--selected); box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
-.row[data-kind=request] { background: var(--amber-bg); }
-.heading[data-kind=attention], .row[data-kind=request] .status, .status[data-icon=attention] { color: var(--amber-text); }
+.heading[data-kind=attention], .status[data-icon=attention] { color: var(--amber-text); }
+/* Attention card: line 1 who (and the answer buttons), line 2 what, at full
+   width because commands are the long part. Buttons sit 6 px from the corner,
+   so 12 px outside and 6 px inside stay concentric. */
+.row[data-kind=request] {
+  display: grid;
+  grid-template: 22px 20px / 6px minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: center;
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--r-card);
+  background: var(--amber-bg);
+}
+.row[data-kind=request]:hover { background: color-mix(in srgb, var(--amber-bg), var(--amber) 8%); }
+.row[data-kind=request] .age { justify-self: end; font-size: 11.5px; color: var(--muted); padding-right: 4px; }
+.row[data-kind=request] .what {
+  grid-column: 2 / span 2;
+  grid-row: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 4px;
+  font-size: 12px;
+  color: var(--amber-text);
+}
 .badge { font-size: 10.5px; line-height: 16px; padding: 0 6px; color: white; background: var(--amber); border-radius: 9px; }
 .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #a59da1; }
 .dot[data-state=online] { background: #3aa76d; }
@@ -161,19 +189,17 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--faint); }
 .row:hover .chevron, .row[aria-expanded=false] .chevron, .tree:focus-visible [data-active=true] .chevron { opacity: .8; }
 .heading .chevron { left: auto; right: 6px; }
 .heading:has(.offline) .chevron { display: none; }
-.actions { display: none; gap: 4px; margin-left: auto; }
-.row:is(:hover, :focus-within) .actions, .tree:focus-visible [data-active=true] .actions { display: flex; }
-.row:is(:hover, :focus-within) .status:has(+ .actions), .tree:focus-visible [data-active=true] .status:has(+ .actions) { display: none; }
-.actions button { background: var(--paper); font-size: 11.5px; padding: 2px 7px; font-weight: 500; }
-.actions button.allow { background: var(--amber); color: white; }
+.actions { grid-column: 3; grid-row: 1; display: flex; gap: 4px; }
+.actions button { height: 22px; padding: 0 10px; font-size: 12px; font-weight: 500; background: var(--paper); box-shadow: 0 0 0 0.5px rgb(0 0 0 / 8%); }
+.actions button.allow { background: var(--amber); color: white; box-shadow: none; }
 .actions button:not(:disabled):hover { background: var(--paper); box-shadow: inset 0 0 0 1px var(--amber); }
-.actions button.allow:not(:disabled):hover { color: var(--amber-text); }
+.actions button.allow:not(:disabled):hover { background: color-mix(in srgb, var(--amber), black 8%); box-shadow: none; }
 footer { display: flex; padding: 10px 8px; gap: 2px; color: var(--muted); }
 footer button { width: 28px; height: 28px; }
-.menu, .error { border: none; border-radius: 12px; background: var(--paper); box-shadow: 0 8px 32px rgb(0 0 0 / 18%); }
-.menu { margin: 0; padding: 5px; color: var(--ink); width: 194px; }
+.menu, .error { border: none; border-radius: var(--r-card); background: var(--paper); box-shadow: 0 8px 32px rgb(0 0 0 / 18%); }
+.menu { margin: 0; padding: 4px; color: var(--ink); width: 194px; }
 .menu::backdrop { background: transparent; }
-.menu button { justify-content: start; padding: 6px 10px; width: 100%; }
+.menu button { justify-content: start; padding: 6px 10px; width: 100%; border-radius: var(--r-row); }
 .menu button:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .menu input { width: 100%; padding: 6px; }
 .error { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); color: var(--danger); padding: 10px 14px; z-index: 3; }

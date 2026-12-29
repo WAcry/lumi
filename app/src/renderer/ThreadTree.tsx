@@ -8,6 +8,9 @@ import { ThreadRow } from './ThreadRow'
 import { ThreadMenu, type MenuState } from './ThreadMenu'
 
 const rowHeight = 32
+// Attention items are two-line cards with a 4 px gap below each.
+const cardHeight = 56
+const slot = (row: Row) => row.kind === 'request' ? cardHeight + 4 : rowHeight
 const rowId = (key: string) => 'row-' + encodeURIComponent(key)
 
 export function ThreadTree({ store, appearance }: { store: IndexStore, appearance: Appearance }) {
@@ -26,7 +29,7 @@ export function ThreadTree({ store, appearance }: { store: IndexStore, appearanc
   const v = useVirtualizer({
     count: rows.length, getScrollElement: () => box.current,
     getItemKey: useCallback(i => rows[i].key, [rows]),
-    estimateSize: () => rowHeight, overscan: 18, scrollEndThreshold: 0,
+    estimateSize: useCallback(i => slot(rows[i]), [rows]), overscan: 18, scrollEndThreshold: 0,
     rangeExtractor(range) {
       const items = defaultRangeExtractor(range)
       const source = positions.get(drag)
@@ -113,8 +116,8 @@ export function ThreadTree({ store, appearance }: { store: IndexStore, appearanc
             aria-expanded={row.expanded} aria-level={row.depth + 1}
             aria-selected={thread ? selected === thread.id && !row.attention : undefined}
             style={{
-              height: rowHeight, transform: 'translateY(' + item.start + 'px)',
-              paddingLeft: 10 + Math.max(0, row.depth - 1) * 14,
+              height: row.kind === 'request' ? cardHeight : rowHeight, transform: 'translateY(' + item.start + 'px)',
+              paddingLeft: row.kind === 'request' ? undefined : 10 + Math.max(0, row.depth - 1) * 14,
             }}
             draggable={!!thread}
             onDragStart={e => {

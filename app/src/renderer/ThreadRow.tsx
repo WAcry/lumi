@@ -1,5 +1,5 @@
 import { Bell, CircleAlert, CircleDashed, CirclePause, CircleSmall, LoaderCircle } from 'lucide-react'
-import { attentionText, status, type Row } from '../shared/sidebar'
+import { age, attentionText, status, type Row } from '../shared/sidebar'
 import type { Appearance } from '../shared/messages'
 import type { IndexStore } from './indexStore'
 
@@ -30,21 +30,31 @@ export function ThreadRow({ row, appearance, now, store }: Props) {
   const title = [label, host || '本机', [model, effort].filter(Boolean).join(' · '),
     q?.title || attention?.title || t.status, q?.detail]
     .filter(Boolean).join('\n')
+  const dot = <span className="dot" style={{ backgroundColor: color }} title={t.instance || t.harness} />
+  if (attention) {
+    // Two lines: who, then what they need. Approvals are answered in place.
+    return <>
+      {dot}
+      <span className="name" title={title}>{label}</span>
+      {!approval && <span className="age">{age(t, now)}</span>}
+      <span className="what" title={title}>{approval ? q.title : attentionText(attention)}</span>
+      {approval && <span className="actions">
+        {[false, true].map(allow =>
+          <button key={String(allow)} className={allow ? 'allow' : ''}
+            onClick={e => {
+              e.stopPropagation()
+              store.send({ host, op: 'request.resolve', request: q.id, allow })
+            }}>{allow ? (q.kind === 'trust' ? '信任' : '允许') : '拒绝'}</button>)}
+      </span>}
+    </>
+  }
   return <>
-    <span className="dot" style={{ backgroundColor: color }} title={t.instance || t.harness} />
+    {dot}
     <span className="name" title={title}>{label}</span>
     {!!row.count && <span className="badge">{row.count}</span>}
     <span className="status" title={title} data-icon={icon}>
-      {!attention && Icon && <Icon size={13} />}
-      <span>{attention ? (approval ? q.title : attentionText(attention)) : text}</span>
+      {Icon && <Icon size={13} />}
+      <span>{text}</span>
     </span>
-    {approval && <span className="actions" title={title}>
-      {[false, true].map(allow =>
-        <button key={String(allow)} className={allow ? 'allow' : ''} title={title}
-          onClick={e => {
-            e.stopPropagation()
-            store.send({ host, op: 'request.resolve', request: q.id, allow })
-          }}>{allow ? '允许' : '拒绝'}</button>)}
-    </span>}
   </>
 }
