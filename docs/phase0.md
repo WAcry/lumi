@@ -242,3 +242,31 @@ lumid remote install <主机>     上传并安装到远程
 | E 审查 | 一次按代码审，一次按本文的语义审 | astra 和 Opus 各一 |
 
 A、B、C 并行，共同的约定只有 `internal/core`。要改 `internal/core` 的，在结果里写明改了什么、为什么，由我决定是否采纳。
+
+## 12. 适配器实测结果（2026-12-29，Claude Code 2.1.358、Codex 0.180.0，Windows）
+
+**Claude**
+
+- PTY 启动的会话，记录里的 `entrypoint` 是 `cli`，按官方客户端计量。
+- 第一回合如果由 mod 提交，Claude 看不到 MCP 服务的 instructions；要等有原生输入或调用过工具，才注入 `mcp_instructions_delta`。所以适配器用 `--append-system-prompt` 传入常驻说明。调用过工具后说明会重复出现一次（约 300 token），可以接受，比在内核里按 harness 分支处理简单。
+- mod 等 lumi 的 MCP 连上后才报告就绪，所以第一回合就能用 Lumi 的工具。
+- 代理消息在模型看来是“The lumi plugin sent a message”；`asUser:true` 的提交以原文进入上下文，记录里仍注明来自插件。用户按 Esc 后，mod 的两种提交都被拒绝，用户的话改走 PTY 粘贴，已验证可用。
+- 输入是否进入上下文，以 mod 的 `session.append` 为准。`UserPromptSubmit` 触发得太早，之后仍可能被别的 hook 拦下。
+- `Contains` 读 `$.session.messages({as:"api"})`：普通读法看不到回合中插入的消息。只覆盖最近 4096 条。
+- 权限请求挂起 190 秒后答复仍然生效，更长的没测。拒绝时要明确告诉模型“用户拒绝了”再附理由，只给理由时 Haiku 会误以为是命令执行失败。
+- mod 提交不能带图片，阶段 1 另找办法。
+- 断开后重连拿到的重绘，与原屏幕及强制 resize 后重画的结果一致。
+
+**Codex**
+
+- Codex 会读 MCP 服务的 instructions（作为 lumi 工具组的说明），不需要覆盖用户的 `developerInstructions`。
+- `mcp_servers.lumi.url` 这种点号覆盖是追加，用户原有的 MCP 服务照常可用。
+- 输入是否进入上下文，以 `item/completed` 为准。用户消息的标记放在 `clientUserMessageId` 里，正文保持原样。
+- 刚建好、还没有输入的线程不会落盘，这时 app-server 被杀就无法恢复。适配器建线程后主动读一次空历史让它落盘。
+- app-server 被杀时，进行中的回合记为 `interrupted`，已进入上下文的输入仍在。
+- 本机用户配置是 `approvalPolicy=never`、完全访问，所以平时不会出现批准请求。拒绝批准时协议里没有可以附理由的字段。
+
+**由此定下的两点**
+
+- `Submit` 可能阻塞到 harness 确认输入为止（插话时要等到下一个工具边界），总线不能在消费事件的协程里调用它（已写进 `core`）。
+- Claude 的用户消息正文里没有消息 id，`Contains` 查不到。lumid 恰好在提交后约 100 毫秒内崩溃时，这条消息会重投一次。宁可重复，不要丢；只影响 Claude 的用户消息，代理消息和 Codex 的消息都是恰好一次。
