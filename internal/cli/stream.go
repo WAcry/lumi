@@ -48,7 +48,7 @@ func logThread(out io.Writer, c *proto.Client, id string, follow bool) error {
 		if err != nil {
 			return err
 		}
-		if waiting && p.T != "snapshot" {
+		if waiting && p.T != "snapshot" && p.T != "reset" {
 			continue
 		}
 		switch p.T {

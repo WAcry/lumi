@@ -25,17 +25,19 @@ type Server struct {
 	ping, timeout time.Duration
 	connections   atomic.Int64
 	channel       atomic.Uint32
-	commands      sync.Mutex
+	commands      sync.Map // command id -> completion channel
 	mu            sync.Mutex
 	subscribers   map[*subscription]bool
 	deltas        map[deltaKey]Packet
+	partial       map[deltaKey][]byte
 	timer         *time.Timer
 }
 
 func NewServer(db *ledger.DB) *Server {
 	name, _ := os.Hostname()
 	return &Server{DB: db, Machine: Machine{db.Machine, name, runtime.GOOS, runtime.GOARCH},
-		ping: 10 * time.Second, timeout: timeout, subscribers: make(map[*subscription]bool), deltas: make(map[deltaKey]Packet)}
+		ping: 10 * time.Second, timeout: timeout, subscribers: make(map[*subscription]bool),
+		deltas: make(map[deltaKey]Packet), partial: make(map[deltaKey][]byte)}
 }
 
 type peer struct {
@@ -203,7 +205,18 @@ type response struct {
 func (p *peer) command(ctx context.Context, m Packet) {
 	s := p.server
 	var r response
-	s.commands.Lock()
+	// Serialize only duplicate ids. An adapter blocked on a native prompt
+	// must not delay commands for the other sessions.
+	done := make(chan struct{})
+	if prior, loaded := s.commands.LoadOrStore(m.ID, done); loaded {
+		select {
+		case <-prior.(chan struct{}):
+		case <-p.done:
+			return
+		}
+	} else {
+		defer func() { s.commands.Delete(m.ID); close(done) }()
+	}
 	cached, err := s.DB.Command(m.ID)
 	if err == nil && m.ID == "" {
 		err = errors.New("command id required")
@@ -236,11 +249,19 @@ func (p *peer) command(ctx context.Context, m Packet) {
 			}
 		}
 	}
-	s.commands.Unlock()
 	if err != nil {
 		r = response{Error: &Error{"command", err.Error(), "lumid"}}
 	}
 	p.send(control(Packet{T: "res", ID: m.ID, OK: r.Error == nil, Result: r.Result, Error: r.Error}))
+	if m.Op == "term.open" && r.Error == nil {
+		var id uint32
+		json.Unmarshal(r.Result, &id)
+		t := p.terms[id]
+		if t != nil && !t.started {
+			t.started = true
+			go t.pump(p)
+		}
+	}
 }
 
 func (p *peer) execute(ctx context.Context, m Packet, layer *string) (any, error) {
@@ -282,6 +303,9 @@ func (p *peer) execute(ctx context.Context, m Packet, layer *string) (any, error
 		return true, b.Resolve(ctx, a.Request, a.Resolution, a.Answers)
 	case "term.open":
 		id := s.channel.Add(1)
+		for p.terms[id] != nil {
+			id = s.channel.Add(1)
+		}
 		return id, p.attach(a.Thread, id)
 	case "term.close", "term.resize":
 		t := p.terms[a.Channel]

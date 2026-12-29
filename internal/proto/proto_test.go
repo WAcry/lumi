@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WAcry/lumi/internal/adapter/fake"
@@ -200,6 +201,21 @@ func TestDelta(t *testing.T) {
 	if n != 0 {
 		t.Fatal("delta persisted")
 	}
+	must(t, c.Subscribe("thread/"+string(id), nil))
+	if next(t, c).T != "snapshot" {
+		t.Fatal("missing snapshot on resubscribe")
+	}
+	if p := next(t, c); p.T != "delta" || p.Off != 0 || p.Text != "三!" {
+		t.Fatal(p)
+	}
+	s.Delta(id, core.Event{ItemID: "item", Offset: 4, Text: "more"})
+	s.Publish(ledger.Record{Topic: "thread/" + string(id), Seq: 1, Data: ledger.JSON(core.Event{Kind: core.EvMessage, ItemID: "item", Text: "三!more"})})
+	if p := next(t, c); p.Off != 4 || p.Text != "more" {
+		t.Fatal(p)
+	}
+	if p := next(t, c); p.T != "ev" {
+		t.Fatal(p)
+	}
 }
 
 type screen struct {
@@ -231,5 +247,93 @@ func TestTerminalOverflow(t *testing.T) {
 	scr.out <- nil
 	if got := string((<-p.low).pop().Data); got != "screen" {
 		t.Fatal(len(got))
+	}
+}
+
+func TestClientHeartbeatTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, server := net.Pipe()
+		defer server.Close()
+		go func() {
+			ReadFrame(server)
+			WriteFrame(server, control(Welcome{T: "welcome", Protocol: 1}))
+		}()
+		c, err := Connect(client)
+		must(t, err)
+		defer c.Close()
+		time.Sleep(timeout + time.Second)
+		if _, err = c.Next(); err == nil || !strings.Contains(err.Error(), "unknown") {
+			t.Fatal("no disconnect", err)
+		}
+	})
+}
+
+func TestDedupeExpiryAndServerRestart(t *testing.T) {
+	first := setup(t)
+	c := connect(t, first)
+	var id, again core.ThreadID
+	args := bus.Spawn{Task: "once"}
+	must(t, c.CallID("repeat", "thread.create", args, &id))
+	c.Close()
+	second := NewServer(first.DB)
+	second.Bus = first.Bus
+	c = connect(t, second)
+	must(t, c.CallID("repeat", "thread.create", args, &again))
+	if id != again {
+		t.Fatal("lost persisted result")
+	}
+	var ttl int64
+	must(t, first.DB.QueryRow("SELECT expires-unixepoch() FROM commands WHERE id='repeat'").Scan(&ttl))
+	if ttl < 86390 || ttl > 86400 {
+		t.Fatal(ttl)
+	}
+	_, err := first.DB.Exec("UPDATE commands SET expires=0 WHERE id='repeat'")
+	must(t, err)
+	must(t, c.CallID("repeat", "thread.create", args, &again))
+	if id == again {
+		t.Fatal("expired result reused")
+	}
+}
+
+func TestThreadPagesAndReplay(t *testing.T) {
+	s := setup(t)
+	id, err := s.Bus.Create(bus.User, bus.Spawn{Task: "history"}, "")
+	must(t, err)
+	topic := "thread/" + string(id)
+	records := make([]ledger.Record, 260)
+	for i := range records {
+		records[i] = ledger.Record{Topic: topic, Data: ledger.JSON(core.Event{Kind: core.EvMessage, Offset: i})}
+	}
+	must(t, s.DB.Commit(ledger.State{}, ledger.State{}, nil, records, "", nil))
+	c := connect(t, s)
+	must(t, c.Subscribe(topic, nil))
+	count := 0
+	for {
+		p := next(t, c)
+		if p.T != "snapshot" {
+			t.Fatal(p.T)
+		}
+		var page []core.Event
+		must(t, json.Unmarshal(p.Data, &page))
+		for _, e := range page {
+			if e.Offset != count {
+				t.Fatal("history gap", count)
+			}
+			count++
+		}
+		if !p.More {
+			break
+		}
+	}
+	if count != len(records) {
+		t.Fatal(count)
+	}
+	since := int64(258)
+	must(t, c.Subscribe(topic, &since))
+	for i := 259; i <= 260; i++ {
+		p := next(t, c)
+		if p.T != "ev" || p.Seq != int64(i) {
+			t.Fatal(p)
+		}
 	}
 }

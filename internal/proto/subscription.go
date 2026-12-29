@@ -44,6 +44,11 @@ func (s *Server) Delta(id core.ThreadID, e core.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	k := deltaKey{"thread/" + string(id), e.ItemID}
+	// Keep only unfinished text in memory. A fresh subscriber needs the
+	// prefix too, otherwise its first nonzero offset would force a reset loop.
+	if len(s.partial[k]) == e.Offset {
+		s.partial[k] = append(s.partial[k], e.Text...)
+	}
 	p, ok := s.deltas[k]
 	if ok && p.Off+len(p.Text) == e.Offset {
 		p.Text += e.Text
@@ -69,6 +74,23 @@ func (s *Server) Delta(id core.ThreadID, e core.Event) {
 func (s *Server) Publish(e ledger.Record) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.partial) > 0 {
+		var event struct {
+			Kind core.EventKind `json:"kind"`
+			Item string         `json:"item"`
+		}
+		json.Unmarshal(e.Data, &event)
+		switch event.Kind {
+		case core.EvMessage:
+			delete(s.partial, deltaKey{e.Topic, event.Item})
+		case core.EvTurnCompleted, core.EvExited:
+			for k := range s.partial {
+				if k.topic == e.Topic {
+					delete(s.partial, k)
+				}
+			}
+		}
+	}
 	if len(s.deltas) > 0 {
 		for k, p := range s.deltas {
 			if k.topic == e.Topic {
@@ -86,8 +108,21 @@ func (p *peer) subscribe(m Packet) {
 		s.unsubscribe(old)
 	}
 	sub := &subscription{topic: m.Topic, queue: make(chan Packet, 64), stop: make(chan struct{})}
+	var partial []Packet
 	seq, snapshot, data, err := s.Bus.Subscribe(m.Topic, m.Since, func() {
 		s.mu.Lock()
+		for k, text := range s.partial {
+			if k.topic != m.Topic {
+				continue
+			}
+			// Flush pending bytes to existing subscribers before registering
+			// this one, so its next live offset follows the captured prefix.
+			if pending, ok := s.deltas[k]; ok {
+				s.broadcast(pending)
+				delete(s.deltas, k)
+			}
+			partial = append(partial, Packet{T: "delta", Topic: m.Topic, Item: k.item, Text: string(text)})
+		}
 		s.subscribers[sub] = true
 		s.mu.Unlock()
 	})
@@ -109,6 +144,10 @@ func (p *peer) subscribe(m Packet) {
 		}()
 		send := func(m Packet) bool {
 			f := control(m)
+			if len(f.Data) > MaxFrame-4 {
+				p.send(control(Packet{T: "error", Topic: m.Topic, Error: &Error{"frame", "event exceeds 1 MiB", "lumid"}}))
+				return false
+			}
 			select {
 			case <-p.done:
 				return false
@@ -127,35 +166,36 @@ func (p *peer) subscribe(m Packet) {
 			if !snapshot {
 				since = *m.Since
 			}
-			records, err := s.DB.Events(m.Topic, since, seq)
-			if err != nil {
-				send(Packet{T: "error", Topic: m.Topic, Error: &Error{"ledger", err.Error(), "lumid"}})
-				return
-			}
-			if snapshot {
-				// Page long logs at event boundaries, leaving space for the envelope.
-				page := []json.RawMessage{}
-				size := 0
-				for _, e := range records {
-					if size+len(e.Data) > MaxFrame-1024 && len(page) > 0 {
-						if !send(Packet{T: "snapshot", Topic: m.Topic, Seq: e.Seq - 1, Data: ledger.JSON(page), More: true}) {
-							return
-						}
-						page = nil
-						size = 0
-					}
-					page = append(page, e.Data)
-					size += len(e.Data) + 1
-				}
-				if !send(Packet{T: "snapshot", Topic: m.Topic, Seq: seq, Data: ledger.JSON(page)}) {
+			for {
+				records, err := s.DB.Page(m.Topic, since, seq)
+				if err != nil {
+					send(Packet{T: "error", Topic: m.Topic, Error: &Error{"ledger", err.Error(), "lumid"}})
 					return
 				}
-			} else {
+				if since < seq && (len(records) == 0 || records[0].Seq != since+1) {
+					send(Packet{T: "reset", Topic: m.Topic})
+					return
+				}
+				page := make([]json.RawMessage, 0, len(records))
 				for _, e := range records {
-					if !send(Packet{T: "ev", Topic: m.Topic, Seq: e.Seq, Ev: e.Data}) {
+					since = e.Seq
+					if snapshot {
+						page = append(page, e.Data)
+					} else if !send(Packet{T: "ev", Topic: m.Topic, Seq: since, Ev: e.Data}) {
 						return
 					}
 				}
+				if snapshot && !send(Packet{T: "snapshot", Topic: m.Topic, Seq: since, Data: ledger.JSON(page), More: since < seq}) {
+					return
+				}
+				if since == seq {
+					break
+				}
+			}
+		}
+		for _, prefix := range partial {
+			if !send(prefix) {
+				return
 			}
 		}
 		for {

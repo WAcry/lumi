@@ -289,13 +289,17 @@ func (d *DB) Bounds(topic string) (first, last int64, err error) {
 	err = d.QueryRow("SELECT coalesce(min(seq),0),coalesce(max(seq),0) FROM events WHERE topic=?", topic).Scan(&first, &last)
 	return
 }
-func (d *DB) Events(topic string, since, through int64) ([]Record, error) {
-	rows, err := d.Query("SELECT seq,data FROM events WHERE topic=? AND seq>? AND seq<=? ORDER BY seq", topic, since, through)
+
+// Page releases the SQLite connection between chunks so a large replay
+// neither pins the writer nor loads the entire session into memory.
+func (d *DB) Page(topic string, since, through int64) ([]Record, error) {
+	rows, err := d.Query("SELECT seq,data FROM events WHERE topic=? AND seq>? AND seq<=? ORDER BY seq LIMIT 256", topic, since, through)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Record
+	size := 0
 	for rows.Next() {
 		e := Record{Topic: topic}
 		var data []byte
@@ -303,6 +307,10 @@ func (d *DB) Events(topic string, since, through int64) ([]Record, error) {
 			return nil, err
 		}
 		e.Data = data
+		if size+len(data) > 1<<20-1024 && len(out) > 0 {
+			break
+		}
+		size += len(data) + 1
 		out = append(out, e)
 	}
 	return out, rows.Err()
