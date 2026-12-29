@@ -128,6 +128,7 @@ type session struct {
 	active       bool
 	last         string
 	offsets      map[string]int
+	seen         map[string]bool // native user items already recorded this turn
 	inputs       []*submission
 	requests     map[string]*request
 	usage        core.Usage

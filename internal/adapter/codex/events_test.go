@@ -205,3 +205,39 @@ func TestNativeMessageAndConcurrentSteer(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestNativeSteerDuringLumiTurn(t *testing.T) {
+	s := testSession()
+	sub := &submission{Input: core.Input{Text: "from Lumi", Origin: core.OriginUser}, clientID: "mine", turn: "t", ack: make(chan error, 1)}
+	s.inputs = []*submission{sub}
+	feed(s, "turn/started", `"turn":{"id":"t"}`)
+	feed(s, "item/started", `"item":{"id":"lumi","type":"userMessage","clientId":"mine"}`)
+	feed(s, "item/completed", `"item":{"id":"lumi","type":"userMessage","clientId":"mine"}`)
+	if e := next(t, s, core.EvTurnStarted); e.Origin != core.OriginUser {
+		t.Fatal(e)
+	}
+	if e := next(t, s, core.EvInput); e.Text != sub.Text || len(sub.ack) != 1 {
+		t.Fatal(e)
+	}
+	// A repeated completion of Lumi's own item is not a native message.
+	feed(s, "item/completed", `"item":{"id":"lumi","type":"userMessage","clientId":"mine"}`)
+	if len(s.events) != 0 {
+		t.Fatal("Lumi's item recorded twice")
+	}
+	// The person steers from the TUI while the turn runs.
+	steer := `"item":{"id":"tui","type":"userMessage","clientId":"tui-1","content":[{"type":"text","text":"also check tests"}]}`
+	feed(s, "item/started", steer)
+	feed(s, "item/completed", steer)
+	feed(s, "item/completed", steer)
+	if e := next(t, s, core.EvInput); e.Origin != core.OriginUser || e.Text != "also check tests" || e.ItemID != "tui" || len(e.Markers) != 0 {
+		t.Fatal(e)
+	}
+	if len(s.events) != 0 {
+		t.Fatalf("duplicate native input: %d events", len(s.events))
+	}
+	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed"}`)
+	next(t, s, core.EvTurnCompleted)
+	if len(s.seen) != 0 {
+		t.Fatal("seen survives the turn")
+	}
+}

@@ -269,6 +269,15 @@ func (s *session) beginTurn(it item) {
 		return
 	}
 	s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: core.OriginUser})
+	s.native(it)
+}
+
+// native records a person's message typed in another client, such as the
+// Codex TUI, once per item id. It may open a turn or steer a running one.
+func (s *session) native(it item) {
+	if it.ID == "" || s.seen[it.ID] {
+		return
+	}
 	var parts []struct{ Type, Text string }
 	if json.Unmarshal(it.Content, &parts) != nil {
 		return
@@ -279,7 +288,18 @@ func (s *session) beginTurn(it item) {
 			text = append(text, part.Text)
 		}
 	}
+	s.mark(it.ID)
 	s.emit(core.Event{Kind: core.EvInput, TurnID: s.turn, ItemID: it.ID, Origin: core.OriginUser, Text: strings.Join(text, "\n")})
+}
+
+func (s *session) mark(id string) {
+	if id == "" {
+		return
+	}
+	if s.seen == nil {
+		s.seen = make(map[string]bool)
+	}
+	s.seen[id] = true
 }
 
 func (s *session) confirm(e core.Event, it item) {
@@ -296,10 +316,17 @@ func (s *session) confirm(e core.Event, it item) {
 			continue
 		}
 		s.inputs = slices.Delete(s.inputs, k, k+1)
+		s.mark(it.ID)
 		e.Kind, e.Origin, e.Markers, e.Text = core.EvInput, sub.Origin, sub.Markers, sub.Text
 		s.emit(e)
 		sub.ack <- nil
 		return
+	}
+	// Not Lumi's: a steer typed in the TUI while the turn was running.
+	if it.Type == "userMessage" && !s.review && !slices.ContainsFunc(s.inputs, func(sub *submission) bool {
+		return sub.clientID != "" && sub.clientID == it.ClientID
+	}) {
+		s.native(it)
 	}
 }
 
@@ -317,6 +344,7 @@ func (s *session) reset(turnID string, cause error) {
 	s.turn, s.last, s.active = "", "", false
 	s.review = false
 	clear(s.offsets)
+	clear(s.seen)
 }
 
 func (s *session) interrupted(cause error) {
