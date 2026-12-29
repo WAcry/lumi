@@ -40,6 +40,7 @@ func main() {
 		id := core.NewThreadID()
 		t := ledger.Thread{ID: id, Root: id, Machine: db.Machine, Name: fmt.Sprintf("thread-%04d", i),
 			Instance: "fake", Harness: "fake", State: ledger.Idle, Created: start.Add(time.Duration(i) * time.Second)}
+		t.Activity = t.Created // zero activity would be auto-archived at startup
 		if i < len(names) {
 			t.Name = names[i]
 		}
