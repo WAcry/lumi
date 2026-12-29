@@ -161,10 +161,24 @@ func TestSearchFiles(t *testing.T) {
 			t.Fatal(err, string(out))
 		}
 	}
+	// An unmerged path has one index entry per stage.
+	git := func(stdin string, args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Stdin = dir, strings.NewReader(stdin)
+		out, err := cmd.Output()
+		must(t, err)
+		return strings.TrimSpace(string(out))
+	}
+	blob := git("x", "hash-object", "-w", "--stdin")
+	git("100644 "+blob+" 1\tconflict.txt\n100644 "+blob+" 2\tconflict.txt\n100644 "+blob+" 3\tconflict.txt\n",
+		"update-index", "--index-info")
 	s.files.mu.Lock()
 	clear(s.files.dirs)
 	s.files.mu.Unlock()
 	got := search("", 20)
+	if n := len(slices.DeleteFunc(slices.Clone(got), func(e fileEntry) bool { return e.Path != "conflict.txt" })); n != 1 {
+		t.Fatal("unmerged path listed", n, "times")
+	}
 	for _, e := range []fileEntry{{"source", "directory"}, {"new.txt", "file"}, {"source/目录.go", "file"}} {
 		if !slices.Contains(got, e) {
 			t.Fatal("missing", e, got)

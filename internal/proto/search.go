@@ -63,13 +63,16 @@ func listFiles(ctx context.Context, cwd string) ([]fileEntry, error) {
 	var files []fileEntry
 	if err == nil {
 		dirs := map[string]bool{}
+		last := ""
 		for name := range strings.SplitSeq(string(data), "\x00") {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if name == "" {
+			// During a merge, ls-files lists an unmerged path once per stage.
+			if name == "" || name == last {
 				continue
 			}
+			last = name
 			for dir := path.Dir(name); dir != "." && !dirs[dir]; dir = path.Dir(dir) {
 				dirs[dir] = true
 				files = append(files, fileEntry{dir, "directory"})
