@@ -1,0 +1,6 @@
+/dist/
+/bin/
+*.exe
+*.test
+*.out
+.claude/settings.local.json

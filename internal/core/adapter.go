@@ -1,0 +1,119 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"net/http"
+)
+
+// Adapter drives one harness. It knows nothing about threads, messages or
+// other harnesses: the bus decides what to deliver and when; the adapter only
+// turns harness specifics into Sessions and Events.
+type Adapter interface {
+	Harness() Harness
+	// Open starts a new native session, or resumes spec.NativeID. It returns
+	// once the process is running; readiness is reported with EvReady.
+	Open(ctx context.Context, spec SessionSpec) (Session, error)
+}
+
+// SessionSpec is everything an adapter needs to run one thread's session.
+type SessionSpec struct {
+	Thread   ThreadID
+	Instance Instance
+	Cwd      string
+	Model    string // "" = the harness default
+	Effort   string // "" = the harness default
+	NativeID string // "" = new session; otherwise resume it
+
+	// Env is the full child environment, already built by lumid: the
+	// inherited environment minus session-scoped variables of whatever
+	// launched lumid, plus Instance.Env.
+	Env []string
+
+	// MCPURL is this thread's Lumi MCP endpoint (streamable HTTP). The URL
+	// carries a per-thread secret and tells lumid who is calling.
+	MCPURL string
+
+	// Instructions is Lumi's standing guidance for this thread. It is also
+	// served as the MCP server's instructions; adapters add it to the system
+	// prompt only if the harness ignores MCP instructions.
+	Instructions string
+
+	// Loopback serves the adapter's own callbacks (hooks, Claude mod).
+	Loopback Loopback
+
+	// StateDir is a private directory for this thread's generated files.
+	StateDir string
+}
+
+// Session is one live harness session.
+//
+// Rules every adapter follows:
+//   - Events is drained by the bus without delay; adapters may block on send.
+//   - EvExited is sent exactly once, last, and then the channel is closed.
+//   - Every Submit is followed by EvInput carrying its Markers once the
+//     harness confirms the text reached the context, or by an error.
+//   - Submit while a turn runs returns ErrBusy unless Input.Steer is set.
+type Session interface {
+	// NativeID is the harness's own session id (Claude session UUID, Codex
+	// thread id). It is known before Open returns.
+	NativeID() string
+
+	Events() <-chan Event
+
+	// Submit sends input. When idle it starts a turn. With Steer it enters
+	// the running turn at the next tool boundary, interrupting nothing.
+	Submit(ctx context.Context, in Input) error
+
+	// Interrupt stops the running turn, as a person pressing Esc would.
+	Interrupt(ctx context.Context) error
+
+	// Resolve answers a Request previously sent with EvRequest.
+	Resolve(ctx context.Context, requestID string, r Resolution) error
+
+	// Contains reports whether the native transcript already holds text
+	// carrying marker. lumid uses it after a restart to avoid delivering a
+	// message twice.
+	Contains(ctx context.Context, marker MessageID) (bool, error)
+
+	// Close ends the session's process. The native session stays resumable.
+	Close(ctx context.Context) error
+
+	// Terminal is the native terminal, or nil if the harness has none.
+	Terminal() Terminal
+}
+
+// Input is text for the model.
+type Input struct {
+	Text string
+	// Origin decides how the harness is told who is speaking: OriginUser is
+	// the person's own words; anything else is presented as not coming from
+	// the user.
+	Origin  Origin
+	Steer   bool
+	Markers []MessageID
+}
+
+// ErrBusy is returned by Submit when a turn is running and Steer is false.
+var ErrBusy = errors.New("session is busy")
+
+// Terminal is a harness's native terminal, mirrored by lumid so any number
+// of clients can watch it and a reconnecting client gets a full repaint.
+type Terminal interface {
+	// Attach returns bytes that repaint the current screen and the live
+	// output that follows them, with no gap or overlap. If a subscriber
+	// falls behind, out is closed; the client attaches again for a repaint.
+	Attach() (repaint []byte, out <-chan []byte, cancel func())
+	Write(p []byte) (int, error)
+	Resize(cols, rows int) error
+	// Text is the current screen as plain text, for detection and tests.
+	Text() string
+}
+
+// Loopback is lumid's HTTP server on 127.0.0.1.
+type Loopback interface {
+	// Mount serves h under a fresh path holding 128 random bits and returns
+	// its absolute URL ("http://127.0.0.1:<port>/<secret>/"). Other local
+	// users can reach the port, so the secret is the only protection.
+	Mount(h http.Handler) (url string, unmount func())
+}
