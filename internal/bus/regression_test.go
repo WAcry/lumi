@@ -392,6 +392,37 @@ func TestWakeChargedOnConfirmation(t *testing.T) {
 	})
 }
 
+func TestRecoveredUpdatesChargeOneWake(t *testing.T) {
+	run(t, func(r *rig) {
+		p, root, _ := r.begin(User, "")
+		_, child, _ := r.begin(p, "")
+		done(child, "answer")
+		done(root, "")
+		ack(root, r.input(root))
+		for _, text := range []string{"first", "second"} {
+			child.Emit(core.Event{Kind: core.EvTurnStarted, Origin: core.OriginSelf})
+			done(child, text)
+		}
+		done(root, "")
+		batch := r.input(root)
+		if len(batch.Markers) != 2 {
+			r.Fatal(batch)
+		}
+		before := r.wakes(p)
+		r.adapter.Has = func(id core.MessageID) (bool, error) { return slices.Contains(batch.Markers, id), nil }
+		r.restart()
+		r.ready(p)
+		for _, id := range batch.Markers {
+			if got := r.delivered(p, id); len(got) != 1 || got[0].Kind != "update" {
+				r.Fatal(got)
+			}
+		}
+		if got := r.wakes(p); got != before+1 {
+			r.Fatalf("wakes after recovery = %d, want %d", got, before+1)
+		}
+	})
+}
+
 func TestSiblingNoteReusedOnRetry(t *testing.T) {
 	run(t, func(r *rig) {
 		p, root, _ := r.begin(User, "")

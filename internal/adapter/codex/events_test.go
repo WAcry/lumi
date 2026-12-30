@@ -13,7 +13,7 @@ import (
 
 func testSession() *session {
 	i := &instance{sessions: make(map[string]*session)}
-	s := &session{instance: i, spec: core.SessionSpec{NativeID: "s"}, events: make(chan core.Event, 32),
+	s := &session{instance: i, spec: core.SessionSpec{NativeID: "s"}, events: make(chan core.Event, 32), finals: make(map[string]string),
 		children: make(map[string]childTurn), offsets: make(map[string]int), requests: make(map[string]*request)}
 	i.sessions["s"] = s
 	return s
@@ -65,7 +65,7 @@ func TestSelfTurnAndStream(t *testing.T) {
 		t.Fatal(e)
 	}
 	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed","items":[]}`)
-	if e := next(t, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || e.Text != "x" || s.turn != "" {
+	if e := next(t, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || e.Text != "x" || s.currentTurn() != "" {
 		t.Fatal(e)
 	}
 	feed(s, "turn/started", `"turn":{"id":"u","items":[{"type":"reasoning"}]}`)
@@ -77,6 +77,66 @@ func TestSelfTurnAndStream(t *testing.T) {
 	feed(s, "turn/completed", `"turn":{"id":"u","status":"failed","error":{"message":"quota"}}`)
 	if e := next(t, s, core.EvTurnCompleted); e.Text != "" || e.Outcome != core.OutcomeFailed || e.Error != "quota" {
 		t.Fatal(e)
+	}
+}
+
+func TestPlainThreadLateCompletion(t *testing.T) {
+	for _, order := range []string{"ab", "ba"} {
+		t.Run(order, func(t *testing.T) {
+			s := testSession()
+			feed(s, "turn/started", `"turn":{"id":"a"}`)
+			next(t, s, core.EvTurnStarted)
+			late := &submission{turn: "a", ack: make(chan error, 1)}
+			s.inputs = []*submission{late}
+			s.requests["q"] = &request{id: "q", ThreadID: "s", TurnID: "a"}
+			s.notify("item/completed", notification{TurnID: "a", Item: item{Type: "agentMessage", Text: "a's answer"}})
+			next(t, s, core.EvMessage)
+			feed(s, "turn/started", `"turn":{"id":"b"}`)
+			next(t, s, core.EvTurnStarted)
+			for _, id := range order {
+				feed(s, "turn/completed", fmt.Sprintf(`"turn":{"id":"%c","status":"completed"}`, id))
+				if id == 'a' {
+					next(t, s, core.EvRequestResolved)
+					if len(late.ack) != 1 || <-late.ack == nil || len(s.inputs) != 0 {
+						t.Fatal("unconfirmed input survived its turn")
+					}
+				} else if e := next(t, s, core.EvTurnCompleted); e.TurnID != "b" || e.Text != "" {
+					t.Fatal(e)
+				}
+				if len(s.events) != 0 {
+					t.Fatal("unexpected event", <-s.events)
+				}
+			}
+			if len(s.finals) != 0 || s.currentTurn() != "" || s.latestTurn != "b" {
+				t.Fatal("wrong turn state after both completions")
+			}
+		})
+	}
+}
+
+func TestFinalAnswerPhase(t *testing.T) {
+	s := testSession()
+	for _, want := range []string{"", "answer"} {
+		feed(s, "turn/started", `"turn":{"id":"t"}`)
+		next(t, s, core.EvTurnStarted)
+		message := func(phase, text string) {
+			t.Helper()
+			feed(s, "item/completed", fmt.Sprintf(`"item":{"type":"agentMessage","phase":%q,"text":%q}`, phase, text))
+			if e := next(t, s, core.EvMessage); e.Text != text {
+				t.Fatal(e)
+			}
+		}
+		message("commentary", "working")
+		if want != "" {
+			message("final_answer", want)
+			message("final_answer", " ")
+			message("partial_answer", "partial")
+			message("commentary", "more progress")
+		}
+		feed(s, "turn/completed", `"turn":{"id":"t","status":"completed","items":[{"type":"agentMessage","phase":"commentary","text":"progress"}]}`)
+		if e := next(t, s, core.EvTurnCompleted); e.Text != want {
+			t.Fatal(e)
+		}
 	}
 }
 
@@ -159,7 +219,7 @@ func TestChildStillRunningAtParentCompletion(t *testing.T) {
 	next(t, s, core.EvToolStarted)
 	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed"}`)
 	next(t, s, core.EvTurnCompleted)
-	if !s.Busy() || s.turn != "" {
+	if !s.Busy() || s.currentTurn() != "" {
 		t.Fatal("expected an idle parent and a running child")
 	}
 	feedThread(s, "child", "turn/completed", `"turn":{"id":"first"}`)
@@ -174,7 +234,7 @@ func TestLateTurnCompletion(t *testing.T) {
 	feed(s, "turn/started", `"turn":{"id":"new"}`)
 	next(t, s, core.EvTurnStarted)
 	feedThread(s, "child", "turn/started", `"turn":{"id":"new","rootTurnId":"new"}`)
-	s.last, s.active = "current", true
+	s.finals["new"], s.active = "current", true
 	for _, thread := range []string{"s", "child"} {
 		for _, turn := range []string{"old", "new"} {
 			key := thread + turn
@@ -187,7 +247,7 @@ func TestLateTurnCompletion(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if len(s.events) != 0 || !s.active || s.turn != "new" || s.last != "current" || !s.Busy() ||
+	if len(s.events) != 0 || !s.active || s.currentTurn() != "new" || s.finals["new"] != "current" || !s.Busy() ||
 		s.requests["snew"] == nil || s.requests["childnew"] == nil {
 		t.Fatal("stale completion disturbed the current turns")
 	}
@@ -221,21 +281,25 @@ func TestChildOwnership(t *testing.T) {
 	if !s.Busy() || s.instance.owner("nested", "") != s {
 		t.Fatal("missed nested V1 spawn")
 	}
-	for _, status := range []string{"notLoaded", "systemError"} {
-		feedThread(s, "nested", "turn/started", fmt.Sprintf(`"turn":{"id":%q}`, status))
-		if !s.Busy() {
-			t.Fatal("lost follow-up")
-		}
-		feedThread(s, "nested", "thread/status/changed", fmt.Sprintf(`"status":{"type":%q}`, status))
-		feedThread(s, "child", "item/completed", spawn)
-		if s.Busy() || s.instance.owner("nested", "") != s {
-			t.Fatal(status)
-		}
+	feedThread(s, "nested", "thread/status/changed", `"status":{"type":"systemError"}`)
+	feedThread(s, "child", "item/completed", spawn)
+	if s.Busy() || s.instance.owner("nested", "") != s {
+		t.Fatal("lost ownership or revived a failed child")
+	}
+	feedThread(s, "nested", "turn/started", `"turn":{"id":"next"}`)
+	if !s.Busy() {
+		t.Fatal("lost follow-up")
+	}
+	feedThread(s, "nested", "thread/status/changed", `"status":{"type":"notLoaded"}`)
+	if s.Busy() || s.instance.owner("nested", "") != nil {
+		t.Fatal("unloaded child still tracked")
 	}
 }
 
 func TestBackgroundCommands(t *testing.T) {
 	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"t"}`)
+	next(t, s, core.EvTurnStarted)
 	a := `"item":{"type":"commandExecution","id":"a"}`
 	b := `"item":{"type":"commandExecution","id":"b"}`
 	feed(s, "item/started", a)

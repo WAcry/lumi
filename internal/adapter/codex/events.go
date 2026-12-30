@@ -25,6 +25,7 @@ type turn struct {
 // different shapes depending on the item type.
 type item struct {
 	Type, ID, Status, Text    string
+	Phase                     string
 	ClientID, Namespace, Kind string
 	AgentThreadID, AgentPath  string
 	ReceiverThreadIDs         []string
@@ -33,6 +34,10 @@ type item struct {
 	Changes                   []struct{ Path string }
 	Server, Tool, Query, Path string
 	Error                     wireError
+}
+
+func (it item) finalAnswer() bool {
+	return it.Type == "agentMessage" && (it.Phase == "" || it.Phase == "final_answer") && strings.TrimSpace(it.Text) != ""
 }
 
 func (it item) delegation() (string, bool) {
@@ -128,6 +133,24 @@ func (i *instance) dispatch(msg packet) {
 	}
 }
 
+// Preserve wire order for this session. The instance loop still owns
+// sibling traffic and the parent's thread/closed (which would call exit).
+func (s *session) drain(p *process) {
+	p.queue = slices.DeleteFunc(p.queue, func(msg packet) bool {
+		var n struct {
+			ThreadID string
+			Turn     struct{ RootTurnID string }
+		}
+		if json.Unmarshal(msg.Params, &n) != nil || n.ThreadID == "" ||
+			msg.Method == "thread/closed" && n.ThreadID == s.NativeID() ||
+			s.instance.owner(n.ThreadID, n.Turn.RootTurnID) != s {
+			return false
+		}
+		s.instance.dispatch(msg)
+		return true
+	})
+}
+
 // App-server attaches us to every native thread. Follow-up and nested turns
 // carry the root turn ID, while approval requests carry only the child ID.
 func (i *instance) owner(thread, rootTurn string) *session {
@@ -135,7 +158,7 @@ func (i *instance) owner(thread, rootTurn string) *session {
 		return s
 	}
 	for _, s := range i.sessions {
-		if _, ok := s.children[thread]; ok || rootTurn != "" && s.turn == rootTurn {
+		if _, ok := s.children[thread]; ok || rootTurn != "" && s.latestTurn == rootTurn {
 			return s
 		}
 	}
@@ -179,14 +202,14 @@ func (s *session) childEvent(method string, n notification) {
 		s.resolved(string(n.RequestID), nil)
 	case "turn/completed":
 		s.endChild(n.ThreadID, n.Turn.ID)
-	case "thread/status/changed":
-		if n.Status.Type == "notLoaded" || n.Status.Type == "systemError" {
+	case "thread/closed", "thread/status/changed":
+		if method == "thread/closed" || n.Status.Type == "notLoaded" {
+			s.clearRequests(n.ThreadID)
+			delete(s.children, n.ThreadID)
+			s.childChanged()
+		} else if n.Status.Type == "systemError" {
 			s.endChild(n.ThreadID, "")
 		}
-	case "thread/closed":
-		s.clearRequests(n.ThreadID)
-		delete(s.children, n.ThreadID)
-		s.childChanged()
 	}
 }
 
@@ -208,7 +231,7 @@ func (s *session) endChild(thread, turn string) {
 
 func (s *session) childChanged() {
 	// Child turns have no corresponding tool event to recheck idle unload.
-	if s.updateBusy() && s.turn == "" {
+	if s.updateBusy() && s.currentTurn() == "" {
 		s.emit(core.Event{Kind: core.EvBackground})
 	}
 }
@@ -224,11 +247,18 @@ func (s *session) updateBusy() bool {
 	return s.background.Swap(busy) != busy
 }
 
+func (s *session) currentTurn() string {
+	if _, open := s.finals[s.latestTurn]; open {
+		return s.latestTurn
+	}
+	return ""
+}
+
 func (s *session) notify(method string, n notification) {
 	e := core.Event{TurnID: n.TurnID, ItemID: n.ItemID}
 	switch method {
 	case "item/commandExecution/outputDelta", "item/commandExecution/terminalInteraction":
-		if s.turn == "" && s.commands[n.ItemID] {
+		if s.currentTurn() == "" && s.commands[n.ItemID] {
 			s.emit(core.Event{Kind: core.EvBackground})
 		}
 		return
@@ -241,17 +271,18 @@ func (s *session) notify(method string, n notification) {
 			s.reviewID = n.Turn.ID
 			return
 		}
-		s.turn = n.Turn.ID
+		id := n.Turn.ID
+		s.latestTurn, s.finals[id] = id, ""
 		origin := core.OriginSelf
 		for _, sub := range s.inputs {
-			if sub.turn == s.turn || (sub.command && sub.turn == "") {
+			if sub.turn == id || (sub.command && sub.turn == "") {
 				origin = sub.Origin
 				break
 			}
 		}
-		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: origin})
+		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: id, Origin: origin})
 		for k, sub := range s.inputs {
-			if !sub.command || (sub.turn != "" && sub.turn != s.turn) {
+			if !sub.command || (sub.turn != "" && sub.turn != id) {
 				continue
 			}
 			s.inputs = slices.Delete(s.inputs, k, k+1)
@@ -261,19 +292,27 @@ func (s *session) notify(method string, n notification) {
 					return
 				}
 			}
-			s.emit(core.Event{Kind: core.EvInput, Origin: sub.Origin, Text: sub.Text, Markers: sub.Markers, TurnID: s.turn})
+			s.emit(core.Event{Kind: core.EvInput, Origin: sub.Origin, Text: sub.Text, Markers: sub.Markers, TurnID: id})
 			sub.ack <- nil
 			return
 		}
 		return
 	case "turn/completed":
-		if s.turn != "" && n.Turn.ID != s.turn {
-			s.clearRequests(s.NativeID(), n.Turn.ID)
+		id := n.Turn.ID
+		if id == "" {
 			return
 		}
-		e.Kind, e.TurnID, e.Text, e.Error = core.EvTurnCompleted, n.Turn.ID, s.last, n.Turn.Error.Message
+		text, open := s.finals[id]
+		delete(s.finals, id)
+		s.failInputs(id, errors.New("codex turn ended before input was confirmed"))
+		// A terminal event can trail even the next turn's completion.
+		if !open || id != s.latestTurn {
+			s.clearRequests(s.NativeID(), id)
+			return
+		}
+		e.Kind, e.TurnID, e.Text, e.Error = core.EvTurnCompleted, id, text, n.Turn.Error.Message
 		for _, it := range n.Turn.Items {
-			if it.Type == "agentMessage" {
+			if it.finalAnswer() {
 				e.Text = it.Text
 			}
 		}
@@ -285,7 +324,8 @@ func (s *session) notify(method string, n notification) {
 		default:
 			e.Outcome = core.OutcomeFailed
 		}
-		s.reset(e.TurnID, errors.New("codex turn ended before input was confirmed"))
+		s.clearRequests(s.NativeID(), id, s.reviewID)
+		s.reset()
 		s.emit(e)
 		return
 	case "item/agentMessage/delta":
@@ -321,7 +361,10 @@ func (s *session) notify(method string, n notification) {
 			return
 		case done && it.Type == "agentMessage":
 			delete(s.offsets, it.ID)
-			e.Kind, e.Text, s.last = core.EvMessage, it.Text, it.Text
+			e.Kind, e.Text = core.EvMessage, it.Text
+			if _, open := s.finals[n.TurnID]; open && it.finalAnswer() {
+				s.finals[n.TurnID] = it.Text
+			}
 		case done && it.Type == "contextCompaction":
 			e.Kind = core.EvCompacted
 		default:
@@ -400,7 +443,7 @@ func (s *session) clearRequests(thread string, turns ...string) {
 	}
 }
 
-func (s *session) reset(turnID string, cause error) {
+func (s *session) failInputs(turnID string, cause error) {
 	s.inputs = slices.DeleteFunc(s.inputs, func(sub *submission) bool {
 		if turnID != "" && sub.turn != turnID {
 			return false
@@ -408,17 +451,22 @@ func (s *session) reset(turnID string, cause error) {
 		sub.ack <- cause
 		return true
 	})
-	s.clearRequests(s.NativeID(), turnID, s.reviewID)
-	s.turn, s.last, s.active = "", "", false
-	s.reviewID = ""
+}
+
+func (s *session) reset() {
+	s.reviewID, s.active = "", false
 	clear(s.offsets)
 }
 
 func (s *session) interrupted(cause error) {
-	e := core.Event{Kind: core.EvTurnCompleted, TurnID: s.turn, Outcome: core.OutcomeInterrupted, Text: s.last}
+	id := s.currentTurn()
+	e := core.Event{Kind: core.EvTurnCompleted, TurnID: id, Outcome: core.OutcomeInterrupted, Text: s.finals[id]}
+	s.latestTurn = ""
+	clear(s.finals)
 	clear(s.children)
 	s.background.Store(false)
-	s.reset("", cause)
+	s.failInputs("", cause)
+	s.reset()
 	for id := range s.requests {
 		s.resolved(id, nil)
 	}
