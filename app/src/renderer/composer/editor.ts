@@ -131,6 +131,13 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
   const hide = () => cursor.remove()
   const card = parent.closest<HTMLElement>('.pane')!
   const composer = parent.closest('.composer')!
+  // The first snapshot can replace the transcript between dragover and drop.
+  card.addEventListener('dragenter', e => {
+    const data = e.dataTransfer
+    if (!data?.types.includes('Files') || blocked()) return
+    e.preventDefault()
+    data.dropEffect = 'copy'
+  }, capture)
   for (const kind of ['dragover', 'drop'] as const) card.addEventListener(kind, e => {
     const data = e.dataTransfer
     if (!data || (!data.types.includes(threadMime) && !data.types.includes('Files'))) return

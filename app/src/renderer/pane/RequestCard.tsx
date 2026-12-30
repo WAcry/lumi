@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { MessageCircleQuestion, ShieldQuestion } from 'lucide-react'
+import { requestLabels } from '../../shared/sidebar'
 import type { Prompt, Question } from '../threadStore'
 
 export interface Resolution { allow: boolean, message?: string, answers?: Record<string, string> }
@@ -37,12 +38,12 @@ export function RequestCard({ prompt, resolve }: {
   const question = prompt.kind === 'question'
   const missing = question ? prompt.questions?.findIndex(q => !answers[q.text]) ?? -1 : -1
   const trust = prompt.kind === 'trust'
-  const label = question ? '提交回答' : trust ? '信任' : '允许'
+  const labels = requestLabels(prompt)
   async function send(allow: boolean) {
     setPending(true)
     try {
       await resolve(question ? { allow, answers } : { allow, message: !allow && message.trim() || undefined },
-        !allow ? '已拒绝' : question ? '已回答' : trust ? '已信任' : '已允许')
+        !allow ? '已拒绝' : question ? '已回答' : labels.done)
     } finally {
       setPending(false)
     }
@@ -50,12 +51,12 @@ export function RequestCard({ prompt, resolve }: {
   return <section className="decision">
     <div className="decision-title">
       {question ? <MessageCircleQuestion /> : <ShieldQuestion />}
-      {question ? '等你回答' : trust ? '请求信任' : '等你批准'}
+      {question ? '等你回答' : labels.allow === '信任' ? '请求信任' : '等你批准'}
     </div>
     {question ? prompt.questions?.map(q =>
       <Field key={q.text} question={q} change={value => setAnswers({ ...answers, [q.text]: value })} />)
       : <>
-        <strong>{prompt.title}</strong>
+        <strong>{labels.text}</strong>
         {prompt.detail && <div className="detail">{prompt.detail}</div>}
       </>}
     <div className="decision-controls">
@@ -70,7 +71,7 @@ export function RequestCard({ prompt, resolve }: {
           if (missing < 0) return void send(true)
           const fields = e.currentTarget.closest('.decision')?.querySelectorAll('fieldset')
           fields?.[missing]?.querySelector('input')?.focus()
-        }}>{label}</button>
+        }}>{question ? '提交回答' : labels.allow}</button>
     </div>
   </section>
 }

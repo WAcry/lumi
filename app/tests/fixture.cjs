@@ -24,6 +24,14 @@ function buildApprovalFixture(dir) {
   fs.writeFileSync(file, original.replace(submit, `
     switch in.Text {
     case "run": return nil
+    case "approval-history":
+      s.script(ctx, "script:approve")
+      s.script(ctx, "script:long 70")
+      return nil
+    case "consent":
+      s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
+        ID:"script-consent", Kind:core.RequestTrust, Title:"Allow Claude Code to run without asking for permission?"}})
+      return nil
     case "approval":
       s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
         ID:"check", Kind:core.RequestPermission, Title:"go test ./...", Detail:"运行迁移测试"}})
@@ -126,15 +134,44 @@ async function settle(page) {
   })
 }
 
+// Never publish the test machine's hostname, including after a reload.
+const screenshotStyle = `
+  .row[data-kind=machine] .name { font-size: 0 }
+  .row[data-kind=machine] .name::after { content: "本机"; font-size: 12px }
+`
 async function screenshots({ app, page }, name) {
   for (const theme of ['light', 'dark']) {
     await app.evaluate(({ nativeTheme }, value) => { nativeTheme.themeSource = value }, theme)
     await page.emulateMedia({ colorScheme: theme })
     await page.waitForFunction(value => matchMedia('(prefers-color-scheme: ' + value + ')').matches, theme)
     await settle(page)
-    const png = await page.screenshot({ path: process.env.LUMI_SCREENSHOTS === '1' && 'screenshots/' + name + '-' + theme + '.png', scale: 'css', animations: 'disabled' })
+    const png = await page.screenshot({ path: process.env.LUMI_SCREENSHOTS === '1' && 'screenshots/' + name + '-' + theme + '.png',
+      scale: 'css', animations: 'disabled', style: screenshotStyle })
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 720])
   }
 }
 
-module.exports = { daemon, fixture, settle, screenshots }
+// Delay delivery to the renderer, after lumid has already processed the request.
+async function holdReply(page, operation) {
+  await page.evaluate(operation => {
+    const post = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function(message, ...args) {
+      if (message?.op === operation || message?.t === 'sub' && message.topic === operation) {
+        MessagePort.prototype.postMessage = post
+        const receive = this.onmessage
+        this.onmessage = event => {
+          const { data } = event
+          const match = message.t === 'sub'
+            ? data.update?.t === 'snapshot' && data.update.topic === operation
+            : data.t === 'res' && data.id === message.id
+          if (!match) return receive.call(this, event)
+          this.onmessage = receive
+          window.release = () => receive.call(this, event)
+        }
+      }
+      post.call(this, message, ...args)
+    }
+  }, operation)
+}
+
+module.exports = { daemon, fixture, settle, screenshots, screenshotStyle, holdReply }

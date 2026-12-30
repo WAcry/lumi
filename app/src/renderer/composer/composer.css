@@ -23,8 +23,7 @@
   background: var(--paper);
   box-shadow: var(--lift);
   border-radius: var(--r-card);
-  padding: 12px 44px 12px 14px;
-  max-height: 40dvh;
+  padding: 12px 44px 12px 12px;
   max-height: 40cqh;
 }
 .composer-card:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, var(--edge)), 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px -8px rgb(0 0 0 / 14%); }
@@ -52,17 +51,19 @@
   right: 4px;
   top: 4px;
 }
-.composer-settings, .composer-where, .composer-how {
+.composer-settings, .composer-where, .composer-how, .composer-actions {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
 }
-.composer-settings { position: relative; margin-top: 6px; padding-inline: 2px; font-size: 12px; color: var(--muted); }
-.composer-where { flex: 1; }
-.composer-how { margin-left: auto; }
+.composer-settings { position: relative; margin-top: 8px; flex-wrap: wrap; justify-content: end; font-size: 12px; color: var(--muted); }
+.composer-where { flex: 1 1 200px; }
+.composer-how { max-width: 100%; }
+.composer-actions, .composer-how .composer-pill:not([data-field=model]) { flex: none; }
+.composer-pill[data-field=model] span { min-width: 6ch; }
 .composer-pill, .composer-steer {
-  gap: 5px;
+  gap: 4px;
   padding: 0 8px;
   height: 26px;
   min-width: 0;
@@ -104,7 +105,6 @@
   font-size: 13px;
   overflow: auto;
   z-index: 5;
-  animation: pop 120ms var(--ease);
 }
 .choices { position: fixed; width: min(320px, 100cqw); }
 .composer-pop > button, .choices [role=option] {
@@ -129,14 +129,16 @@
 .settings-popup > button svg { margin-left: auto; }
 .settings-popup input { width: 100%; padding: 8px; background: var(--tint); outline: none; border-radius: var(--r-row); }
 .settings-popup[data-field=permission] { padding: 12px; }
-.permission-segments { display: flex; padding: 4px; gap: 4px; border-radius: var(--r-row); background: var(--tint); }
-.permission-segments button { flex: auto; padding: 4px 12px; white-space: nowrap; }
+.permission-segments { display: flex; padding: 4px; gap: 4px; border-radius: var(--r-card); background: var(--tint); }
+.permission-segments button { flex: auto; padding: 4px 12px; border-radius: var(--r-row); white-space: nowrap; }
 .permission-segments button[aria-pressed=true] { box-shadow: var(--shadow); background: var(--paper); }
 .permission-caption { margin: 8px 4px 0; display: flex; align-items: center; gap: 16px; font-size: 12px; color: var(--muted); }
 .permission-caption button { margin-left: auto; white-space: nowrap; padding: 4px; }
 @container (max-width: 640px) {
-  .composer-settings { flex-wrap: wrap; }
   .composer-where { flex-basis: 100%; }
-  .composer-how { max-width: 100%; }
   .permission-segments { flex-wrap: wrap; }
+}
+@container (max-width: 420px) {
+  .composer-pill svg { display: none; }
+  .composer-pill, .composer-steer { padding-inline: 4px; }
 }

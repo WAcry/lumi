@@ -31,7 +31,7 @@
   position: absolute;
   bottom: -5px;
   height: 2px;
-  border-radius: var(--r-control);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--ink) 36%, transparent);
   pointer-events: none;
 }
@@ -52,5 +52,5 @@
 }
 .tile[data-drop=before]:first-child::after { left: -2px; }
 .tile[data-drop=after]::after { left: auto; right: -2px; }
-.pin-target { display: none; padding: 8px 10px; margin: 0 4px; background: var(--hover); border-radius: var(--r-row); }
+.pin-target { display: none; padding: 8px 12px; margin: 0 4px; background: var(--hover); border-radius: var(--r-row); }
 [data-dragging-thread] .pin-target { display: block; }

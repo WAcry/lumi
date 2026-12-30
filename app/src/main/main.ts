@@ -37,7 +37,13 @@ function connect(win: BrowserWindow) {
   port1.on('close', close)
   port1.on('message', ({ data }: { data: ToMain }) => {
     if (data?.t === 'open') {
-      if (typeof data.url === 'string' && /^https?:\/\//i.test(data.url)) void shell.openExternal(data.url)
+      if (typeof data.url !== 'string') return
+      try {
+        const url = new URL(data.url)
+        if (url.host && (url.protocol === 'http:' || url.protocol === 'https:')) {
+          void shell.openExternal(url.href).catch(() => {})
+        }
+      } catch { /* Ignore malformed links. */ }
       return
     }
     const client = clients.get(data?.host)

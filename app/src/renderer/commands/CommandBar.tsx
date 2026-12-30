@@ -75,7 +75,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   }
   function dismiss() {
     dialog.current?.close()
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) setPanel(undefined)
+    setPanel(undefined)
   }
   function go(i: number) {
     setLayout(current => focus(current, i))
@@ -251,7 +251,6 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const label = mode === 'recent' ? '最近线程' : split ? '在右边分屏' : '搜索或新建…'
   return <dialog className="command-bar" ref={dialog} data-mode={mode} aria-label={label}
     onCancel={e => { e.preventDefault(); if (!composing.current) dismiss() }}
-    onTransitionEnd={e => { if (e.target === dialog.current && !dialog.current?.open) setPanel(undefined) }}
     onPointerDown={e => { if (e.target === dialog.current) dismiss() }}>
     {panel && <>
       {mode !== 'recent' && <label className="command-input">

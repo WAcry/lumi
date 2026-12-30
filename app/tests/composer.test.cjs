@@ -6,7 +6,7 @@ const { readFileSync, writeFileSync, readdirSync } = require('node:fs')
 const { setTimeout: delay } = require('node:timers/promises')
 const { address } = require('../dist/main/transport')
 const { Client } = require('../dist/main/client')
-const { fixture } = require('./fixture.cjs')
+const { fixture, settle, holdReply, screenshots: capture } = require('./fixture.cjs')
 
 // Read the actual ledger through a second connection, independent of the renderer.
 async function snapshot(dir, topic, draft) {
@@ -79,22 +79,9 @@ async function setup(t, count = 0) {
   return { ...f, id, other, box, press, text, chip, menu, option, field, inputs, pick, open, openNew, reload, current }
 }
 
-// Tracked files: rewrite them only when asked (LUMI_SCREENSHOTS=1).
-const shots = process.env.LUMI_SCREENSHOTS === '1'
-
-async function screenshots({ app, page }, name) {
-  await page.mouse.move(20, 80)
-  for (const theme of ['light', 'dark']) {
-    await app.evaluate(({ nativeTheme }, theme) => { nativeTheme.themeSource = theme }, theme)
-    await page.emulateMedia({ colorScheme: theme })
-    await page.evaluate(async () => {
-      await document.fonts.ready
-      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
-    })
-    const png = await page.screenshot({ path: shots && 'screenshots/composer' + name + '-' + theme + '.png',
-      scale: 'css', animations: 'disabled' })
-    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 720])
-  }
+async function screenshots(f, name) {
+  await f.page.mouse.move(20, 80)
+  await capture(f, 'composer' + name)
 }
 
 async function pasteImage({ page, press }) {
@@ -189,6 +176,32 @@ test('composer menus, chips, atomic undo, image paste, draft reload and durable 
   assert.deepEqual(f.errors, [])
 })
 
+test('a late send receipt cannot clear the remounted editor draft or its preview', async t => {
+  const f = await setup(t)
+  const { page, id, other, open, text, press, dir, box, errors } = f
+  await text('发送前')
+  await pasteImage(f)
+  await holdReply(page, 'thread.send')
+  await press('Enter')
+  await page.waitForFunction(() => !!window.release)
+  await open(other)
+  await open()
+  await box.focus()
+  await press('Control+a')
+  await text('新草稿')
+  const draft = await until(async () => {
+    const parts = await snapshot(dir, null, id)
+    return parts[0]?.text === '新草稿' && parts
+  })
+  const image = draft.at(-1)
+  assert.equal(image.kind, 'image')
+  await page.evaluate(() => window.release())
+  await settle(page)
+  assert.deepEqual(await snapshot(dir, null, id), draft)
+  assert.ok(await page.evaluate(key => !!sessionStorage.getItem(key), image.id))
+  assert.deepEqual(errors, [])
+})
+
 test('late file results, debounced draft save and renamed reference', async t => {
   const { page, text, press, menu, pick, chip, cli, other, errors } = await setup(t)
   // Hold the first request at the port. Both responses come from the real daemon.
@@ -214,6 +227,54 @@ test('late file results, debounced draft save and renamed reference', async t =>
   await pick('@tests', 'thread')
   cli('rename', other, 'regression')
   await chip('thread').filter({ hasText: 'regression' }).waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('360px settings keep their labels and actions in both themes, running and idle', async t => {
+  const { page, cli, id, field, errors } = await setup(t)
+  await page.locator('.tile').evaluate(el => { el.style.width = '360px' })
+  cli('send', id, 'script:stream')
+  await page.locator('[data-writing=true]').waitFor()
+  for (const [kind, name] of [['model', 'echo-plus'], ['effort', 'high'], ['permission', '自动接受编辑']]) {
+    await field(kind).click()
+    await page.locator('.settings-popup').getByRole('button', { name, exact: true }).click()
+    await field(kind).getByText(name).waitFor()
+  }
+  await page.keyboard.press('Escape')
+  for (const running of [true, false]) {
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme })
+      await settle(page)
+      const values = await page.locator('.composer-how .composer-pill').evaluateAll(pills => pills.map(pill => {
+        const text = pill.querySelector('span')
+        return [text.innerText, text.scrollWidth <= text.clientWidth, pill.querySelector('.dot')?.title]
+      }))
+      assert.deepEqual(values, ['echo-plus', 'high', '自动接受编辑'].map(value =>
+        [value, true, running ? '下一回合生效' : undefined]))
+      assert.ok(await page.locator('.composer-settings').evaluate(el => {
+        const button = el.querySelector('.composer-send').getBoundingClientRect()
+        const row = el.getBoundingClientRect()
+        return el.clientWidth === el.scrollWidth && row.right - button.right <= 4 && row.bottom === button.bottom
+      }))
+    }
+    // Exercise wrapping with a label longer than the fake adapter's catalog.
+    assert.ok(await page.locator('.composer-settings').evaluate(el => {
+      const model = el.querySelector('[data-field=model] span')
+      const bdi = model.querySelector('bdi')
+      const label = bdi.textContent
+      bdi.textContent = label.repeat(8)
+      const fits = el.scrollWidth === el.clientWidth && model.scrollWidth > model.clientWidth &&
+        model.clientWidth >= parseFloat(getComputedStyle(model).minWidth) &&
+        el.querySelector('.composer-send').getBoundingClientRect().top > model.getBoundingClientRect().bottom
+      bdi.textContent = label
+      return fits
+    }))
+    if (running) {
+      await page.getByRole('switch').waitFor()
+      await page.getByRole('button', { name: '停止', exact: true }).click()
+      await page.getByRole('button', { name: '发送', exact: true }).waitFor()
+    }
+  }
   assert.deepEqual(errors, [])
 })
 
@@ -374,7 +435,7 @@ test('running turn uses steer preference and observed turn for interrupt', async
   assert.equal(await toggle.getAttribute('aria-checked'), 'true')
   await page.getByRole('button', { name: '模型' }).click()
   await page.getByRole('button', { name: 'echo-plus' }).click()
-  await page.getByLabel('下回合生效').waitFor()
+  await page.getByLabel('下一回合生效').waitFor()
   await toggle.click()
   await f.reload()
   await page.locator('[role=switch][aria-checked=false]').waitFor()
@@ -427,7 +488,8 @@ test('trusted 1 MiB log paste stays editable and intact', async t => {
     assert(result.trusted && Number.isFinite(result.sync))
     if (i) samples.push(result)
     assert(await box.evaluate(node => node.clientHeight > 1000))
-    assert(await page.locator('.composer-card').evaluate(card => card.clientHeight <= innerHeight * .4))
+    assert(await page.locator('.composer-card').evaluate(card =>
+      Math.abs(card.getBoundingClientRect().height - card.closest('.pane').clientHeight * .4) < 1))
     await press('Control+a')
     await press('Control+c')
     assert(await page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll('\r\n', '\n') === window.payload))

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { test } = require('node:test')
-const { fixture, settle, screenshots } = require('./fixture.cjs')
+const { fixture, settle, screenshots, screenshotStyle } = require('./fixture.cjs')
 
 // Tracked files: rewrite them only when asked (LUMI_SCREENSHOTS=1).
 const shots = process.env.LUMI_SCREENSHOTS === '1'
@@ -29,7 +29,7 @@ test('private lumid, renderer isolation, reconnect and resume', async t => {
   await page.evaluate(() => {
     const tree = document.querySelector('.tree')
     new MutationObserver(() => {
-      if (tree.textContent.includes('重连中') && tree.textContent.includes('状态未知')) window.sawDisconnect = true
+      if (tree.textContent.includes('重连中') && tree.querySelector('.thread[data-dim=true]')?.textContent.includes('状态未知')) window.sawDisconnect = true
     }).observe(tree, { subtree: true, childList: true, characterData: true })
   })
   await stop()
@@ -54,10 +54,17 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   await page.locator('[data-kind=attention] .badge').getByText('2').waitFor()
   await page.locator('[data-kind=thread]').filter({ hasText: 'reviewer' }).getByText('运行中').waitFor()
   assert.equal(await page.locator('[data-kind=thread]').count(), 30)
+  // No input was sent to this seeded idle thread, so its session is unloaded.
+  assert.equal(await page.locator('.thread').filter({ hasText: 'refactor auth' }).getAttribute('data-dim'), 'false')
   await parent.click()
   await request.hover()
   await request.getByText('允许').waitFor()
   await screenshots(f, 'threads')
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme })
+    const ink = await page.locator('.badge, .actions .allow').evaluateAll(els => els.map(el => getComputedStyle(el).color))
+    assert.deepEqual(ink, ['rgb(36, 24, 5)', 'rgb(36, 24, 5)'])
+  }
   await keys('Control+s')
   await page.locator('[data-collapsed=true]').waitFor()
   await settle(page)
@@ -132,6 +139,34 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   assert.deepEqual(errors, [])
 })
 
+test('trust, full-access consent and approval labels agree throughout Electron', async t => {
+  const { page, cli, seeded, errors } = await fixture(t, 30)
+  const id = seeded[2].id
+  await threadRow(page, id).click()
+  for (const [script, title, action] of [
+    ['script:trust', '信任此工作目录？', '信任'],
+    ['consent', '允许不经询问直接运行？', '允许'],
+    ['script:approve', 'Shell: npm test', '允许'],
+  ]) {
+    cli('send', id, script)
+    const item = page.locator('.row[data-kind=request][data-thread="' + id + '"]')
+    await item.waitFor()
+    assert.equal(await item.locator('.what').innerText(), title)
+    assert.ok((await item.locator('.what').getAttribute('title')).includes(title))
+    assert.equal(await item.locator('.allow').innerText(), action)
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    await page.locator('.command-request').filter({ hasText: title }).waitFor()
+    await page.keyboard.press('Escape')
+    const card = page.locator('.decision')
+    await card.locator('strong').waitFor()
+    assert.equal(await card.locator('strong').innerText(), title)
+    await card.getByRole('button', { name: action }).click()
+    await page.locator('.notice').filter({ hasText: '已' + action + ' · ' + title }).waitFor()
+    await item.waitFor({ state: 'detached' })
+  }
+  assert.deepEqual(errors, [])
+})
+
 test('2,000 thread scroll in Electron', async t => {
   const { page, errors } = await fixture(t, 2000)
   const tree = page.getByRole('tree')
@@ -192,6 +227,119 @@ async function send(page, text) {
   await page.locator('.user-message').filter({ hasText: text }).last().waitFor()
 }
 
+test('one pixel up from the scrollbar leaves follow until the reader returns', async t => {
+  const { page, cli, seeded, errors } = await fixture(t, 8)
+  const id = seeded[0].id
+  cli('send', id, 'script:long 5')
+  await threadRow(page, id).click()
+  const box = page.locator('.transcript')
+  await box.getByText(/第 5 批验证完成/).waitFor()
+  await settle(page)
+  const before = await box.evaluate(el => el.scrollTop)
+  assert.ok(before > 0)
+  const { x, y, width, height } = await box.boundingBox()
+  await page.mouse.move(x + width - 5, y + height - 24)
+  await page.mouse.down()
+  await page.mouse.move(x + width - 5, y + height - 25)
+  await page.mouse.up()
+  await settle(page)
+  const delta = before - await box.evaluate(el => el.scrollTop)
+  assert.ok(delta === 1 || delta === 2, 'scrollbar moved ' + delta)
+  await page.locator('.latest').click()
+  await settle(page)
+  assert.equal(await box.evaluate(el => el.scrollTop), before)
+  assert.equal(await page.locator('.latest').count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('transcript keys and wheel respect controls, composition and nested scrolling', async t => {
+  const { page, cli, seeded, errors } = await fixture(t, 8)
+  const id = seeded[0].id
+  cli('send', id, 'script:long 8')
+  await threadRow(page, id).click()
+  const box = page.locator('.transcript')
+  await box.getByText(/第 8 批验证完成/).waitFor()
+  await send(page, 'script:approve')
+  const input = box.getByLabel('拒绝原因')
+  await input.fill('请检查')
+  await input.press('Home')
+  await settle(page)
+  const latest = page.locator('.latest')
+  assert.equal(await latest.count(), 0)
+  await box.evaluate(el => {
+    const home = new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })
+    home.preventDefault()
+    el.dispatchEvent(home)
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true, isComposing: true }))
+    const detail = el.querySelector('.detail')
+    detail.style.maxHeight = '64px'
+    detail.textContent = '检查项目\n'.repeat(30)
+    detail.tabIndex = 0
+    detail.scrollTop = 200
+  })
+  await settle(page)
+  const detail = box.locator('.detail')
+  await detail.hover()
+  await page.mouse.wheel(0, -40)
+  await page.waitForFunction(() => document.querySelector('.detail').scrollTop < 200)
+  await detail.press('Home')
+  await page.waitForFunction(() => document.querySelector('.detail').scrollTop === 0)
+  assert.equal(await latest.count(), 0)
+  // A synthetic key has no native scroll. Resume must work without a scroll event.
+  await box.dispatchEvent('keydown', { key: 'Home' })
+  await latest.click()
+  await latest.waitFor({ state: 'detached' })
+  await box.press('Home')
+  await latest.waitFor()
+  await page.waitForFunction(() => document.querySelector('.transcript').scrollTop === 0)
+  await latest.click()
+  await latest.waitFor({ state: 'detached' })
+  assert.deepEqual(errors, [])
+})
+
+test('End resumes following the live transcript through later streaming growth', async t => {
+  const { page, cli, seeded, errors } = await fixture(t, 8)
+  const id = seeded[0].id
+  cli('send', id, 'script:long 10')
+  await threadRow(page, id).click()
+  const box = page.locator('.transcript')
+  await box.getByText(/第 10 批验证完成/).waitFor()
+  await send(page, 'script:stream')
+  await box.locator('[data-writing=true]').waitFor()
+  await box.evaluate(el => { el.scrollTop -= 320 })
+  await page.locator('.latest').waitFor()
+  const height = await box.evaluate(el => el.scrollHeight)
+  await box.press('End')
+  await page.waitForFunction(h => document.querySelector('.transcript').scrollHeight > h + 240, height)
+  assert.equal(await box.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight), 0)
+  assert.equal(await page.locator('.latest').count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('external links require a web host and a failed launch is handled', async t => {
+  const { page, app, cli, seeded, errors } = await fixture(t, 8)
+  const id = seeded[0].id
+  cli('send', id, 'script:markdown')
+  await threadRow(page, id).click()
+  await app.evaluate(({ shell }) => {
+    globalThis.links = []
+    process.on('unhandledRejection', error => globalThis.links.push(error.message))
+    shell.openExternal = async url => {
+      globalThis.links.push(url)
+      throw Error('launch failed')
+    }
+  })
+  await page.locator('.markdown a').first().evaluate(link => {
+    for (const url of ['https://', 'http://?q', 'https://bad host/', 'file:///example', 'https://example.org/']) {
+      link.setAttribute('href', url)
+      link.click()
+    }
+  })
+  await settle(page)
+  assert.deepEqual(await app.evaluate(() => globalThis.links), ['https://example.org/'])
+  assert.deepEqual(errors, [])
+})
+
 test('conversation, Markdown, tools, changes, decisions and stop in Electron', async t => {
   const f = await fixture(t, 8)
   const { page, cli, seeded, errors } = f
@@ -202,7 +350,7 @@ test('conversation, Markdown, tools, changes, decisions and stop in Electron', a
   const screenshot = async name => {
     await page.mouse.move(600, 20)
     await settle(page)
-    await page.screenshot({ path: shots && 'screenshots/pane-' + name + '.png', scale: 'css', animations: 'disabled' })
+    await page.screenshot({ path: shots && 'screenshots/pane-' + name + '.png', scale: 'css', animations: 'disabled', style: screenshotStyle })
   }
   await pane.locator('.shiki').nth(2).waitFor()
   await pane.locator('.turn').waitFor()

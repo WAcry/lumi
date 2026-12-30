@@ -6,7 +6,7 @@ const { createConnection } = require('node:net')
 const { setTimeout: delay } = require('node:timers/promises')
 const { address } = require('../dist/main/transport')
 const { Client } = require('../dist/main/client')
-const { daemon, fixture, settle, screenshots } = require('./fixture.cjs')
+const { daemon, fixture, settle, screenshots, holdReply } = require('./fixture.cjs')
 
 const row = (page, id) => page.locator('.row[data-kind=thread][data-thread="' + id + '"]').last()
 const pane = (page, id) => page.locator('.pane[data-thread="' + id + '"]')
@@ -210,8 +210,9 @@ test('four visible panes stream concurrently without losing the bottom', async t
 })
 
 test('header moves, centre replaces, file drop on transcript, chip pins, edge scroll', async t => {
-  const { page, errors, seeded } = await fixture(t, 8)
+  const { page, errors, seeded, cli } = await fixture(t, 8)
   const [a, b, c, d] = seeded.map(s => s.id)
+  cli('send', c, 'echo')
   await row(page, a).click()
   await row(page, b).click({ modifiers: ['Control'] })
   await drag(page, pane(page, b).locator('.pane-header'), 260, 300)
@@ -220,6 +221,7 @@ test('header moves, centre replaces, file drop on transcript, chip pins, edge sc
   await drag(page, row(page, c), 400, 300)
   await page.mouse.up()
   await pane(page, c).locator('.cm-content').waitFor()
+  await pane(page, c).locator('.turn').waitFor()
   assert.deepEqual(await order(page), [c, a])
   const cdp = await page.context().newCDPSession(page)
   for (const type of ['dragEnter', 'dragOver', 'drop']) {
@@ -242,6 +244,79 @@ test('header moves, centre replaces, file drop on transcript, chip pins, edge sc
   await page.waitForFunction(() => document.querySelector('.strip').scrollLeft > 180)
   await page.keyboard.press('Escape')
   await page.mouse.up()
+  assert.deepEqual(errors, [])
+})
+
+test('a file drop survives the first snapshot replacing the drag target', async t => {
+  const { page, errors, seeded, cli } = await fixture(t, 8)
+  const id = seeded[0].id
+  cli('send', id, 'echo')
+  await holdReply(page, 'thread/' + id)
+  await row(page, id).click()
+  await page.locator('.cm-content').waitFor()
+  await page.waitForFunction(() => !!window.release)
+  const cdp = await page.context().newCDPSession(page)
+  const dispatch = type => cdp.send('Input.dispatchDragEvent', { type, x: 420, y: 300,
+    data: { items: [], files: [resolve('package.json')], dragOperationsMask: 1 } })
+  await dispatch('dragEnter')
+  await dispatch('dragOver')
+  await page.evaluate(() => window.release())
+  await page.locator('.turn').waitFor()
+  const files = page.locator('.chip[data-kind=file]')
+  assert.equal(await files.count(), 0)
+  await dispatch('drop')
+  await settle(page)
+  assert.equal(await files.count(), 1)
+  assert.deepEqual(errors, [])
+})
+
+test('inbox and message jumps leave a following live transcript before positioning', async t => {
+  const { page, seeded, errors, dir } = await fixture(t, 30)
+  const thread = seeded[0].id
+  const client = await connect(t, dir)
+  const message = await client.command('thread.send', { to: thread, message: 'approval-history' })
+  const inbox = page.locator('.row[data-kind=request][data-thread="' + thread + '"]')
+  await inbox.waitFor()
+  await row(page, thread).click()
+  const box = page.locator('.transcript')
+  const last = box.getByText('第 70 批验证完成', { exact: false })
+  await last.waitFor()
+  await settle(page)
+  await inbox.click()
+  await box.locator('.decision button:focus').waitFor()
+  await settle(page)
+  assert.ok(+(await anchor(box)).id < 10)
+  await page.locator('.latest').click()
+  await last.waitFor()
+  await settle(page)
+  await page.evaluate(detail => window.dispatchEvent(new CustomEvent('lumi-open', { detail })),
+    { host: '', thread, message })
+  await box.getByText('approval-history').waitFor()
+  await settle(page)
+  assert.ok(+(await anchor(box)).id < 10)
+  await page.locator('.latest').waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('a single scroll to a history window end loads forward without following the live tail', async t => {
+  const { page, errors } = await fixture(t, 8, '', async (cli, env, seeded) => {
+    const thread = seeded[0].id
+    await history(cli, thread, 160)
+    const client = await connect(t, env.LUMI_HOME)
+    const pane = { host: '', thread, view: 'chat', anchor: { id: '165', seq: 165, offset: 0 } }
+    await client.command('prefs.put', { key: 'layout', value: { panes: [pane], focused: 0, scroll: 0 } })
+  })
+  const box = page.locator('.transcript[data-first="65"]')
+  await box.locator('[data-id="165"]').waitFor()
+  await settle(page)
+  await box.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await box.locator('[data-id="265"]').waitFor({ state: 'attached' })
+  await settle(page)
+  const top = +(await anchor(box)).id
+  assert.ok(top > 225 && top < 265, 'lost the history window at ' + top)
+  await page.locator('.latest').click()
+  await box.locator('[data-id="800"]').waitFor()
+  await page.locator('.latest').waitFor({ state: 'detached' })
   assert.deepEqual(errors, [])
 })
 
