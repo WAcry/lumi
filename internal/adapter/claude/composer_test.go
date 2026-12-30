@@ -18,9 +18,10 @@ func TestDelivery(t *testing.T) {
 	if err != nil || c.pasting || c.input.Steer || c.Command != "plugin:test" || c.Args["text"] != "Check thr_example mcp__srv__tool" {
 		t.Fatalf("%+v %v", c, err)
 	}
-	in.Parts = append(parts, core.Part{Kind: core.PartFile, Path: "C:/a b"}, core.Part{Kind: core.PartImage, Path: "C:/pic.png"})
+	in.Parts = append(parts, core.Part{Kind: core.PartFile, Path: "C:/a b"},
+		core.Part{Kind: core.PartDirectory, Path: "C:/src"}, core.Part{Kind: core.PartImage, Path: "C:/pic.png"})
 	c, err = delivery(in)
-	if err != nil || !c.pasting || c.Args["text"] != `/plugin:test Check thr_example mcp__srv__tool @"C:/a b" @C:/pic.png` {
+	if err != nil || !c.pasting || c.Args["text"] != `/plugin:test Check thr_example mcp__srv__tool @"C:/a b" @C:/src @C:/pic.png` {
 		t.Fatalf("%+v %v", c, err)
 	}
 	s := testSession()

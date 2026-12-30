@@ -6,7 +6,7 @@ const { readFileSync, writeFileSync, readdirSync } = require('node:fs')
 const { setTimeout: delay } = require('node:timers/promises')
 const { address } = require('../dist/main/transport')
 const { Client } = require('../dist/main/client')
-const { fixture, settle, holdReply, screenshots: capture } = require('./fixture.cjs')
+const { fixture, settle, holdReply, pasteImage, screenshots: capture } = require('./fixture.cjs')
 
 // Read the actual ledger through a second connection, independent of the renderer.
 async function snapshot(dir, topic, draft) {
@@ -84,25 +84,6 @@ async function screenshots(f, name) {
   await capture(f, 'composer' + name)
 }
 
-async function pasteImage({ page, press }) {
-  await page.evaluate(async () => {
-    const canvas = document.createElement('canvas')
-    canvas.width = 128
-    canvas.height = 88
-    const ctx = canvas.getContext('2d')
-    ctx.fillStyle = '#f9e4d7'
-    ctx.fillRect(0, 0, 128, 88)
-    ctx.fillStyle = '#fff'
-    ctx.fillRect(12, 12, 104, 64)
-    ctx.fillStyle = '#d97a4a'
-    for (const [i, height] of [12, 28, 20, 44, 32].entries()) ctx.fillRect(24 + i * 17, 68 - height, 12, height)
-    const png = await new Promise(resolve => canvas.toBlob(resolve))
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
-  })
-  await press('Control+v')
-  await page.locator('.chip[data-kind=image] img').waitFor()
-}
-
 test('composer menus, chips, atomic undo, image paste, draft reload and durable parts', async t => {
   const f = await setup(t)
   const { page, box, text, menu, option, press, pick, chip, other, inputs } = f
@@ -135,7 +116,7 @@ test('composer menus, chips, atomic undo, image paste, draft reload and durable 
   await text(' 核对，再请 ')
   await pick('@tsts', 'thread')
   assert.equal(await chip('thread').innerText(), 'tests')
-  await pasteImage(f)
+  await pasteImage(page)
   await text(' 通知 @')
   await option('thread').waitFor()
   await option('file').waitFor()
@@ -155,7 +136,14 @@ test('composer menus, chips, atomic undo, image paste, draft reload and durable 
   await chip('image').waitFor()
   await box.focus()
   await press('Control+End')
-  await text('维护者')
+  await text('维护者并更新 ')
+  await pick('@src', 'directory', 'click')
+  const chips = parent => page.locator(parent + ' .chip:not([data-kind=image])').evaluateAll(nodes =>
+    nodes.map(el => [el.dataset.kind, el.innerText, el.querySelector('svg')?.outerHTML ?? el.querySelector('.dot')?.style.backgroundColor]))
+  const original = await chips('.composer')
+  assert.deepEqual(original.map(([kind]) => kind), ['skill', 'file', 'tool', 'thread', 'directory'])
+  assert.ok(original.every(([, , icon]) => icon))
+  const src = await chip('image').locator('img').getAttribute('src')
   await press('Enter')
   await page.locator('.cm-placeholder').waitFor()
   const stored = await until(async () => (await inputs()).find(e => e.parts?.length))
@@ -171,8 +159,23 @@ test('composer menus, chips, atomic undo, image paste, draft reload and durable 
     { kind: 'tool', name: 'lookup', server: 'demo' },
     { kind: 'text', text: ' 核对，再请 ' },
     { kind: 'thread', id: other },
-    { kind: 'text', text: ' 通知 维护者' },
+    { kind: 'text', text: ' 通知 维护者并更新 ' },
+    { kind: 'directory', path: resolve('src') },
   ])
+  const bubble = page.locator('.user-message').filter({ hasText: '维护者' })
+  const preview = bubble.locator('.chip[data-kind=image]')
+  await preview.locator('img').evaluate(el => el.decode())
+  assert.equal(await preview.locator('img').getAttribute('src'), src)
+  assert.deepEqual(await chips('.user-message'), original)
+  await bubble.getByRole('button', { name: 'tests' }).click()
+  await page.locator('.pane[data-thread="' + other + '"] .cm-content').waitFor()
+  await f.reload()
+  await preview.locator('img').waitFor()
+  await page.evaluate(id => sessionStorage.removeItem(id), image.id)
+  await f.reload()
+  await preview.locator('svg').waitFor()
+  assert.equal(await preview.innerText(), image.name)
+  assert.equal(await preview.locator('img').count(), 0)
   assert.deepEqual(f.errors, [])
 })
 
@@ -180,7 +183,7 @@ test('a late send receipt cannot clear the remounted editor draft or its preview
   const f = await setup(t)
   const { page, id, other, open, text, press, dir, box, errors } = f
   await text('发送前')
-  await pasteImage(f)
+  await pasteImage(page)
   await holdReply(page, 'thread.send')
   await press('Enter')
   await page.waitForFunction(() => !!window.release)
@@ -305,6 +308,7 @@ test('configure, command, partial tools, new thread draft and creation', async t
   await page.locator('.cm-placeholder').waitFor()
   const command = await until(async () => (await inputs()).find(e => e.parts?.length))
   assert.deepEqual(command.parts[0], { kind: 'command', name: 'compact' })
+  await page.locator('.user-message .chip[data-kind=command] svg').waitFor()
   await set('model', '默认')
   assert.equal((await summary(id)).settings.model, undefined)
   await f.openNew()
@@ -415,8 +419,9 @@ test('thread and disk file drops use actual coordinates and absolute paths', asy
   assert.equal(await box.textContent(), 'Left Right')
   await press('Control+y')
   await chip('thread').waitFor()
-  await drop({ items: [], files: [resolve('package.json')] }, x, y)
+  await drop({ items: [], files: [resolve('package.json'), resolve('src')] }, x, y)
   await chip('file').waitFor()
+  await chip('directory').waitFor()
   // A real disk image crossing two frame boundaries. Check both removal and bytes.
   const large = Buffer.alloc(2 ** 21 + 15)
   Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64').copy(large)
@@ -433,6 +438,7 @@ test('thread and disk file drops use actual coordinates and absolute paths', asy
   const stored = await until(async () => (await inputs()).find(e => e.parts?.length))
   assert.deepEqual(stored.parts, [
     { kind: 'text', text: 'Left ' }, { kind: 'file', path: resolve('package.json') },
+    { kind: 'text', text: ' ' }, { kind: 'directory', path: resolve('src') },
     { kind: 'thread', id: other }, { kind: 'text', text: 'Right' },
   ])
   assert.deepEqual(errors, [])

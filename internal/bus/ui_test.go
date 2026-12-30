@@ -81,6 +81,7 @@ func TestPartsValidationAndSend(t *testing.T) {
 			{}, {skill, command}, {command, skill}, {{Kind: core.PartText, Text: "hello"}, command},
 			{{Kind: core.PartThread, ID: string(core.NewThreadID())}},
 			{{Kind: core.PartFile, Path: "relative"}},
+			{{Kind: core.PartDirectory, Path: "relative"}},
 			{{Kind: core.PartImage, Path: r.path}},
 			{{Kind: core.PartTool, Name: "missing server"}},
 			{{Kind: "invalid"}}, {{Kind: core.PartText, Text: strings.Repeat("a", MaxMessage+1)}},
@@ -284,13 +285,16 @@ func TestTrustApprovalBeforeReady(t *testing.T) {
 }
 
 func TestBusyClaudeAttachmentsWait(t *testing.T) {
-	c := change{State: ledger.State{Pending: []Message{{From: User, To: "test", State: ledger.Stored, Urgent: true, Parts: []core.Part{{Kind: core.PartFile}}}}}}
-	thread := Thread{ID: "test", Harness: core.HarnessClaude, State: ledger.Running}
-	if batch, _ := c.batch(thread); len(batch) != 0 {
-		t.Fatal("steered file")
-	}
-	thread.State = ledger.Idle
-	if batch, _ := c.batch(thread); len(batch) != 1 {
-		t.Fatal("lost file")
+	for _, kind := range []core.PartKind{core.PartFile, core.PartDirectory, core.PartImage} {
+		msg := Message{From: User, To: "test", State: ledger.Stored, Urgent: true, Parts: []core.Part{{Kind: kind}}}
+		c := change{State: ledger.State{Pending: []Message{msg}}}
+		thread := Thread{ID: "test", Harness: core.HarnessClaude, State: ledger.Running}
+		if batch, _ := c.batch(thread); len(batch) != 0 {
+			t.Fatal("steered", kind)
+		}
+		thread.State = ledger.Idle
+		if batch, _ := c.batch(thread); len(batch) != 1 {
+			t.Fatal("lost", kind)
+		}
 	}
 }

@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef } from 'react'
-import { ChevronRight, File, Folder, Plug, Server, Sparkle, SquareSlash } from 'lucide-react'
+import { ChevronRight, Server } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
 import { fuzzy } from '../fuzzy'
 import { color, hasTerminal, instanceName } from '../../shared/sidebar'
-import { flags, label, list, replace, type Chip, type Target } from './parts'
+import { flags, icons as chipIcons, label, list, replace, type Chip, type Target } from './parts'
 
 function query(view: EditorView) {
   const { from, to } = view.state.selection.main
@@ -17,7 +17,7 @@ function query(view: EditorView) {
   return { trigger, q, from: from - q.length - 1, to }
 }
 
-const icons = { file: File, directory: Folder, server: Server, tool: Plug, skill: Sparkle, command: SquareSlash }
+const icons = { ...chipIcons, server: Server }
 type Item = {
   kind: keyof typeof icons | 'thread'
   name: string
@@ -45,7 +45,7 @@ async function files(t: Target, q: string): Promise<Item[]> {
   const sep = t.cwd.includes('\\') ? '\\' : '/'
   return (results ?? []).map(({ path, type }) => ({
     kind: type, name: path, detail: type === 'file' ? '文件' : '目录',
-    chip: { kind: 'file', path: t.cwd.replace(/[\\/]$/, '') + sep + path.replaceAll('/', sep) },
+    chip: { kind: type, path: t.cwd.replace(/[\\/]$/, '') + sep + path.replaceAll('/', sep) },
   }))
 }
 

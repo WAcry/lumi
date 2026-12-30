@@ -1,5 +1,6 @@
 import { createRoot, type Root } from 'react-dom/client'
-import { File, Plug, Sparkle, SquareSlash } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { File, Folder, Image as ImageIcon, Plug, Sparkle, SquareSlash } from 'lucide-react'
 import { EditorState, StateEffect, StateField, type Range } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import { invertedEffects, isolateHistory } from '@codemirror/commands'
@@ -12,7 +13,7 @@ import './chips.css'
 export type ImagePart = { kind: 'image', id: string, name: string, path?: string }
 export type Chip =
   | { kind: 'thread', id: string }
-  | { kind: 'file', path: string }
+  | { kind: 'file' | 'directory', path: string }
   | { kind: 'skill', name: string, path: string }
   | { kind: 'tool', name: string, server: string }
   | { kind: 'command', name: string }
@@ -43,40 +44,53 @@ export function list({ store, host, instance, cwd, thread }: Target, kinds: stri
   return store.bridge.command<{ items: Capability[], partial?: boolean }>(host, 'caps.list', { ...scope, kinds, server })
 }
 
-export function label(part: Inline, target: Target) {
+type Display = Pick<Target, 'threads' | 'status' | 'cwd'>
+
+export function label(part: Inline, target: Display) {
   switch (part.kind) {
     case 'text': return part.text
     case 'thread': return target.threads.get(part.id)?.name || part.id
     case 'tool': return part.server + ' · ' + part.name
     case 'command': return '/' + part.name
     case 'skill': return part.name
-    case 'file': {
-      const base = target.cwd.replaceAll('\\', '/').replace(/\/$/, '') + '/'
+    case 'file':
+    case 'directory': {
+      if (!target.cwd) return part.path
+      const base = target.cwd.replaceAll('\\', '/').replace(/\/?$/, '/')
       const path = part.path.replaceAll('\\', '/')
-      return target.cwd && path.startsWith(base) ? path.slice(base.length) : part.path
+      const inside = /^[A-Za-z]:|^\/\//.test(base)
+        ? path.toLowerCase().startsWith(base.toLowerCase()) : path.startsWith(base)
+      return inside ? path.slice(base.length) : part.path
     }
   }
 }
 
-const icons = { file: File, skill: Sparkle, tool: Plug, command: SquareSlash }
+export const icons = { file: File, directory: Folder, skill: Sparkle, tool: Plug, command: SquareSlash }
 const roots = new WeakMap<HTMLElement, { root: Root, part: Chip }>()
 
-function renderChip(root: Root, part: Chip, target: Target) {
+export function ChipContent({ part, target }: { part: Chip, target: Display }) {
   const text = label(part, target)
   if (part.kind === 'thread') {
     const dot = color(target.threads.get(part.id), target.status)
-    root.render(<><span className="dot" style={{ backgroundColor: dot }} />{text}</>)
-  } else {
-    const Icon = icons[part.kind]
-    root.render(<><Icon size={13} strokeWidth={1.75} />{text}</>)
+    return <><span className="dot" style={{ backgroundColor: dot }} />{text}</>
   }
+  const Icon = icons[part.kind]
+  return <><Icon size={13} strokeWidth={1.75} />{text}</>
+}
+
+export function ImageChip({ image, children }: { image: ImagePart, children?: ReactNode }) {
+  const src = sessionStorage.getItem(image.id)
+  return <span className="chip" data-kind="image" title={image.name}>
+    {src ? <img src={src} alt={image.name} /> : <><ImageIcon size={13} />{image.name}</>}
+    {children}
+  </span>
 }
 
 // A rename, new instance colors or a different cwd changes presentation only.
 export function refreshLabels(parent: HTMLElement, target: Target) {
   for (const node of parent.querySelectorAll<HTMLElement>('.chip')) {
     const entry = roots.get(node)
-    if (entry) renderChip(entry.root, entry.part, target)
+    if (entry) entry.root.render(<ChipContent part={entry.part} target={target} />)
   }
 }
 
@@ -98,7 +112,7 @@ class ChipWidget extends WidgetType {
         dragThread(e.dataTransfer!, target.host, part.id)
       }
     }
-    renderChip(root, part, target)
+    root.render(<ChipContent part={part} target={target} />)
     return node
   }
   destroy(node: HTMLElement) { queueMicrotask(() => roots.get(node)?.root.unmount()) }
@@ -189,7 +203,7 @@ export function flags(state: EditorState) {
       if (invocation || state.sliceDoc(0, it.from).trim()) invalid = true
       invocation = true
     }
-    file ||= kind === 'file'
+    file ||= kind === 'file' || kind === 'directory'
     reference = true
     it.next()
   }

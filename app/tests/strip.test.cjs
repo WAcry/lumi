@@ -64,12 +64,23 @@ async function drag(page, source, x, y) {
   await page.mouse.move(x, y)
 }
 
-async function resize(page, i, delta) {
+async function resize({ page, app }, i, delta) {
   const gap = page.locator('.gap').nth(i)
   await gap.hover()
   const { x, width } = await gap.boundingBox()
   const before = (await widths(page))[i]
   await page.mouse.move(x + width / 2, 300)
+  // A real cursor moving over or leaving the Electron window reports no
+  // buttons and releases Chromium's capture mid-drag. Playwright's moves
+  // carry the left button. Isolate just this gesture from desktop motion.
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].webContents
+    function isolate(event, mouse) {
+      if (mouse.type === 'mouseUp') contents.off('before-mouse-event', isolate)
+      if (mouse.button === 'none' && (mouse.type === 'mouseMove' || mouse.type === 'mouseLeave')) event.preventDefault()
+    }
+    contents.on('before-mouse-event', isolate)
+  })
   await page.mouse.down()
   await page.mouse.move(x + width / 2 + delta, 300, { steps: 5 })
   await page.waitForFunction(([i, w]) => document.querySelectorAll('.pane')[i].getBoundingClientRect().width === w,
@@ -94,11 +105,11 @@ test('two panes, live resize, drag hints, overflowing strip, keyboard and new pa
   assert.equal(await page.locator('.strip-indicator').isVisible(), false)
   await page.mouse.move(600, 20)
   await screenshots(f, 'strip-two')
-  await resize(page, 0, 80)
+  await resize(f, 0, 80)
   assert.deepEqual(await widths(page), [left + 80, right])
   await page.locator('.gap').dblclick()
   assert.deepEqual(await widths(page), [left + 40, right + 40])
-  await resize(page, 0, -240)
+  await resize(f, 0, -240)
   assert.deepEqual(await widths(page), [360, right + 40])
 
   const gap = await page.locator('.gap').boundingBox()
@@ -131,11 +142,11 @@ test('two panes, live resize, drag hints, overflowing strip, keyboard and new pa
   await page.keyboard.press('Control+s')
   await page.waitForFunction(() => document.querySelector('main').clientWidth === innerWidth - 12)
   await settle(page)
-  await resize(page, 1, -202)
+  await resize(f, 1, -202)
   await page.keyboard.press('Control+Alt+ArrowRight')
   await page.keyboard.press('Control+Alt+ArrowRight')
   await page.locator('.strip').evaluate(el => { el.scrollLeft += 160 })
-  await resize(page, 2, -202)
+  await resize(f, 2, -202)
   await page.locator('.strip').evaluate(el => { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2 })
   await page.mouse.move(600, 20)
   await screenshots(f, 'strip-four')
@@ -321,7 +332,8 @@ test('a single scroll to a history window end loads forward without following th
 })
 
 test('viewport resize while pinned, older record and layout survive an Electron restart', async t => {
-  const { page, launch, cli, errors, dir, seeded } = await fixture(t, 8)
+  const f = await fixture(t, 8)
+  const { page, launch, cli, errors, dir, seeded } = f
   const client = await connect(t, dir)
   const [a, b, c] = seeded.map(s => s.id)
   await history(cli, a, 160)
@@ -336,7 +348,7 @@ test('viewport resize while pinned, older record and layout survive an Electron 
   assert.ok(await box.evaluate(el => el.clientHeight) < height)
   assert.equal(await gap(), 0)
   await row(page, b).click({ modifiers: ['Control'] })
-  await resize(page, 0, 60)
+  await resize(f, 0, 60)
   await settle(page)
   assert.equal(await gap(), 0)
   const first = Number(await box.getAttribute('data-first'))

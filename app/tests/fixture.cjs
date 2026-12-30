@@ -188,4 +188,23 @@ async function holdReply(page, operation) {
   }, operation)
 }
 
-module.exports = { daemon, fixture, settle, screenshots, screenshotStyle, holdReply }
+async function pasteImage(page) {
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 128
+    canvas.height = 88
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#f9e4d7'
+    ctx.fillRect(0, 0, 128, 88)
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(12, 12, 104, 64)
+    ctx.fillStyle = '#d97a4a'
+    for (const [i, height] of [12, 28, 20, 44, 32].entries()) ctx.fillRect(24 + i * 17, 68 - height, 12, height)
+    const png = await new Promise(resolve => canvas.toBlob(resolve))
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+  })
+  await page.keyboard.press('Control+v')
+  await page.locator('.composer .chip[data-kind=image] img').waitFor()
+}
+
+module.exports = { daemon, fixture, settle, pasteImage, screenshots, screenshotStyle, holdReply }

@@ -63,7 +63,7 @@ func delivery(in core.Input) (*call, error) {
 		case core.PartTool:
 			native = true
 			word = "mcp__" + mcpName(part.Server) + "__" + part.Name
-		case core.PartFile, core.PartImage:
+		case core.PartFile, core.PartDirectory, core.PartImage:
 			native = true
 			c.pasting = true
 			if part.Path == "" || strings.ContainsAny(part.Path, "\"\r\n\x1b") {

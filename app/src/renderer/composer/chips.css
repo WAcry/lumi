@@ -12,8 +12,9 @@
   font: 500 12.5px/20px system-ui, sans-serif;
   overflow-wrap: anywhere;
 }
-.chip[data-kind=file] { font: 12px/20px ui-monospace, Consolas, monospace; }
+.chip:is([data-kind=file], [data-kind=directory]) { font: 12px/20px ui-monospace, Consolas, monospace; }
+.chip svg, .chip .dot { flex: none; }
 .chip[data-kind=thread] { cursor: grab; }
 .chip .dot { width: 6px; height: 6px; border-radius: 50%; }
-.chip[data-kind=image] { padding: 0; overflow: hidden; }
-.chip[data-kind=image] img { max-width: 100%; object-fit: cover; }
+.chip[data-kind=image]:has(img) { padding: 0; overflow: hidden; }
+.chip[data-kind=image] img { height: 56px; max-width: 100px; object-fit: cover; }

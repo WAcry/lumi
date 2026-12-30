@@ -67,14 +67,16 @@ test('a rejected submission shows the original chips and error without a turn', 
   h.stop()
 })
 
-test('one notification per frame, stable streamed row, replayed prefix and reset', async t => {
+test('immediate tail, one streaming notification per frame, stable row, replayed prefix and reset', async t => {
   const page = Promise.withResolvers()
   const h = harness(t, () => page.promise)
   h.snapshot(500, { kind: 'input', origin: 'user', text: 'hello' })
+  assert.equal(h.store.getSnapshot().rows[0].text, 'hello')
   h.receive({ t: 'delta', item: 'a', text: '中', off: 0 })
+  assert.equal(h.count(), 1)
   h.receive({ t: 'delta', item: 'a', text: '文', off: 3 })
   const s = h.flush()
-  assert.equal(h.count(), 1)
+  assert.equal(h.count(), 2)
   assert.equal(s.streams.get('a'), '中文')
   h.receive({ t: 'delta', item: 'a', text: '中文！', off: 0 })
   const next = h.flush()

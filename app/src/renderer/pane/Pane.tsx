@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUpRight, MessageSquare, SquareTerminal, X } from 'lucid
 import type { Summary } from '../../shared/messages'
 import { color, hasTerminal, requestLabels, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
-import { threadStore, type Anchor, type Part, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
+import { threadStore, type Anchor, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
 import { useDensityAnchor, useSizes } from '../density'
 import { dragThread } from '../strip/drag'
 import { Markdown } from './Markdown'
@@ -12,6 +12,7 @@ import { Tools, Diff } from './Tools'
 import { RequestCard } from './RequestCard'
 import { highlightMessage } from './search'
 import { Composer } from '../composer/Composer'
+import { ChipContent, ImageChip, type Part } from '../composer/parts'
 import { TerminalView } from './TerminalView'
 import './pane.css'
 
@@ -85,15 +86,6 @@ export function Header({ thread, usage, store, index, close, terminal = false }:
   </div>
 }
 
-function relative(path: string, cwd?: string) {
-  if (!cwd) return path
-  const base = cwd.replaceAll('\\', '/').replace(/\/?$/, '/')
-  const file = path.replaceAll('\\', '/')
-  const inside = /^[A-Za-z]:|^\/\//.test(base)
-    ? file.toLowerCase().startsWith(base.toLowerCase()) : file.startsWith(base)
-  return inside ? file.slice(base.length) : path
-}
-
 interface Context {
   store: IndexStore
   index: MachineIndex
@@ -104,18 +96,15 @@ interface Context {
 
 function Chip({ part, ctx }: { part: Part, ctx: Context }) {
   if (part.kind === 'text') return part.text
+  if (part.kind === 'image') return <ImageChip image={part} />
   const { index } = ctx
-  const sender = part.kind === 'thread' ? index.threads.get(part.id) : undefined
-  const label = part.kind === 'thread' ? sender?.name || part.id
-    : part.kind === 'file' ? relative(part.path, ctx.thread.cwd)
-    : part.kind === 'skill' ? '$' + part.name
-    : part.kind === 'tool' ? part.server + ' · ' + part.name
-    : part.kind === 'command' ? '/' + part.name : part.name
-  return <span className="chip" data-kind={part.kind} draggable={part.kind === 'thread'}
-    onDragStart={e => { if (part.kind === 'thread') dragThread(e.dataTransfer, index.host, part.id) }}>
-    {part.kind === 'thread' && <span className="dot" style={{ backgroundColor: color(sender, index.status) }} />}
-    {label}
-  </span>
+  const content = <ChipContent part={part} target={{ ...index, cwd: ctx.thread.cwd }} />
+  if (part.kind === 'thread') return <button className="chip" data-kind="thread" title={part.id} draggable
+    onDragStart={e => dragThread(e.dataTransfer, index.host, part.id)}
+    onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
+      detail: { host: index.host, thread: part.id },
+    }))}>{content}</button>
+  return <span className="chip" data-kind={part.kind} title={'path' in part ? part.path : undefined}>{content}</span>
 }
 
 const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, partial?: string, ctx: Context }) {
@@ -189,6 +178,9 @@ function Conversation({ history, data, ctx, remember, terms }: {
   const v = useVirtualizer({
     count: rows.length, getScrollElement: () => box.current,
     getItemKey: useCallback(i => rows[i].id, [rows]),
+    // Start a live snapshot at the tail. Mounting the first screen of rows
+    // just to scroll past it wastes a full Markdown render and measurement.
+    initialOffset: v => historical || position.id ? 0 : v.getTotalSize(),
     estimateSize: i => rows[i].kind === 'turn' ? sizes.turn : rows[i].kind === 'user' ? sizes.user : sizes.record,
     overscan: 8, anchorTo: reading ? 'start' : 'end', followOnAppend: !away && !historical && !left.current,
     scrollEndThreshold: 0, scrollPaddingStart: -(position.offset ?? 0),
@@ -317,7 +309,12 @@ function Conversation({ history, data, ctx, remember, terms }: {
         if (e.key === 'End') {
           e.preventDefault()
           latest()
-        } else if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) leave(e.currentTarget)
+        } else if (e.key === 'Home') {
+          // Measuring unseen rows can interrupt Chromium's animated Home scroll.
+          e.preventDefault()
+          leave(e.currentTarget)
+          e.currentTarget.scrollTop = 0
+        } else if (['ArrowUp', 'PageUp'].includes(e.key)) leave(e.currentTarget)
       }}
       onPointerDown={() => v.cancelScroll()}>
       <div className="timeline" style={{ height: v.getTotalSize() }}>

@@ -1,12 +1,6 @@
 import type { ThreadEvent, Update } from '../shared/messages'
 import type { Bridge } from './bridge'
-
-export type Part =
-  | { kind: 'text', text: string }
-  | { kind: 'thread', id: string }
-  | { kind: 'file', path: string }
-  | { kind: 'skill' | 'command' | 'image', name: string }
-  | { kind: 'tool', server: string, name: string }
+import type { Part } from './composer/parts'
 
 export interface Question {
   id: string
@@ -231,15 +225,16 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
       usage: live.usage, ready, restoring, position, epoch }
   }
   let snapshot = read()
+  function publish() {
+    frame = 0
+    snapshot = read()
+    listeners.forEach(fn => fn())
+  }
   function notify() {
-    frame ||= requestAnimationFrame(() => {
-      frame = 0
-      snapshot = read()
-      listeners.forEach(fn => fn())
-    })
+    frame ||= requestAnimationFrame(publish)
   }
 
-  function show(history: History, next: typeof position = {}) {
+  function show(history: History, next: typeof position = {}, immediate = false) {
     generation++
     epoch++
     restoring = false
@@ -247,7 +242,8 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     view = history
     view.dirty = true
     position = next
-    notify()
+    if (immediate && !frame) publish()
+    else notify()
   }
 
   function receive(update: Update) {
@@ -260,8 +256,10 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         if (update.t === 'snapshot' && Array.isArray(update.data) && update.first !== undefined) {
           live.page({ first: update.first, seq: update.seq, events: update.data })
         }
-        show(live)
         const saved = ready && anchor?.()
+        // A fresh tail is ready to render even if the window's first frame
+        // is delayed. Keep streaming updates batched and wait for saved anchors.
+        show(live, {}, ready && !saved)
         if (saved) {
           restoring = true
           void restore(saved)
