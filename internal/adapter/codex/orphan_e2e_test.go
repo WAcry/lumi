@@ -43,13 +43,11 @@ func TestHostDeath(t *testing.T) {
 			t.Fatal(err)
 		}
 		spec.Env = os.Environ()
-		s := openSession(t, context.Background(), New(spec.StateDir), spec)
+		s := openSession(t, context.Background(), New(), spec)
 		submit(t, t.Context(), s, core.OriginUser, "host", false)
 		expect(t, t.Context(), s, core.EvTurnCompleted)
-		c := attach(t, s)
-		c.wait("HOST_CONNECTED", true)
 		if err := s.do(t.Context(), func(p *process) error {
-			data := fmt.Appendf(nil, "%d %d", p.server.pid, s.term.current().proc.pid)
+			data := fmt.Appendf(nil, "%d", p.server.PID)
 			return os.WriteFile(filepath.Join(spec.StateDir, "ready"), data, 0600)
 		}); err != nil {
 			t.Fatal(err)
@@ -69,7 +67,7 @@ func TestHostDeath(t *testing.T) {
 		fmt.Sprintf(`mcp_servers.probe.args=["-test.run=^TestStdioChild$","--",%q]`, pidPath))
 	cmd := exec.Command(exe, "-test.run=^TestHostDeath$")
 	cmd.Env = append(spec.Env, "LUMI_TEST_HOST=1")
-	spec.Loopback, spec.Env = nil, nil
+	spec.Env = nil
 	data, err := json.Marshal(spec)
 	if err != nil {
 		t.Fatal(err)
@@ -83,12 +81,12 @@ func TestHostDeath(t *testing.T) {
 	done := make(chan struct{})
 	go func() { cmd.Wait(); close(done) }()
 	defer func() { cmd.Process.Kill(); <-done }()
-	var pids [3]int
+	var pids [2]int
 	deadline := time.After(25 * time.Second)
 	for {
 		ready, _ := os.ReadFile(filepath.Join(spec.StateDir, "ready"))
 		mcp, _ := os.ReadFile(pidPath)
-		if _, err := fmt.Fscan(strings.NewReader(string(ready)+" "+string(mcp)), &pids[0], &pids[1], &pids[2]); err == nil {
+		if _, err := fmt.Fscan(strings.NewReader(string(ready)+" "+string(mcp)), &pids[0], &pids[1]); err == nil {
 			break
 		}
 		select {
@@ -116,5 +114,5 @@ func TestHostDeath(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	t.Logf("app-server, TUI and MCP child %v gone after %s", pids, time.Since(start))
+	t.Logf("app-server and MCP child %v gone after %s", pids, time.Since(start))
 }

@@ -1,4 +1,4 @@
-package codex
+package child
 
 import "golang.org/x/sys/unix"
 

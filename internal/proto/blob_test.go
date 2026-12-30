@@ -25,7 +25,7 @@ func putImage(t *testing.T, c *Client, id, name string, data []byte) Packet {
 	must(t, c.send(control(Packet{T: "cmd", Op: "blob.put", ID: id, Args: ledger.JSON(upload{Name: name, Size: len(data), SHA256: hex.EncodeToString(sum[:])})})))
 	for len(data) > 0 {
 		n := min(MaxFrame-4, len(data))
-		must(t, c.Keys(BlobChannel, data[:n]))
+		must(t, c.send(Frame{BlobChannel, data[:n]}))
 		data = data[n:]
 	}
 	p := next(t, c)
@@ -107,7 +107,7 @@ func TestBadUpload(t *testing.T) {
 	for _, size := range []int{0, maxBlob + 1, 2, 1} {
 		must(t, c.send(control(Packet{T: "cmd", Op: "blob.put", ID: "bad-size", Args: ledger.JSON(upload{Name: "x.jpg", Size: size, SHA256: strings.Repeat("0", 64)})})))
 		if size == 2 || size == 1 {
-			must(t, c.Keys(BlobChannel, []byte("xx")))
+			must(t, c.send(Frame{BlobChannel, []byte("xx")}))
 		}
 		if p := next(t, c); p.Error == nil {
 			t.Fatal("invalid upload", size)

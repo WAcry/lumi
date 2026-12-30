@@ -1,7 +1,6 @@
 package bus
 
 import (
-	"context"
 	"encoding/json"
 	"path/filepath"
 	"reflect"
@@ -11,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/WAcry/lumi/internal/adapter/fake"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
@@ -258,40 +256,11 @@ func TestResolutionHistory(t *testing.T) {
 	})
 }
 
-type delayedTrust struct{ *fake.Session }
-
-func (s delayedTrust) Resolve(context.Context, string, core.Resolution) error { return nil }
-
-func TestTrustApprovalBeforeReady(t *testing.T) {
-	run(t, func(r *rig) {
-		r.cfg.Open = func(ctx context.Context, t Thread) (core.Session, func(), error) {
-			s, err := r.adapter.Open(ctx, core.SessionSpec{Thread: t.ID})
-			return delayedTrust{s.(*fake.Session)}, nil, err
-		}
-		id := r.create(User, "")
-		s := <-r.adapter.Opened
-		q := &core.Request{Kind: core.RequestTrust, ID: "trust"}
-		s.Emit(core.Event{Kind: core.EvRequest, Request: q})
-		synctest.Wait()
-		check(r.T, r.Resolve(r.Context(), string(id)+"/trust", core.Resolution{Allow: true}, nil))
-		if len(r.Index().Inbox) != 0 {
-			r.Fatal("trust still visible")
-		}
-		r.quiet(s)
-		s.Emit(core.Event{Kind: core.EvRequestResolved, Request: q})
-		s.Emit(core.Event{Kind: core.EvReady})
-		r.input(s)
-	})
-}
-
-func TestBusyClaudeAttachmentsWait(t *testing.T) {
+func TestSteerAttachments(t *testing.T) {
 	for _, kind := range []core.PartKind{core.PartFile, core.PartDirectory, core.PartImage} {
 		msg := Message{From: User, To: "test", State: ledger.Stored, Urgent: true, Parts: []core.Part{{Kind: kind}}}
 		c := change{State: ledger.State{Pending: []Message{msg}}}
 		thread := Thread{ID: "test", Harness: core.HarnessClaude, State: ledger.Running}
-		if batch, _ := c.batch(thread); len(batch) != 0 {
-			t.Fatal("steered", kind)
-		}
 		thread.State = ledger.Idle
 		if batch, _ := c.batch(thread); len(batch) != 1 {
 			t.Fatal("lost", kind)

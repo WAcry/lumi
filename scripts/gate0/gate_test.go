@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -133,18 +132,7 @@ func (g *gate) kill() {
 		return
 	}
 	pid := strconv.Itoa(g.daemon.Process.Pid)
-	if runtime.GOOS == "windows" {
-		data, err := exec.Command("taskkill", "/T", "/F", "/PID", pid).CombinedOutput()
-		if err != nil {
-			g.Errorf("taskkill %s: %v %s", pid, err, data)
-			_ = g.daemon.Process.Kill()
-		}
-	} else {
-		// Freeze the bus before its children die. Claude has a separate PTY session.
-		_ = exec.Command("kill", "-STOP", pid).Run()
-		_ = exec.Command("pkill", "-KILL", "-P", pid).Run()
-		_ = g.daemon.Process.Kill()
-	}
+	_ = g.daemon.Process.Kill()
 	_ = g.daemon.Wait()
 	g.Log("killed process tree", pid)
 	g.daemon = nil
@@ -209,14 +197,12 @@ func (g *gate) approve() {
 		if !strings.Contains(line, "needs approval: ") || i+1 >= len(lines) {
 			continue
 		}
-		id, detail, _ := strings.Cut(strings.TrimSpace(lines[i+1]), " ")
-		// Trust stays in the inbox until the mod announces readiness.
+		id, _, _ := strings.Cut(strings.TrimSpace(lines[i+1]), " ")
 		if id == g.approved {
 			continue
 		}
 		g.Log(inbox)
 		switch {
-		case strings.HasSuffix(line, "Trust this folder?") && detail == g.repo:
 		case strings.HasSuffix(line, "mcp__lumi__thread_spawn"):
 		case strings.HasSuffix(line, "Bash: git diff"):
 		default:

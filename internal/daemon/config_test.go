@@ -33,10 +33,13 @@ func TestIdleUnloadSeconds(t *testing.T) {
 
 func TestChildEnv(t *testing.T) {
 	t.Setenv("LUMI_HOME", t.TempDir())
-	for _, k := range []string{"CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID", "CODEX_CI", "CLAUDE_PID", "CLAUDECODE", "CLAUDE_CODE_MESSAGING_TOKEN", "T3CODE_THREAD_ID"} {
+	for _, k := range []string{"CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID", "CODEX_CI", "CLAUDE_PID", "CLAUDECODE", "CLAUDE_CODE_MESSAGING_TOKEN",
+		"CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_EFFORT",
+		"CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID",
+		"CLAUDE_CODE_TASK_LIST_ID", "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "T3CODE_THREAD_ID"} {
 		t.Setenv(k, "remove")
 	}
-	for _, k := range []string{"ANTHROPIC_MODEL", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "LUMI_TEST_LOCAL"} {
+	for _, k := range []string{"ANTHROPIC_MODEL", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_ELEGANT_MIST", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "LUMI_TEST_LOCAL"} {
 		t.Setenv(k, "keep")
 	}
 	env, err := childEnv(core.Instance{Harness: core.HarnessCodex, ConfigDir: "override", Env: map[string]string{"EXAMPLE": "secret:LUMI_TEST_LOCAL", "ANTHROPIC_MODEL": "new"}})
@@ -50,6 +53,11 @@ func TestChildEnv(t *testing.T) {
 			t.Fatalf("leaked %s", k)
 		}
 		got[k] = value
+	}
+	for _, k := range []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_ELEGANT_MIST"} {
+		if got[k] != "keep" {
+			t.Fatal("missing", k)
+		}
 	}
 	if got["EXAMPLE"] != "keep" || got["ANTHROPIC_MODEL"] != "new" || got["CODEX_HOME"] != "override" || got["CLAUDE_CONFIG_DIR"] != "keep" {
 		t.Fatal("missing configuration or override")

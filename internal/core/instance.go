@@ -29,9 +29,6 @@ type Instance struct {
 	Name    string  `json:"name"`
 	Color   string  `json:"color,omitempty"`
 
-	// FakeTerminal enables the echo-only terminal on test instances.
-	FakeTerminal bool `json:"fakeTerminal,omitempty"`
-
 	// Env is added to the inherited environment. Values of the form
 	// "secret:<name>" are resolved by lumid on the machine it runs on and
 	// are never sent to a client.

@@ -15,10 +15,6 @@ import (
 	"time"
 )
 
-type object = map[string]any
-
-// Keep the real REPL, hooks, MCP client and PTY. Only the Messages
-// endpoint is scripted. LUMI_LIVE_E2E=1 retains the live smoke tests.
 func (h *harness) stub() {
 	var seq atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,8 +64,8 @@ func (h *harness) stub() {
 			}
 		case strings.Contains(last, "name of the plugin") && strings.Contains(last, "lumi"):
 			answer = "lumi"
-		case strings.Contains(last, "PASTE_OK"):
-			answer = "PASTE_OK"
+		case strings.Contains(last, "RESUMED_OK"):
+			answer = "RESUMED_OK"
 		case strings.Contains(last, "LUMI_LIST_THREADS"):
 			tool = "mcp__lumi__thread_list"
 			input = object{}
@@ -89,9 +85,6 @@ func (h *harness) stub() {
 			input = object{"questions": []object{{"header": "Color", "question": "Which color?", "options": []object{{"label": "Red", "description": "Choose red"}, {"label": "Blue", "description": "Choose blue"}}, "multiSelect": false}}}
 		case strings.Contains(last, "Blue"):
 			answer = "Blue"
-		case strings.Contains(last, "Use Bash to run exactly 'mkdir native_test"):
-			tool = "Bash"
-			input = object{"command": "mkdir native_test"}
 		case strings.Contains(last, "sleep 4"):
 			tool = "Bash"
 			input = object{"command": "sleep 4"}
@@ -138,8 +131,7 @@ func (h *harness) stub() {
 	}))
 	h.Cleanup(server.Close)
 	h.spec.Instance.ConfigDir = h.TempDir()
-	h.spec.Instance.Args = []string{"--strict-mcp-config"}
-	h.spec.Env = append(h.spec.Env, "ANTHROPIC_BASE_URL="+server.URL, "ANTHROPIC_API_KEY=sk-ant-lumi-stub", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "ANTHROPIC_AUTH_TOKEN=", "CLAUDE_CODE_OAUTH_TOKEN=")
+	h.spec.Env = append(h.spec.Env, "CLAUDE_CONFIG_DIR="+h.spec.Instance.ConfigDir, "ANTHROPIC_BASE_URL="+server.URL, "ANTHROPIC_API_KEY=sk-ant-lumi-stub", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "ANTHROPIC_AUTH_TOKEN=stub", "CLAUDE_CODE_OAUTH_TOKEN=")
 	if err := os.WriteFile(filepath.Join(h.spec.Instance.ConfigDir, ".claude.json"), []byte(`{"hasCompletedOnboarding":true,"theme":"dark","customApiKeyResponses":{"approved":["sk-ant-lumi-stub"]}}`), 0600); err != nil {
 		h.Fatal(err)
 	}

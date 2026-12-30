@@ -98,9 +98,6 @@ func describe(s ledger.State, t Thread) Summary {
 			alert(t.Problem)
 		}
 	}
-	if t.Blocked {
-		alert("needs the user in its terminal")
-	}
 	for _, q := range t.Requests {
 		q.ID = string(t.ID) + "/" + q.ID
 		q.Title = shorten(q.Title, 160)
@@ -151,7 +148,7 @@ func (c *change) checkCycles() {
 			t.Problem = ""
 			c.Threads[id] = t
 		}
-		if t.State == ledger.Idle && !t.Held && !t.Blocked && len(t.Requests) == 0 {
+		if t.State == ledger.Idle && !t.Held && len(t.Requests) == 0 {
 			idle[id] = true
 		}
 	}

@@ -50,7 +50,10 @@ func TestCapabilitiesCache(t *testing.T) {
 		expect(1, true, 0)
 		time.Sleep(time.Second)
 		expect(2, true, 0)
-		for i, path := range []string{filepath.Join(home, "config.json"), filepath.Join(cwd, ".mcp.json")} {
+		if err := os.Mkdir(filepath.Join(cwd, ".codex"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for i, path := range []string{filepath.Join(home, "config.json"), filepath.Join(cwd, ".codex", "config.toml")} {
 			if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
 				t.Fatal(err)
 			}

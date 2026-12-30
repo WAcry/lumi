@@ -88,7 +88,7 @@ func TestTailAndPage(t *testing.T) {
 
 func TestAroundAndFrameBudget(t *testing.T) {
 	s, start := sessions(t)
-	session := start(nil)
+	session := start()
 	id := session.Spec.Thread
 	session.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})
 	waitFor(t, func() bool { return s.Bus.Index().Threads[0].State == ledger.Idle })

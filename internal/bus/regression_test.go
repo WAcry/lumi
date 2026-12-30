@@ -133,12 +133,12 @@ func TestSubmitFailureUnloadsRequests(t *testing.T) {
 		s := r.ready(id)
 		r.input(s)
 		s.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "approve", Kind: core.RequestPermission}})
-		s.Emit(core.Event{Kind: core.EvState, State: core.StateBlocked})
+		s.Emit(core.Event{Kind: core.EvState, State: core.StateBusy})
 		synctest.Wait()
 		fail <- errors.New("submit failed")
 		synctest.Wait()
 		th := r.state.Threads[id]
-		if th.Loaded || len(th.Requests) != 0 || th.Blocked || r.live[id] != nil || len(r.Index().Inbox) != 1 {
+		if th.Loaded || len(th.Requests) != 0 || r.live[id] != nil || len(r.Index().Inbox) != 1 {
 			r.Fatal(r.Index())
 		}
 		r.send(User, id, "retry")
@@ -275,7 +275,9 @@ func TestIdleCycleBehindBusyPath(t *testing.T) {
 		time.Sleep(time.Millisecond) // DFS used to visit the root first, then the busy child.
 		b, sb, _ := r.begin(p, "")
 		c, sc, _ := r.begin(p, "")
-		sb.Emit(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: string(c)})
+		_, grantErr := r.Send(User, Send{To: b, Message: string(c), Urgent: true}, "")
+		check(r.T, grantErr)
+		ack(sb, r.input(sb))
 		synctest.Wait()
 		_, err := r.Send(b, Send{To: c, Message: "busy path", NeedsReply: true}, "")
 		check(r.T, err)
@@ -392,35 +394,20 @@ func TestDropLateDelta(t *testing.T) {
 	})
 }
 
-func TestNativeRetryClearsFailure(t *testing.T) {
+func TestRetryClearsFailure(t *testing.T) {
 	run(t, func(r *rig) {
 		id, s, _ := r.begin(User, "")
 		s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeFailed, Error: "bad"})
-		s.Emit(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: "retry"})
+		synctest.Wait()
+		r.send(User, id, "retry")
+		ack(s, r.input(s))
 		synctest.Wait()
 		if r.state.Threads[id].State == ledger.Failed || len(r.Index().Inbox) != 0 {
 			r.Error(r.Index())
 		}
-		s.Emit(core.Event{Kind: core.EvTurnStarted, Origin: core.OriginUser})
 		done(s, "ok")
 		if len(r.Index().Inbox) != 0 || r.state.Threads[id].Problem != "" {
 			r.Fatal(r.Index())
-		}
-	})
-}
-
-func TestExitReopensForBlockedInput(t *testing.T) {
-	run(t, func(r *rig) {
-		id, s, _ := r.begin(User, "")
-		done(s, "")
-		s.Emit(core.Event{Kind: core.EvState, State: core.StateBlocked})
-		synctest.Wait()
-		r.send(User, id, "pending")
-		r.adapter.Has = func(core.MessageID) (bool, error) { r.Error("attempted delivery on exited session"); return false, nil }
-		s.Emit(core.Event{Kind: core.EvExited})
-		next := r.ready(id)
-		if in := r.input(next); in.Text != "pending" {
-			r.Fatal(in)
 		}
 	})
 }

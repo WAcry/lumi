@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"net/http"
 )
 
 // Adapter drives one harness. It knows nothing about threads, messages or
@@ -36,9 +35,6 @@ type SessionSpec struct {
 	// Instructions is Lumi's standing guidance. Claude Code receives it via
 	// --append-system-prompt and Codex via additionalContext on turn/start.
 	Instructions string
-
-	// Loopback serves the adapter's own callbacks (hooks, Claude mod).
-	Loopback Loopback
 
 	// StateDir is a private directory for this thread's generated files.
 	StateDir string
@@ -74,16 +70,13 @@ type Session interface {
 	// with no reported decision leaves Resolution nil.
 	Resolve(ctx context.Context, requestID string, r Resolution) error
 
-	// Contains reports whether the native transcript already holds text
-	// carrying marker. lumid uses it after a restart to avoid delivering a
-	// message twice.
+	// Contains reports whether the native transcript already holds the
+	// message identified by marker. The bus checks after a restart to avoid
+	// delivering a message twice.
 	Contains(ctx context.Context, marker MessageID) (bool, error)
 
 	// Close ends the session's process. The native session stays resumable.
 	Close(ctx context.Context) error
-
-	// Terminal is the native terminal, or nil if the harness has none.
-	Terminal() Terminal
 }
 
 // BackgroundWork is optional. Busy must be a nonblocking snapshot: the
@@ -119,25 +112,3 @@ var ErrBusy = errors.New("session is busy")
 // ErrRejected means the input was definitely not accepted. The session
 // remains usable and the bus should not retry this input.
 var ErrRejected = errors.New("input rejected")
-
-// Terminal is a harness's native terminal, mirrored by lumid so any number
-// of clients can watch it and a reconnecting client gets a full repaint.
-type Terminal interface {
-	// Attach returns bytes that repaint the current screen and the live
-	// output that follows them, with no gap or overlap. A nil chunk means
-	// overflow: attach again before canceling the old subscription. A
-	// closed channel ends this viewer. Always cancel a successful attach.
-	Attach() (repaint []byte, out <-chan []byte, cancel func(), err error)
-	Write(p []byte) (int, error)
-	Resize(cols, rows int) error
-	// Text is the current screen as plain text, for detection and tests.
-	Text() string
-}
-
-// Loopback is lumid's HTTP server on 127.0.0.1.
-type Loopback interface {
-	// Mount serves h under a fresh path holding 128 random bits and returns
-	// its absolute URL ("http://127.0.0.1:<port>/<secret>/"). Other local
-	// users can reach the port, so the secret is the only protection.
-	Mount(h http.Handler) (url string, unmount func())
-}

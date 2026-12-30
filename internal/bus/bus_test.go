@@ -585,8 +585,14 @@ func TestPeerCycleUsesOldestRequest(t *testing.T) {
 	run(t, func(r *rig) {
 		a, sa, _ := r.begin(User, "")
 		b, sb, _ := r.begin(User, "")
-		sa.Emit(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: string(b)})
-		sb.Emit(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: string(a)})
+		for _, ref := range []struct {
+			from, to ID
+			session  *fake.Session
+		}{{a, b, sa}, {b, a, sb}} {
+			_, err := r.Send(User, Send{To: ref.from, Message: string(ref.to), Urgent: true}, "")
+			check(r.T, err)
+			ack(ref.session, r.input(ref.session))
+		}
 		synctest.Wait()
 		_, err := r.Send(a, Send{To: b, Message: "one", NeedsReply: true}, "")
 		check(r.T, err)

@@ -4,19 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net"
-	"net/http"
-	"os"
-	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/WAcry/lumi/internal/core"
-	"github.com/gorilla/websocket"
 )
 
 func TestCloseAndResumeOnBusyInstance(t *testing.T) {
@@ -128,77 +122,5 @@ func TestContainsOnlyInputs(t *testing.T) {
 		if got := tc.item.contains(id); got != tc.want {
 			t.Fatalf("%s: got %v", tc.item.Type, got)
 		}
-	}
-}
-
-func TestPrivateSocket(t *testing.T) {
-	home := t.TempDir()
-	path, err := socketPath(home)
-	if err != nil || filepath.Dir(path) != filepath.Join(home, "run") || !strings.HasSuffix(path, ".sock") {
-		t.Fatal(path, err)
-	}
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(filepath.Dir(path))
-		if err != nil || info.Mode().Perm() != 0700 {
-			t.Fatal(info, err)
-		}
-	}
-	if _, err := socketPath(""); err == nil {
-		t.Fatal("missing home accepted")
-	}
-	if _, err := socketPath(filepath.Join(home, strings.Repeat("长", 36))); err == nil || !strings.Contains(err.Error(), "socket path too long") {
-		t.Fatal(err)
-	}
-}
-
-func TestFragmentedRPC(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ws")
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	payload := strings.Repeat("世", 10000)
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Sec-WebSocket-Extensions") != "" || r.Header.Get("x-codex-websocket-compression") != "" {
-			t.Error("compression negotiated")
-		}
-		u := websocket.Upgrader{WriteBufferSize: 256}
-		ws, err := u.Upgrade(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		defer ws.Close()
-		writer, err := ws.NextWriter(websocket.TextMessage)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		data, _ := json.Marshal(object{"method": payload})
-		for len(data) > 0 {
-			n := min(100, len(data))
-			if _, err := writer.Write(data[:n]); err != nil {
-				t.Error(err)
-				return
-			}
-			data = data[n:]
-		}
-		if err := writer.Close(); err != nil {
-			t.Error(err)
-		}
-	})}
-	go server.Serve(ln)
-	defer server.Close()
-	conn, err := dial(t.Context(), path, "/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	p := &process{conn: conn, wire: make(chan packet, 1)}
-	p.read()
-	if msg := <-p.wire; msg.Method != payload {
-		t.Fatal("fragmented message lost", p.err)
 	}
 }

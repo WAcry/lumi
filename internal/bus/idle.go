@@ -16,8 +16,8 @@ func (b *Bus) planIdle(c *change, next time.Time) time.Time {
 	for id, l := range b.live {
 		t := c.Threads[id]
 		p := c.progress(l)
-		if !t.Loaded || t.State != ledger.Idle || t.LoadRequested || t.Blocked ||
-			len(t.Requests) != 0 || l.terminals != 0 || !p.ready || p.active ||
+		if !t.Loaded || t.State != ledger.Idle ||
+			len(t.Requests) != 0 || !p.ready || p.active ||
 			p.checking || p.submitting || len(p.recover) != 0 || b.hasDelivery(c, t) {
 			if !p.idleSince.IsZero() {
 				c.edit(l).idleSince = time.Time{}
@@ -62,6 +62,6 @@ func (b *Bus) hasDelivery(c *change, t Thread) bool {
 	// A batch waiting for debounce is runnable. Held input, a wake group
 	// still waiting for replies and exhausted budgets can wait on disk.
 	batch, _ := c.batch(t)
-	return !t.RetryHeld && len(batch) > 0 &&
+	return len(batch) > 0 &&
 		(c.Pending[batch[0]].From == User || c.Threads[t.Root].Wakes < b.cfg.Budget)
 }

@@ -10,7 +10,7 @@ import (
 )
 
 // rust-v0.180.0: utils/approval-presets/src/lib.rs and tui/src/app.rs
-// (auto_review_mode). The TUI's preset named "auto" is Lumi's edits.
+// (auto_review_mode).
 // Use the built-in profiles, never combine permissions with sandboxPolicy.
 var presets = []struct {
 	name                               core.Permission

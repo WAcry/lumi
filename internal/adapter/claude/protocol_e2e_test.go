@@ -1,0 +1,229 @@
+//go:build e2e
+
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/WAcry/lumi/internal/core"
+)
+
+func TestClaudeCommands(t *testing.T) {
+	h := setup(t)
+	h.open()
+	before := h.NativeID()
+	h.submit(core.Input{Origin: core.OriginUser, Text: "Before compact"})
+	h.finish()
+	for _, name := range []string{"compact", "clear"} {
+		id := core.NewMessageID()
+		in := core.Input{Origin: core.OriginUser, Text: "/" + name, Parts: []core.Part{{Kind: core.PartCommand, Name: name}}, Markers: []core.MessageID{id}}
+		if err := h.Submit(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+		if name == "compact" {
+			h.wait(core.EvCompacted)
+		} else {
+			h.wait(core.EvReady)
+			if h.NativeID() == before {
+				t.Fatal("no change after clear")
+			}
+			t.Log("clear", before, h.NativeID())
+		}
+		if e := h.wait(core.EvInput); !slices.Equal(e.Markers, in.Markers) {
+			t.Fatal(e)
+		}
+		h.wait(core.EvTurnStarted)
+		h.finish()
+		h.close()
+		h.open()
+		if ok, err := h.Contains(t.Context(), id); !ok || err != nil {
+			t.Fatal(name, ok, err)
+		}
+	}
+	h.submit(core.Input{Origin: core.OriginUser, Text: "After clear"})
+	h.finish()
+	h.close()
+}
+
+func TestClaudeCapabilities(t *testing.T) {
+	h := setup(t)
+	var calls atomic.Int32
+	h.observe = func(string) { calls.Add(1) }
+	q := core.ListQuery{Cwd: h.spec.Cwd, Instance: h.spec.Instance, Env: h.spec.Env, Kinds: []core.CapabilityKind{core.CapModel, core.CapCommand, core.CapSkill}}
+	list := func(label string) core.Listing {
+		start := time.Now()
+		caps, err := h.adapter.(core.Lister).List(t.Context(), q)
+		t.Logf("%s caps.list %v, items=%d", label, time.Since(start), len(caps.Items))
+		if err != nil || !slices.ContainsFunc(caps.Items, func(c core.Capability) bool {
+			return c.Kind == core.CapModel && c.Name == "sonnet" && len(c.Efforts) > 0
+		}) {
+			t.Fatal(caps, err)
+		}
+		return caps
+	}
+	list("cold")
+	list("cached")
+	h.open()
+	q.Session = h.Session
+	list("live")
+	if calls.Load() != 0 {
+		t.Fatal("model request during capability listing")
+	}
+	h.submit(core.Input{Origin: core.OriginUser, Text: "Learn exclusions"})
+	h.finish()
+	for _, c := range list("after init").Items {
+		if slices.Contains([]string{"color", "doctor", "focus", "reload-plugins"}, c.Name) {
+			t.Error("unsupported command", c)
+		}
+	}
+	h.close()
+}
+
+func TestClaudeEntrypoint(t *testing.T) {
+	var first []string
+	for _, label := range []string{"lumi", "sdk-ts", "lumi-artifact"} {
+		h := setup(t)
+		if label == "sdk-ts" {
+			h.spec.Instance.Env = map[string]string{"CLAUDE_CODE_ENTRYPOINT": label}
+			h.spec.Env = append(h.spec.Env, "CLAUDE_CODE_ENTRYPOINT="+label)
+		}
+		if label == "lumi-artifact" {
+			h.spec.Env = append(h.spec.Env, "CLAUDE_CODE_ARTIFACT=1")
+		}
+		ch := make(chan string, 4)
+		h.observe = func(body string) {
+			if strings.Contains(body, "LUMI_ARTIFACT_PROBE") {
+				ch <- body
+			}
+		}
+		h.open()
+		marker := core.NewMessageID()
+		h.submit(core.Input{Origin: core.OriginUser, Text: "LUMI_ARTIFACT_PROBE", Markers: []core.MessageID{marker}, Settings: h.spec.Settings})
+		h.finish()
+		h.close()
+		var req struct {
+			System []struct{ Text string }
+			Tools  []struct{ Name string }
+		}
+		var body string
+		select {
+		case body = <-ch:
+		default:
+			t.Fatal("missing Messages request")
+		}
+		if strings.Contains(body, string(marker)) {
+			t.Fatal("marker leaked")
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		var prompt string
+		for _, b := range req.System {
+			prompt += b.Text
+		}
+		for _, tool := range req.Tools {
+			names = append(names, tool.Name)
+		}
+		slices.Sort(names)
+		t.Logf("%s: %d tools %v, %d system bytes, %d Artifact mentions", label, len(names), names, len(prompt), strings.Count(prompt, "Artifact"))
+		if label == "lumi-artifact" {
+			continue
+		}
+		if !strings.Contains(prompt, "cc_entrypoint="+label) {
+			t.Errorf("missing entrypoint %q", label)
+		}
+		if strings.Contains(prompt, "Artifact") || slices.ContainsFunc(names, func(s string) bool { return strings.Contains(s, "Artifact") }) {
+			t.Error("unexpected Artifact")
+		}
+		if first != nil && !slices.Equal(names, first) {
+			t.Errorf("different tools %v -> %v", first, names)
+		}
+		first = names
+	}
+}
+
+func TestClaudeFullAndReset(t *testing.T) {
+	h := setup(t)
+	const settings = `{"model":"sonnet","effortLevel":"medium","permissions":{"defaultMode":"acceptEdits"}}`
+	path := filepath.Join(h.spec.Instance.ConfigDir, "settings.json")
+	if err := os.WriteFile(path, []byte(settings), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.open()
+	pid := h.Session.(*session).proc.PID
+	for _, p := range []core.Permission{core.PermissionFull, core.PermissionAsk, core.PermissionEdits, core.PermissionAuto, ""} {
+		in := core.Input{Origin: core.OriginUser, Text: "Settings", Settings: core.Settings{Model: "opus", Effort: "low", Permission: p}}
+		if p == "" {
+			in.Settings = core.Settings{}
+		}
+		h.submit(in)
+		h.finish()
+		if h.Session.(*session).proc.PID != pid {
+			t.Fatal("restarted")
+		}
+	}
+	h.close()
+	if b, err := os.ReadFile(path); err != nil || string(b) != settings {
+		t.Fatal("persisted settings", string(b), err)
+	}
+}
+
+func TestUnreadSteer(t *testing.T) {
+	for _, stop := range []string{"interrupt", "crash"} {
+		t.Run(stop, func(t *testing.T) {
+			h := setup(t)
+			h.open()
+			h.submit(core.Input{Origin: core.OriginUser, Text: "List 80 numbered names"})
+			h.wait(core.EvTextDelta)
+			s := h.Session.(*session)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				done <- h.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "UNREAD", Steer: true, Markers: []core.MessageID{core.NewMessageID()}})
+			}()
+			pending := false
+			for !pending {
+				if err := s.do(ctx, func() error { pending = len(s.pending) > 0; return nil }); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if stop == "interrupt" {
+				if err := s.Interrupt(ctx); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := s.proc.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			err := <-done
+			if err == nil || errors.Is(err, context.DeadlineExceeded) || stop == "interrupt" && !errors.Is(err, core.ErrRejected) {
+				t.Fatal("unexpected submit result", err)
+			}
+			t.Log("unread steer", err)
+			if stop == "interrupt" {
+				if e := h.wait(core.EvTurnCompleted); e.Outcome != core.OutcomeInterrupted {
+					t.Fatal(e)
+				}
+				h.close()
+			} else {
+				h.wait(core.EvExited)
+				h.spec.NativeID = h.NativeID()
+				h.open()
+				h.submit(core.Input{Origin: core.OriginUser, Text: "Resumed"})
+				h.finish()
+				h.close()
+			}
+		})
+	}
+}

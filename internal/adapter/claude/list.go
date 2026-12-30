@@ -3,144 +3,190 @@ package claude
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/WAcry/lumi/internal/core"
 )
 
-var _ core.Lister = (*adapter)(nil)
-
-type inventory struct {
-	Commands []struct{ Name, Description, Source string }
-	Skills   []struct{ Name, Source string }
-	Servers  []struct{ Name, State, Scope string }
-	Tools    []struct{ Name, Description, Server string }
+type slashCommand struct {
+	Name, Description, Source string
+	Builtin                   bool
 }
 
-func terminalCommand(name string) bool {
-	switch name {
-	case "help", "mcp", "theme", "status", "skills", "plugin", "plugins", "permissions", "config", "settings", "model", "effort",
-		"agents", "hooks", "memory", "add-dir", "login", "logout", "resume", "rewind", "clear", "exit", "quit", "reset",
-		"rename", "fork", "export", "doctor", "ide", "keybindings", "sandbox", "tasks", "usage", "color", "plan", "feedback",
-		"remote-control", "context", "cost", "voice", "stats", "statusline":
-		return true
+type inventory struct {
+	Version  string `json:"claude_code_version"`
+	Mode     string `json:"current_permission_mode"`
+	Commands []slashCommand
+	Models   []struct {
+		Value, Description, ResolvedModel string
+		SupportedEffortLevels             []string
 	}
-	return strings.HasSuffix(name, " (MCP)")
+	Account struct{ SubscriptionType string }
+}
+
+type probe struct {
+	ready   chan struct{}
+	expires time.Time
+	data    inventory
+	err     error
+}
+
+type adapter struct {
+	mu       sync.Mutex
+	cache    map[string]*probe
+	excluded map[string][]string
+	path     string
+}
+
+func New(home string) core.Adapter {
+	a := &adapter{cache: map[string]*probe{}, excluded: map[string][]string{}, path: filepath.Join(home, "claude-commands.json")}
+	if data, err := os.ReadFile(a.path); err == nil {
+		json.Unmarshal(data, &a.excluded)
+	}
+	return a
+}
+func (*adapter) Harness() core.Harness { return core.HarnessClaude }
+
+// An initialize reply has no terminal_slash_commands. Each turn teaches
+// future sessions (including cold listings) the exclusions for that version.
+func (a *adapter) remember(version string, names []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if old, ok := a.excluded[version]; ok && slices.Equal(old, names) {
+		return
+	}
+	a.excluded[version] = names
+	data, _ := json.Marshal(a.excluded)
+	os.WriteFile(a.path, data, 0600)
+}
+
+func (a *adapter) commands(inv inventory) []slashCommand {
+	a.mu.Lock()
+	skip, known := a.excluded[inv.Version]
+	a.mu.Unlock()
+	var commands []slashCommand
+	for _, cmd := range inv.Commands {
+		if strings.HasPrefix(cmd.Name, "__") || slices.Contains(skip, cmd.Name) {
+			continue
+		}
+		if known || !cmd.Builtin || cmd.Name == "compact" || cmd.Name == "clear" {
+			commands = append(commands, cmd)
+		}
+	}
+	return commands
+}
+
+// Share the same cold handshake across concurrent queries for different kinds.
+func (a *adapter) probe(ctx context.Context, q core.ListQuery) (inventory, error) {
+	data, _ := json.Marshal([]any{q.Instance, q.Cwd})
+	key := string(data)
+	a.mu.Lock()
+	now := time.Now()
+	maps.DeleteFunc(a.cache, func(_ string, p *probe) bool { return !p.expires.IsZero() && !p.expires.After(now) })
+	if p := a.cache[key]; p != nil {
+		a.mu.Unlock()
+		select {
+		case <-p.ready:
+			return p.data, p.err
+		case <-ctx.Done():
+			return inventory{}, ctx.Err()
+		}
+	}
+	p := &probe{ready: make(chan struct{})}
+	a.cache[key] = p
+	a.mu.Unlock()
+	s, err := a.start(ctx, core.SessionSpec{Instance: q.Instance, Cwd: q.Cwd, Env: q.Env})
+	if err == nil {
+		p.data = s.init
+		s.shutdown()
+	}
+	a.mu.Lock()
+	if err != nil {
+		delete(a.cache, key)
+	}
+	p.expires = time.Now().Add(30 * time.Second)
+	p.err = err
+	close(p.ready)
+	a.mu.Unlock()
+	return p.data, p.err
 }
 
 func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, error) {
-	if err := ctx.Err(); err != nil {
-		return core.Listing{}, err
-	}
-	var out core.Listing
+	out := core.Listing{Items: []core.Capability{}}
 	want := func(k core.CapabilityKind) bool { return len(q.Kinds) == 0 || slices.Contains(q.Kinds, k) }
-	var s *session
-	if q.Session != nil {
-		var ok bool
-		s, ok = q.Session.(*session)
-		if !ok {
-			return out, errClosed
-		}
-		q.Instance, q.Env, q.Cwd = s.spec.Instance, s.spec.Env, s.spec.Cwd
-	}
-	c := readConfig(q)
+	var inv inventory
+	var defaults core.Settings
+	s, _ := q.Session.(*session)
 	if s != nil {
-		s.mu.Lock()
-		c.Model = cmp.Or(c.Model, s.defaults.Model)
-		c.Effort = cmp.Or(c.Effort, s.defaults.Effort)
-		c.Permissions.DefaultMode = cmp.Or(c.Permissions.DefaultMode, modes[s.defaults.Permission])
-		s.mu.Unlock()
+		inv, defaults = s.init, s.defaults
+		q.Env = s.spec.Env
+	} else {
+		var err error
+		inv, err = a.probe(ctx, q)
+		if err != nil {
+			return out, err
+		}
 	}
 	if want(core.CapModel) {
-		models := []string{"opus", "sonnet", "haiku"}
-		if c.Model != "" && !slices.Contains(models, c.Model) {
-			models = append(models, c.Model)
-		}
-		for _, m := range models {
-			levels := []string{"low", "medium", "high", "xhigh", "max"}
-			effort := cmp.Or(c.ModelSettings[m].Effort, c.Effort)
-			out.Items = append(out.Items, core.Capability{Kind: core.CapModel, Name: m, Default: m == c.Model, Efforts: levels, DefaultEffort: effort})
+		for _, m := range inv.Models {
+			out.Items = append(out.Items, core.Capability{Kind: core.CapModel, Name: m.Value, Description: m.Description, Efforts: m.SupportedEffortLevels, DefaultEffort: defaults.Effort, Default: m.Value == cmp.Or(defaults.Model, "default") || m.ResolvedModel == defaults.Model && m.Value != "default"})
 		}
 	}
 	if want(core.CapPermission) {
 		for _, p := range []core.Permission{core.PermissionAsk, core.PermissionEdits, core.PermissionAuto, core.PermissionFull} {
-			if (p == core.PermissionAuto && c.Permissions.DisableAuto == "disable") ||
-				(p == core.PermissionFull && (c.Permissions.DisableBypass == "disable" || slices.Contains(q.Instance.Args, "--restricted"))) {
+			if p == core.PermissionFull && !allowsBypass(q.Env) {
 				continue
 			}
-			out.Items = append(out.Items, core.Capability{Kind: core.CapPermission, Name: string(p), Default: p == permission(c.Permissions.DefaultMode)})
+			out.Items = append(out.Items, core.Capability{Kind: core.CapPermission, Name: string(p), Default: p == permission(inv.Mode)})
 		}
 	}
-	commands := want(core.CapSkill) || want(core.CapCommand)
-	if !commands && !want(core.CapTool) && !want(core.CapServer) {
-		return out, nil
-	}
-	if commands || s == nil {
-		c.discover(ctx, q)
-	}
-	if err := ctx.Err(); err != nil {
-		return out, err
-	}
-	if s == nil {
-		out.Partial = want(core.CapTool) || commands
-		for _, item := range c.items {
-			if want(item.Kind) {
-				out.Items = append(out.Items, item)
+	if want(core.CapSkill) || want(core.CapCommand) {
+		for _, cmd := range a.commands(inv) {
+			k := core.CapCommand
+			if !cmd.Builtin && cmd.Source != "mcp" {
+				k = core.CapSkill
+			}
+			if want(k) {
+				out.Items = append(out.Items, core.Capability{Kind: k, Name: cmd.Name, Description: cmd.Description, Scope: cmp.Or(cmd.Source, "builtin")})
 			}
 		}
-		slices.SortFunc(out.Items, func(a, b core.Capability) int {
-			return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name))
-		})
+	}
+	if !want(core.CapServer) && !want(core.CapTool) {
 		return out, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	r, err := s.send(ctx, &call{Query: "list"})
+	if s == nil {
+		out.Partial = true
+		return out, nil
+	}
+	var r struct {
+		MCPServers []struct {
+			Name, Scope, Status string
+			Tools               []struct{ Name, Description string }
+		}
+	}
+	err := s.do(ctx, func() error { return s.control(ctx, object{"subtype": "mcp_status"}, &r) })
 	if err != nil {
 		return out, err
 	}
-	inv := r.Inventory
-	skills := map[string]bool{}
-	for _, sk := range inv.Skills {
-		skills[sk.Name] = true
-	}
-	for _, cmd := range inv.Commands {
-		item := core.Capability{Kind: core.CapCommand, Name: cmd.Name, Scope: cmd.Source, Description: cmd.Description}
-		if known, ok := c.items[cmd.Name]; ok && cmd.Source != "builtin" {
-			item.Kind, item.Scope, item.Path = known.Kind, known.Scope, known.Path
-		} else if skills[cmd.Name] && cmd.Source != "mcp" {
-			item.Kind = core.CapSkill
-		}
-		item.Terminal = item.Kind == core.CapCommand && (terminalCommand(cmd.Name) || cmd.Source == "mcp")
-		if want(item.Kind) {
-			out.Items = append(out.Items, item)
-		}
-	}
-	for _, server := range inv.Servers {
+	for _, server := range r.MCPServers {
 		if want(core.CapServer) {
 			out.Items = append(out.Items, core.Capability{Kind: core.CapServer, Name: server.Name, Scope: server.Scope})
 		}
-		if want(core.CapTool) && (q.Server == "" || q.Server == server.Name) && server.State == "pending" {
+		if !want(core.CapTool) || q.Server != "" && q.Server != server.Name {
+			continue
+		}
+		if server.Status == "pending" {
 			out.Partial = true
 		}
-	}
-	if want(core.CapTool) {
-		for _, tool := range inv.Tools {
-			wire := strings.TrimPrefix(tool.Name, "mcp__")
-			server, _, ok := strings.Cut(wire, "__")
-			if !ok {
-				continue
-			}
-			if tool.Server != "" {
-				server = tool.Server
-			}
-			if q.Server != "" && server != q.Server {
-				continue
-			}
-			name := strings.TrimPrefix(wire, mcpName(server)+"__")
-			out.Items = append(out.Items, core.Capability{Kind: core.CapTool, Name: name, Server: server, Description: tool.Description})
+		for _, tool := range server.Tools {
+			out.Items = append(out.Items, core.Capability{Kind: core.CapTool, Server: server.Name, Name: tool.Name, Description: tool.Description})
 		}
 	}
 	return out, nil
