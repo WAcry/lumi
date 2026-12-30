@@ -341,7 +341,7 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 		}
 		t.Harness = inst.Harness
 		if t.Name == "" {
-			t.Name = string(t.Harness)
+			t.Name = t.Harness.DisplayName()
 		}
 		t.Name = shorten(t.Name, 100)
 		c.Threads[id] = t

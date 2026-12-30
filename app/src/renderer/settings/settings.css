@@ -18,15 +18,14 @@
 .settings nav button[aria-current] { font-weight: 600; background: var(--paper); box-shadow: var(--shadow); }
 .settings nav button span, .instance-label > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings nav button span:only-child { padding-left: 24px; }
-.settings nav svg, .settings-close, .instance-summary svg, .machine-name svg { color: var(--muted); }
+.settings nav svg, .settings-close, .instance-summary svg, .machine-line svg { color: var(--muted); }
 .settings-close { position: absolute; right: 16px; top: 16px; width: 28px; height: 28px; background: var(--paper); }
 .settings-content { padding: 28px 36px 36px; overflow: auto; overflow-wrap: anywhere; }
 .settings h2 { font-size: 18px; font-weight: 600; margin: 0 0 20px; padding-right: 20px; }
 .settings h3 { font-size: 14px; margin: 20px 0 8px; font-weight: 600; }
 .settings p, .machine-details { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
 .settings h2 + :is(p, .machine-details) { margin-top: -12px; }
-.machine-details { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; }
-.machine-details span { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.machine-details .dot { display: inline-block; margin-right: 8px; vertical-align: middle; }
 .settings fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 .settings small { display: block; color: var(--muted); font-size: 12px; }
 .settings [role=alert] { color: var(--danger); margin-top: 4px; }
@@ -67,6 +66,9 @@
 .add-machine { margin: 8px 0; }
 .settings .add-machine input { flex: 1; max-width: none; }
 .settings-content button.machine-name { flex: 1; justify-content: start; gap: 8px; min-width: 0; text-align: left; height: auto; min-height: 28px; padding: 4px 8px; margin-left: -8px; }
+/* The status and trailing chevron share the name button's click target. */
+.machine-line, .machine-line button:not(.machine-name) { position: relative; }
+.machine-name::after { content: ""; position: absolute; inset: 0; }
 .machine-name > span { min-width: 0; }
 .confirm { margin-top: 8px; }
 .confirm small { flex: 1; white-space: normal; }

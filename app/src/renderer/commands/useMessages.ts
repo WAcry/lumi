@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { age, type MachineIndex } from '../../shared/sidebar'
+import { age, instanceName, type MachineIndex } from '../../shared/sidebar'
 import type { Bridge } from '../bridge'
 import type { Address } from '../strip/layout'
 import { machineName } from './search'
@@ -33,11 +33,10 @@ function timestamp(at: string) {
 
 export function metadata(hit: Hit, index: MachineIndex) {
   const t = index.threads.get(hit.thread)
-  const instance = index.status?.instances.find(i => i.id === t?.instance)
   const who = hit.role === 'user' ? '你' : hit.role === 'agent'
     ? '来自 ' + (index.threads.get(hit.sender!)?.name || hit.sender)
-    : instance?.name || t?.harness
-  return [t?.name || hit.thread, who, age({ activity: hit.at }, Date.now()),
+    : t && instanceName(t.instance || t.harness, index.status)
+  return [t?.name || hit.thread, hit.role === 'assistant' && who === t?.name ? '' : who, age({ activity: hit.at }, Date.now()),
     t?.archived && '已归档', index.host && machineName(index)].filter(Boolean).join(' · ')
 }
 

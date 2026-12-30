@@ -9,6 +9,16 @@ export interface MachineIndex {
   status?: Status
 }
 
+export const harnessNames = { claude: 'Claude Code', codex: 'Codex' }
+
+export function harnessName(id: string) {
+  return id === 'claude' || id === 'codex' ? harnessNames[id] : id
+}
+
+export function instanceName(id: string, status?: Status) {
+  return status?.instances.find(i => i.id === id)?.name || harnessName(id)
+}
+
 export function hasTerminal(thread: Summary, status?: Status) {
   return status?.instances.some(i => i.id === thread.instance && i.terminal) ?? false
 }

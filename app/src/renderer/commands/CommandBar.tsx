@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, MessageSquare, PanelLeft, Pencil, Pin,
   PinOff, Plus, Search, Settings, Square, SquareTerminal, X, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
-import { color, hasTerminal, status, type MachineIndex } from '../../shared/sidebar'
+import { color, harnessName, hasTerminal, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import type { Destination } from '../composer/Composer'
 import { close, focus, open, type Layout } from '../strip/layout'
@@ -153,7 +153,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       const cwd = destination?.cwd
       rows.push({
         group: '', icon: Plus, name: '新建线程：' + query,
-        detail: [destination?.host || '本机', instance?.name || instance?.id || '选择实例', cwd || '选择目录'].join(' · '),
+        detail: [destination?.host || '本机', instance ? instance.name || harnessName(instance.id) : '选择实例', cwd || '选择目录'].join(' · '),
         async run(right, tab) {
           if (tab || !cwd || !instance || dest?.connection.state !== 'online') return compose(query, right)
           try {

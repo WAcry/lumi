@@ -118,6 +118,23 @@ test('settings gear, keyboard, theme, native overlay, persistence, command and a
   assert.deepEqual(errors, [])
 })
 
+test('built-in names in the composer and the new thread command', async t => {
+  const { page, errors } = await fixture(t)
+  const pill = page.locator('.composer-pill[data-field=instance]')
+  await pill.getByText('fake').waitFor()
+  // Leave cwd unset, so changing the selection never invokes a real harness.
+  for (const name of ['Claude Code', 'Codex']) {
+    await pill.click()
+    await button(page.locator('.settings-popup'), name).click()
+    assert.equal(await pill.innerText(), name)
+    await page.keyboard.press(mod + 'k')
+    await page.getByRole('combobox').fill('检查')
+    await page.getByText('本机 · ' + name + ' · 选择目录').waitFor()
+    await page.keyboard.press('Escape')
+  }
+  assert.deepEqual(errors, [])
+})
+
 test('live instance editor, thread options, failed change rollback and screenshots', async t => {
   const f = await fixture(t, 5)
   const { page, dir, errors, cli } = f
@@ -130,9 +147,15 @@ test('live instance editor, thread options, failed change rollback and screensho
   await screenshots(f, 'settings-appearance')
   await section(page, '机器')
   await screenshots(f, 'settings-machines')
-  await section(page, '本机')
+  const line = d.locator('.machine-line')
+  assert.ok(await line.evaluate(el => el.lastElementChild.matches('svg') &&
+    el.lastElementChild.getBoundingClientRect().left > el.querySelector('small:not(.local-host)').getBoundingClientRect().right))
+  await line.click({ position: { x: (await line.boundingBox()).width - 5, y: 14 } })
   const instances = d.locator('.instance-summary')
-  await instances.filter({ hasText: 'claude' }).click()
+  await instances.filter({ hasText: 'Claude Code' }).click()
+  assert.equal(await d.locator('h2').innerText(), '本机')
+  assert.match(await d.locator('.machine-details').innerText(), /^在线 · lumid [\d.]+ · 数据目录 /)
+  assert.deepEqual(await instances.locator('.instance-label').allTextContents(), ['Claude Code', 'Codex', 'fake默认'])
   await page.mouse.move(5, 5)
   await screenshots(f, 'settings-machine')
   await instances.filter({ hasText: 'fake' }).click()
@@ -189,6 +212,10 @@ test('live instance editor, thread options, failed change rollback and screensho
   await d.getByRole('alert').filter({ hasText: 'config.json' }).waitFor()
   assert.equal(await d.getByLabel('自动归档').inputValue(), '3')
   writeFileSync(join(dir, 'config.json'), JSON.stringify(saved))
+  await close(page)
+  await page.keyboard.press(mod + 'k')
+  await page.getByRole('combobox').fill('test')
+  await page.locator('.command-messages small').filter({ hasText: ' · 测试账号 · ' }).first().waitFor()
   assert.deepEqual(errors, [])
 })
 
@@ -230,6 +257,7 @@ test('add and remove SSH hosts, offline controls, install, upgrade and reconnect
     assert.deepEqual(prefs(dir).machines, ['newbox'])
     await machine('newbox').locator('.machine-name').click()
     await d.locator('.instance').first().waitFor()
+    assert.match(await d.locator('.machine-details').innerText(), /^newbox · 在线 · lumid /)
     assert.equal(await d.getByLabel('自动归档').inputValue(), '5')
     assert.equal(await d.getByLabel('释放空闲会话').inputValue(), '45')
     await remote.stop()

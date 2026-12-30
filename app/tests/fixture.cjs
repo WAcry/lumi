@@ -148,9 +148,8 @@ async function settle(page) {
 const screenshotStyle = `
   .row[data-kind=machine] .name { font-size: 0 }
   .settings .local-host { display: none }
-  .settings [data-machine], .settings .machine-details span:last-child, .settings .settings-foot { font-size: 0 }
-  .settings [data-machine]::after { content: "本机"; font-size: 18px }
-  .settings .machine-details span:last-child::after { content: "数据目录 ~/.lumi"; font-size: 12px }
+  .settings .machine-details span, .settings .settings-foot { font-size: 0 }
+  .settings .machine-details span::after { content: "~/.lumi"; font-size: 12px }
   .settings .settings-foot::after { content: "环境变量、启动参数等高级选项请在 ~/.lumi/config.json 中编辑，重启 lumid 后生效。"; font-size: 12px }
   .row[data-kind=machine] .name::after { content: "本机"; font-size: 12px }
 `

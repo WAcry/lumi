@@ -18,6 +18,23 @@ import (
 	"github.com/WAcry/lumi/internal/proto"
 )
 
+func TestInstanceNames(t *testing.T) {
+	t.Setenv("LUMI_FAKE", "1")
+	cfg := Config{Default: "claude", Budget: 30, Instances: []core.Instance{
+		{ID: "claude", Harness: core.HarnessClaude, Color: "#112233"},
+		{ID: "work", Harness: core.HarnessCodex},
+	}}
+	instances, err := cfg.instances(adapters(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"claude": "Claude Code", "codex": "Codex", "fake": "fake", "work": "work"} {
+		if got := instances[id].Name; got != want {
+			t.Errorf("%s name = %q, want %q", id, got, want)
+		}
+	}
+}
+
 func TestSettings(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("LUMI_FAKE", "1")

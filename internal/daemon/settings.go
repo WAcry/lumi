@@ -26,12 +26,13 @@ var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 func (cfg Config) instances(registry map[core.Harness]core.Adapter) (map[string]core.Instance, error) {
 	instances := make(map[string]core.Instance)
 	for h := range registry {
-		instances[string(h)] = core.Instance{ID: string(h), Harness: h, Name: string(h)}
+		instances[string(h)] = core.Instance{ID: string(h), Harness: h, Name: h.DisplayName()}
 	}
 	for _, i := range cfg.Instances {
 		if i.ID == "" || registry[i.Harness] == nil || i.Color != "" && !hexColor.MatchString(i.Color) {
 			return nil, fmt.Errorf("invalid instance %q (%s)", i.ID, i.Harness)
 		}
+		i.Name = cmp.Or(i.Name, instances[i.ID].Name, i.ID)
 		instances[i.ID] = i
 	}
 	if _, ok := instances[cfg.Default]; !ok {
@@ -80,7 +81,7 @@ func bindSettings(s *proto.Server, home string, registry map[core.Harness]core.A
 		for _, id := range slices.Sorted(maps.Keys(cfg.Instances)) {
 			i := cfg.Instances[id]
 			out.Instances = append(out.Instances, instanceInfo{
-				publicInstance{id, i.Harness, cmp.Or(i.Name, id), i.Color, i.ConfigDir}, builtin(id), counts[id],
+				publicInstance{id, i.Harness, i.Name, i.Color, i.ConfigDir}, builtin(id), counts[id],
 			})
 		}
 		return out

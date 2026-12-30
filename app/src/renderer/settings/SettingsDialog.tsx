@@ -53,7 +53,7 @@ export function SettingsDialog({ store, machines, mac, open, close }: Props) {
         </button>)}
       </nav>
       <div className="settings-content" key={active.id}>
-        <h2 data-machine={machine ? true : undefined}>{machine?.connection.machine?.name || active.label}</h2>
+        <h2>{active.label}</h2>
         {active.id === 'appearance' && <Appearance store={store} />}
         {active.id === 'machines' && <Machines machines={machines} store={store} select={select} />}
         {machine && <MachineSettings store={store} index={machine} status={state(machine, store.info.version)} />}
@@ -122,13 +122,11 @@ function MachineRow({ store, machine, open }: Pick<Props, 'store'> & { machine: 
   const status = state(machine, store.info.version)
   const install = status === '未安装 Lumi' ? '安装 Lumi' : status === 'Lumi 版本较旧' ? '更新 Lumi' : ''
   return <div className="setting-row">
-    <div className="setting-line">
+    <div className="setting-line machine-line">
       <button className="machine-name flat" onClick={open}>
         <span className="dot" data-state={connection.state} />
         <span>{machineName(machine)}{host ? <small>{host}</small> : <small className="local-host">{connection.machine?.name}</small>}</span>
-        <ChevronRight size={14} />
       </button>
-      <small>{status}</small>
       {host && <>
         {(install || installing) && <button disabled={installing} onClick={async () => {
           setInstalling(true)
@@ -137,6 +135,8 @@ function MachineRow({ store, machine, open }: Pick<Props, 'store'> & { machine: 
         }}>{installing ? '正在安装…' : install}</button>}
         {!confirm && <button className="danger flat" disabled={installing} onClick={() => setConfirm(true)}>移除</button>}
       </>}
+      <small>{status}</small>
+      <ChevronRight size={14} />
     </div>
     {confirm && <div className="setting-line confirm">
       <small>移除后不再连接这台机器，远程机器上的线程和数据不受影响。</small>

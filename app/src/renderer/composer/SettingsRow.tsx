@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Box, Check, ChevronDown, Cpu, Folder, Gauge, Monitor, Shield } from 'lucide-react'
+import { harnessName, instanceName } from '../../shared/sidebar'
 import type { Settings } from '../../shared/messages'
 import { list, type Capability, type Target } from './parts'
 
@@ -122,7 +123,7 @@ export function SettingsRow({ target, recent, settings, change, configure, child
         return options(field, hosts, host, hosts.map(h => h || '本机'))
       }
       case 'instance':
-        return options(field, instances.map(i => i.id), instance, instances.map(i => i.name || i.id))
+        return options(field, instances.map(i => i.id), instance, instances.map(i => i.name || harnessName(i.id)))
       case 'cwd':
         return <>
           <input aria-label="工作目录" autoFocus placeholder="输入绝对路径，回车确认" value={path}
@@ -163,7 +164,7 @@ export function SettingsRow({ target, recent, settings, change, configure, child
     <div className="composer-where">
       {pill('host', '机器', <Monitor />, host || '本机', { readonly: !!thread })}
       {(cwd || !thread) && pill('cwd', '目录', <Folder />, cwd || '选择目录', { readonly: !!thread })}
-      {!thread && pill('instance', '实例', <Box />, instances.find(i => i.id === instance)?.name || instance || '选择实例')}
+      {!thread && pill('instance', '实例', <Box />, instanceName(instance, target.status) || '选择实例')}
     </div>
     <div className="composer-how">
       {how('model', <Cpu />)}

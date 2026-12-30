@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, ChevronDown, Plus } from 'lucide-react'
 import type { Config, ConfigInstance } from '../../shared/messages'
-import { color, type MachineIndex } from '../../shared/sidebar'
+import { color, harnessName, harnessNames, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { machineName } from '../commands/search'
 import { Row, Segments, useActions } from './controls'
@@ -10,7 +10,6 @@ const palette = {
   橙: '#d97a4a', 珊瑚: '#d9605a', 玫红: '#cf5f8a', 紫: '#9a6ad6', 靛: '#6672d9', 蓝: '#4a7fd9',
   天蓝: '#3f9fcf', 青: '#2fa39a', 绿: '#4f9f5a', 橄榄: '#8f9a3f', 棕: '#a8775a', 石墨: '#6f7482',
 }
-const types = { claude: 'Claude Code', codex: 'Codex' }
 type InstanceEdit = Omit<ConfigInstance, 'builtin' | 'threads' | 'id'> & { id?: string }
 type Patch = Partial<Pick<Config, 'default' | 'archiveAfterDays' | 'idleUnloadSeconds' | 'wakeBudget'>>
   & { instance?: InstanceEdit, remove?: string }
@@ -47,9 +46,9 @@ export function MachineSettings({ store, index, status }: { store: IndexStore, i
   const idle = config?.idleUnloadSeconds ?? 120
   return <>
     <div className="machine-details">
-      <span>{host || '本机'}</span><span><i className="dot" data-state={connection.state} />{status}</span>
-      {version && <span>lumid {version}</span>}
-      {config && <span>数据目录 {config.home}</span>}
+      {host && host + ' · '}<i className="dot" data-state={connection.state} />{status}
+      {version && ' · lumid ' + version}
+      {config && <> · 数据目录 <span>{config.home}</span></>}
     </div>
     {!online && <p>{machineName(index)} 离线，连上后才能修改。</p>}
     {error && <small role="alert">{error}</small>}
@@ -111,6 +110,7 @@ function Budget({ value, save }: { value: number, save: Save }) {
 function Instance({ instance: i, primary, open, toggle, save, errors }: {
   instance: ConfigInstance, primary: boolean, open: boolean, toggle(): void, save: Save, errors: Record<string, string>
 }) {
+  const harness = harnessName(i.harness)
   const tint = i.color || color({ harness: i.harness }, undefined, palette.橙)
   const [draft, setDraft] = useState<string>()
   const edit = (field: 'name' | 'color', value: string) => save(field + i.id, { instance: {
@@ -121,7 +121,7 @@ function Instance({ instance: i, primary, open, toggle, save, errors }: {
     <button className="instance-summary flat" aria-expanded={open} onClick={toggle}>
       <span className="swatch" style={{ background: tint }} />
       <span className="instance-label">
-        <span>{i.name}</span><small>{types[i.harness as keyof typeof types] ?? i.harness}</small>
+        <span>{i.name}</span>{i.name !== harness && <small>{harness}</small>}
         {primary && <span className="default-badge">默认</span>}
         {i.configDir && <small title={i.configDir}>{i.configDir}</small>}
       </span>
@@ -153,7 +153,7 @@ function Instance({ instance: i, primary, open, toggle, save, errors }: {
 }
 
 function AddInstance({ save, error, close }: { save: Save, error: string, close(): void }) {
-  const [harness, setHarness] = useState<keyof typeof types>('claude')
+  const [harness, setHarness] = useState<keyof typeof harnessNames>('claude')
   const [name, setName] = useState('')
   const [configDir, setDir] = useState('')
   const [busy, setBusy] = useState(false)
@@ -164,7 +164,7 @@ function AddInstance({ save, error, close }: { save: Save, error: string, close(
     setBusy(false)
     if (ok) close()
   }}>
-    <Row label="类型"><Segments<keyof typeof types> options={types} label="类型" value={harness} change={setHarness} /></Row>
+    <Row label="类型"><Segments<keyof typeof harnessNames> options={harnessNames} label="类型" value={harness} change={setHarness} /></Row>
     <Row label="名称"><input autoFocus aria-label="名称" value={name} onChange={e => setName(e.target.value)} /></Row>
     <Row label="配置目录" description="同时使用另一个账号时，填它的配置目录，也就是 CLAUDE_CONFIG_DIR 或 CODEX_HOME。留空则使用默认配置。">
       <input aria-label="配置目录" value={configDir} onChange={e => setDir(e.target.value)} />
