@@ -86,7 +86,6 @@
 .composer-steer i::before { display: block; content: ""; width: 8px; height: 8px; border-radius: 50%; background: white; }
 .composer-steer[aria-checked=true] i { background: var(--accent); }
 .composer-steer[aria-checked=true] i::before { margin-left: auto; }
-.composer-queue { max-width: 144px; line-height: 16px; }
 .composer .composer-send {
   --hover: color-mix(in srgb, var(--ink) 85%, var(--paper));
   width: 28px;

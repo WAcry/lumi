@@ -194,7 +194,7 @@ export function read(state: EditorState, from = 0, to = state.doc.length) {
 
 // Scan just the decorations on each keystroke, even after a large paste.
 export function flags(state: EditorState) {
-  let file = false, invocation = false, invalid = false, reference = false
+  let invocation = false, invalid = false, reference = false
   const it = state.field(chips).iter()
   while (it.value) {
     const { kind } = (it.value.spec.widget as ChipWidget).part
@@ -202,9 +202,8 @@ export function flags(state: EditorState) {
       if (invocation || state.sliceDoc(0, it.from).trim()) invalid = true
       invocation = true
     }
-    file ||= kind === 'file' || kind === 'directory'
     reference = true
     it.next()
   }
-  return { file, invocation, invalid, reference, empty: !state.doc.length }
+  return { invocation, invalid, reference, empty: !state.doc.length }
 }
