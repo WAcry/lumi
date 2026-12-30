@@ -385,7 +385,7 @@ func testLumiTools(t *testing.T, model string) {
 	})
 	spec.Settings.Model = model
 	var unmount func()
-	spec.MCPURL, unmount = spec.Loopback.Mount(lumi.Handler(new(bus.Bus), spec.Thread))
+	spec.MCPURL, unmount = spec.Loopback.Mount(lumi.Handler(new(bus.Bus), spec.Thread, lumi.Instructions))
 	t.Cleanup(unmount)
 	a := New(t.TempDir())
 	for _, resume := range []bool{false, true} {
