@@ -20,7 +20,7 @@
   box-shadow: inset 0 -1px color-mix(in srgb, var(--ink) 9%, transparent);
 }
 .command-input input { flex: 1; height: 100%; font-size: 16px; outline: none; color: var(--ink); }
-.command-results { max-height: min(calc(74vh - 48px), 462px); overflow: auto; padding: 8px; }
+.command-results { position: relative; max-height: min(calc(74vh - 48px), 462px); overflow: auto; padding: 8px; }
 [data-mode=recent] .command-results { max-height: 90vh; }
 .command-group { padding: 8px 12px 4px; font-weight: 600; font-size: 12px; color: var(--muted); }
 .command-results [role=option] {
@@ -34,6 +34,12 @@
 .command-results small { margin-left: auto; max-width: 54%; font-size: 12px; }
 .command-results kbd { padding: 1px 6px; border-radius: var(--r-control); font-size: 11px; background: color-mix(in srgb, var(--ink) 4%, transparent); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 16%, transparent); }
 .command-request { color: var(--amber-text); }
+.command-notice { padding: 8px 12px; color: var(--muted); }
+.command-messages { position: relative; }
+.command-messages [role=option] { position: absolute; width: 100%; }
+.command-messages .command-name { flex: 1; }
+.command-messages small { flex: none; max-width: 48%; }
+.command-messages mark { background: var(--match); color: var(--ink); border-radius: 2px; }
 @media (prefers-color-scheme: dark) {
   /* Overlays sit on dark paper: a light hairline gives them an edge. */
   .command-bar { box-shadow: 0 0 0 .5px rgb(255 255 255 / 12%), 0 24px 72px -12px rgb(0 0 0 / 60%), 0 4px 12px rgb(0 0 0 / 25%); }

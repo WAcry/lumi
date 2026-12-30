@@ -14,12 +14,16 @@ export interface Entry {
   request?: string
 }
 
+export function machineName({ host, connection }: MachineIndex) {
+  return host ? connection.machine?.name || host : '本机'
+}
+
 export function catalog(machines: MachineIndex[], recent: Address[]) {
   const ranks = new Map(recent.map((a, i) => [key(a), 50 - i]))
   const threads: Entry[] = [], inbox: Entry[] = []
   for (const index of machines) {
     const { host, connection } = index
-    const machine = host ? connection.machine?.name || host : '本机'
+    const machine = machineName(index)
     for (const thread of index.threads.values()) {
       const name = thread.name || thread.id
       const fields = [name, thread.id, thread.cwd ?? '', machine, host, connection.machine?.name ?? '']

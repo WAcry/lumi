@@ -365,13 +365,13 @@ test('viewport resize while pinned, older record and layout survive an Electron 
   assert.deepEqual(errors, [])
 })
 
-test('remote status, cross-host drag, offline startup and reconnect with a second private lumid', async t => {
+test('remote status, cross-host drag, merged search, offline startup and reconnect with a second private lumid', async t => {
   let remote
   const { app, page, seeded, dir, errors } = await fixture(t, 8, '', async (_, env) => {
     const home = resolve(env.LUMI_HOME, 'remote')
     mkdirSync(home)
     writeFileSync(resolve(home, 'config.json'), JSON.stringify({
-      default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#4a7fd9' }],
+      default: 'fake', instances: [{ id: 'fake', name: '远程助手', harness: 'fake', color: '#4a7fd9' }],
     }))
     remote = daemon({ ...env, LUMI_HOME: home })
   })
@@ -408,7 +408,54 @@ test('remote status, cross-host drag, offline startup and reconnect with a secon
     await pane(page, local).getByText('只能引用同一台机器上的线程').waitFor()
     assert.equal(await pane(page, local).locator('.chip').count(), 0)
     await saved(client, value => value.panes[1]?.host === 'remote')
+    await client.command('thread.send', { to: local, message: '本机任务' })
+    await pane(page, local).locator('.markdown').getByText('本机任务').waitFor()
+    // All local batches are newer. The last four local hits must appear
+    // before even the first remote hit, without sharing either cursor.
+    await other.command('thread.send', { to: id, message: 'script:long 34' })
+    await pane(page, id).getByText(/第 34 批验证完成/).waitFor()
+    await client.command('thread.send', { to: local, message: 'script:long 34' })
+    await pane(page, local).getByText(/第 34 批验证完成/).waitFor()
+    await other.command('thread.archive', { thread: id, archived: true })
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    const input = page.locator('.command-input input')
+    const hits = page.locator('.command-messages [role=option]')
+    await input.fill('验证完成')
+    await hits.first().getByText(/第 34 批/).waitFor()
+    const list = page.locator('.command-results')
+    await page.waitForFunction(id => document.querySelector('.command-messages [role=option]')?.dataset.thread === id, local)
+    await list.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await page.waitForFunction(() => document.querySelector('.command-messages').offsetHeight === 64 * 36)
+    const boundary = await hits.filter({ hasText: /第 (1|34) 批/ }).evaluateAll(rows => rows.map(r => r.dataset.thread))
+    assert.deepEqual(boundary, [local, id])
+    await list.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await page.waitForFunction(() => document.querySelector('.command-messages').offsetHeight === 68 * 36)
+    await input.fill('任务')
+    await hits.nth(3).waitFor()
+    assert.deepEqual(await hits.evaluateAll(rows => rows.map(row => row.dataset.thread)), [local, local, id, id])
+    const name = (await other.command('status', {})).machine.name
+    const meta = await hits.nth(2).locator('small').textContent()
+    assert.ok(meta.includes(' · 远程助手 · 刚刚 · 已归档 · ') && meta.endsWith(name))
+    // Let the real daemon reject one malformed cursor while the other succeeds.
+    await page.evaluate(() => {
+      const post = MessagePort.prototype.postMessage
+      MessagePort.prototype.postMessage = function(m, ...args) {
+        if (m?.op === 'search' && m.host === 'remote') {
+          m.args.cursor = 'invalid'
+          MessagePort.prototype.postMessage = post
+        }
+        post.call(this, m, ...args)
+      }
+    })
+    await input.fill('任')
+    await page.locator('.command-notice').getByText(/ 搜索失败$/).waitFor()
+    await hits.nth(1).waitFor()
+    assert.equal(await hits.count(), 2)
     await remote.stop()
+    await page.locator('.command-notice').getByText(/ 离线，未搜索$/).waitFor()
+    await hits.nth(1).waitFor()
+    assert.equal(await hits.count(), 2)
+    await page.keyboard.press('Escape')
     await page.reload()
     await pane(page, id).getByText('等待线程信息…').waitFor()
     await remote.start()

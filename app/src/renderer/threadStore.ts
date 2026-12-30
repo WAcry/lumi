@@ -9,12 +9,14 @@ export type Part =
   | { kind: 'tool', server: string, name: string }
 
 export interface Question {
-  id?: string
+  id: string
   text: string
   header?: string
   multi?: boolean
   options?: { label: string, description?: string }[]
 }
+
+export interface Resolution { allow: boolean, message?: string, answers?: Record<string, string> }
 
 export interface Prompt {
   id: string
@@ -52,6 +54,7 @@ interface Wire extends ThreadEvent {
   outcome?: string
   tool?: Tool
   request?: Prompt
+  resolution?: Resolution
   usage?: Usage
 }
 
@@ -62,13 +65,13 @@ export type Row = { id: string, seq: number } & (
   | { kind: 'text', text: string, streaming?: string }
   | { kind: 'tools', tools: Tool[] }
   | { kind: 'diff', tool: Tool }
-  | { kind: 'request', prompt: Prompt, resolved?: boolean }
+  | { kind: 'request', prompt: Prompt, resolved?: boolean, resolution?: Resolution }
   | { kind: 'turn', ms?: number, tokens?: number, outcome?: string }
 )
 
 type Entry = { seq: number, ev: Wire }
 interface Page { first: number, seq: number, events: Wire[], anchor?: number }
-export interface Target { request?: string, message?: string }
+export interface Target { request?: string, message?: string, seq?: number, terms?: string[] }
 export interface Anchor { id: string, seq: number, offset: number }
 
 // Only a page boundary needs a replay. Live events replace the affected rows
@@ -170,7 +173,7 @@ class History {
         const i = requests.get(ev.request!.id)
         if (i !== undefined) {
           const row = rows[i]
-          if (row.kind === 'request') rows[i] = { ...row, resolved: true }
+          if (row.kind === 'request') rows[i] = { ...row, resolved: true, resolution: ev.resolution }
           requests.delete(ev.request!.id)
         }
         break
@@ -220,7 +223,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
   let olderPending = false, newerPending = false
   let ready = false
   let restoring = false
-  let position: { id?: string, offset?: number, request?: string } = {}
+  let position: { id?: string, offset?: number, request?: string, terms?: string[] } = {}
   function read() {
     if (view.dirty) {
       rows = view.rows.slice()
@@ -238,14 +241,14 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     })
   }
 
-  function show(history: History, id?: string, offset?: number, request?: string) {
+  function show(history: History, next: typeof position = {}) {
     generation++
     epoch++
     restoring = false
     olderPending = newerPending = false
     view = history
     view.dirty = true
-    position = request ? { id, request } : { id, offset }
+    position = next
     notify()
   }
 
@@ -310,7 +313,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         }
       }
       const row = next.rows.find(row => row.id === saved.id) ?? next.rows.find(row => row.seq === saved.seq)
-      if (row) show(next, row.id, saved.offset)
+      if (row) show(next, { id: row.id, offset: saved.offset })
       else show(live)
     } catch (e) {
       if (token === generation) {
@@ -367,17 +370,23 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     }
   }
 
-  async function navigate({ message, request }: Target) {
-    if (!ready || (!message && !request)) return
+  async function navigate({ message, seq, request, terms }: Target) {
+    if (!ready || (!message && !seq && !request)) return
     const token = ++generation
     olderPending = newerPending = false
     try {
       let target: Row | undefined
-      if (message) {
-        const anchor = live.log.find(({ ev }) => ev.markers?.includes(message))?.seq
-        if (anchor) target = live.rows.find(row => row.id === message || row.seq === anchor && row.kind === 'user')
+      if (message || seq) {
+        function find(history: History, anchor?: number) {
+          return history.rows.find(row => message
+            ? row.id === message || row.seq === anchor && row.kind === 'user'
+            : row.seq === anchor && (row.kind === 'user' || row.kind === 'text'))
+        }
+        const anchor = seq ?? live.log.find(({ ev }) => ev.markers?.includes(message!))?.seq
+        target = find(live, anchor)
         if (!target) {
-          const around = await bridge.command<Page>(host, 'thread.around', { thread, message, limit })
+          const address = message ? { message } : { seq }
+          const around = await bridge.command<Page>(host, 'thread.around', { thread, ...address, limit })
           if (token !== generation) return
           const next = new History()
           if (around.seq < live.first) next.page(around)
@@ -388,8 +397,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
             next.join(live)
             live = next
           }
-          const id = next.rows.find(row => row.id === message || row.seq === around.anchor && row.kind === 'user')?.id
-          return show(next, id)
+          return show(next, { id: find(next, around.anchor)?.id, terms })
         }
       } else {
         // Request ids aren't message ids, so only page can locate old cards.
@@ -411,9 +419,10 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         }
         target = live.rows[live.requests.get(native) ?? -1]
       }
-      if (view !== live) show(live, target?.id, undefined, request)
+      const next = { id: target?.id, request, terms }
+      if (view !== live) show(live, next)
       else {
-        position = request ? { id: target?.id, request } : { id: target?.id }
+        position = next
         notify()
       }
     } catch (e) {

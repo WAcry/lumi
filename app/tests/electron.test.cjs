@@ -446,7 +446,39 @@ test('conversation, Markdown, tools, changes, decisions and stop in Electron', a
 })
 
 
-test('Electron tail paint, three history prepends and streaming', { timeout: 180000 }, async t => {
+test('stored approvals, denial reason, trust and question answers survive a reload', async t => {
+  const { page, seeded, errors } = await fixture(t, 8)
+  const id = seeded[0].id
+  await threadRow(page, id).click()
+  const card = page.locator('.decision')
+  await send(page, 'script:approve')
+  await card.getByText('允许', { exact: true }).click()
+  const decisions = page.locator('.decision-result')
+  await decisions.filter({ hasText: '已允许 · Shell: npm test' }).waitFor()
+  await send(page, 'script:approve')
+  await card.getByLabel('拒绝原因').fill('先修复测试环境')
+  await card.getByText('拒绝', { exact: true }).click()
+  await decisions.getByText('理由：先修复测试环境').waitFor()
+  await send(page, 'script:trust')
+  await card.getByText('信任', { exact: true }).click()
+  await send(page, 'script:ask')
+  await card.getByText('正式', { exact: true }).click()
+  await card.getByText('集成测试').click()
+  await card.getByText('提交回答').click()
+  await page.locator('.markdown').filter({ hasText: 'checks:集成测试' }).waitFor()
+  await page.reload()
+  await threadRow(page, id).click()
+  await decisions.nth(3).waitFor()
+  assert.deepEqual(await decisions.allInnerTexts(), [
+    '已允许 · Shell: npm test',
+    '已拒绝 · Shell: npm test\n理由：先修复测试环境',
+    '已信任 · 信任此工作目录？',
+    '已回答 · 发布设置\n发布到哪个环境？ → 正式\n需要哪些检查？ → 集成测试',
+  ])
+  assert.deepEqual(errors, [])
+})
+
+test('Electron tail paint, three history prepends, deep search jump and streaming', { timeout: 180000 }, async t => {
   let id
   // Prepare before launching Electron, so neither earlier thread traffic nor
   // a warm transcript can enter the measurement. Wait on the durable log.
@@ -518,6 +550,38 @@ test('Electron tail paint, three history prepends and streaming', { timeout: 180
   })
   t.diagnostic(JSON.stringify({ drift }))
   assert.deepEqual(drift, [0, 0, 0])
+  const mod = process.platform === 'darwin' ? 'Meta+' : 'Control+'
+  await page.keyboard.press(mod + 'w')
+  await page.locator('.pane[data-new]').waitFor()
+  await page.keyboard.press(mod + 'k')
+  await page.getByRole('combobox').fill('712 批验证')
+  const hit = page.locator('.command-messages [role=option]')
+  assert.equal(await hit.getAttribute('data-seq'), '3559')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => CSS.highlights.get('lumi-search')?.size === 2)
+  const target = box.locator('[data-id="3559"]')
+  await target.getByText(/第 712 批验证完成/).waitFor()
+  await settle(page)
+  const jump = await target.evaluate(async row => {
+    const highlight = [...CSS.highlights.get('lumi-search')]
+    const box = row.closest('.transcript')
+    const center = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 }
+    const y = center(row)
+    let drift = 0
+    for (let i = 0; i < 40; i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      drift = Math.max(drift, Math.abs(center(row) - y))
+    }
+    return { first: +box.dataset.first, distance: Math.abs(y - center(box)), drift,
+      terms: highlight.map(r => row.contains(r.startContainer) && r.toString()),
+      animations: row.getAnimations().map(a => a.effect.getTiming().duration) }
+  })
+  t.diagnostic(JSON.stringify({ jump }))
+  assert.ok(jump.first > 3400 && jump.first < 3559)
+  assert.ok(jump.distance <= 1 && jump.drift <= 1)
+  assert.deepEqual(jump.terms, ['712', '批验证'])
+  assert.deepEqual(jump.animations, [2000])
   await page.locator('.latest').click()
   await page.locator('.latest').waitFor({ state: 'detached' })
   await settle(page)

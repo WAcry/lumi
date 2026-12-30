@@ -14,7 +14,7 @@ const OPS = new Set([
   'status', 'thread.create', 'thread.send', 'thread.configure', 'thread.rename', 'thread.pin',
   'thread.archive', 'thread.page', 'thread.around', 'thread.interrupt', 'thread.stop', 'thread.load', 'budget.reset',
   'term.open', 'term.resize', 'term.close',
-  'request.resolve', 'caps.list', 'fs.search', 'draft.get', 'draft.put', 'prefs.get', 'prefs.put',
+  'request.resolve', 'search', 'caps.list', 'fs.search', 'draft.get', 'draft.put', 'prefs.get', 'prefs.put',
 ])
 const TOPIC = /^(index|thread\/thr_[0-9A-HJKMNP-TV-Z]{26})$/
 

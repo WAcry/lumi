@@ -46,14 +46,17 @@ npm test
 
 ## 命令栏与终端
 
-- 用 Ctrl+K 或侧栏搜索按钮查找线程、请求和命令。用上下键选中，Enter 执行，Esc 还原焦点。Ctrl+Enter 在右边打开线程。输入文字后首行可沿用新建线程的目的地和模型等设置直接创建，Tab 或目的地不完整时交给新建线程输入框继续编辑。等你处理的请求跳到原卡片，用 Tab 和 Enter 操作。
+- 用 Ctrl+K 或侧栏搜索按钮查找线程、请求、命令和消息。用上下键选中，Enter 执行，Esc 还原焦点。Ctrl+Enter 在右边打开线程。输入文字后首行可沿用新建线程的目的地和模型等设置直接创建，Tab 或目的地不完整时交给新建线程输入框继续编辑。等你处理的请求跳到原卡片，用 Tab 和 Enter 操作。
+- 输入一个汉字、日文假名或韩文字符即可搜索消息，其他文字至少需要两个字符。多个词用空格分开，支持英文前缀。“消息”汇总所有在线机器的结果，包括已归档线程，按时间从新到旧排列。离线或搜索失败的机器单独提示。向下滚动或用方向键接近末尾时自动翻页。
+- 点击或按 Enter 跳到原消息，Ctrl+点击或 Ctrl+Enter 在右边打开。长线程用 `thread.around` 直接取消息 ID 或事件序号附近的一页。目标行居中，底色在约 2 秒内淡出，搜索词保留高亮约 6 秒。Ctrl+F 或命令“在当前线程中搜索”只查当前线程，并在原窗格跳转。
+- 对话历史显示已保存的允许、拒绝和信任决定、拒绝理由及每道问题的回答。原生操作没有报告决定时显示“已处理”。
 - Ctrl+Tab 按最近使用顺序切换，Shift+Tab 反向，松开 Ctrl 提交。本机按设备在 `recent` 偏好中最多保存 50 条记录，Ctrl+Tab 最多轮换最近访问的 8 个线程。Ctrl+1…8 聚焦指定窗格，Ctrl+9 聚焦最后一个，Ctrl+W 关闭，Ctrl+S 切换侧栏，Ctrl+. 按摘要回合号打断。Ctrl+\\ 进入分屏选择，确认前不改变布局。
 - 实例的 `terminal` 为真时，可用标题栏、侧栏线程右键菜单和 <kbd>Ctrl+&#96;</kbd> 切换到终端。实例不支持终端时不显示菜单项，已停止的线程不能通过菜单打开终端。未加载时先 `thread.load`，等待就绪再 `term.open`。终端专用的斜杠命令只填入命令名（含斜杠），由用户回车。
 - Codex 终端和对话连接同一私有 app-server。可以交替输入，在任一端处理审批。`/compact` 和 `/review` 可以直接从对话发送。终端执行 `/exit` 后显示“终端已退出”，点“重新打开”可再次加入原线程。最后一个通道关闭也会结束 TUI，对话仍然可用。TUI 内的 `/new` 或切换线程不会改变 Lumi 的窗格标题及绑定。
 - Claude 终端随会话保留。`/clear` 和 `/resume` 后 Lumi 跟随新的会话 ID。退出空闲会话后，下次发送会自动恢复。Lumi 启动的 Claude 禁用了 Agent View。
 - xterm 通过 MessagePort 结构化克隆按机器、通道收发字节。Fit 跟随窗格，WebGL 丢失时回退默认渲染器。切回对话或卸载后保留屏幕和通道 30 秒。有活动终端的连接断线后先刷新 index 快照，确认进程状态，再用新的命令 id 获取整屏重绘。
-- macOS 除 Ctrl+Tab 和 <kbd>Ctrl+&#96;</kbd> 外改用 ⌘。终端内 Ctrl+W、Ctrl+S、Ctrl+C 等交给 xterm，应用保留命令栏、切换线程、聚焦窗格、分屏、切换视图、新建和打断快捷键。输入法组合期间禁用应用快捷键。
-- 测试用 `LUMI_FAKE=1` 和临时配置 `{"default":"fake","instances":[{"id":"fake","harness":"fake","fakeTerminal":true}]}`。假终端输出 ANSI 示例和 resize 标记，回显输入，用 `/exit` 加回车模拟自行退出，不执行系统命令。构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令、终端和 2,000 个线程下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成命令栏、新建线程、最近线程和终端与对话四组截图。
+- macOS 除 Ctrl+Tab 和 <kbd>Ctrl+&#96;</kbd> 外改用 ⌘。终端内 Ctrl+F、Ctrl+W、Ctrl+S、Ctrl+C 等交给 xterm，应用保留命令栏、切换线程、聚焦窗格、分屏、切换视图、新建和打断快捷键。输入法组合期间禁用应用快捷键。
+- 测试用 `LUMI_FAKE=1` 和临时配置 `{"default":"fake","instances":[{"id":"fake","harness":"fake","fakeTerminal":true}]}`。假终端输出 ANSI 示例和 resize 标记，回显输入，用 `/exit` 加回车模拟自行退出，不执行系统命令。构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令、消息搜索、终端和 2,000 个线程下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成命令栏、消息搜索、新建线程、最近线程和终端与对话五组截图。
 
 ## 外壳与侧边栏初版验证（历史记录）
 
@@ -80,6 +83,7 @@ npm test
 | 场景 | 浅色 | 深色 |
 | --- | --- | --- |
 | 命令栏 | [commands-light.png](screenshots/commands-light.png) | [commands-dark.png](screenshots/commands-dark.png) |
+| 消息搜索 | [search-light.png](screenshots/search-light.png) | [search-dark.png](screenshots/search-dark.png) |
 | 新建线程 | [commands-new-light.png](screenshots/commands-new-light.png) | [commands-new-dark.png](screenshots/commands-new-dark.png) |
 | 最近线程 | [recent-light.png](screenshots/recent-light.png) | [recent-dark.png](screenshots/recent-dark.png) |
 | 终端与对话 | [terminal-light.png](screenshots/terminal-light.png) | [terminal-dark.png](screenshots/terminal-dark.png) |

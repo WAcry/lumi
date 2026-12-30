@@ -65,7 +65,7 @@ export interface Row {
   attention?: Attention
 }
 
-function activity(t: Summary) {
+function activity(t: Pick<Summary, 'activity'>) {
   return t.activity ? Date.parse(t.activity) || 0 : 0
 }
 
@@ -138,7 +138,7 @@ export function flatten(machines: MachineIndex[], closed: Set<string>) {
   return rows
 }
 
-export function age(t: Summary, now: number) {
+export function age(t: Pick<Summary, 'activity'>, now: number) {
   const time = activity(t)
   if (!time) return ''
   const minutes = Math.floor((now - time) / 60000)

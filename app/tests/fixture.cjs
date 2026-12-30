@@ -22,6 +22,16 @@ function buildApprovalFixture(dir) {
   const overlay = join(dir, 'overlay.json')
   const file = join(dir, 'fake.go')
   fs.writeFileSync(file, original.replace(submit, `
+    if from, ok := strings.CutPrefix(in.Text, "batch "); ok {
+      a, b := core.NewMessageID(), core.NewMessageID()
+      s.Emit(core.Event{Kind:core.EvInput, Origin:core.OriginAgent, Markers:[]core.MessageID{a,b},
+        Delivered:[]core.Delivered{
+          {ID:a, From:core.ThreadID(from), Kind:"reply", Text:"检查完成"},
+          {ID:b, From:core.ThreadID(from), Kind:"reply", Text:"已经通过验证"},
+        }})
+      s.finish("收到两条消息")
+      return nil
+    }
     switch in.Text {
     case "run": return nil
     case "approval-history":

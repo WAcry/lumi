@@ -4,11 +4,12 @@ import { ArrowDown, ArrowUpRight, MessageSquare, SquareTerminal, X } from 'lucid
 import type { Summary } from '../../shared/messages'
 import { color, hasTerminal, requestLabels, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
-import { threadStore, type Anchor, type Part, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
+import { threadStore, type Anchor, type Part, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
 import { dragThread } from '../strip/drag'
 import { Markdown } from './Markdown'
 import { Tools, Diff } from './Tools'
-import { RequestCard, type Resolution } from './RequestCard'
+import { RequestCard } from './RequestCard'
+import { highlightMessage } from './search'
 import { Composer } from '../composer/Composer'
 import { TerminalView } from './TerminalView'
 import './pane.css'
@@ -150,14 +151,26 @@ const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, p
       const outcome = ctx.outcomes.get(id)
       const pending = thread.inbox?.some(item => item.request?.id === id)
       if (row.resolved || outcome || !pending && index.connection.state === 'online') {
-        return <div className="notice">{outcome || '已处理'} · {requestLabels(row.prompt).text}</div>
+        const { prompt, resolution } = row
+        const answers = resolution?.answers
+        const labels = requestLabels(prompt)
+        const result = !resolution ? outcome || '已处理' : prompt.kind === 'question' ? '已回答'
+          : !resolution.allow ? '已拒绝' : prompt.kind === 'trust' ? labels.done : '已允许'
+        return <div className="notice decision-result">
+          {result} · {labels.text}
+          {prompt.kind === 'permission' && !resolution?.allow && resolution?.message &&
+            <div>理由：{resolution.message}</div>}
+          {prompt.kind === 'question' && answers && prompt.questions?.map(q =>
+            <div key={q.id}>{q.text} → {answers[q.id]}</div>)}
+        </div>
       }
       return <RequestCard prompt={row.prompt} resolve={(answer, result) => ctx.resolve(id, answer, result)} />
     }
   }
 })
 
-function Conversation({ history, data, ctx, remember }: {
+function Conversation({ history, data, ctx, remember, terms }: {
+  terms?: string[]
   remember(anchor?: Anchor): void
   history: ThreadStore, data: ReturnType<ThreadStore['getSnapshot']>, ctx: Context
 }) {
@@ -194,7 +207,7 @@ function Conversation({ history, data, ctx, remember }: {
     if (!rows.length || last.current === position) return
     last.current = position
     const index = rows.findIndex(row => row.id === position.id)
-    if (index < 0 || index === rows.length - 1 && position.offset === undefined) {
+    if (index < 0 || index === rows.length - 1 && position.offset === undefined && !position.terms) {
       setReading(historical)
       positioning.current = false
       v.scrollToEnd()
@@ -212,6 +225,16 @@ function Conversation({ history, data, ctx, remember }: {
       },
     })
   }, [v, position, rows, historical])
+
+  const visible = v.getVirtualItems()
+  const mounted = terms && terms === position.terms && visible.some(item => item.key === position.id)
+  const flashed = useRef<typeof position>(undefined)
+  useLayoutEffect(() => {
+    if (!mounted || !terms || !position.id || flashed.current === position) return
+    const row = box.current!.querySelector<HTMLElement>('[data-id="' + CSS.escape(position.id) + '"]')!
+    flashed.current = position
+    return highlightMessage(row, terms)
+  }, [mounted, position, terms])
 
   const focused = useRef<typeof position>(undefined)
   useLayoutEffect(() => {
@@ -295,7 +318,7 @@ function Conversation({ history, data, ctx, remember }: {
       }}
       onPointerDown={() => v.cancelScroll()}>
       <div className="timeline" style={{ height: v.getTotalSize() }}>
-        {v.getVirtualItems().map(item => {
+        {visible.map(item => {
           const row = rows[item.index]
           return <div className="record" key={item.key} data-id={row.id} data-record={row.kind}
             data-index={item.index} ref={v.measureElement} style={{ transform: 'translateY(' + item.start + 'px)' }}>
@@ -335,7 +358,7 @@ export function Pane({ terminal, command, host, threadId, store, target, close, 
     <Header {...ctx} close={close} usage={data.usage} terminal={terminal} />
     {terminal ? <TerminalView store={store} host={host} thread={threadId} command={command} /> : <>
       {data.restoring ? <div className="conversation" /> :
-        <Conversation key={data.epoch} data={data} history={history} ctx={ctx} remember={value => {
+        <Conversation key={data.epoch} data={data} history={history} ctx={ctx} terms={target?.terms} remember={value => {
           saved.current = value
           remember(value)
         }} />}
