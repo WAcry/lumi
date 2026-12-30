@@ -178,7 +178,7 @@ func TestBlankTurnRetriesOwedReplies(t *testing.T) {
 			r.Fatal(in)
 		}
 		ack(child, in)
-		text := fmt.Sprintf("Your last turn ended without a final message, so nothing was sent to %s from %s (worker); %s from %s (worker). End your next turn with a complete final message; it will be sent as your answer.", task.Markers[0], p, q, p)
+		text := fmt.Sprintf("A turn ended without a final message, so nothing was sent to %s from %s (worker); %s from %s (worker).", task.Markers[0], p, q, p)
 		want := core.Delivered{ID: in.Markers[0], From: lumi, Kind: "note", Text: text}
 		if got := r.delivered(a, want.ID); !slices.Equal(got, []core.Delivered{want}) || r.wakes(p) != wakes+1 {
 			r.Fatal(got, r.wakes(p))

@@ -609,7 +609,7 @@ func (c *change) complete(t Thread, e core.Event, p *progress) {
 		}
 	}
 	if len(owed) > 0 {
-		c.note(t.ID, fmt.Sprintf("Your last turn ended without a final message, so nothing was sent to %s. End your next turn with a complete final message; it will be sent as your answer.", strings.Join(owed, "; ")), "")
+		c.note(t.ID, fmt.Sprintf("A turn ended without a final message, so nothing was sent to %s.", strings.Join(owed, "; ")), "")
 	}
 	if update {
 		c.store(Message{From: t.ID, To: t.Parent, Text: e.Text, Kind: "update", ReplyTo: t.AnsweredTask})
