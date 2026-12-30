@@ -1,9 +1,7 @@
 import { useId, useState } from 'react'
 import { MessageCircleQuestion, ShieldQuestion } from 'lucide-react'
 import { requestLabels } from '../../shared/sidebar'
-import type { Prompt, Question } from '../threadStore'
-
-export interface Resolution { allow: boolean, message?: string, answers?: Record<string, string> }
+import type { Prompt, Question, Resolution } from '../threadStore'
 
 function Field({ question, change }: { question: Question, change: (value: string) => void }) {
   const group = useId()
@@ -37,7 +35,7 @@ export function RequestCard({ prompt, resolve }: {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [pending, setPending] = useState(false)
   const question = prompt.kind === 'question'
-  const missing = question ? prompt.questions?.findIndex((q, i) => !answers[q.id || String(i)]) ?? -1 : -1
+  const missing = question ? prompt.questions?.findIndex(q => !answers[q.id]) ?? -1 : -1
   const trust = prompt.kind === 'trust'
   const labels = requestLabels(prompt)
   async function send(allow: boolean) {
@@ -54,10 +52,8 @@ export function RequestCard({ prompt, resolve }: {
       {question ? <MessageCircleQuestion /> : <ShieldQuestion />}
       {question ? '等你回答' : labels.allow === '信任' ? '请求信任' : '等你批准'}
     </div>
-    {question ? prompt.questions?.map((q, i) => {
-      const id = q.id || String(i)
-      return <Field key={id} question={q} change={value => setAnswers({ ...answers, [id]: value })} />
-    })
+      {question ? prompt.questions?.map(q =>
+        <Field key={q.id} question={q} change={value => setAnswers({ ...answers, [q.id]: value })} />)
       : <>
         <strong>{labels.text}</strong>
         {prompt.detail && <div className="detail">{prompt.detail}</div>}

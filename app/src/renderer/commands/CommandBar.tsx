@@ -8,9 +8,11 @@ import { close, focus, open, type Layout } from '../strip/layout'
 import { fuzzy } from '../fuzzy'
 import { useRecent } from './recent'
 import { catalog, match, type Entry } from './search'
+import { useMessages } from './useMessages'
+import { MessageList } from './MessageList'
 import './commands.css'
 
-type Mode = 'all' | 'split' | 'recent'
+type Mode = 'all' | 'split' | 'recent' | 'thread'
 interface Props {
   store: IndexStore
   machines: MachineIndex[]
@@ -65,6 +67,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const mode = panel?.mode, split = mode === 'split'
   const mod = mac ? '⌘' : 'Ctrl+'
   const q = query.trim().toLowerCase()
+  const scoped = mode === 'thread'
+  const messages = useMessages(store.bridge, machines, mode && mode !== 'recent' ? query.trim() : '', scoped ? selected : undefined)
 
   function show(mode: Mode, reverse = false) {
     const n = visited.length
@@ -105,6 +109,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   })
   if (t) {
     const thread = t.id, online = machine.connection.state === 'online'
+    actions.push({ name: '在当前线程中搜索', icon: Search, shortcut: mod + 'F', run: () => show('thread') })
     if (online && t.state === 'running' && t.turn > 0) actions.push({
       name: '打断当前回合', icon: Square, shortcut: mod + '.',
       run: () => store.bridge.command(host, 'thread.interrupt', { thread, turn: t.turn }).catch(fail),
@@ -140,7 +145,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     }
   }
   if (mode === 'recent') entries('最近线程', visited)
-  else if (mode) {
+  else if (mode && !scoped) {
     if (q) {
       const dest = machines.find(m => m.host === (destination?.host ?? ''))
       const instance = dest?.status?.instances.find(i => i.id === (destination?.instance || dest.status?.default))
@@ -169,8 +174,19 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     }
     if (q) entries('线程', match(items.threads, q))
   }
-  const active = Math.min(cursor, rows.length - 1)
+  const count = rows.length + messages.hits.length
+  const active = Math.min(cursor, count - 1)
   function execute(right = false, tab = false, i = active) {
+    const hit = messages.hits[i - rows.length]
+    if (hit) {
+      const { host, thread, seq, message } = hit
+      dismiss()
+      window.dispatchEvent(new CustomEvent('lumi-open', {
+        detail: { host, thread, seq, message, terms: query.trim().split(/\s+/), newPane: !scoped && (split || right) },
+      }))
+      focusPane()
+      return
+    }
     const row = rows[i]
     if (!row) return
     dismiss()
@@ -197,11 +213,11 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || mode === 'recent' && cycle) {
         stop()
         const step = e.key === 'ArrowUp' || cycle && e.shiftKey ? -1 : 1
-        if (rows.length) setCursor((active + step + rows.length) % rows.length)
+        if (count) setCursor((active + step + count) % count)
       } else if (e.key === 'Enter') { stop(); if (!e.repeat) execute(primary) }
       else if (e.key === 'Tab') {
         stop()
-        if (q && !e.shiftKey && !cycle) execute(false, true, 0)
+        if (q && !scoped && !e.shiftKey && !cycle) execute(false, true, 0)
       }
       return
     }
@@ -220,7 +236,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'Backquote' || k === '`')) shortcut = 'Ctrl+`'
     else if (primary && e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
       shortcut = mod + 'Alt+' + (e.key === 'ArrowLeft' ? '←' : '→')
-    } else if (primary && !e.altKey && ['N', 'S', 'W', '\\', '.'].includes(k)) {
+    } else if (primary && !e.altKey && ['N', 'S', 'W', 'F', '\\', '.'].includes(k)) {
+      if (k === 'F' && (!t || terminal || selected.view === 'terminal')) return
       if (terminal && !mac && (k === 'W' || k === 'S')) return
       shortcut = mod + k
     }
@@ -248,7 +265,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     return () => events.abort()
   }, [])
 
-  const label = mode === 'recent' ? '最近线程' : split ? '在右边分屏' : '搜索或新建…'
+  const label = mode === 'recent' ? '最近线程' : split ? '在右边分屏'
+    : scoped && t ? '在「' + (t.name || t.id) + '」中搜索消息…' : '搜索或新建…'
   return <dialog className="command-bar" ref={dialog} data-mode={mode} aria-label={label}
     onCancel={e => { e.preventDefault(); if (!composing.current) dismiss() }}
     onPointerDown={e => { if (e.target === dialog.current) dismiss() }}>
@@ -256,7 +274,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       {mode !== 'recent' && <label className="command-input">
         {split ? <Columns2 size={18} /> : <Search size={18} />}
         <input ref={input} role="combobox" aria-label={label} placeholder={label} autoComplete="off"
-          aria-expanded="true" aria-controls="commands" aria-activedescendant={'command-' + active}
+          aria-expanded="true" aria-controls="commands" aria-activedescendant={active >= 0 ? 'command-' + active : undefined}
           value={query} onChange={e => { setQuery(e.target.value); setCursor(0) }} />
       </label>}
       <div className="command-results" id="commands" role="listbox" aria-label={label}>
@@ -276,6 +294,12 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
             </div>
           </div>
         })}
+        {q && mode !== 'recent' && <>
+          <div className="command-group">消息</div>
+          {messages.hits.length > 0 && <MessageList messages={messages} machines={machines} query={query}
+            offset={rows.length} active={active} move={setCursor} open={(i, e) => execute(mac ? e.metaKey : e.ctrlKey, false, i)} />}
+          {messages.notices.map((notice, i) => <div key={i} className="command-notice">{notice}</div>)}
+        </>}
       </div>
     </>}
   </dialog>

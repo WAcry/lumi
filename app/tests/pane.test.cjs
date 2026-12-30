@@ -130,21 +130,24 @@ test('around opens a separate page, fills a byte-limited gap and rejoins the liv
     if (op === 'thread.around') {
       assert.equal(args.message, 'target')
       return { first: 3, seq: 3, anchor: 3, events: [
-        { kind: 'input', origin: 'agent', delivered: [{ from: 's', id: 'target', text: 'task' }] },
+        { kind: 'input', origin: 'agent', delivered: [
+          { from: 's', id: 'other', text: 'first' }, { from: 's', id: 'target', text: 'task' },
+        ] },
       ] }
     }
     return { first: args.before - 1, seq: args.before - 1, events: [{ kind: 'message', text: 'page' }] }
   })
   h.snapshot(6, { kind: 'message', text: 'tail' })
-  await h.store.navigate({ message: 'target' })
+  await h.store.navigate({ message: 'target', seq: 3, terms: ['task'] })
   const around = h.flush()
   assert.equal(around.position.id, 'target')
+  assert.deepEqual(around.position.terms, ['task'])
   assert.ok(around.historical)
   h.receive({ t: 'ev', seq: 7, ev: { kind: 'message', text: 'live' } })
   await h.store.older()
   await h.store.newer()
   const joined = h.flush()
-  assert.deepEqual(joined.rows.map(r => r.seq), [2, 3, 4, 5, 6, 7])
+  assert.deepEqual(joined.rows.map(r => r.seq), [2, 3, 3, 4, 5, 6, 7])
   assert.ok(!joined.historical)
   h.stop()
 })

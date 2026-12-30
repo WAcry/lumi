@@ -78,10 +78,10 @@ export function App({ store, mac }: Props) {
       const item = (event as CustomEvent<Navigation>).detail
       setLayout(current => {
         const layout = open(current, item, item.newPane)
-        if (item.request || item.message) return view(layout, 'chat')
+        if (item.request || item.message || item.seq) return view(layout, 'chat')
         return item.view ? view(layout, item.view) : layout
       })
-      setTarget(item.message || item.request || item.command ? item : undefined)
+      setTarget(item.message || item.seq || item.request || item.command ? item : undefined)
       setPeek(false)
     }
     window.addEventListener('lumi-open', navigate)
