@@ -252,7 +252,7 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 	return batch, due
 }
 
-const replyHint = "Messages marked needs-reply are waiting for your answer. Your final message is sent back as that answer automatically, once you end a turn with nothing of your own still pending: no unanswered questions and no threads you started still working. Make that final message a complete, self-contained report. If you find something that changes the premise of a task, tell its sender right away with thread_send instead of waiting until the end. To ask the sender something first, use thread_send with needs_reply and end your turn; the answer will wake you."
+const replyHint = "Messages marked needs-reply expect an answer. Your final message becomes that answer automatically when you end a turn with nothing pending: no unanswered questions of yours and no threads you started still working. Make it a complete report. Ending a turn while you wait sends nothing. If you find something that changes a task's premise, tell its sender right away with thread_send. To ask the sender something, use thread_send with needs_reply and end your turn; the answer will wake you."
 
 func (c *change) input(t Thread, batch []int) core.Input {
 	in := core.Input{Steer: t.State == ledger.Running, Origin: core.OriginLumi, Settings: t.Settings}

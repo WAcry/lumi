@@ -43,7 +43,7 @@ func (b *Bus) Read(from, to ID, mode, item string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !can(b.state, from, to) {
-		return "", errors.New("unknown or inaccessible thread")
+		return "", errUnreachable
 	}
 	t := b.state.Threads[to]
 	topic := "thread/" + string(to)

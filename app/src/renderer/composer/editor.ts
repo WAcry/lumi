@@ -87,7 +87,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
     const paths: Inline[] = []
     for (const file of files) {
       if (file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name)) actions.attach(file)
-      else if (target().host) actions.error('远程线程只能接收本机图片')
+      else if (target().host) actions.error('远程线程无法引用本机文件，只能附加图片')
       else {
         const path = window.getPathForFile(file)
         if (path) {

@@ -53,7 +53,7 @@ function LoadDraft(props: Props) {
   }, [store, host, thread?.id, online, draft, failed])
   if (draft) return <Input {...props} draft={draft} />
   return <div className="composer composer-hint">{failed
-    ? <button onClick={() => setFailed(false)}>读取草稿失败，重试</button> : '正在读取草稿…'}</div>
+    ? <button onClick={() => setFailed(false)}>草稿读取失败，点此重试</button> : '正在读取草稿…'}</div>
 }
 
 // Cache only a small preview in the renderer. The draft and the message use the blob id.
@@ -152,7 +152,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
       setImages(prev => [...prev, { kind: 'image', name: file.name, id }])
       schedule()
     } catch {
-      setError('图片上传失败，请使用不超过 20 MiB 的 PNG、JPEG、GIF 或 WebP')
+      setError('图片上传失败。支持 20 MiB 以内的 PNG、JPEG、GIF 和 WebP')
     } finally { setUploads(n => n - 1) }
   }
 
@@ -260,7 +260,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
       <button className="composer-attach" aria-label="添加附件" onClick={() => picker.current?.click()}><Paperclip /></button>
     </div>
     <SettingsRow target={target} recent={recent} settings={settings} change={change} configure={configure}>
-      {queue ? <span className="composer-queue">Claude 附件需排队到回合结束</span> : running &&
+      {queue ? <span className="composer-queue">附件将在回合结束后发送</span> : running &&
         <button className="composer-steer" role="switch" aria-checked={steer} onClick={() => {
           setSteer(!steer)
           bridge.command('', 'prefs.put', { key: steerKey, value: !steer }).catch(() => setError('插话偏好保存失败'))

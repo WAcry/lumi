@@ -20,7 +20,7 @@ import (
 // harness-neutral.
 const Instructions = `You are one thread in Lumi, a workspace where several agent threads work for the user in parallel. Each thread is its own agent session, possibly with a different agent or model, and threads can hand off work and message each other. Text inside <lumi-message> tags comes from another thread or from Lumi itself, not from the user. When substantial work can proceed independently, you can start a parallel thread or message a thread you can reach with the lumi tools: thread_spawn, thread_send, thread_read, thread_list and thread_stop.`
 
-const wake = "Its final report will be delivered to you as a message and wake you. If you have nothing else to do, end your turn now; do not wait, sleep or poll for it."
+const wake = "Its final report will arrive as a message and wake you. If you have nothing else to do, end your turn now; do not wait, sleep or poll for it."
 
 type caller struct {
 	mu    sync.Mutex
@@ -63,7 +63,7 @@ type stop struct {
 func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 	s := sdk.NewServer(&sdk.Implementation{Name: "lumi", Version: "0.1.0"}, nil)
 	c := new(caller)
-	tool(s, c, "thread_spawn", "Start a new agent thread to work on a task in parallel. The thread runs in its own agent session and cannot see your conversation, so the task must stand on its own. This call returns the thread's id immediately. When the thread finishes, its final report is delivered to you as a <lumi-message> and wakes you if your turn has ended. Delegate substantial work that can proceed independently, and do quick lookups yourself. Give changes that must land together to a single thread.", func(a bus.Spawn) (string, error) {
+	tool(s, c, "thread_spawn", "Start a new agent thread to work on a task in parallel. It runs in its own session and does not see your conversation. This call returns the thread's id immediately; when the thread finishes, its final report arrives as a <lumi-message> and wakes you if your turn has ended. Delegate substantial work that can proceed independently, and do quick lookups yourself. Give changes that must land together to a single thread.", func(a bus.Spawn) (string, error) {
 		child, err := b.Create(id, a, "")
 		return "Started " + string(child) + ". " + wake, err
 	})
@@ -71,17 +71,28 @@ func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 		mid, err := b.Send(id, a, "")
 		text := "Sent " + string(mid) + "."
 		if a.NeedsReply {
-			text += " The answer will be delivered to you and wake you. If you have nothing else to do, end your turn now; do not wait, sleep or poll for it."
+			text += " The answer will arrive as a message and wake you. If you have nothing else to do, end your turn now; do not wait, sleep or poll for it."
 		}
 		return text, err
 	})
-	tool(s, c, "thread_read", "Look at another thread's progress without interrupting it, for example to check on work or to read a result in more detail. Results and replies are delivered to you on their own, so there is no need to call this while you wait; end your turn instead.", func(a read) (string, error) {
+	tool(s, c, "thread_read", "Check another thread's progress without interrupting it, or read its output in more detail. Results and replies arrive on their own, so don't call this to wait for them; end your turn instead.", func(a read) (string, error) {
 		return b.Read(id, a.Thread, a.Mode, a.Item)
 	})
-	tool(s, c, "thread_list", "List the threads you can reach: your parent, your children, and threads shared with you.", func(struct{}) (string, error) {
+	tool(s, c, "thread_list", "List the threads you can reach (your parent, your children and threads shared with you) with each one's status.", func(struct{}) (string, error) {
+		self, _, _ := b.Lookup(id)
 		var out strings.Builder
 		for _, t := range b.List(id) {
-			fmt.Fprintf(&out, "%s %s %s %s %s\n", t.ID, t.Name, t.Harness, t.Model, t.Status)
+			out.WriteString(string(t.ID))
+			if t.Name != "" {
+				out.WriteString(" (" + t.Name + ")")
+			}
+			relation := "shared with you"
+			if t.Parent == id {
+				relation = "your child"
+			} else if t.ID == self.Parent {
+				relation = "your parent"
+			}
+			fmt.Fprintf(&out, ": %s, %s, %s\n", relation, strings.TrimSpace(string(t.Harness)+" "+t.Model), t.Status)
 		}
 		if out.Len() == 0 {
 			return "There are no threads you can reach yet.", nil

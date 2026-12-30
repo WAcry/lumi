@@ -124,7 +124,7 @@ export class Client {
         if (error) reject(error)
         else resolve(result)
       }
-      const timer = setTimeout(() => finish(new Error('命令超时，结果未知')), 120_000)
+      const timer = setTimeout(() => finish(new Error('操作超时，不确定是否已生效')), 120_000)
       this.pending.set(id, { frames, finish, terminal: op.startsWith('term.') })
       for (const bytes of frames) this.transport!.output.write(bytes)
     })
@@ -159,7 +159,7 @@ export class Client {
     const decoder = new Decoder()
     const armDeadline = () => {
       clearTimeout(this.idle)
-      this.idle = setTimeout(() => lost(new Error('30 秒内未收到帧')), 30_000)
+      this.idle = setTimeout(() => lost(new Error('连接 30 秒没有响应')), 30_000)
     }
     armDeadline()
     transport.input.on('error', lost).once('end', lost).once('close', lost)
@@ -221,7 +221,7 @@ export class Client {
       if (m.t !== 'welcome' || m.protocol !== 1 || !m.machine?.id) throw new Error('invalid welcome')
       if (this.machine && this.machine.id !== m.machine.id) {
         // A host alias can point to a different ledger after reconnecting.
-        for (const command of this.pending.values()) command.finish(new Error('目标机器已变化'))
+        for (const command of this.pending.values()) command.finish(new Error('已连到另一台机器，原操作的结果未知'))
         for (const topic of this.topics.keys()) this.reset(topic)
       }
       this.machine = m.machine

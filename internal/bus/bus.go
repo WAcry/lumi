@@ -222,7 +222,7 @@ func (c *change) touch(id ID, at time.Time) {
 }
 
 type Spawn struct {
-	Task    string `json:"task" jsonschema:"Everything the new thread needs: the goal, the relevant context and constraints, and what to report back. It cannot see your conversation."`
+	Task    string `json:"task" jsonschema:"Everything the new thread needs to work on its own: the goal, relevant context and constraints, and what to report back."`
 	Harness string `json:"harness,omitempty" jsonschema:"Which agent runs the thread: a harness such as claude or codex, or a configured instance id. Defaults to the same as yours."`
 	Model   string `json:"model,omitempty" jsonschema:"Model to use. Defaults to the harness's default model."`
 	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, such as low or high, where the model supports it. Defaults to the model's default."`
@@ -268,7 +268,7 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 				return errors.New("inactive parent")
 			}
 			if p.Depth >= 2 {
-				return errors.New("thread depth limit reached")
+				return errors.New("Threads at this depth cannot start more threads. Do the work yourself, or say in your report what still needs doing.")
 			}
 			t.Root = p.Root
 			t.Parent = from
@@ -330,7 +330,7 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 	var id core.MessageID
 	err := b.update(func(c *change) error {
 		if !can(c.State, from, a.To) || c.Threads[from].State == ledger.Stopped {
-			return errors.New("unknown or inaccessible thread")
+			return errUnreachable
 		}
 		m, err := b.message(c, from, a.Message, a.Parts, "message")
 		if err != nil {
@@ -338,7 +338,7 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 		}
 		t := c.Threads[a.To]
 		if t.State == ledger.Stopped {
-			return errors.New("thread stopped")
+			return errors.New("That thread has been stopped and can no longer receive messages.")
 		}
 		m.To, m.NeedsReply, m.Urgent, m.ReplyTo = a.To, a.NeedsReply, a.Urgent, a.ReplyTo
 		if from == User {
@@ -353,7 +353,7 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 				return q.ID == a.ReplyTo && q.NeedsReply && q.To == from && q.From == a.To && q.State == ledger.InContext
 			})
 			if i < 0 {
-				return errors.New("no matching open request")
+				return errors.New("reply_to must be the id of a message from that thread that is still waiting for your answer.")
 			}
 			m.Kind = "reply"
 			m.WakeGroup = c.Pending[i].WakeGroup
@@ -425,7 +425,7 @@ func descendant(s ledger.State, id, parent ID) bool {
 func (b *Bus) Stop(from, id ID, reason, cmd string) error {
 	return b.update(func(c *change) error {
 		if _, ok := c.Threads[id]; !ok || from != User && !descendant(c.State, id, from) {
-			return errors.New("can only stop descendants")
+			return errors.New("You can only stop threads you started, or threads they started.")
 		}
 		for key, t := range c.Threads {
 			if key != id && !descendant(c.State, key, id) {
@@ -455,6 +455,8 @@ func (c *change) settleStopped(by ID) {
 		}
 	}
 }
+
+var errUnreachable = errors.New("No thread you can reach has this id. Call thread_list to see the threads you can reach.")
 
 func can(s ledger.State, from, to ID) bool {
 	t, ok := s.Threads[to]
