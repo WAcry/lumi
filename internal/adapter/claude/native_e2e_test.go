@@ -85,7 +85,7 @@ func TestClaudeLumiTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(b.Close)
-	server := httptest.NewServer(mcp.Handler(b, h.spec.Thread, mcp.ServerInstructions(h.adapter)))
+	server := httptest.NewServer(mcp.Handler(b, h.spec.Thread))
 	t.Cleanup(server.Close)
 	h.spec.MCPURL = server.URL
 	h.spec.Env = append(h.spec.Env, "ENABLE_TOOL_SEARCH=true")

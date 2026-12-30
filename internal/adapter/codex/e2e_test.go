@@ -71,7 +71,7 @@ func testSpec(t *testing.T) core.SessionSpec {
 	return core.SessionSpec{
 		Thread: core.NewThreadID(), Instance: core.Instance{ID: "test", Harness: core.HarnessCodex},
 		Cwd: t.TempDir(), StateDir: t.TempDir(), Settings: testSettings,
-		Env: env, Loopback: loopback{},
+		Env: env, Loopback: loopback{}, Instructions: lumi.Instructions,
 	}
 }
 
@@ -150,8 +150,8 @@ func checkContains(t *testing.T, ctx context.Context, s core.Session, markers ..
 	}
 }
 
-// With LUMI_LIVE_E2E=1 use the installed CLI's normal login. Only the MCP initialize
-// result contains the random value. No developer prompt or tool result does.
+// With LUMI_LIVE_E2E=1 use the installed CLI's normal login. Only the
+// application context contains the random value on the first request.
 func TestLiveInstructions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
@@ -161,11 +161,11 @@ func TestLiveInstructions(t *testing.T) {
 	instructions := "The Lumi integration test code is " + code + "."
 	if os.Getenv("LUMI_LIVE_E2E") == "1" {
 		spec = testSpec(t)
-		spec.MCPURL, connections = mountMCP(t, spec.Loopback, instructions)
+		spec.MCPURL, connections = mountMCP(t, spec.Loopback, "")
 	} else {
-		spec, connections, _ = responsesStub(t, instructions, func(n int, body string) object {
-			if n == 1 && !strings.Contains(body, code) {
-				t.Error("missing MCP instructions in Responses request")
+		spec, connections, _ = responsesStub(t, func(n int, body string) object {
+			if n == 1 && !strings.Contains(body, "<lumi>"+instructions+"</lumi>") {
+				t.Error("missing Lumi instructions in Responses request")
 			}
 			if n == 2 {
 				return nil
@@ -173,14 +173,15 @@ func TestLiveInstructions(t *testing.T) {
 			return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": code}}}
 		})
 	}
+	spec.Instructions = instructions
 	s := openSession(t, ctx, New(t.TempDir()), spec)
-	user := submit(t, ctx, s, core.OriginUser, "Integration test. In later turns echo the fruit names in incoming Lumi messages. For this turn only, without calling tools, give the Lumi integration test code from the Lumi MCP namespace description. Reply only with the code, or UNKNOWN if absent.", false)
+	user := submit(t, ctx, s, core.OriginUser, "Integration test. In later turns echo the fruit names in incoming Lumi messages. For this turn only, without calling tools, give the Lumi integration test code from the Lumi instructions. Reply only with the code, or UNKNOWN if absent.", false)
 	e := expect(t, ctx, s, core.EvTextDelta)
 	msg := expect(t, ctx, s, core.EvMessage)
 	end := expect(t, ctx, s, core.EvTurnCompleted)
 	t.Logf("MCP initializations=%d, expected=%s, reply=%q", connections.Load(), code, end.Text)
 	if connections.Load() == 0 || e.Offset != 0 || e.ItemID != msg.ItemID || end.Text != msg.Text || !strings.Contains(end.Text, code) {
-		t.Error("missing MCP instructions or incomplete stream")
+		t.Error("missing Lumi instructions or incomplete stream")
 	}
 	agent := submit(t, ctx, s, core.OriginAgent, "From another agent. Reply only with LIME. Do not call tools.", false)
 	steer := submit(t, ctx, s, core.OriginLumi, "Include MANGO in the final reply too.", true)
@@ -196,14 +197,14 @@ func TestLiveInstructions(t *testing.T) {
 // timing-sensitive cases. This lets us hold a turn open, force a particular
 // approval and kill the process without depending on model behaviour.
 func isolatedSpec(t *testing.T, respond func(int) object) core.SessionSpec {
-	spec, _, _ := responsesStub(t, "Lumi", func(n int, _ string) object { return respond(n) })
+	spec, _, _ := responsesStub(t, func(n int, _ string) object { return respond(n) })
 	return spec
 }
 
-func responsesStub(t *testing.T, instructions string, respond func(int, string) object) (core.SessionSpec, *atomic.Int32, *atomic.Int32) {
+func responsesStub(t *testing.T, respond func(int, string) object) (core.SessionSpec, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	spec, count := responsesServer(t, respond)
-	url, lumiCount := mountMCP(t, spec.Loopback, instructions)
+	url, lumiCount := mountMCP(t, spec.Loopback, "")
 	spec.MCPURL = url
 	t.Cleanup(func() {
 		if count.Load() == 0 || lumiCount.Load() == 0 {
@@ -280,6 +281,135 @@ url = "%s"
 	return spec, count
 }
 
+type lumiRequest struct {
+	Model string
+	Tools json.RawMessage
+	Input []struct {
+		Type, Role    string
+		Tools, Output json.RawMessage
+		Content       []struct{ Text string }
+	}
+}
+
+// Check every model request, including the steps after tool discovery.
+func lumiSpec(t *testing.T, model string, respond func(int, lumiRequest) object) core.SessionSpec {
+	t.Helper()
+	spec, _ := responsesServer(t, func(n int, body string) object {
+		var req lumiRequest
+		if err := json.Unmarshal([]byte(body), &req); err != nil || len(req.Input) == 0 {
+			t.Errorf("request %d: missing input: %v", n, err)
+			return nil
+		}
+		if req.Model != model {
+			t.Errorf("request %d: model %q, want %q", n, req.Model, model)
+		}
+		var developer int
+		for _, in := range req.Input {
+			if in.Role == "developer" && len(in.Content) == 1 && in.Content[0].Text == "<lumi>"+lumi.Instructions+"</lumi>" {
+				developer++
+			}
+		}
+		if total := strings.Count(body, lumi.Instructions); total != 1 || developer != 1 {
+			t.Errorf("request %d: Lumi instructions %d times, %d standalone developer messages", n, total, developer)
+		}
+		return respond(n, req)
+	})
+	spec.Settings.Model = model
+	var unmount func()
+	spec.MCPURL, unmount = spec.Loopback.Mount(lumi.Handler(new(bus.Bus), spec.Thread))
+	t.Cleanup(unmount)
+	return spec
+}
+
+func TestCLILumiContext(t *testing.T) {
+	for _, model := range []string{"gpt-6.3-astra", "gpt-5.5"} {
+		t.Run(model, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+			defer cancel()
+			spec := lumiSpec(t, model, func(n int, _ lumiRequest) object {
+				return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant",
+					"content": []object{{"type": "output_text", "text": "done"}}}
+			})
+			a := New(t.TempDir())
+			s := openSession(t, ctx, a, spec)
+			turn := func(origin core.Origin, text string) {
+				t.Helper()
+				in := core.Input{Origin: origin, Text: text, Settings: spec.Settings}
+				compact := text == "/compact"
+				if compact {
+					in.Parts = []core.Part{{Kind: core.PartCommand, Name: "compact"}}
+				}
+				if err := s.Submit(ctx, in); err != nil {
+					t.Fatal(err)
+				}
+				expect(t, ctx, s, core.EvTurnStarted)
+				expect(t, ctx, s, core.EvInput)
+				if compact {
+					expect(t, ctx, s, core.EvCompacted)
+				}
+				if e := expect(t, ctx, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || !compact && e.Text != "done" {
+					t.Fatal(text, e)
+				}
+			}
+			turn(core.OriginAgent, "<lumi-message>First</lumi-message>")
+			for i := range 3 {
+				turn(core.OriginUser, fmt.Sprint("Later ", i+1))
+			}
+			// Closing the last session stops the app-server.
+			spec.NativeID = s.NativeID()
+			if err := s.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			s = openSession(t, ctx, a, spec)
+			turn(core.OriginUser, "Resumed")
+			turn(core.OriginUser, "/compact")
+			// A second client omits additionalContext on the very first
+			// turn after compaction, before Lumi can send the map again.
+			startNativeTurn(t, ctx, s, "From TUI")
+			expect(t, ctx, s, core.EvTurnStarted)
+			if e := expect(t, ctx, s, core.EvInput); e.Text != "From TUI" {
+				t.Fatal(e)
+			}
+			if e := expect(t, ctx, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || e.Text != "done" {
+				t.Fatal(e)
+			}
+			turn(core.OriginUser, "After compaction")
+		})
+	}
+}
+
+func startNativeTurn(t *testing.T, ctx context.Context, s *session, text string) {
+	t.Helper()
+	var path string
+	if err := s.do(ctx, func(p *process) error { path = p.socket; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := dial(ctx, path, "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &process{conn: conn, writeJSON: conn.WriteJSON, wire: make(chan packet), stop: make(chan struct{})}
+	go p.read()
+	t.Cleanup(func() {
+		close(p.stop)
+		conn.Close()
+		for range p.wire {
+		}
+	})
+	if err := p.call(ctx, "initialize", object{"clientInfo": object{"name": "codex-tui", "version": "0"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.send(object{"method": "initialized"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.call(ctx, "thread/resume", object{"threadId": s.NativeID(), "excludeTurns": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.call(ctx, "turn/start", object{"threadId": s.NativeID(), "input": []object{{"type": "text", "text": text}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCLILumiTools(t *testing.T) {
 	for _, model := range []string{"gpt-6.3-astra", "gpt-5.5"} {
 		t.Run(model, func(t *testing.T) {
@@ -292,31 +422,21 @@ func testLumiTools(t *testing.T, model string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	direct := model == "gpt-5.5"
-	spec, _ := responsesServer(t, func(n int, body string) object {
+	spec := lumiSpec(t, model, func(n int, req lumiRequest) object {
 		type tool struct {
 			Name, Description string
 			Tools             []tool
 		}
-		var req struct {
-			Model string
-			Tools json.RawMessage
-			Input []struct {
-				Type            string
-				Tools           json.RawMessage
-				Content, Output []struct{ Text string }
+		last := req.Input[len(req.Input)-1]
+		var output []struct{ Text string }
+		if len(last.Output) != 0 {
+			if err := json.Unmarshal(last.Output, &output); err != nil {
+				t.Errorf("request %d: tool output: %v", n, err)
+				return nil
 			}
 		}
-		if err := json.Unmarshal([]byte(body), &req); err != nil || len(req.Input) == 0 {
-			t.Errorf("request %d: missing input: %v", n, err)
-			return nil
-		}
-		if req.Model != model {
-			t.Errorf("request %d: model %q, want %q", n, req.Model, model)
-		}
-		last := req.Input[len(req.Input)-1]
 		switch n % 3 {
 		case 1:
-			first, _, _ := strings.Cut(lumi.Instructions, "\n")
 			var deferred string
 			// Responses Lite carries its declarations in additional_tools.
 			decl := string(req.Tools)
@@ -333,7 +453,7 @@ func testLumiTools(t *testing.T, model string) {
 			if strings.Contains(decl, "mcp__lumi") || strings.Contains(decl, "mcp__existing") {
 				t.Errorf("request %d: MCP tools declared before discovery", n)
 			}
-			if !strings.Contains(deferred, "- mcp__lumi: "+first+"\n") || !strings.Contains(deferred, "- mcp__existing: An existing server\n") {
+			if !strings.Contains(deferred, "- mcp__lumi\n") || !strings.Contains(deferred, "- mcp__existing: An existing server\n") {
 				t.Errorf("request %d: incomplete deferred namespace listing: %s", n, deferred)
 			}
 			if direct {
@@ -346,20 +466,19 @@ func testLumiTools(t *testing.T, model string) {
 			if direct {
 				var ns []tool
 				if last.Type != "tool_search_output" || json.Unmarshal(last.Tools, &ns) != nil || len(ns) != 1 ||
-					ns[0].Name != "mcp__lumi" || ns[0].Description != lumi.Instructions {
+					ns[0].Name != "mcp__lumi" {
 					t.Errorf("request %d: missing Lumi namespace in tool search", n)
 					return nil
 				}
 				found = ns[0].Tools
-			} else if last.Type != "custom_tool_call_output" || len(last.Output) == 0 ||
-				json.Unmarshal([]byte(last.Output[len(last.Output)-1].Text), &found) != nil {
+			} else if last.Type != "custom_tool_call_output" || len(output) == 0 ||
+				json.Unmarshal([]byte(output[len(output)-1].Text), &found) != nil {
 				t.Errorf("request %d: missing ALL_TOOLS result", n)
 				return nil
 			}
 			var names []string
 			for _, f := range found {
-				description, _, hasInstructions := strings.Cut(f.Description, lumi.Instructions)
-				if strings.TrimSpace(description) == "" || !direct && !hasInstructions {
+				if strings.TrimSpace(f.Description) == "" {
 					t.Errorf("request %d: missing description for %s", n, f.Name)
 				}
 				names = append(names, strings.TrimPrefix(f.Name, "mcp__lumi__"))
@@ -378,15 +497,11 @@ func testLumiTools(t *testing.T, model string) {
 		if direct {
 			want = "function_call_output"
 		}
-		if last.Type != want || !slices.ContainsFunc(last.Output, func(part struct{ Text string }) bool { return strings.Contains(part.Text, "No contacts.") }) {
-			t.Errorf("request %d: thread_list output: %s %v", n, last.Type, last.Output)
+		if last.Type != want || !slices.ContainsFunc(output, func(part struct{ Text string }) bool { return strings.Contains(part.Text, "No contacts.") }) {
+			t.Errorf("request %d: thread_list output: %s %v", n, last.Type, output)
 		}
 		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": "done"}}}
 	})
-	spec.Settings.Model = model
-	var unmount func()
-	spec.MCPURL, unmount = spec.Loopback.Mount(lumi.Handler(new(bus.Bus), spec.Thread, lumi.Instructions))
-	t.Cleanup(unmount)
 	a := New(t.TempDir())
 	for _, resume := range []bool{false, true} {
 		s := openSession(t, ctx, a, spec)
@@ -457,7 +572,7 @@ func TestCLIIdleResume(t *testing.T) {
 
 func testIdleResume(t *testing.T, shared bool) {
 	var continued atomic.Bool
-	spec, _, _ := responsesStub(t, "Lumi", func(n int, body string) object {
+	spec, _, _ := responsesStub(t, func(n int, body string) object {
 		if n == 2 && strings.Contains(body, "LUMI_FIRST_IDLE") && strings.Contains(body, "LUMI_SECOND_IDLE") {
 			continued.Store(true)
 		}
@@ -649,10 +764,10 @@ func TestCLIRecovery(t *testing.T) {
 	}
 	// No Submit or Contains before the process dies.
 	spec.Thread = core.NewThreadID()
-	spec.MCPURL, _ = mountMCP(t, spec.Loopback, "Empty thread")
+	spec.MCPURL, _ = mountMCP(t, spec.Loopback, "")
 	empty := openSession(t, ctx, a, spec)
 	spec.Thread = core.NewThreadID()
-	spec.MCPURL, _ = mountMCP(t, spec.Loopback, "Second thread")
+	spec.MCPURL, _ = mountMCP(t, spec.Loopback, "")
 	other := openSession(t, ctx, a, spec)
 	x := submit(t, ctx, other, core.OriginLumi, "Fourth", false)
 	checkContains(t, ctx, other, x)
@@ -767,7 +882,7 @@ func TestCLIResetSettings(t *testing.T) {
 		{override, override},
 		{core.Settings{}, defaults}, // cleared while unloaded
 	}
-	spec, _, _ := responsesStub(t, "Settings", func(n int, body string) object {
+	spec, _, _ := responsesStub(t, func(n int, body string) object {
 		var req struct {
 			Model     string
 			Reasoning struct{ Effort string }
@@ -814,7 +929,7 @@ func TestCLIResetSettings(t *testing.T) {
 func TestCLIImplicitDefaults(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	spec, lumiCount, existing := responsesStub(t, "Settings", func(n int, body string) object {
+	spec, lumiCount, existing := responsesStub(t, func(n int, body string) object {
 		if n == 3 {
 			var req struct {
 				Model     string
@@ -876,7 +991,7 @@ func TestCLIComposer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	a := New(t.TempDir())
-	spec, count, existing := responsesStub(t, "Composer", func(n int, body string) object {
+	spec, count, existing := responsesStub(t, func(n int, body string) object {
 		if n == 1 {
 			for _, part := range []string{"CHIP-PROBE", "SKILL-EXPANSION", "input_image", "thr_example", "ping"} {
 				if !strings.Contains(body, part) {

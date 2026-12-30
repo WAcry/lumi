@@ -309,6 +309,10 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 			return s.runCommand(ctx, p, sub, method, cmd, params, next)
 		}
 		params["threadId"] = s.NativeID()
+		// Codex deduplicates unchanged entries across turns and resumes.
+		if text := s.spec.Instructions; text != "" {
+			params["additionalContext"] = object{"lumi": object{"kind": "application", "value": text}}
+		}
 		if in.Origin == core.OriginUser {
 			params["input"] = structuredInput(in)
 			// Preserve the original text. Codex persists this opaque ID

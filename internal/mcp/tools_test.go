@@ -6,9 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
-	"github.com/WAcry/lumi/internal/adapter/codex"
 	"github.com/WAcry/lumi/internal/adapter/fake"
 	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
@@ -17,9 +15,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestInstructionsFitDeferredNamespace(t *testing.T) {
-	if strings.ContainsAny(Instructions, "\r\n") || utf8.RuneCountInString(Instructions) > 250 {
-		t.Fatal("Codex would truncate the namespace description")
+func TestInstructionsSingleLine(t *testing.T) {
+	if Instructions == "" || strings.ContainsAny(Instructions, "\r\n") {
+		t.Fatal("expected one line of Lumi guidance")
 	}
 }
 
@@ -49,7 +47,7 @@ func TestScopedTools(t *testing.T) {
 	ln, err := loopback.Listen()
 	check(err)
 	defer ln.Close()
-	url, remove := ln.Mount(Handler(b, root, ServerInstructions(codex.New(home))))
+	url, remove := ln.Mount(Handler(b, root))
 	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil)
 	ctx := t.Context()
 	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: url, DisableStandaloneSSE: true}, nil)
@@ -57,7 +55,10 @@ func TestScopedTools(t *testing.T) {
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
 	check(err)
-	if len(tools.Tools) != 5 || session.InitializeResult().Instructions != Instructions {
+	if got := session.InitializeResult().Instructions; got != "" {
+		t.Errorf("unexpected MCP instructions: %q", got)
+	}
+	if len(tools.Tools) != 5 {
 		t.Fatal(tools)
 	}
 	rules := map[string]string{

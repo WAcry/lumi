@@ -455,7 +455,7 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 - **`asUser` 和打断：** `asUser` 正常时以裸文本进入上下文。Esc 之后 mod 的两种提交都被拒绝，用户输入改走 PTY 粘贴。
 - **终端重绘：** 断线重连和改尺寸后能完整重绘。xterm.js 里的显示还没看，留到阶段 1。
 - **mod 提交图片：** 不支持。插件提交不展开图片，阶段 1 的图片输入要走 PTY 粘贴。
-- **MCP instructions** 只保留一行不超过 250 字符的 Lumi 简介。Codex 从 MCP 读取，Claude 通过 `--append-system-prompt` 接收，MCP 不再重复发送。工具定义按各自的原生机制延迟加载，使用规则随工具说明提供。需要回复的代理消息带 `needs-reply="true"`，每批只在末尾附一次回复提示。
+- **MCP instructions** Lumi 的 MCP 服务将 `instructions` 留空。Claude Code 通过 `--append-system-prompt` 接收常驻说明。Lumi 每次调用 Codex 的 `turn/start` 都通过 `additionalContext` 发送同一行说明。Codex 将它作为独立的开发者消息保留一份，不占用延迟加载的命名空间列表的字数预算。Codex 的 `/review` 在新子会话中运行，不继承 `additionalContext`，由于审查者不会收到 Lumi 消息，我们接受这一例外。工具定义按各自的原生机制延迟加载，使用规则随工具说明提供。需要回复的代理消息带 `needs-reply="true"`，每批只在末尾附一次回复提示。
 
 仍未验证：
 

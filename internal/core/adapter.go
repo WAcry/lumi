@@ -33,8 +33,8 @@ type SessionSpec struct {
 	// carries a per-thread secret and tells lumid who is calling.
 	MCPURL string
 
-	// Instructions is Lumi's standing guidance. Adapters that include it
-	// in the system prompt opt out of receiving it through MCP.
+	// Instructions is Lumi's standing guidance. Claude Code receives it via
+	// --append-system-prompt and Codex via additionalContext on turn/start.
 	Instructions string
 
 	// Loopback serves the adapter's own callbacks (hooks, Claude mod).

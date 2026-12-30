@@ -98,7 +98,7 @@ func (c *console) closed() {
 func TestTUI(t *testing.T) {
 	release := make(chan struct{}, 2)
 	var turns atomic.Int32
-	spec, _, _ := responsesStub(t, "Lumi", func(_ int, body string) object {
+	spec, _, _ := responsesStub(t, func(_ int, body string) object {
 		if strings.Contains(body, `\"thread_source\":\"thread_title\"`) {
 			return object{"type": "message", "id": "title", "role": "assistant", "content": []object{{"type": "output_text", "text": "Test session"}}}
 		}
