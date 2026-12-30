@@ -56,62 +56,78 @@ func (n nativeSettings) settings() core.Settings {
 		Permission: permission(cmp.Or(n.Sandbox.Type, n.SandboxPolicy.Type), n.ApprovalPolicy, n.ApprovalsReviewer)}
 }
 
-// Omission preserves sticky turn overrides. Resume also restores permissions
-// and, unless either model or effort is supplied, the saved model and effort.
+// Omission preserves sticky turn overrides. Resume can also restore them
+// from the rollout, so resolve empty fields before rejoining the thread.
 func (s *session) overrides(ctx context.Context, params object, next core.Settings, opening bool) (core.Settings, error) {
 	prev, actual := s.spec.Settings, s.effective
 	if opening {
 		prev = core.Settings{}
 	}
 	resume := opening && s.NativeID() != ""
-	resetModel := next.Model == "" && (prev.Model != "" || resume && next.Effort == "")
-	resetEffort := next.Effort == "" && (prev.Effort != "" || !opening && prev.Model != next.Model && actual.Effort != "")
-	resetPermission := next.Permission == "" && (prev.Permission != "" || resume)
-	var cfg configuration
+	resetModel := next.Model == "" && (resume || prev.Model != "")
+	resetEffort := next.Effort == "" && (resume || prev.Effort != "" || !opening && prev.Model != next.Model && actual.Effort != "")
+	resetPermission := next.Permission == "" && (resume || prev.Permission != "")
+	var defaults threadDefaults
 	if resetModel || resetEffort || resetPermission {
-		p := s.instance.proc
+		model := next.Model
+		if !resetModel {
+			model = cmp.Or(model, actual.Model)
+		}
 		var err error
-		cfg, err = p.config(ctx, s.spec.Cwd)
+		defaults, err = s.probeDefaults(ctx, model)
 		if err != nil {
 			return actual, err
 		}
-		if resetModel && cfg.Model == "" || resetEffort && cfg.Effort == "" {
-			// Unconfigured reasoning effort is a property of the target model.
-			if !resetModel {
-				cfg.Model = cmp.Or(next.Model, actual.Model)
-			}
+	}
+	if resetModel || next.Model != prev.Model {
+		actual.Model = cmp.Or(next.Model, defaults.Model)
+		params["model"] = actual.Model
+	}
+	if resetEffort || next.Effort != prev.Effort {
+		actual.Effort = cmp.Or(next.Effort, defaults.ReasoningEffort)
+		// A null probe effort means the model decides. Passing model on
+		// resume already does that. On a loaded thread null keeps the old
+		// override, so only this case needs the catalog's explicit value.
+		if actual.Effort == "" && !resume {
+			cfg := configuration{Model: defaults.Model, Provider: defaults.ModelProvider}
 			var list core.Listing
-			if err := p.models(ctx, cfg, &list); err != nil {
+			if err := s.instance.proc.models(ctx, cfg, &list); err != nil {
 				return actual, err
 			}
 			for _, m := range list.Items {
 				if m.Default {
-					cfg.Model, cfg.Effort = m.Name, m.DefaultEffort
+					actual.Effort = m.DefaultEffort
 					break
 				}
 			}
+			if actual.Effort == "" {
+				return actual, fmt.Errorf("codex: no default reasoning effort for %q", defaults.Model)
+			}
 		}
-	}
-	if resetModel || next.Model != prev.Model {
-		actual.Model = cmp.Or(next.Model, cfg.Model)
-		if actual.Model == "" {
-			return actual, fmt.Errorf("codex: no default model")
+		if actual.Effort != "" {
+			params["effort"] = actual.Effort
 		}
-		params["model"] = actual.Model
-	}
-	if resetEffort || next.Effort != prev.Effort {
-		actual.Effort = cmp.Or(next.Effort, cfg.Effort)
-		if actual.Effort == "" {
-			return actual, fmt.Errorf("codex: no default reasoning effort for %q", actual.Model)
-		}
-		params["effort"] = actual.Effort
 	}
 	if resetPermission {
-		var err error
-		actual.Permission, err = s.defaultPermission(ctx, params, cfg, resume)
-		return actual, err
-	}
-	if next.Permission != prev.Permission {
+		var sandbox struct{ Type string }
+		if err := json.Unmarshal(defaults.Sandbox, &sandbox); err != nil {
+			return actual, err
+		}
+		params["approvalPolicy"], params["approvalsReviewer"] = defaults.ApprovalPolicy, defaults.ApprovalsReviewer
+		if defaults.ActivePermissionProfile.ID != "" {
+			params["permissions"] = defaults.ActivePermissionProfile.ID
+		} else if resume {
+			// Resume accepts a mode, while a live update takes the full policy.
+			params["sandbox"] = map[string]string{
+				"readOnly":         "read-only",
+				"workspaceWrite":   "workspace-write",
+				"dangerFullAccess": "danger-full-access",
+			}[sandbox.Type]
+		} else {
+			params["sandboxPolicy"] = defaults.Sandbox
+		}
+		actual.Permission = permission(sandbox.Type, defaults.ApprovalPolicy, defaults.ApprovalsReviewer)
+	} else if next.Permission != prev.Permission {
 		for _, p := range presets {
 			if p.name == next.Permission {
 				params["approvalPolicy"] = p.policy
@@ -126,47 +142,29 @@ func (s *session) overrides(ctx context.Context, params object, next core.Settin
 	return actual, nil
 }
 
-func (s *session) defaultPermission(ctx context.Context, params object, cfg configuration, resume bool) (core.Permission, error) {
-	if cfg.Reviewer != "" && len(cfg.Approval) > 0 && string(cfg.Approval) != "null" &&
-		(cfg.Profile != "" || cfg.Sandbox == "read-only" || cfg.Sandbox == "danger-full-access") {
-		params["approvalPolicy"] = cfg.Approval
-		params["approvalsReviewer"] = cfg.Reviewer
-		params["permissions"] = cmp.Or(cfg.Profile, ":"+cfg.Sandbox)
-		return cfg.permission(), nil
-	}
-	// config/read omits implicit choices (project trust, platform and
-	// reviewer). Ask Codex to resolve them without loading any MCP servers,
-	// starting a turn or saving a rollout.
+type threadDefaults struct {
+	Thread, ActivePermissionProfile                          struct{ ID string }
+	Model, ModelProvider, ReasoningEffort, ApprovalsReviewer string
+	ApprovalPolicy, Sandbox                                  json.RawMessage
+}
+
+// Let Codex resolve project and runtime defaults without starting a turn,
+// opening MCP connections or saving a rollout.
+func (s *session) probeDefaults(ctx context.Context, model string) (threadDefaults, error) {
 	probe := object{"ephemeral": true, "environments": []string{}, "isolatedDynamicTools": true,
 		"baseInstructions": "", "developerInstructions": "", "config": object{"thread_unload_delay_secs": 0}}
 	if s.spec.Cwd != "" {
 		probe["cwd"] = s.spec.Cwd
 	}
-	var r struct {
-		Thread, ActivePermissionProfile struct{ ID string }
-		ApprovalPolicy, Sandbox         json.RawMessage
-		ApprovalsReviewer               string
+	if model != "" {
+		probe["model"] = model
 	}
+	var r threadDefaults
 	p := s.instance.proc
 	if err := p.call(ctx, "thread/start", probe, &r); err != nil {
-		return "", err
+		return r, err
 	}
-	if err := p.call(ctx, "thread/unsubscribe", object{"threadId": r.Thread.ID}, nil); err != nil {
-		return "", err
-	}
-	params["approvalPolicy"], params["approvalsReviewer"] = r.ApprovalPolicy, r.ApprovalsReviewer
-	var sandbox struct{ Type string }
-	if err := json.Unmarshal(r.Sandbox, &sandbox); err != nil {
-		return "", err
-	}
-	if r.ActivePermissionProfile.ID != "" {
-		params["permissions"] = r.ActivePermissionProfile.ID
-	} else if resume {
-		params["sandbox"] = cfg.Sandbox
-	} else {
-		params["sandboxPolicy"] = r.Sandbox
-	}
-	return permission(sandbox.Type, r.ApprovalPolicy, r.ApprovalsReviewer), nil
+	return r, p.call(ctx, "thread/unsubscribe", object{"threadId": r.Thread.ID}, nil)
 }
 
 // Match the bus's EvSettings handling. A native change to an unselected

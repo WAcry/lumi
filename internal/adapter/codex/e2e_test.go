@@ -158,29 +158,28 @@ func TestLiveInstructions(t *testing.T) {
 	code := rand.Text()[:8]
 	var spec core.SessionSpec
 	var connections *atomic.Int32
-	instructions := "The Lumi integration test code is " + code + ".\n" + lumi.Instructions
-	last := instructions[strings.LastIndexByte(instructions, '\n')+1:]
+	instructions := "The Lumi integration test code is " + code + "."
 	if os.Getenv("LUMI_LIVE_E2E") == "1" {
 		spec = testSpec(t)
 		spec.MCPURL, connections = mountMCP(t, spec.Loopback, instructions)
 	} else {
 		spec, connections, _ = responsesStub(t, instructions, func(n int, body string) object {
-			if n == 1 && (!strings.Contains(body, code) || !strings.Contains(body, last)) {
+			if n == 1 && !strings.Contains(body, code) {
 				t.Error("missing MCP instructions in Responses request")
 			}
 			if n == 2 {
 				return nil
 			}
-			return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": code + "\n" + last}}}
+			return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": code}}}
 		})
 	}
 	s := openSession(t, ctx, New(t.TempDir()), spec)
-	user := submit(t, ctx, s, core.OriginUser, "Integration test. In later turns echo the fruit names in incoming Lumi messages. For this turn only, without calling tools, give the Lumi integration test code and copy the last bullet of the Lumi MCP instructions verbatim, including the leading dash. Reply UNKNOWN if absent.", false)
+	user := submit(t, ctx, s, core.OriginUser, "Integration test. In later turns echo the fruit names in incoming Lumi messages. For this turn only, without calling tools, give the Lumi integration test code from the Lumi MCP namespace description. Reply only with the code, or UNKNOWN if absent.", false)
 	e := expect(t, ctx, s, core.EvTextDelta)
 	msg := expect(t, ctx, s, core.EvMessage)
 	end := expect(t, ctx, s, core.EvTurnCompleted)
 	t.Logf("MCP initializations=%d, expected=%s, reply=%q", connections.Load(), code, end.Text)
-	if connections.Load() == 0 || e.Offset != 0 || e.ItemID != msg.ItemID || end.Text != msg.Text || !strings.Contains(end.Text, code) || !strings.Contains(end.Text, last) {
+	if connections.Load() == 0 || e.Offset != 0 || e.ItemID != msg.ItemID || end.Text != msg.Text || !strings.Contains(end.Text, code) {
 		t.Error("missing MCP instructions or incomplete stream")
 	}
 	agent := submit(t, ctx, s, core.OriginAgent, "From another agent. Reply only with LIME. Do not call tools.", false)
@@ -300,11 +299,11 @@ func testLumiTools(t *testing.T, model string) {
 		}
 		var req struct {
 			Model string
-			Tools []tool
+			Tools json.RawMessage
 			Input []struct {
-				Type   string
-				Tools  []tool
-				Output json.RawMessage
+				Type            string
+				Tools           json.RawMessage
+				Content, Output []struct{ Text string }
 			}
 		}
 		if err := json.Unmarshal([]byte(body), &req); err != nil || len(req.Input) == 0 {
@@ -314,43 +313,60 @@ func testLumiTools(t *testing.T, model string) {
 		if req.Model != model {
 			t.Errorf("request %d: model %q, want %q", n, req.Model, model)
 		}
-		if n%2 == 1 {
-			// Responses Lite carries its tool definitions in the input.
+		last := req.Input[len(req.Input)-1]
+		switch n % 3 {
+		case 1:
+			first, _, _ := strings.Cut(lumi.Instructions, "\n")
+			var deferred string
+			// Responses Lite carries its declarations in additional_tools.
+			decl := string(req.Tools)
 			for _, in := range req.Input {
 				if in.Type == "additional_tools" {
-					req.Tools = append(req.Tools, in.Tools...)
+					decl += string(in.Tools)
+				}
+				for _, part := range in.Content {
+					if strings.HasPrefix(part.Text, "<tools>") {
+						deferred += part.Text
+					}
 				}
 			}
-			var description string
+			if strings.Contains(decl, "mcp__lumi") || strings.Contains(decl, "mcp__existing") {
+				t.Errorf("request %d: MCP tools declared before discovery", n)
+			}
+			if !strings.Contains(deferred, "- mcp__lumi: "+first+"\n") || !strings.Contains(deferred, "- mcp__existing: An existing server\n") {
+				t.Errorf("request %d: incomplete deferred namespace listing: %s", n, deferred)
+			}
+			if direct {
+				return object{"type": "tool_search_call", "execution": "client", "call_id": fmt.Sprint("find", n), "arguments": object{"query": "lumi", "limit": 5}}
+			}
+			return object{"type": "custom_tool_call", "name": "exec", "call_id": fmt.Sprint("find", n),
+				"input": "text(ALL_TOOLS.filter(t => t.name.startsWith('mcp__lumi__')))"}
+		case 2:
+			var found []tool
+			if direct {
+				var ns []tool
+				if last.Type != "tool_search_output" || json.Unmarshal(last.Tools, &ns) != nil || len(ns) != 1 ||
+					ns[0].Name != "mcp__lumi" || ns[0].Description != lumi.Instructions {
+					t.Errorf("request %d: missing Lumi namespace in tool search", n)
+					return nil
+				}
+				found = ns[0].Tools
+			} else if last.Type != "custom_tool_call_output" || len(last.Output) == 0 ||
+				json.Unmarshal([]byte(last.Output[len(last.Output)-1].Text), &found) != nil {
+				t.Errorf("request %d: missing ALL_TOOLS result", n)
+				return nil
+			}
 			var names []string
-			for _, ns := range req.Tools {
-				if ns.Name == "mcp__existing" {
-					t.Errorf("request %d: existing server exposed directly", n)
+			for _, f := range found {
+				description, _, hasInstructions := strings.Cut(f.Description, lumi.Instructions)
+				if strings.TrimSpace(description) == "" || !direct && !hasInstructions {
+					t.Errorf("request %d: missing description for %s", n, f.Name)
 				}
-				if direct && ns.Name == "mcp__lumi" {
-					description = ns.Description
-					for _, child := range ns.Tools {
-						names = append(names, child.Name)
-					}
-				}
-				if !direct && ns.Name == "functions" {
-					for _, child := range ns.Tools {
-						if child.Name == "exec" {
-							description = child.Description
-						}
-					}
-				}
+				names = append(names, strings.TrimPrefix(f.Name, "mcp__lumi__"))
 			}
-			if !strings.Contains(description, lumi.Instructions) {
-				t.Errorf("request %d: incomplete Lumi instructions", n)
-			}
-			for _, name := range []string{"thread_spawn", "thread_send", "thread_read", "thread_list", "thread_stop"} {
-				if direct && !slices.Contains(names, name) || !direct && !strings.Contains(description, "mcp__lumi__"+name+"(args:") {
-					t.Errorf("request %d: missing %s", n, name)
-				}
-			}
-			if !strings.Contains(body, "- mcp__existing: An existing server") || strings.Contains(body, "mcp__existing__ping") {
-				t.Errorf("request %d: existing server should stay deferred", n)
+			slices.Sort(names)
+			if !slices.Equal(names, []string{"thread_list", "thread_read", "thread_send", "thread_spawn", "thread_stop"}) {
+				t.Errorf("request %d: discovered %v", n, names)
 			}
 			if direct {
 				return object{"type": "function_call", "namespace": "mcp__lumi", "name": "thread_list", "call_id": fmt.Sprint("list", n), "arguments": "{}"}
@@ -362,9 +378,8 @@ func testLumiTools(t *testing.T, model string) {
 		if direct {
 			want = "function_call_output"
 		}
-		last := req.Input[len(req.Input)-1]
-		if last.Type != want || !strings.Contains(string(last.Output), "No contacts.") {
-			t.Errorf("request %d: thread_list output: %s %s", n, last.Type, last.Output)
+		if last.Type != want || !slices.ContainsFunc(last.Output, func(part struct{ Text string }) bool { return strings.Contains(part.Text, "No contacts.") }) {
+			t.Errorf("request %d: thread_list output: %s %v", n, last.Type, last.Output)
 		}
 		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": "done"}}}
 	})
@@ -373,8 +388,17 @@ func testLumiTools(t *testing.T, model string) {
 	spec.MCPURL, unmount = spec.Loopback.Mount(lumi.Handler(new(bus.Bus), spec.Thread))
 	t.Cleanup(unmount)
 	a := New(t.TempDir())
-	for range 2 {
+	for _, resume := range []bool{false, true} {
 		s := openSession(t, ctx, a, spec)
+		if resume {
+			// Resume before discovery so the request cannot replay tool
+			// descriptions from an earlier search in the thread history.
+			spec.NativeID = s.NativeID()
+			if err := s.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			s = openSession(t, ctx, a, spec)
+		}
 		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "List contacts", Settings: spec.Settings}); err != nil {
 			t.Fatal(err)
 		}
@@ -383,7 +407,6 @@ func testLumiTools(t *testing.T, model string) {
 		if e := expect(t, ctx, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || e.Text != "done" {
 			t.Fatal(e)
 		}
-		spec.NativeID = s.NativeID()
 		if err := s.Close(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -643,6 +666,60 @@ func TestCLIRecovery(t *testing.T) {
 	checkContains(t, ctx, resumed, x)
 }
 
+func TestCLIDefaultsProbe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	spec, connections := responsesServer(t, func(int, string) object {
+		t.Error("defaults probe started a model turn")
+		return nil
+	})
+	spec.Settings.Effort = "" // Even implicit effort needs no catalog lookup on resume.
+	i := &instance{home: t.TempDir(), cfg: spec.Instance, env: spec.Env}
+	p, err := i.launch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	i.proc = p
+	s := &session{instance: i, spec: spec}
+	s.spec.NativeID = "resuming"
+	var calls []string
+	send := p.writeJSON
+	p.writeJSON = func(v any) error {
+		msg := v.(object)
+		method := msg["method"].(string)
+		calls = append(calls, method)
+		if method == "thread/start" {
+			params := msg["params"].(object)
+			if params["model"] != spec.Settings.Model || params["cwd"] != spec.Cwd || params["ephemeral"] != true || params["isolatedDynamicTools"] != true {
+				t.Errorf("unexpected probe: %v", params)
+			}
+		}
+		return send(v)
+	}
+	start := time.Now()
+	if _, err := s.overrides(ctx, object{}, spec.Settings, true); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("defaults probe: %v", time.Since(start))
+	p.writeJSON = send
+	if !slices.Equal(calls, []string{"thread/start", "thread/unsubscribe"}) {
+		t.Fatalf("unexpected defaults RPCs: %v", calls)
+	}
+	for _, method := range []string{"thread/list", "thread/loaded/list"} {
+		var r struct{ Data []json.RawMessage }
+		if err := p.call(ctx, method, object{}, &r); err != nil || len(r.Data) != 0 {
+			t.Fatalf("%s after probe: %s, %v", method, r.Data, err)
+		}
+	}
+	if connections.Load() != 0 {
+		t.Fatal("probe started the configured MCP server")
+	}
+	if paths, err := filepath.Glob(filepath.Join(spec.Instance.ConfigDir, "sessions", "*", "*", "*", "*.jsonl")); err != nil || len(paths) != 0 {
+		t.Fatalf("probe rollouts: %v, %v", paths, err)
+	}
+}
+
 func TestCLIResetSettings(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -704,6 +781,15 @@ func TestCLIImplicitDefaults(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	spec, lumiCount, existing := responsesStub(t, "Settings", func(n int, body string) object {
+		if n == 3 {
+			var req struct {
+				Model     string
+				Reasoning struct{ Effort string }
+			}
+			if err := json.Unmarshal([]byte(body), &req); err != nil || req.Model != "gpt-6-luna" || req.Reasoning.Effort != "medium" {
+				t.Errorf("implicit effort on resume: %+v, %v", req, err)
+			}
+		}
 		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": "done"}}}
 	})
 	// Leave the reviewer, model and effort to Codex's runtime defaults.
@@ -737,6 +823,19 @@ func TestCLIImplicitDefaults(t *testing.T) {
 	if lumiCount.Load() != 1 || existing.Load() != 1 {
 		t.Fatalf("extra MCP clients: lumi=%d existing=%d", lumiCount.Load(), existing.Load())
 	}
+	// The previous explicit low effort must not follow the new model on resume.
+	spec.NativeID = s.NativeID()
+	spec.Settings = core.Settings{Model: "gpt-6-luna"}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s = openSession(t, ctx, New(t.TempDir()), spec)
+	if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "Resumed", Settings: spec.Settings}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, ctx, s, core.EvTurnStarted)
+	expect(t, ctx, s, core.EvInput)
+	expect(t, ctx, s, core.EvTurnCompleted)
 }
 
 func TestCLIComposer(t *testing.T) {

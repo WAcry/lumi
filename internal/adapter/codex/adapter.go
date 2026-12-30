@@ -190,9 +190,6 @@ func (s *session) open(ctx context.Context) error {
 	}
 	if spec.MCPURL != "" {
 		config["mcp_servers.lumi.url"] = spec.MCPURL
-		// Deferred namespaces show only the first line of instructions.
-		// Keep Lumi's full guidance in both exec and direct tool declarations.
-		config["mcp_servers.lumi.omit_tools_from"] = []string{"deferred"}
 		// Unannotated MCP tools need approval, and approval_policy=never
 		// rejects them outright unless the sandbox is full access.
 		config["mcp_servers.lumi.default_tools_approval_mode"] = "approve"
