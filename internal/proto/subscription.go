@@ -124,6 +124,10 @@ func (p *peer) subscribe(m Packet) {
 	fail := func(message string) {
 		p.send(control(Packet{T: "error", Topic: m.Topic, Gen: m.Gen, Error: &Error{"topic", message, "lumid"}}))
 	}
+	if m.Gen == nil {
+		fail("gen required")
+		return
+	}
 	if m.Tail < 0 || m.Tail != 0 && m.Topic == "index" {
 		fail("tail requires a thread and a positive count")
 		return

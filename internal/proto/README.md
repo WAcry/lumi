@@ -50,18 +50,18 @@ commands, subscriptions, `thread.page`, `thread.around`, `search`, `caps.list`, 
 | term.resize | channel, cols, rows | true |
 | term.close | channel | true |
 
-`resolution.answers` maps each question's `id` to its answer. Codex keeps
-native ids. Claude uses the zero-based index as a string. Use the same
-index fallback for older questions with no id. The CLI can also supply
-top-level `answers` as an ordered string array. A successful trust decision
-immediately removes the inbox entry. Session readiness still comes from the adapter.
+Each question has a required `id`. `resolution.answers` maps it to the answer.
+Codex keeps native ids. Claude uses the zero-based index as a string.
+The CLI can also supply top-level `answers` as an ordered string array.
+A successful trust decision immediately removes the inbox entry. Session
+readiness still comes from the adapter.
 
 On the thread topic, `request.resolved` identifies the original request by
 `request.id`. Its optional `resolution` object contains `allow` (including
 `false` for a denial), optional denial `message`, and question `answers`
 keyed by question id, including answers submitted as an ordered array.
-Older events, withdrawals and native actions with no reported decision
-omit `resolution`. Treat an absent decision as unknown.
+If the adapter reports no native decision, `resolution` is absent.
+Treat the decision as unknown.
 
 ### Composer and settings
 
@@ -89,8 +89,9 @@ in order. Include any spaces required between chips as text.
 At most one skill or command is allowed. It must be the first part after
 blank text. The daemon resolves image ids to uploaded paths before committing.
 The rendered message and the stored parts array each have a 256 KiB limit.
-The `input` event carries the original parts with resolved paths, plain `text`
-and message ids in `markers`. Agent tools accept text only. `urgent:true`
+For user submissions, the `input` event carries the original parts with resolved
+paths, plain `text` and message ids in `markers`. Agent and Lumi inputs carry
+each message in `delivered`. Agent tools accept text only. `urgent:true`
 requests steering during a running turn. Claude input containing files or
 images waits for the idle prompt.
 
@@ -152,20 +153,21 @@ Cleanup runs on startup and hourly.
 
 ## Topics
 
-Send `{"t":"sub","topic":"index","since":42}` or use `thread/<id>`.
-A subscription replaces the previous one for that topic. Send `{"t":"unsub","topic":"…"}` to stop one; unknown topics are ignored. A retained cursor
-replays `{"t":"ev","topic":"index","seq":43,"ev":{…}}` strictly after it.
-Omit the cursor or send an expired cursor for `{"t":"snapshot","topic":"index","seq":43,"data":{…}}`.
+Send `{"t":"sub","topic":"index","gen":3,"since":42}` or use `thread/<id>`.
+Each `sub` requires a fresh integer `gen`, including retries and reconnects.
+The server rejects subscriptions that omit it.
+A subscription replaces the previous one for that topic. Send
+`{"t":"unsub","topic":"…"}` to stop one. Unknown topics are ignored on
+unsubscribe. A retained cursor
+replays `{"t":"ev","topic":"index","gen":3,"seq":43,"ev":{…}}` strictly after it.
+Omit the cursor or send an expired cursor for `{"t":"snapshot","topic":"index","gen":3,"seq":43,"data":{…}}`.
 For both topics, concatenate consecutive pages while `more:true`. Continue
 from the final seq. An event too large for one frame has shortened fields and
 `truncated:true` on the wire only.
 
-To tell subscriptions apart, choose a fresh integer `gen` for each `sub`,
-including retries and reconnects, e.g. `{"t":"sub","topic":"index","gen":3}`.
-The server echoes it on every snapshot page, `ev`, `delta`, `reset` and topic
-error. Discard frames with a different generation before joining pages or
-handling errors. Frames from the old subscription may still be in flight.
-Clients may omit `gen`. Untagged frames retain the original topic-only behavior.
+The server echoes `gen` on every snapshot page, `ev`, `delta`, `reset` and topic
+error. Discard frames that do not match the active generation before joining
+pages or handling errors. Frames from a replaced subscription may still be in flight.
 
 ### Index
 
@@ -219,9 +221,10 @@ matches adjacent tokens, with a prefix match on its final token when the
 term ends in a non-CJK character. Han, Hiragana, Katakana and Hangul are
 tokenized one character at a time. Quotes and operators have no special
 syntax. Terms with no tokens are dropped. An empty query returns `hits:[]`.
-Matching ignores case and Latin diacritics. The plain-text `snippet` starts
-up to 60 characters before the first match and fits 200 characters including
-`…` at cut edges. The client supplies highlighting.
+Matching ignores case and Latin diacritics. The `snippet` contains source text
+and may include Markdown. It starts up to 60 characters before the first
+match and fits 200 characters including
+`…` at cut edges. The client strips Markdown before trimming and highlighting.
 
 Hits are newest first. The default `limit` is 30 and the maximum is 100.
 Pass the returned opaque string `cursor` unchanged with the same query and
@@ -236,7 +239,7 @@ for that submission and the session stays loaded.
 
 A thread snapshot contains a `data` array of core events. Its top-level `turn`
 matches the summary and is omitted when zero. A stale interrupt fails with
-"turn already ended". Use `{"t":"sub","topic":"thread/thr_…","tail":500}` for
+"turn already ended". Use `{"t":"sub","topic":"thread/thr_…","gen":4,"tail":500}` for
 the last 500 events followed by live updates. A valid `since` takes precedence over
 `tail`. Omit `tail` for a full snapshot. Each nonempty frame gives the
 inclusive `first` and `seq` of its array. An empty snapshot has `seq:0`.
@@ -250,10 +253,10 @@ Both commands take a positive `limit`, return chronological `events` with
 inclusive `first` and `seq`, and may return fewer entries to fit one frame.
 At the start of history the result is `{"first":0,"seq":0,"events":[]}`.
 
-`{"t":"delta","topic":"thread/…","item":"…","off":0,"text":"…"}` carries transient
+`{"t":"delta","topic":"thread/…","gen":4,"item":"…","off":0,"text":"…"}` carries transient
 UTF-8 text, coalesced for about 25 ms. Append at the matching byte length, ignore
 earlier offsets. The final message event replaces the partial text. On a gap or
-`{"t":"reset","topic":"…"}` discard local state and subscribe without a cursor.
+`{"t":"reset","topic":"…","gen":4}` discard local state and subscribe without a cursor.
 
 ## Terminals
 

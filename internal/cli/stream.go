@@ -14,7 +14,8 @@ import (
 
 func logThread(out io.Writer, c *proto.Client, id string, follow bool) error {
 	topic := "thread/" + id
-	if err := c.Subscribe(topic, nil); err != nil {
+	gen, err := c.Subscribe(topic, nil)
+	if err != nil {
 		return err
 	}
 	offsets := map[string]int{}
@@ -46,9 +47,19 @@ func logThread(out io.Writer, c *proto.Client, id string, follow bool) error {
 		fmt.Fprintln(out, e.At.Local().Format("15:04:05"), e.Kind, text)
 	}
 	for {
-		p, err := packet(c)
+		f, err := c.Next()
 		if err != nil {
 			return err
+		}
+		var p proto.Packet
+		if err = json.Unmarshal(f.Data, &p); err != nil {
+			return err
+		}
+		if p.Topic != "" && (p.Gen == nil || *p.Gen != gen) {
+			continue
+		}
+		if p.Error != nil {
+			return p.Error
 		}
 		if waiting && p.T != "snapshot" && p.T != "reset" {
 			continue
@@ -94,7 +105,7 @@ func logThread(out io.Writer, c *proto.Client, id string, follow bool) error {
 		}
 		clear(offsets)
 		waiting = true
-		if err = c.Subscribe(topic, nil); err != nil {
+		if gen, err = c.Subscribe(topic, nil); err != nil {
 			return err
 		}
 	}

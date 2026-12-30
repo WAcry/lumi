@@ -3,7 +3,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -74,7 +73,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		// Wait for configuration, migrations and recovery to finish.
+		// Wait for configuration and recovery to finish.
 		client, err := proto.Connect(conn)
 		if err != nil {
 			return err
@@ -314,18 +313,4 @@ func inbox(out io.Writer, items []bus.Attention) {
 			}
 		}
 	}
-}
-func packet(c *proto.Client) (proto.Packet, error) {
-	var p proto.Packet
-	f, err := c.Next()
-	if err != nil {
-		return p, err
-	}
-	if err = json.Unmarshal(f.Data, &p); err != nil {
-		return p, err
-	}
-	if p.Error != nil {
-		return p, p.Error
-	}
-	return p, nil
 }

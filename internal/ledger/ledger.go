@@ -39,7 +39,7 @@ type Thread struct {
 	Name          string         `json:"name"`
 	Instance      string         `json:"instance"`
 	Harness       core.Harness   `json:"harness"`
-	core.Settings                // Keep model and effort at the top level of existing ledger rows.
+	core.Settings `json:"settings"`
 	Effective     core.Settings  `json:"effective"`
 	Activity      time.Time      `json:"activity"`
 	Pinned        bool           `json:"pinned"`
@@ -127,23 +127,20 @@ func Open(path string) (*DB, error) {
  CREATE TABLE IF NOT EXISTS grants(reader TEXT,target TEXT,PRIMARY KEY(reader,target));
  CREATE TABLE IF NOT EXISTS nudges(cycle TEXT PRIMARY KEY,message TEXT);
  CREATE TABLE IF NOT EXISTS events(topic TEXT,seq INTEGER,data TEXT,PRIMARY KEY(topic,seq));
+ CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
+  body, thread, seq UNINDEXED, message UNINDEXED, role UNINDEXED, sender UNINDEXED, at UNINDEXED,
+  tokenize='unicode61 remove_diacritics 2');
  CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,result BLOB,expires INTEGER);
  CREATE INDEX IF NOT EXISTS expiry ON commands(expires);
  CREATE TABLE IF NOT EXISTS cursors(reader TEXT,target TEXT,seq INTEGER,PRIMARY KEY(reader,target));
  CREATE TABLE IF NOT EXISTS drafts(thread TEXT PRIMARY KEY,parts TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS prefs(device TEXT,key TEXT,value TEXT NOT NULL,PRIMARY KEY(device,key));
  CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,refs INTEGER DEFAULT 0,expires INTEGER NOT NULL);
- UPDATE threads SET data=json_set(data,'$.activity',coalesce(
-   (SELECT data->>'at' FROM events WHERE topic='thread/'||threads.id ORDER BY seq DESC LIMIT 1),
-   data->>'created')) WHERE data->>'activity' IS NULL;
  INSERT INTO machine SELECT ? WHERE NOT EXISTS (SELECT 1 FROM machine);
  `, core.NewMachineID())
 	d := &DB{DB: db, BlobDir: filepath.Join(filepath.Dir(path), "blobs")}
 	if err == nil {
 		err = db.QueryRow("SELECT id FROM machine").Scan(&d.Machine)
-	}
-	if err == nil {
-		err = d.initSearch()
 	}
 	if err != nil {
 		db.Close()
@@ -259,7 +256,7 @@ func (d *DB) Commit(old, next State, changed []Thread, events []Record, cmd stri
 		if err != nil {
 			return err
 		}
-		if err = indexEvent(tx, events[i], nil); err != nil {
+		if err = indexEvent(tx, events[i]); err != nil {
 			return err
 		}
 		for _, id := range e.Markers {

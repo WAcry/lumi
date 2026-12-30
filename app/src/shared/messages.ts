@@ -13,7 +13,7 @@ export interface Attention {
     kind: 'permission' | 'trust' | 'question'
     title: string
     detail?: string
-    questions?: { id?: string, text: string }[]
+    questions?: { id: string, text: string }[]
   }
 }
 
@@ -29,21 +29,21 @@ export interface Summary {
   name: string
   harness: string
   cwd: string
-  instance?: string
+  instance: string
   color?: string
-  model?: string
+  model: string
   state: string
   loaded: boolean
   status: string
   inbox?: Attention[]
   turn: number
-  activity?: string
-  pinned?: boolean
-  order?: number
-  archived?: boolean
+  activity: string
+  pinned: boolean
+  order: number
+  archived: boolean
   unread?: boolean
-  settings?: Settings
-  effective?: Settings
+  settings: Settings
+  effective: Settings
 }
 
 export interface Index {

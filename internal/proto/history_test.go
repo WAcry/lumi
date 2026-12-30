@@ -18,8 +18,10 @@ func TestTailAndPage(t *testing.T) {
 	must(t, err)
 	topic := "thread/" + string(id)
 	c := connect(t, s)
+	var gen int64
 	sub := func(n int64) Packet {
-		must(t, c.send(control(Packet{T: "sub", Topic: topic, Tail: n})))
+		gen++
+		must(t, c.send(control(Packet{T: "sub", Topic: topic, Tail: n, Gen: &gen})))
 		return next(t, c)
 	}
 	if p := sub(1); p.T != "snapshot" || p.Seq != 0 || string(p.Data) != "[]" {
@@ -202,8 +204,8 @@ func TestUnsubscribe(t *testing.T) {
 	b, err := s.Bus.Create(bus.User, bus.Spawn{Task: "b"}, "")
 	must(t, err)
 	c := connect(t, s)
-	for _, id := range []core.ThreadID{a, b} {
-		must(t, c.send(control(Packet{T: "sub", Topic: "thread/" + string(id), Tail: 10})))
+	for i, id := range []core.ThreadID{a, b} {
+		must(t, c.send(control(Packet{T: "sub", Topic: "thread/" + string(id), Tail: 10, Gen: new(int64(i))})))
 		if p := next(t, c); p.T != "snapshot" {
 			t.Fatal(p)
 		}
@@ -270,6 +272,10 @@ func TestResubscribeDuringSnapshot(t *testing.T) {
 
 func TestSubscriptionErrorGeneration(t *testing.T) {
 	c := connect(t, setup(t))
+	must(t, c.send(control(Packet{T: "sub", Topic: "index"})))
+	if p := next(t, c); p.T != "error" || p.Topic != "index" || p.Error == nil || !strings.Contains(p.Error.Message, "gen") {
+		t.Fatal("accepted subscription without gen", p)
+	}
 	gen := int64(0)
 	for _, sub := range []Packet{{T: "sub", Topic: "index", Tail: 1, Gen: &gen}, {T: "sub", Topic: "missing", Gen: &gen}} {
 		must(t, c.send(control(sub)))

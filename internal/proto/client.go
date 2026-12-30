@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
@@ -17,11 +18,12 @@ import (
 // Use one reader (Call or Next) at a time. Unrelated frames survive a Call.
 type Client struct {
 	*stream
-	Welcome Welcome
-	write   sync.Mutex
-	frames  chan Frame
-	pending []Frame
-	err     error
+	Welcome    Welcome
+	write      sync.Mutex
+	frames     chan Frame
+	pending    []Frame
+	err        error
+	generation atomic.Int64
 }
 
 func Connect(rw io.ReadWriteCloser) (*Client, error) {
@@ -103,14 +105,18 @@ func (c *Client) Next() (Frame, error) {
 	c.pending = c.pending[1:]
 	return f, nil
 }
-func (c *Client) Subscribe(topic string, since *int64) error {
-	return c.send(control(map[string]any{"t": "sub", "topic": topic, "since": since}))
+
+// Subscribe returns the generation to match before using any topic frames.
+func (c *Client) Subscribe(topic string, since *int64) (int64, error) {
+	gen := c.generation.Add(1)
+	return gen, c.send(control(Packet{T: "sub", Topic: topic, Since: since, Gen: &gen}))
 }
 
 // Index subscribes and joins both arrays from all snapshot pages.
 func (c *Client) Index() (bus.Index, error) {
 	var x bus.Index
-	if err := c.Subscribe("index", nil); err != nil {
+	gen, err := c.Subscribe("index", nil)
+	if err != nil {
 		return x, err
 	}
 	for {
@@ -126,6 +132,9 @@ func (c *Client) Index() (bus.Index, error) {
 		}
 		if p.Topic != "index" {
 			c.pending = append(c.pending, f)
+			continue
+		}
+		if p.Gen == nil || *p.Gen != gen {
 			continue
 		}
 		if p.Error != nil {

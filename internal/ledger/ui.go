@@ -92,14 +92,8 @@ func (d *DB) ExpiredBlobs(now time.Time) ([]string, error) {
 
 func (d *DB) ContextSeq(thread core.ThreadID, message core.MessageID) (int64, error) {
 	var seq int64
-	err := d.QueryRow(`SELECT coalesce(data->>'context_seq',0) FROM messages
-		WHERE id=? AND recipient=? AND state IN ('in_context','settled')`, message, thread).Scan(&seq)
-	if err == nil && seq == 0 {
-		// Messages from phase 0 have no saved position.
-		err = d.QueryRow(`SELECT seq FROM events WHERE topic=? AND data->>'kind'='input'
-			AND EXISTS (SELECT 1 FROM json_each(data,'$.markers') WHERE value=?) ORDER BY seq LIMIT 1`,
-			"thread/"+string(thread), message).Scan(&seq)
-	}
+	err := d.QueryRow(`SELECT data->>'context_seq' FROM messages
+		WHERE id=? AND recipient=? AND state IN ('in_context','settled') AND data->>'context_seq'>0`, message, thread).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, errors.New("message has not entered this thread")
 	}

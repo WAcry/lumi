@@ -66,7 +66,7 @@ export interface Row {
 }
 
 function activity(t: Pick<Summary, 'activity'>) {
-  return t.activity ? Date.parse(t.activity) || 0 : 0
+  return Date.parse(t.activity) || 0
 }
 
 export function flatten(machines: MachineIndex[], closed: Set<string>) {
@@ -131,7 +131,7 @@ export function flatten(machines: MachineIndex[], closed: Set<string>) {
     if (expanded) rows.push(...items)
   }
   section('attention', '等你处理', pending, pending.length)
-  pinned.sort((a, b) => (a.thread?.order ?? 0) - (b.thread?.order ?? 0))
+  pinned.sort((a, b) => a.thread!.order - b.thread!.order)
   section('pinned', '置顶', pinned)
   rows.push(...tree)
   section('archive', '归档', archived, archiveCount)

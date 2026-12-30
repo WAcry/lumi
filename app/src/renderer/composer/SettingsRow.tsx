@@ -63,7 +63,7 @@ export function SettingsRow({ target, recent, settings, change, configure, child
   const models = caps.filter(c => c.kind === 'model')
   const permissions = caps.filter(c => c.kind === 'permission')
   const effective = thread?.effective
-  const model = settings.model || effective?.model || thread?.model || models.find(c => c.default)?.name
+  const model = settings.model || effective?.model || models.find(c => c.default)?.name
   const current = models.find(m => m.name === model)
   const efforts = current?.efforts ?? []
   const presets = permissionPresets(thread?.harness || instances.find(i => i.id === instance)?.harness)

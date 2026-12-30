@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"log/slog"
 	"strings"
 	"time"
 	"unicode"
@@ -13,62 +12,7 @@ import (
 	"github.com/WAcry/lumi/internal/core"
 )
 
-// The table's existence is the migration marker. Creation and backfill
-// commit together, so a failed or interrupted migration can simply retry.
-func (d *DB) initSearch() error {
-	tx, err := d.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var exists bool
-	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='search')").Scan(&exists); err != nil || exists {
-		return err
-	}
-	start := time.Now()
-	if _, err = tx.Exec(`CREATE VIRTUAL TABLE search USING fts5(
-		body, thread, seq UNINDEXED, message UNINDEXED, role UNINDEXED, sender UNINDEXED, at UNINDEXED,
-		tokenize='unicode61 remove_diacritics 2')`); err != nil {
-		return err
-	}
-	rows, err := tx.Query(`SELECT topic,seq,data FROM events
-		WHERE topic GLOB 'thread/*' AND data->>'kind' IN ('input','message')
-		ORDER BY julianday(data->>'at'),rowid`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	n := 0
-	var last searchPosition
-	for rows.Next() {
-		var e Record
-		var data []byte
-		if err = rows.Scan(&e.Topic, &e.Seq, &data); err != nil {
-			return err
-		}
-		e.Data = data
-		if err = indexEvent(tx, e, &last); err != nil {
-			return err
-		}
-		n++
-	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err == nil && n > 0 {
-		slog.Info("backfilled message search", "events", n, "elapsed", time.Since(start))
-	}
-	return err
-}
-
-type searchPosition struct {
-	at    time.Time
-	rowid int64
-}
-
-// During chronological backfill last tracks the newest event written so far.
-// Live commits can arrive out of order from independent sessions.
-func indexEvent(tx *sql.Tx, record Record, last *searchPosition) error {
+func indexEvent(tx *sql.Tx, record Record) error {
 	thread, ok := strings.CutPrefix(record.Topic, "thread/")
 	if !ok {
 		return nil
@@ -82,13 +26,9 @@ func indexEvent(tx *sql.Tx, record Record, last *searchPosition) error {
 		if text == "" {
 			return nil
 		}
-		// Skip lookups during ordered backfill. SQLite's julianday has
-		// millisecond precision, so sub-millisecond events can still arrive
-		// out of order. In that case use the same path as a live commit.
-		if last != nil && !e.At.Before(last.at) {
-			rowid = max(rowid, last.rowid+1)
-			last.at = e.At
-		} else if e.At.IsZero() {
+		// Independent sessions can commit out of order. Start at the event
+		// timestamp and take the first free rowid, including within a batch.
+		if e.At.IsZero() {
 			if err := tx.QueryRow("SELECT coalesce(max(rowid),0)+1 FROM search").Scan(&rowid); err != nil {
 				return err
 			}
@@ -100,9 +40,6 @@ func indexEvent(tx *sql.Tx, record Record, last *searchPosition) error {
 		}
 		_, err := tx.Exec(`INSERT INTO search(rowid,body,thread,seq,message,role,sender,at) VALUES(?,?,?,?,?,?,?,?)`,
 			rowid, searchBody(text), thread, record.Seq, message, role, sender, e.At.Format(time.RFC3339Nano))
-		if last != nil {
-			last.rowid = max(last.rowid, rowid)
-		}
 		rowid++
 		return err
 	}

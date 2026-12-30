@@ -21,12 +21,12 @@ export function ThreadRow({ row, now, store }: Props) {
   const approval = q && q.kind !== 'question' && requestLabels(q)
   const { text, icon } = connection.state === 'online' ? status(t, now) : { text: '状态未知', icon: '' }
   const Icon = icons[icon as keyof typeof icons]
-  const model = t.settings?.model || t.effective?.model || t.model
+  const model = t.settings?.model || t.effective?.model
   const effort = t.settings?.effort || t.effective?.effort
   const title = [label, host || '本机', [model, effort].filter(Boolean).join(' · '),
     approval ? approval.text : q?.title || attention?.title || t.status, q?.detail]
     .filter(Boolean).join('\n')
-  const dot = <span className="dot" style={{ backgroundColor: color(t, row.index?.status) }} title={t.instance || t.harness} />
+  const dot = <span className="dot" style={{ backgroundColor: color(t, row.index?.status) }} title={t.instance} />
   if (attention) {
     // Two lines: who, then what they need. Approvals are answered in place.
     return <>

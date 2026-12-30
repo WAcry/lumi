@@ -1,10 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { color, type MachineIndex } from '../../shared/sidebar'
+import { plainSnippet } from './snippet'
 import { matches } from './terms'
 import { metadata, type useMessages } from './useMessages'
 
-const Snippet = memo(function Snippet({ text, terms }: { text: string, terms: string[] }) {
+const Snippet = memo(function Snippet({ text: source, terms }: { text: string, terms: string[] }) {
+  const text = plainSnippet(source)
   const spans = matches(text, terms)
   const parts = []
   let offset = 0

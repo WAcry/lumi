@@ -88,14 +88,14 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   const picker = useRef<HTMLInputElement>(null)
   const timer = useRef<number>(undefined)
   const recent = useMemo(() => thread ? [] : [...new Set(Array.from(machine?.threads.values() ?? [])
-    .sort((a, b) => (b.activity || '').localeCompare(a.activity || ''))
+    .sort((a, b) => b.activity.localeCompare(a.activity))
     .map(t => t.cwd).filter(Boolean))].slice(0, 12), [machine, thread])
   const cwd = thread ? thread.cwd : where.cwd || recent[0] || ''
   // Pin the initial choice. Index activity must not change the destination of a draft.
   useEffect(() => {
     if (!thread && !where.cwd && cwd) setWhere(prev => ({ ...prev, cwd }))
   }, [cwd, thread, where.cwd])
-  const instance = thread?.instance || where.instance || status?.default || ''
+  const instance = thread ? thread.instance : where.instance || status?.default || ''
   useLayoutEffect(() => { onColor?.(color({ instance }, status)) }, [onColor, instance, status])
   const settings = thread ? thread.settings ?? {} : where.settings
   useLayoutEffect(() => {

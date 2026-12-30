@@ -172,7 +172,7 @@ type Request struct {
 }
 
 type Question struct {
-	ID      string   `json:"id,omitempty"`
+	ID      string   `json:"id"`
 	Header  string   `json:"header,omitempty"`
 	Text    string   `json:"text"`
 	Options []Option `json:"options,omitempty"`
