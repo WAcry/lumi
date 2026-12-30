@@ -184,7 +184,7 @@ test('2,000 thread scroll in Electron', async t => {
   })
   await page.keyboard.press('Home')
   await page.waitForFunction(() => document.querySelector('.tree').scrollTop === 0)
-  const metrics = await tree.evaluate(async el => {
+  const measure = () => tree.evaluate(async el => {
     const next = () => new Promise(resolve => requestAnimationFrame(() => resolve(performance.now())))
     const rect = el.getBoundingClientRect()
     const frames = []
@@ -211,10 +211,25 @@ test('2,000 thread scroll in Electron', async t => {
     const p = q => Number(frames[Math.ceil(steps * q) - 1].toFixed(2))
     return { steps, distance, p50: p(.5), p95: p(.95), p99: p(.99), max: p(1), longTasks: tasks.length, blanks, maxMounted }
   })
-  t.diagnostic(JSON.stringify(metrics))
-  assert.equal(metrics.blanks, 0)
-  assert.ok(metrics.maxMounted < 100)
-  assert.ok(metrics.p95 < 50, 'scroll p95 >= 50 ms')
+  for (const [density, label, size] of [['default', '默认', 32], ['compact', '紧凑', 28], ['comfortable', '宽松', 36]]) {
+    if (density !== 'default') {
+      await tree.evaluate(el => { el.scrollTop = 1000 * el.querySelector('.row.thread').offsetHeight + 5 })
+      await settle(page)
+      await page.locator('aside [aria-label=设置]').click()
+      await page.locator('.settings').getByText(label, { exact: true }).click()
+      await page.waitForFunction(size => document.querySelector('.rows').offsetHeight === 2001 * size, size)
+      assert.equal(await page.locator('.row.thread').first().evaluate(el => el.offsetHeight), size)
+      await settle(page)
+      assert.equal(await tree.evaluate(el => el.scrollTop), 1000 * size + 5)
+      await page.keyboard.press('Escape')
+      await tree.evaluate(el => { el.scrollTop = 0 })
+    }
+    const metrics = await measure()
+    t.diagnostic(JSON.stringify({ density, ...metrics }))
+    assert.equal(metrics.blanks, 0)
+    assert.ok(metrics.maxMounted < 100)
+    assert.ok(metrics.p95 < 50, 'scroll p95 >= 50 ms')
+  }
   assert.deepEqual(errors, [])
 })
 
@@ -550,6 +565,33 @@ test('Electron tail paint, three history prepends, deep search jump and streamin
   })
   t.diagnostic(JSON.stringify({ drift }))
   assert.deepEqual(drift, [0, 0, 0])
+  await page.locator('aside [aria-label=设置]').click()
+  await settle(page)
+  const densityDrift = await box.evaluate(async el => {
+    const next = () => new Promise(resolve => requestAnimationFrame(resolve))
+    const top = el.getBoundingClientRect().top
+    const anchor = [...el.querySelectorAll('.record')].find(row => row.getBoundingClientRect().bottom > top)
+    const y = anchor.getBoundingClientRect().top
+    const results = []
+    for (const [label, density] of [['紧凑', 'compact'], ['宽松', 'comfortable'], ['默认', 'default']]) {
+      const buttons = document.querySelectorAll('.settings .segments button')
+      const button = [...buttons].find(b => b.textContent === label)
+      button.click()
+      let peak = 0, after = 0
+      for (let i = 0; i < 300 && after < 12; i++) {
+        await next()
+        if (!anchor.isConnected) throw Error('lost density anchor ' + anchor.dataset.id)
+        peak = Math.max(peak, Math.abs(anchor.getBoundingClientRect().top - y))
+        if (document.documentElement.dataset.density === density) after++
+      }
+      if (!after) throw Error('density switch failed')
+      results.push(peak)
+    }
+    return results
+  })
+  t.diagnostic(JSON.stringify({ densityDrift }))
+  assert.deepEqual(densityDrift, [0, 0, 0])
+  await page.keyboard.press('Escape')
   const mod = process.platform === 'darwin' ? 'Meta+' : 'Control+'
   await page.keyboard.press(mod + 'w')
   await page.locator('.pane[data-new]').waitFor()

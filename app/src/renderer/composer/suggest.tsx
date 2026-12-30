@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { ChevronRight, File, Folder, Plug, Server, Sparkle, SquareSlash } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
 import { fuzzy } from '../fuzzy'
-import { color, hasTerminal } from '../../shared/sidebar'
+import { color, hasTerminal, instanceName } from '../../shared/sidebar'
 import { flags, label, list, replace, type Chip, type Target } from './parts'
 
 function query(view: EditorView) {
@@ -31,7 +31,7 @@ function references(t: Target, q: string): Item[] {
   const items: Item[] = []
   for (const thread of t.threads.values()) {
     if (thread.id === t.thread?.id || !fuzzy(thread.name + ' ' + thread.id, q)) continue
-    items.push({ kind: 'thread', name: thread.name || thread.id, detail: thread.instance,
+    items.push({ kind: 'thread', name: thread.name || thread.id, detail: instanceName(thread.instance, t.status),
       color: color(thread, t.status), chip: { kind: 'thread', id: thread.id } })
     if (items.length === 12) break
   }

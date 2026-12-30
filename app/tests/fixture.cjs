@@ -103,7 +103,7 @@ async function fixture(t, count = 0, devURL = '', prepare, fakeTerminal = false)
   const bin = count === 30 ? buildApprovalFixture(dir) : binary
   const env = {
     ...process.env, LUMI_FAKE: '1', LUMI_HOME: dir, LUMI_BIN: bin,
-    LUMI_REMOTES: '', LUMI_DEV_URL: devURL,
+    LUMI_DEV_URL: devURL,
   }
   delete env.ELECTRON_RUN_AS_NODE
   fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
@@ -147,6 +147,10 @@ async function settle(page) {
 // Never publish the test machine's hostname, including after a reload.
 const screenshotStyle = `
   .row[data-kind=machine] .name { font-size: 0 }
+  .settings .local-host { display: none }
+  .settings .machine-details span, .settings .settings-foot { font-size: 0 }
+  .settings .machine-details span::after { content: "~/.lumi"; font-size: 12px }
+  .settings .settings-foot::after { content: "环境变量、启动参数等高级选项请在 ~/.lumi/config.json 中编辑，重启 lumid 后生效。"; font-size: 12px }
   .row[data-kind=machine] .name::after { content: "本机"; font-size: 12px }
 `
 async function screenshots({ app, page }, name) {

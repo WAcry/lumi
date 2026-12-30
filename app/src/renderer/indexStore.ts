@@ -1,4 +1,4 @@
-import type { Status, Update } from '../shared/messages'
+import type { AppInfo, PreferenceChange, Preferences, Status } from '../shared/messages'
 import { applyUpdate, type MachineIndex } from '../shared/sidebar'
 import type { Bridge } from './bridge'
 
@@ -10,10 +10,9 @@ export type Action = { host: string } & (
   | { op: 'thread.stop', thread: string }
 )
 
-export function indexStore(bridge: Bridge, hosts: string[], onError: (message: string) => void) {
-  let snapshot: MachineIndex[] = hosts.map(host => ({
-    host, connection: { t: 'connection', state: 'connecting' }, threads: new Map(),
-  }))
+export function indexStore(bridge: Bridge, preferences: Preferences, info: AppInfo, onError: (message: string) => void) {
+  let snapshot: MachineIndex[] = []
+  const subscriptions = new Map<string, () => void>()
   const listeners = new Set<() => void>()
   const dirty = new Map<string, MachineIndex>()
   function writable(host: string) {
@@ -28,18 +27,46 @@ export function indexStore(bridge: Bridge, hosts: string[], onError: (message: s
     }
     return dirty.get(host)!
   }
-  for (const host of hosts) bridge.subscribe(host, 'index', update => {
-    const index = writable(host)
-    applyUpdate(index, update)
-    if (update.t === 'connection' && update.state === 'online') {
-      bridge.command<Status>(host, 'status').then(status => {
-        const current = writable(host)
-        if (current.connection === update) current.status = status
-      }, () => onError('无法读取实例列表'))
+  function sync() {
+    document.documentElement.dataset.density = preferences.density
+    const hosts = ['', ...preferences.machines]
+    if (hosts.length === snapshot.length && snapshot.every((m, i) => m.host === hosts[i])) {
+      listeners.forEach(notify => notify())
+      return
     }
-  })
+    for (const [host, unsubscribe] of subscriptions) {
+      if (hosts.includes(host)) continue
+      unsubscribe()
+      subscriptions.delete(host)
+      dirty.delete(host)
+    }
+    snapshot = hosts.map(host => {
+      const existing = snapshot.find(index => index.host === host)
+      if (existing) return existing
+      subscriptions.set(host, bridge.subscribe(host, 'index', update => {
+        const index = writable(host)
+        applyUpdate(index, update)
+        if (update.t === 'connection' && update.state === 'online') {
+          const previous = index.status
+          bridge.command<Status>(host, 'status').then(status => {
+            if (!subscriptions.has(host)) return
+            const current = writable(host)
+            if (current.connection === update && current.status === previous) current.status = status
+          }, () => { if (subscriptions.has(host)) onError('无法读取实例列表') })
+        }
+      }))
+      return { host, connection: { t: 'connection', state: 'connecting' }, threads: new Map() }
+    })
+    listeners.forEach(notify => notify())
+  }
+  sync()
   return {
-    bridge,
+    bridge, info,
+    getPreferences: () => preferences,
+    async change(change: PreferenceChange) {
+      preferences = await bridge.preferences(change)
+      sync()
+    },
     getSnapshot: () => snapshot,
     subscribe(notify: () => void) {
       listeners.add(notify)

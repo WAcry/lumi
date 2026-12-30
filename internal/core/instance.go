@@ -9,6 +9,17 @@ const (
 	HarnessCodex  Harness = "codex"
 )
 
+func (h Harness) DisplayName() string {
+	switch h {
+	case HarnessClaude:
+		return "Claude Code"
+	case HarnessCodex:
+		return "Codex"
+	default:
+		return string(h)
+	}
+}
+
 // Instance is one user-configured way to run a harness, for example
 // "Claude (subscription)" next to "Claude (API key)". Lumi inherits the user's
 // environment and configuration; an instance only adds to it.

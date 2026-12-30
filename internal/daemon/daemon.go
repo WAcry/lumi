@@ -63,18 +63,9 @@ func Serve(ctx context.Context, home string) (err error) {
 		return err
 	}
 	registry := adapters(home)
-	instances := map[string]core.Instance{}
-	for h := range registry {
-		instances[string(h)] = core.Instance{ID: string(h), Harness: h, Name: string(h)}
-	}
-	for _, inst := range cfg.Instances {
-		if inst.ID == "" || registry[inst.Harness] == nil {
-			return fmt.Errorf("invalid instance %q (%s)", inst.ID, inst.Harness)
-		}
-		instances[inst.ID] = inst
-	}
-	if registry[fake.Harness] != nil && instances[cfg.Default].ID == "" {
-		cfg.Default = string(fake.Harness)
+	instances, err := cfg.instances(registry)
+	if err != nil {
+		return err
 	}
 	db, err := ledger.Open(filepath.Join(home, "lumi.db"))
 	if err != nil {
@@ -88,7 +79,6 @@ func Serve(ctx context.Context, home string) (err error) {
 	defer loop.Close()
 	server := proto.NewServer(db)
 	server.SetInstances(instances, cfg.Default)
-	server.List = capabilityLister(home, instances, registry)
 	ready := make(chan struct{})
 	open := func(ctx context.Context, t bus.Thread) (core.Session, func(), error) {
 		select {
@@ -96,7 +86,7 @@ func Serve(ctx context.Context, home string) (err error) {
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
 		}
-		inst, ok := instances[t.Instance]
+		inst, ok := server.Bus.Instance(t.Instance)
 		if !ok {
 			return nil, nil, fmt.Errorf("missing instance %q", t.Instance)
 		}
@@ -117,16 +107,18 @@ func Serve(ctx context.Context, home string) (err error) {
 	}
 	server.Bus, err = bus.Open(db, bus.Config{
 		Instances: instances, Default: cfg.Default, Budget: cfg.Budget,
-		IdleUnload: time.Duration(cfg.IdleUnloadSeconds) * time.Second,
-		Open:       open, Publish: server.Publish, Delta: server.Delta, Clear: server.Clear,
+		ArchiveAfterDays: cfg.ArchiveAfterDays, IdleUnload: time.Duration(cfg.IdleUnloadSeconds) * time.Second,
+		Open: open, Publish: server.Publish, Delta: server.Delta, Clear: server.Clear,
 	})
 	if err != nil {
 		return err
 	}
 	defer server.Bus.Close()
+	server.List = capabilityLister(home, server.Bus.Instance, registry)
+	bindSettings(server, home, registry)
 	close(ready)
 	maintain := func() {
-		if err := server.Bus.AutoArchive(cfg.ArchiveAfterDays); err != nil {
+		if err := server.Bus.AutoArchive(); err != nil {
 			slog.Error("archive threads", "error", err)
 		}
 		if err := server.Bus.CleanBlobs(time.Now()); err != nil {

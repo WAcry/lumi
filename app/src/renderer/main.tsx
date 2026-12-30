@@ -13,7 +13,7 @@ function receivePort(event: MessageEvent) {
   const port = event.ports[0]
   port.onmessage = ({ data }: MessageEvent<MainMessage>) => {
     if (data.t !== 'init') return
-    const store = indexStore(bridge(port), data.hosts, message => {
+    const store = indexStore(bridge(port), data.preferences, data.info, message => {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: message }))
     })
     createRoot(document.getElementById('root')!).render(

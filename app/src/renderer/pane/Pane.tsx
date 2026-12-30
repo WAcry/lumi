@@ -5,6 +5,7 @@ import type { Summary } from '../../shared/messages'
 import { color, hasTerminal, requestLabels, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadStore, type Anchor, type Part, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
+import { useDensityAnchor, useSizes } from '../density'
 import { dragThread } from '../strip/drag'
 import { Markdown } from './Markdown'
 import { Tools, Diff } from './Tools'
@@ -184,10 +185,11 @@ function Conversation({ history, data, ctx, remember, terms }: {
   // While reading, anchor at the start except on the commit that prepends
   // a page. End anchoring preserves the visible key across the insertion.
   const reading = away && first.current === data.first
+  const sizes = useSizes()
   const v = useVirtualizer({
     count: rows.length, getScrollElement: () => box.current,
     getItemKey: useCallback(i => rows[i].id, [rows]),
-    estimateSize: i => rows[i].kind === 'turn' ? 28 : rows[i].kind === 'user' ? 55 : 64,
+    estimateSize: i => rows[i].kind === 'turn' ? sizes.turn : rows[i].kind === 'user' ? sizes.user : sizes.record,
     overscan: 8, anchorTo: reading ? 'start' : 'end', followOnAppend: !away && !historical && !left.current,
     scrollEndThreshold: 0, scrollPaddingStart: -(position.offset ?? 0),
     scrollToFn(offset, options, instance) {
@@ -197,6 +199,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
       if (instance.scrollElement) top.current = instance.scrollElement.scrollTop
     },
   })
+  useDensityAnchor(v, !away && !historical)
   function setReading(value: boolean) {
     left.current = value
     setAway(value)

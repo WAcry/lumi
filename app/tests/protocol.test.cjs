@@ -32,7 +32,7 @@ test('pipe suffix, host list, SSH flags and exact Go release selection', () => {
   assert.equal(pipeName(path.toUpperCase(), 'DOMAIN\\David', path), name)
   assert.equal(pipeName('D:\\Work', 'David', path),
     name + '-' + require('node:crypto').createHash('sha256').update('d:\\work').digest('hex').slice(0, 16))
-  assert.deepEqual(hosts(' ,box, ssh://lumi@127.0.0.1:2222,box,-bad'), ['', 'box', 'ssh://lumi@127.0.0.1:2222'])
+  assert.deepEqual(hosts(['', 'box', 'ssh://lumi@127.0.0.1:2222', 'box', '-bad']), ['', 'box', 'ssh://lumi@127.0.0.1:2222'])
   assert.throws(() => sshArgs('-bad'))
   const go = readFileSync('../internal/remote/remote.go', 'utf8').replaceAll('\r\n', '\n')
   const bin = go.match(/const binDir = `([^`]+)`/)[1]

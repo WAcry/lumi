@@ -72,6 +72,17 @@ export class Client {
     queueMicrotask(() => { if (this.transport === transport) this.terminal?.(data) })
   }
 
+  reconnectNow() {
+    if (this.transport) {
+      this.transport.close()
+      this.transport = undefined
+      this.reconnect()
+    }
+    clearTimeout(this.retry)
+    this.delay = 250
+    this.start()
+  }
+
   start() {
     this.emit({ t: 'connection', state: 'connecting' })
     this.connect()
@@ -245,6 +256,7 @@ export class Client {
     }
     if (!sub) return
     switch (m.t) {
+      case 'status': this.emit(m); break
       case 'snapshot':
         if (!sub.pages) sub.first = m.first
         sub.pages = merge(sub.pages, m.data)

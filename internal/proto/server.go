@@ -21,6 +21,8 @@ import (
 )
 
 type Server struct {
+	ConfigGet     func() any
+	ConfigSet     func(json.RawMessage) (any, error)
 	DB            *ledger.DB
 	Bus           *bus.Bus
 	Machine       Machine
@@ -242,6 +244,8 @@ type InstanceInfo struct {
 }
 
 func (s *Server) SetInstances(instances map[string]core.Instance, defaultID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.defaultID = defaultID
 	s.instances = make([]InstanceInfo, 0, len(instances))
 	for _, id := range slices.Sorted(maps.Keys(instances)) {
@@ -251,6 +255,9 @@ func (s *Server) SetInstances(instances map[string]core.Instance, defaultID stri
 			Terminal: i.Harness == core.HarnessClaude || i.Harness == core.HarnessCodex || i.Harness == "fake" && i.FakeTerminal,
 		})
 	}
+	s.broadcast(Packet{T: "status", Topic: "index", Data: ledger.JSON(map[string]any{
+		"instances": s.instances, "default": defaultID, "version": Version,
+	})})
 }
 
 type Status struct {
@@ -317,7 +324,7 @@ func (p *peer) command(ctx context.Context, m Packet) {
 		return
 	}
 	switch m.Op {
-	case "thread.page", "thread.around", "search", "caps.list", "fs.search", "prefs.get", "draft.get", "term.open", "term.close", "term.resize":
+	case "config.get", "thread.page", "thread.around", "search", "caps.list", "fs.search", "prefs.get", "draft.get", "term.open", "term.close", "term.resize":
 		r, _ := p.execute(ctx, m)
 		reply(r)
 		if m.Op == "term.open" && r.Error == nil {
@@ -384,10 +391,21 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		return result(nil, err)
 	}
 	switch m.Op {
+	case "config.get", "config.set":
+		if s.ConfigGet == nil || s.ConfigSet == nil {
+			return result(nil, errors.New("configuration unavailable"))
+		}
+		if m.Op == "config.get" {
+			return result(s.ConfigGet(), nil)
+		}
+		return result(s.ConfigSet(m.Args))
 	case "status":
+		threads := len(b.Index().Threads)
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		return result(Status{
 			Version: Version, Machine: s.Machine, Connections: s.connections.Load(),
-			Threads: len(b.Index().Threads), Instances: s.instances, Default: s.defaultID,
+			Threads: threads, Instances: s.instances, Default: s.defaultID,
 		}, nil)
 	case "thread.create":
 		var a bus.UserSpawn

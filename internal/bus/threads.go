@@ -118,11 +118,12 @@ func (c *change) reveal(id ID) {
 	}
 }
 
-func (b *Bus) AutoArchive(days int) error {
-	if days <= 0 {
-		return nil
-	}
+func (b *Bus) AutoArchive() error {
 	return b.update(func(c *change) error {
+		days := b.cfg.ArchiveAfterDays
+		if days <= 0 {
+			return nil
+		}
 		cutoff := c.now.AddDate(0, 0, -days)
 		keep := map[ID]bool{}
 		for _, t := range c.Threads {

@@ -147,7 +147,7 @@ test('message search, mixed terms, prefix highlighting, split and focused thread
   ].sort())
   assert.ok(await hits.evaluateAll(rows => rows.every(row => {
     const mark = row.querySelector('mark').getBoundingClientRect()
-    return mark.right <= row.querySelector('.command-name').getBoundingClientRect().right && row.offsetHeight === 36
+    return mark.right <= row.querySelector('.command-name').getBoundingClientRect().right && row.offsetHeight === 32
   })))
   await press('ArrowDown')
   await page.mouse.move(20, 80)
@@ -258,10 +258,10 @@ test('message search debounces a typing burst and pages on keyboard and scroll',
   }
   await page.waitForFunction(() => window.calls.filter(m => m.op === 'search').length === 2)
   const list = bar(page).locator('.command-results')
-  await page.waitForFunction(() => document.querySelector('.command-results').scrollHeight > 60 * 36)
+  await page.waitForFunction(() => document.querySelector('.command-results').scrollHeight > 60 * 32)
   assert.match(await list.locator('[aria-selected=true]').innerText(), /第 70 批/)
   await list.evaluate(el => { el.scrollTop = el.scrollHeight })
-  await page.waitForFunction(() => document.querySelector('.command-results').scrollHeight > 90 * 36)
+  await page.waitForFunction(() => document.querySelector('.command-results').scrollHeight > 90 * 32)
   const requests = await calls('search')
   assert.equal(requests.length, 3)
   assert.equal(typeof requests[1].args.cursor, 'string')

@@ -159,31 +159,38 @@ func TestArchiveTree(t *testing.T) {
 		done(parent, "")
 		ack(parent, r.input(parent))
 		done(parent, "")
+		archive := func(days int) error {
+			check(r.T, r.Reconfigure(func(cfg *Config, _ map[string]int) error {
+				cfg.ArchiveAfterDays = days
+				return nil
+			}))
+			return r.AutoArchive()
+		}
 		time.Sleep(7 * 24 * time.Hour)
-		check(r.T, r.AutoArchive(7))
+		check(r.T, archive(7))
 		if r.state.Threads[root].Archived {
 			r.Fatal("archived at boundary")
 		}
 		time.Sleep(time.Second)
-		check(r.T, r.AutoArchive(0))
+		check(r.T, archive(0))
 		if r.state.Threads[root].Archived {
 			r.Fatal("disabled")
 		}
 		for _, id := range []ID{root, child} {
 			check(r.T, r.Pin(id, true, 0, ""))
-			check(r.T, r.AutoArchive(7))
+			check(r.T, archive(7))
 			if r.state.Threads[root].Archived || r.state.Threads[child].Archived {
 				r.Fatal("archived pinned tree")
 			}
 			check(r.T, r.Pin(id, false, 0, ""))
 		}
-		check(r.T, r.AutoArchive(7))
+		check(r.T, archive(7))
 		if !r.state.Threads[root].Archived || !r.state.Threads[child].Archived {
 			r.Fatal("tree still visible", r.Index())
 		}
 		session.Emit(core.Event{Kind: core.EvNotice, Text: "activity"})
 		synctest.Wait()
-		check(r.T, r.AutoArchive(7))
+		check(r.T, archive(7))
 		if r.state.Threads[child].Archived || r.state.Threads[root].Archived {
 			r.Fatal("activity did not reveal tree")
 		}

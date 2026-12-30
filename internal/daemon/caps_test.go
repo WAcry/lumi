@@ -33,7 +33,7 @@ func TestCapabilitiesCache(t *testing.T) {
 		inst := core.Instance{ID: "test", Harness: fake.Harness, Env: map[string]string{"LUMI_LIST_TEST": "custom"}}
 		instances := map[string]core.Instance{"test": inst}
 		registry := map[core.Harness]core.Adapter{fake.Harness: l}
-		list := capabilityLister(home, instances, registry)
+		list := capabilityLister(home, func(id string) (core.Instance, bool) { i, ok := instances[id]; return i, ok }, registry)
 		q := core.ListQuery{Instance: core.Instance{ID: "test"}, Cwd: cwd, Kinds: []core.CapabilityKind{core.CapTool}, Server: "demo"}
 		expect := func(n int, partial bool, items int) {
 			t.Helper()

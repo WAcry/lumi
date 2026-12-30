@@ -28,7 +28,17 @@ account and a wake limit per tree. For example
 
 Use `-H work` to select this instance. Built-in ids match the registered
 harness names. The daemon resolves `secret:WORK_VALUE` from its own environment.
-Configuration changes take effect at daemon startup.
+The app uses [config.get and config.set](../proto/README.md#machine-configuration)
+to read and patch this machine's settings. Writes reread the file, keep unmanaged
+fields and atomically replace it with a private file. An entry with a built-in id
+overrides that instance. Built-ins cannot be deleted. Other instances can only
+be deleted when no thread uses them.
+
+The wake limit (1–1000, default 30), idle deadline and default instance change
+immediately. The hourly archive pass uses the latest interval. New sessions
+use the updated instance and existing sessions keep their current account
+until unload. Restart lumid after hand-editing advanced launch options.
+
 Set `idleUnloadSeconds` to the number of seconds to keep a ready, idle
 session loaded (default 120, zero disables unloading, negative values
 are invalid). Open terminal channels keep sessions loaded. Background work

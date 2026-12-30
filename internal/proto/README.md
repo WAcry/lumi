@@ -20,11 +20,13 @@ Receive `{"t":"res","id":"unique","ok":true,"result":"msg_…"}` or `ok:false` a
 `error` object as above. Responses may arrive out of order. Match them by id.
 Retry mutations with the same id and arguments within 24 hours. Terminal
 commands, subscriptions, `thread.page`, `thread.around`, `search`, `caps.list`, `fs.search`,
-`draft.get` and `prefs.get` bypass the command cache.
+`draft.get`, `prefs.get` and `config.get` bypass the command cache.
 
 | op | args | result |
 |---|---|---|
 | status | {} | version, machine, connections, threads, instances, default |
+| config.get | {} | public machine configuration and thread counts |
+| config.set | configuration patch below | updated public configuration |
 | thread.create | task or parts, optional harness (instance id), model, effort, permission, cwd, name | thread id |
 | thread.send | to, message or parts, optional urgent | message id |
 | thread.configure | thread, settings | true |
@@ -62,6 +64,30 @@ On the thread topic, `request.resolved` identifies the original request by
 keyed by question id, including answers submitted as an ordered array.
 If the adapter reports no native decision, `resolution` is absent.
 Treat the decision as unknown.
+
+### Machine configuration
+
+`config.get` returns `home` (the absolute Lumi data directory), `path` (the
+configuration file), `version`, `default`, `wakeBudget`, `archiveAfterDays`,
+`idleUnloadSeconds` and `instances`. Each entry has `id`, `harness`, `name`,
+`color`, `configDir`, `builtin` and `threads`. Counts include archived and
+stopped threads. An empty color uses the harness color.
+
+`config.set` takes the patch directly as `args`. Supply any of the following.
+
+- `default` must identify an instance in the resulting configuration.
+- `wakeBudget` is an integer from 1 to 1000. `archiveAfterDays` and
+  `idleUnloadSeconds` are nonnegative integers. Zero disables the respective timer.
+- `instance: {id?, harness, name, color, configDir}` adds an instance with a
+  unique name-derived id or edits an existing id. Colors use `#rrggbb`.
+  Harnesses are `claude` and `codex`, plus `fake` on a test daemon.
+- `remove` names an instance id. Built-ins and instances in use cannot be removed.
+  To remove the default, choose a different default in the same patch.
+
+Both replies omit launch options including `env`, `args` and `binary`. A
+successful patch also sends `{"t":"status","topic":"index","gen":…,"data":{"version":…,"instances":[…],"default":…}}`
+to index subscribers. This uses the public `status` shape below and does not
+advance the ledger cursor. Obtain current status on every connection.
 
 ### Composer and settings
 

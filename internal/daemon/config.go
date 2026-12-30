@@ -32,14 +32,17 @@ func Home() (string, error) {
 	return filepath.Join(dir, ".lumi"), nil
 }
 func loadConfig(home string) (Config, error) {
-	cfg := Config{Default: "claude", Budget: 30, ArchiveAfterDays: 7, IdleUnloadSeconds: 120}
 	data, err := os.ReadFile(filepath.Join(home, "config.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return cfg, nil
+		data = []byte("{}")
+	} else if err != nil {
+		return Config{}, err
 	}
-	if err != nil {
-		return cfg, err
-	}
+	return decodeConfig(data)
+}
+
+func decodeConfig(data []byte) (Config, error) {
+	cfg := Config{Default: "claude", Budget: 30, ArchiveAfterDays: 7, IdleUnloadSeconds: 120}
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return cfg, err
 	}

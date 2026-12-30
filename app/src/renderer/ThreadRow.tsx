@@ -1,5 +1,5 @@
 import { Bell, CircleAlert, CircleDashed, CirclePause, CircleSmall, LoaderCircle } from 'lucide-react'
-import { age, color, attentionText, requestLabels, status, type Row } from '../shared/sidebar'
+import { age, color, instanceName, attentionText, requestLabels, status, type Row } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
 
 const icons = {
@@ -26,7 +26,7 @@ export function ThreadRow({ row, now, store }: Props) {
   const title = [label, host || '本机', [model, effort].filter(Boolean).join(' · '),
     approval ? approval.text : q?.title || attention?.title || t.status, q?.detail]
     .filter(Boolean).join('\n')
-  const dot = <span className="dot" style={{ backgroundColor: color(t, row.index?.status) }} title={t.instance} />
+  const dot = <span className="dot" style={{ backgroundColor: color(t, row.index?.status) }} title={instanceName(t.instance, row.index?.status)} />
   if (attention) {
     // Two lines: who, then what they need. Approvals are answered in place.
     return <>
