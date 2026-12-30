@@ -123,6 +123,16 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 - **报错要说清是哪一段出的问题：** 连接、lumid、适配器还是 harness。
 - **心跳在应用层做。** lumid 每 10–15 秒发一次，约 30 秒没收到就判定断开，同时设 SSH 的 `ServerAliveInterval`。不要相信载体自己的 ping：半开的隧道不会自己关，ping 只能证明最近一跳是通的（Orca 的教训）。断开期间线程状态显示“未知”，不要显示“已退出”。
 
+### 3.4 会话生命周期
+
+调度器只在投递消息或收到 `thread.load` 时启动会话。线程和历史留在账本里，原生会话按需加载。查看对话、订阅、置顶和切换窗格都不影响进程寿命。
+
+只有已就绪的空闲会话才开始计时。排队、启动、运行、等待审批或终端操作、投递或等候投递的消息、任意连接上仍打开的终端通道，都会让会话保持加载。调度器把合并消息的短暂等待算作待投递。用户打断后扣住的消息和已用完自动唤醒预算的消息可以留在账本里等。
+
+适配器还会报告后台工作。Claude Code 的主会话 `Stop` 提供 `background_tasks` 和 `session_crons`，覆盖后台命令、子代理、Monitor 和定时唤醒。打断和 API 错误可能跳过 `Stop`，mod 也会记下成功启动的任务。Codex 按调用 ID 跟踪 `commandExecution` 的开始和结束，命令可以跨过回合边界。连续 4 小时收不到该会话的事件后，调度器停止为后台工作保留会话，其他条件仍照常检查。
+
+每次重新满足条件都从头计时。默认 120 秒，`config.json` 中的 `idleUnloadSeconds` 可调整，0 关闭，负数非法。到期时调度器先检查投递，再将 `loaded` 改为 `false`，在线程账本记录 `unloaded`，保持 `idle`、原生 ID、最后活动时间和归档状态。关闭期间收到的消息和加载请求照常入账，等旧会话关闭后再用 `--resume` 或 `thread/resume` 恢复。
+
 ## 4. 三个适配器
 
 ### 4.1 Claude Code：交互式 PTY + mod + HTTP hooks（已定）
@@ -133,7 +143,7 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 |---|---|---|
 | PTY | 承载进程；需要时让用户直接接管原生终端 | **[实测]** |
 | mod（`--plugin-dir` 按次加载） | 提交消息、流式文本、回合开始和结束、压缩、用量、读历史 | **[实测]** |
-| HTTP hooks（`--settings` 按次传入） | 批准权限、回答提问、打断事件 | **[实测]** |
+| HTTP hooks（`--settings` 按次传入） | 批准权限、回答提问、打断事件、后台任务快照 | **[实测]** |
 
 实测结果：
 
@@ -167,6 +177,7 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 lumid 按实例启动 `codex app-server --listen unix://<LUMI_HOME>/run/<短名>.sock`，保留实例的 `-c` 覆盖。同一实例的线程共享这个进程。路径必须显式指定，空的 `unix://` 会指到用户自己的控制套接字。Unix 目录权限为 0700，Windows 由 Codex 创建仅当前用户可访问的目录。套接字路径按字节检查长度，过长时请缩短 `LUMI_HOME`。
 
 - lumid 通过 Unix 套接字上的 WebSocket 交换 JSON-RPC，使用 `gorilla/websocket v1.5.3`（BSD-2-Clause），按完整消息读取分片，不协商压缩。连接丢失后结束旧进程并恢复实例的所有线程。
+- 卸载时发送 `thread/unsubscribe`。Lumi 已在总线等过空闲期，给原生线程设置 `thread_unload_delay_secs=0`，避免在共享进程里再等一遍。实例还有会话时保留 app-server，最后一个会话关闭时立即关掉它。下次投递或显式加载时按需启动。
 - 首次查看时在 PTY 内运行 `codex resume <threadId> --remote unix://<path> --cd <cwd>`。TUI 使用同一实例环境和 `CODEX_HOME`，作为独立客户端加入已加载的线程。Codex 0.180 默认自动选择屏幕模式，Lumi 指定 `tui.alternate_screen=always`，便于 cvt 重绘。最后一名查看者离开时结束 TUI。TUI 自行退出不卸载 Lumi 会话。
 - `turn/started` 的 items 可能为空。首个 item 为 `userMessage` 时用 `clientId` 区分 Lumi 投递与原生输入。原生输入只记录一次，来源为用户。`thread/settings/updated` 同步设置，`serverRequest/resolved` 清除已在另一端答复的请求。
 - 套接字模式下关闭 stdin 不会终止服务。正常关闭先请求退出（Unix 用 SIGTERM，Windows 用私有套接字的 `/daemon/shutdown` 握手），超时强杀。Windows 在创建进程时绑定关闭即终止的 Job。Linux 和 macOS 由 lumid 重新执行自身作为看门狗，用独立管道检测宿主退出，清理子孙进程和服务进程组。Linux 还用 subreaper 接管并回收孤儿。
@@ -354,7 +365,7 @@ Oh My Pi 的方向变化最有参考价值：它先鼓励代理互相通知，�
 要做到的只有一点：启动参数不能绕过用户配置。
 
 - Claude：不要用 `--setting-sources` 排除用户设置，也不要设 `CLAUDE_CODE_DISABLE_AUTO_MEMORY`。
-- Codex：私有 app-server 只覆盖关闭子代理的两个开关和 MCP 地址，不碰 `memories`。
+- Codex：私有 app-server 覆盖子代理开关、MCP 配置和取消订阅后的卸载延迟，保留用户的 `memories` 设置。
 
 开启后，Lumi 的子线程、侧聊和定时线程也会写记忆，多个 Claude 线程可能同时写同一个记忆目录。Codex 只在临时线程和自己的原生子代理里跳过记忆生成，而 Lumi 的线程对它来说都是普通线程 **[源码]**。
 
@@ -375,7 +386,7 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 - **三层：** “等你处理”永远置顶（批准、提问、死锁、预算用尽），然后是置顶的线程，然后是活动线程树。不做 Favorites、Spaces 和文件夹。
 - **每行用文字写状态**，比如“在等 Codex 审查”“等你批准”，不要笼统显示“运行中”。图标按优先级只显示一个：等你处理 > 出错 > 运行中 > 被打断 > 有后台任务 > 启动中 > 缓存快过期 > 未读（取自 Kettu）。
 - **折叠的父线程**仍然显示需要你处理的子线程。
-- **在列表里和进程在跑是两回事**（ArcMD 的做法）。线程的进程停了，它仍留在列表里，显示为暗色，点开再恢复。
+- 进程卸载后，线程仍留在列表里。点开可直接阅读历史，发送消息或打开终端时恢复原生会话。只在机器断线重连时调暗名称。
 - **空闲线程自动归档：** 可撤销、可关闭、从不删除，默认时长要宽。Arc 的 12 小时归档不能关，帮助页还得专门教用户怎么适应；Dia 后来改成默认关闭 **[文档]**。
 - **不做 Spaces。** 它就是换了名字的 Project。线程跨了多个目录时，才出现一个目录筛选。
 - **多台机器**按机器分组，标出是否在线。

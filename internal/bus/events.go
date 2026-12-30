@@ -5,22 +5,40 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
 
 func (b *Bus) event(id ID, l *live, e core.Event) {
-	if e.Kind == core.EvTextDelta {
+	// Output from an existing background command can be as frequent as
+	// text deltas. Move the silence deadline without a ledger transaction.
+	work, _ := l.session.(core.BackgroundWork)
+	if e.Kind == core.EvTextDelta || e.Kind == core.EvBackground && work != nil && work.Busy() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if b.ctx.Err() == nil && b.live[id] == l && b.cfg.Delta != nil {
-			b.cfg.Delta(id, e)
+		if b.ctx.Err() == nil && b.live[id] == l {
+			l.lastEvent = time.Now()
+			if !l.idleSince.IsZero() {
+				l.idleSince = l.lastEvent
+			}
+			if e.Kind == core.EvTextDelta && b.cfg.Delta != nil {
+				b.cfg.Delta(id, e)
+			}
 		}
 		return
 	}
 	b.apply(func(c *change) {
 		if b.live[id] != l {
+			return
+		}
+		p := c.edit(l)
+		if !e.InstanceWide {
+			p.lastEvent = c.now
+			p.idleSince = time.Time{}
+		}
+		if e.Kind == core.EvBackground {
 			return
 		}
 		t := c.Threads[id]
@@ -30,7 +48,8 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		switch e.Kind {
 		case core.EvReady:
 			t.NativeID = l.session.NativeID()
-			c.edit(l).ready = true
+			p.ready = true
+			p.nativeBusy = false
 			if t.LoadRequested {
 				t.LoadRequested = false
 				if t.State == ledger.Starting {
@@ -55,11 +74,12 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			}
 		case core.EvState:
 			t.Blocked = e.State == core.StateBlocked
+			p.nativeBusy = e.State == core.StateBusy
 		case core.EvTurnStarted:
 			t.LoadRequested = false
 			t.State = ledger.Running
 			t.Turn++
-			c.edit(l).active = true
+			p.active = true
 		case core.EvRequest:
 			if e.Request != nil {
 				t.Requests = append(slices.Clone(t.Requests), *e.Request)
@@ -94,8 +114,8 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		case core.EvTurnCompleted:
 			t.State = ledger.Idle
 			t.Blocked = false
-			p := c.edit(l)
 			p.active = false
+			p.nativeBusy = false
 			switch e.Outcome {
 			case core.OutcomeInterrupted:
 				t.Held = true
@@ -115,15 +135,6 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 	})
 }
 
-func (b *Bus) session(id ID) (core.Session, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if l := b.live[id]; b.ctx.Err() == nil && l != nil && l.session != nil {
-		return l.session, nil
-	}
-	return nil, errors.New("session not loaded")
-}
-
 func (b *Bus) Interrupt(ctx context.Context, id ID, turn int) error {
 	b.mu.Lock()
 	t, l := b.state.Threads[id], b.live[id]
@@ -135,16 +146,32 @@ func (b *Bus) Interrupt(ctx context.Context, id ID, turn int) error {
 	b.mu.Unlock()
 	return s.Interrupt(ctx)
 }
-func (b *Bus) Terminal(id ID) (core.Terminal, error) {
-	s, err := b.session(id)
-	if err != nil {
-		return nil, err
+
+// Terminal reserves the current session before Attach can race an unload.
+// Each channel releases its own reservation, including on a failed Attach.
+func (b *Bus) Terminal(id ID) (core.Terminal, func(), error) {
+	b.mu.Lock()
+	l := b.live[id]
+	if b.ctx.Err() != nil || l == nil || l.session == nil {
+		b.mu.Unlock()
+		return nil, nil, errors.New("session not loaded")
 	}
-	term := s.Terminal()
+	l.terminals++
+	l.idleSince = time.Time{}
+	b.mu.Unlock()
+	release := func() {
+		b.apply(func(c *change) {
+			if b.live[id] == l {
+				l.terminals--
+			}
+		})
+	}
+	term := l.session.Terminal()
 	if term == nil {
-		return nil, errors.New("session has no terminal")
+		release()
+		return nil, nil, errors.New("session has no terminal")
 	}
-	return term, nil
+	return term, release, nil
 }
 
 // Native request ids are only unique within their own session.

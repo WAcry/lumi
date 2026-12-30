@@ -16,6 +16,12 @@ const (
 	// EvState: the harness reported a state change (State).
 	EvState EventKind = "state"
 
+	// EvBackground asks the scheduler to recheck Busy. Transient.
+	EvBackground EventKind = "background"
+
+	// EvUnloaded records an idle unload without changing user activity.
+	EvUnloaded EventKind = "unloaded"
+
 	// EvTurnStarted: a turn began. Origin says who caused it; OriginSelf
 	// means the harness started it on its own (a Codex goal, a Claude
 	// background-task wake).
@@ -66,10 +72,13 @@ const (
 // Event is one normalized harness event. Fields not used by a kind are empty.
 // It is stored as JSON in the ledger and sent to clients unchanged.
 type Event struct {
-	Kind   EventKind `json:"kind"`
-	At     time.Time `json:"at"`
-	TurnID string    `json:"turn,omitempty"`
-	ItemID string    `json:"item,omitempty"`
+	// Instance-wide updates (account quota, for example) are not
+	// evidence of work in every session sharing an app-server.
+	InstanceWide bool      `json:"-"`
+	Kind         EventKind `json:"kind"`
+	At           time.Time `json:"at"`
+	TurnID       string    `json:"turn,omitempty"`
+	ItemID       string    `json:"item,omitempty"`
 
 	State   State       `json:"state,omitempty"`
 	Origin  Origin      `json:"origin,omitempty"`

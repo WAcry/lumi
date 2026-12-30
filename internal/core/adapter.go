@@ -85,6 +85,13 @@ type Session interface {
 	Terminal() Terminal
 }
 
+// BackgroundWork is optional. Busy must be a nonblocking snapshot: the
+// scheduler may read it while the adapter is waiting to send an event.
+// Changes should accompany a session event (EvBackground if needed).
+type BackgroundWork interface {
+	Busy() bool
+}
+
 // Input is what one delivery hands the harness.
 type Input struct {
 	// Text is what the model reads. For a person's message from the UI it is

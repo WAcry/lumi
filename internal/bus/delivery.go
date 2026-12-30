@@ -24,6 +24,7 @@ type live struct {
 	cancel    context.CancelFunc
 	session   core.Session
 	resolving map[string]bool
+	terminals int
 	progress
 }
 
@@ -31,8 +32,16 @@ type live struct {
 // publishes them to the session and starts any resulting work.
 type progress struct {
 	ready, checking, submitting bool
-	flush, active               bool
+	flush, active, nativeBusy   bool
 	recover                     []core.MessageID
+	lastEvent, idleSince        time.Time
+}
+
+func (c *change) progress(l *live) *progress {
+	if p := c.updates[l]; p != nil {
+		return p
+	}
+	return &l.progress
 }
 
 func (c *change) edit(l *live) *progress {
@@ -82,6 +91,11 @@ func (b *Bus) Load(id ID, cmd string) error {
 		if t.State == ledger.Stopped {
 			return errors.New("thread stopped")
 		}
+		if l := b.live[id]; t.Loaded && l != nil {
+			// Give an explicit load a full interval to open its terminal
+			// even if the previous deadline is due in this transaction.
+			c.edit(l).idleSince = time.Time{}
+		}
 		if !t.Loaded && b.live[id] == nil && t.State != ledger.Queued {
 			if t.State == ledger.Failed {
 				// Retrying uncertain delivery requires explicit user input.
@@ -123,10 +137,7 @@ func (b *Bus) plan(c *change) time.Time {
 		var uncertain []core.MessageID
 		var flush bool
 		if l != nil {
-			p := c.updates[l]
-			if p == nil {
-				p = &l.progress
-			}
+			p := c.progress(l)
 			if !p.ready || p.checking || p.submitting {
 				continue
 			}
@@ -296,8 +307,27 @@ func (b *Bus) start(t Thread, markers []core.MessageID) {
 	ctx, cancel := context.WithCancel(b.ctx)
 	l := &live{ctx: ctx, cancel: cancel, resolving: make(map[string]bool), progress: progress{recover: markers}}
 	b.live[t.ID] = l
+	// The ledger can accept a load or delivery as soon as unload commits.
+	// Wait outside the bus lock before reopening the same native ID.
+	previous := b.finishing[t.ID]
+	finished := make(chan struct{})
+	b.finishing[t.ID] = finished
 	b.workers.Go(func() {
+		defer func() {
+			b.mu.Lock()
+			if b.finishing[t.ID] == finished {
+				delete(b.finishing, t.ID)
+			}
+			close(finished)
+			b.mu.Unlock()
+		}()
 		defer cancel()
+		if previous != nil {
+			<-previous
+			if ctx.Err() != nil {
+				return
+			}
+		}
 		s, cleanup, err := b.cfg.Open(ctx, t)
 		if cleanup != nil {
 			defer cleanup()
@@ -319,22 +349,8 @@ func (b *Bus) start(t Thread, markers []core.MessageID) {
 		for {
 			select {
 			case <-ctx.Done():
-				closeCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
-				defer done()
-				finished := make(chan struct{})
-				go func() { defer close(finished); s.Close(closeCtx) }()
-				for {
-					select {
-					case <-finished:
-						return
-					case <-closeCtx.Done():
-						return
-					case _, ok := <-s.Events():
-						if !ok {
-							return
-						}
-					}
-				}
+				b.closeSession(s)
+				return
 			case e, ok := <-s.Events():
 				if !ok {
 					e = core.Event{Kind: core.EvExited, Error: "session closed"}
@@ -347,6 +363,32 @@ func (b *Bus) start(t Thread, markers []core.MessageID) {
 			}
 		}
 	})
+}
+
+// Keep draining until Close returns, even if Events closes before cleanup
+// finishes. A daemon shutdown still has a five-second grace period.
+func (b *Bus) closeSession(s core.Session) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	closed := make(chan struct{})
+	go func() { defer close(closed); s.Close(ctx) }()
+	events, timeout := s.Events(), ctx.Done()
+	for {
+		select {
+		case <-closed:
+			return
+		case <-timeout:
+			if b.ctx.Err() != nil {
+				return
+			}
+			// Never reopen a native ID while its old process is closing.
+			timeout = b.ctx.Done()
+		case _, ok := <-events:
+			if !ok {
+				events = nil
+			}
+		}
+	}
 }
 
 func (b *Bus) exited(id ID, l *live, e core.Event) {

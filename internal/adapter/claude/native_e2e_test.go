@@ -5,6 +5,7 @@ package claude
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,48 @@ import (
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
+
+func TestClaudeIdleResume(t *testing.T) {
+	t.Setenv("LUMI_LIVE_E2E", "0")
+	h := setup(t)
+	var continued atomic.Bool
+	h.observe = func(body string) {
+		if strings.Contains(body, "LUMI_FIRST_IDLE") && strings.Contains(body, "LUMI_SECOND_IDLE") {
+			continued.Store(true)
+		}
+	}
+	r := adaptertest.StartWithIdleUnload(t, h.adapter, h.spec, "LUMI_FIRST_IDLE", time.Second)
+	first := r.Idle(1).(*session)
+	second := r.ResumeAfterIdle(first, "LUMI_SECOND_IDLE").(*session)
+	if second.spec.NativeID != first.NativeID() || !continued.Load() {
+		t.Fatal("Claude did not resume the original Messages history")
+	}
+}
+
+func TestClaudeBackground(t *testing.T) {
+	t.Setenv("LUMI_LIVE_E2E", "0")
+	h := setup(t)
+	h.open()
+	h.submit(core.Input{Origin: core.OriginUser, Text: "LUMI_BACKGROUND_TEST"})
+	e := h.wait(core.EvRequest, core.EvToolCompleted)
+	if e.Request != nil {
+		if e.Request.Tool != "Bash" || !strings.Contains(e.Request.Detail, "sleep 6") {
+			t.Fatal("unexpected request", e.Request)
+		}
+		if err := h.Resolve(t.Context(), e.Request.ID, core.Resolution{Allow: true}); err != nil {
+			t.Fatal(err)
+		}
+		e = h.wait(core.EvToolCompleted)
+	}
+	if e.Tool.Status != "ok" {
+		t.Fatal(e.Tool)
+	}
+	h.wait(core.EvBackground) // emitted by Stop, separately from the mod's tool result
+	h.finish()
+	if !h.Session.(core.BackgroundWork).Busy() {
+		t.Fatal("Stop did not report the background shell")
+	}
+}
 
 func TestClaudeNativeSession(t *testing.T) {
 	t.Setenv("LUMI_LIVE_E2E", "0")

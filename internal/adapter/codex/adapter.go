@@ -3,12 +3,14 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -126,6 +128,8 @@ type session struct {
 	turn         string
 	review       bool
 	active       bool
+	commands     map[string]bool // running commandExecution items, across turn boundaries
+	background   atomic.Bool
 	last         string
 	offsets      map[string]int
 	seen         map[string]bool // native user items already recorded this turn
@@ -140,7 +144,7 @@ func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session
 	i := a.instance(spec)
 	s := &session{instance: i, spec: spec, events: make(chan core.Event, 128),
 		offsets: make(map[string]int), requests: make(map[string]*request)}
-	err := i.do(ctx, func() error {
+	open := func() error {
 		if i.sessions[spec.NativeID] != nil {
 			return fmt.Errorf("codex thread %s already open", spec.NativeID)
 		}
@@ -152,16 +156,33 @@ func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session
 			i.proc = p
 		}
 		return s.open(ctx)
-	})
-	if err != nil {
-		return nil, err
 	}
-	return s, nil
+	// Unsubscribe is acknowledged before Codex finishes evicting a thread
+	// from a shared server. Retry only its explicit resume rejection, outside
+	// the instance loop so other threads can continue to use the server.
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	for {
+		err := i.do(ctx, open)
+		if err == nil {
+			return s, nil
+		}
+		if spec.NativeID == "" || !strings.Contains(err.Error(), "is closing; retry thread/resume") {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func (s *session) open(ctx context.Context) error {
 	spec := s.spec
-	config := object{}
+	// Lumi already waited for idleness. Drop the native runtime when its
+	// last client unsubscribes, even if sibling sessions keep Codex alive.
+	config := object{"thread_unload_delay_secs": 0}
 	if !s.instance.cfg.KeepNativeSubagents {
 		config["features.multi_agent_v2"] = false
 		config["agents.enabled"] = false
@@ -202,7 +223,15 @@ func (s *session) open(ctx context.Context) error {
 	if id == "" || (spec.NativeID != "" && id != spec.NativeID) {
 		return fmt.Errorf("codex %s: unexpected thread id %q", method, id)
 	}
-	if spec.NativeID == "" {
+	if spec.NativeID != "" {
+		// A successful resume can race the old runtime's thread/closed.
+		// Notifications read before the RPC result are still in the queue.
+		p := s.instance.proc
+		p.queue = slices.DeleteFunc(p.queue, func(msg packet) bool {
+			var n struct{ ThreadID string }
+			return msg.Method == "thread/closed" && json.Unmarshal(msg.Params, &n) == nil && n.ThreadID == id
+		})
+	} else {
 		// A newly allocated thread has no rollout until its first input.
 		// Hydrating the empty paginated history makes Codex persist it now,
 		// so a crash before Submit can still resume this exact ID.
@@ -216,6 +245,9 @@ func (s *session) open(ctx context.Context) error {
 		s.spec.NativeID = id
 	}
 	s.instance.sessions[id] = s
+	// A replacement app-server cannot own the old process's terminals.
+	clear(s.commands)
+	s.background.Store(false)
 	s.term.bind(s.instance, s.instance.proc.socket, id, spec.Cwd)
 	s.servers = make(map[string]string)
 	s.effective = result.settings()
@@ -224,6 +256,7 @@ func (s *session) open(ctx context.Context) error {
 }
 
 func (s *session) NativeID() string          { return s.spec.NativeID }
+func (s *session) Busy() bool                { return s.background.Load() }
 func (s *session) Events() <-chan core.Event { return s.events }
 func (s *session) Terminal() core.Terminal   { return &s.term }
 
@@ -370,8 +403,15 @@ func (s *session) Contains(ctx context.Context, marker core.MessageID) (bool, er
 }
 
 func (s *session) Close(ctx context.Context) error {
-	err := s.do(ctx, func(p *process) error {
+	// A sibling's RPC may occupy the loop longer than the shutdown grace
+	// period. Never abandon our slot in sessions: a queued resume needs it.
+	err := s.do(context.WithoutCancel(ctx), func(p *process) error {
 		s.term.close()
+		if ctx.Err() != nil {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+		}
 		_ = s.interrupt(ctx, p)
 		err := p.call(ctx, "thread/unsubscribe", object{"threadId": s.NativeID()}, nil)
 		if len(s.instance.sessions) == 1 {

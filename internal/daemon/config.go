@@ -8,15 +8,17 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/WAcry/lumi/internal/core"
 )
 
 type Config struct {
-	Default          string          `json:"default"`
-	Budget           int             `json:"wakeBudget"`
-	ArchiveAfterDays int             `json:"archiveAfterDays"`
-	Instances        []core.Instance `json:"instances"`
+	Default           string          `json:"default"`
+	Budget            int             `json:"wakeBudget"`
+	ArchiveAfterDays  int             `json:"archiveAfterDays"`
+	IdleUnloadSeconds int             `json:"idleUnloadSeconds"`
+	Instances         []core.Instance `json:"instances"`
 }
 
 func Home() (string, error) {
@@ -30,7 +32,7 @@ func Home() (string, error) {
 	return filepath.Join(dir, ".lumi"), nil
 }
 func loadConfig(home string) (Config, error) {
-	cfg := Config{Default: "claude", Budget: 30, ArchiveAfterDays: 7}
+	cfg := Config{Default: "claude", Budget: 30, ArchiveAfterDays: 7, IdleUnloadSeconds: 120}
 	data, err := os.ReadFile(filepath.Join(home, "config.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, nil
@@ -38,8 +40,13 @@ func loadConfig(home string) (Config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	err = json.Unmarshal(data, &cfg)
-	return cfg, err
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return cfg, err
+	}
+	if cfg.IdleUnloadSeconds < 0 || int64(cfg.IdleUnloadSeconds) > int64((1<<63-1)/time.Second) {
+		return cfg, errors.New("idleUnloadSeconds must be a nonnegative duration in seconds")
+	}
+	return cfg, nil
 }
 
 // Strip launch/session metadata, including the variables seen inside a Codex

@@ -1,11 +1,35 @@
 package daemon
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/WAcry/lumi/internal/core"
 )
+
+func TestIdleUnloadSeconds(t *testing.T) {
+	home := t.TempDir()
+	for _, tc := range []struct {
+		config string
+		want   int
+	}{
+		{"", 120}, {"{}", 120}, {`{"idleUnloadSeconds":0}`, 0},
+		{`{"idleUnloadSeconds":17}`, 17}, {`{"idleUnloadSeconds":-1}`, -1},
+		{`{"idleUnloadSeconds":99999999999}`, -1},
+	} {
+		if tc.config != "" {
+			if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cfg, err := loadConfig(home)
+		if (err != nil) != (tc.want < 0) || err == nil && cfg.IdleUnloadSeconds != tc.want {
+			t.Fatalf("%s: got %d, %v", tc.config, cfg.IdleUnloadSeconds, err)
+		}
+	}
+}
 
 func TestChildEnv(t *testing.T) {
 	t.Setenv("LUMI_HOME", t.TempDir())

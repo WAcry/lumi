@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WAcry/lumi/internal/adapter/adaptertest"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -267,6 +268,90 @@ url = "%s"
 		t.Fatal(err)
 	}
 	return spec, lumiCount, count
+}
+
+func TestCLIIdleResume(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
+			testIdleResume(t, shared)
+		})
+	}
+}
+
+func testIdleResume(t *testing.T, shared bool) {
+	var continued atomic.Bool
+	spec, _, _ := responsesStub(t, "Lumi", func(n int, body string) object {
+		if n == 2 && strings.Contains(body, "LUMI_FIRST_IDLE") && strings.Contains(body, "LUMI_SECOND_IDLE") {
+			continued.Store(true)
+		}
+		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant",
+			"content": []object{{"type": "output_text", "text": "done"}}}
+	})
+	a := New(t.TempDir())
+	if shared {
+		// Keep another thread open so only the idle runtime is evicted.
+		openSession(t, t.Context(), a, spec)
+	}
+	r := adaptertest.StartWithIdleUnload(t, a, spec, "LUMI_FIRST_IDLE", time.Second)
+	first := r.Idle(1).(*session)
+	var before *child
+	if err := first.do(t.Context(), func(p *process) error { before = p.server; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !shared {
+		select {
+		case <-before.done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("old app-server survived the last session")
+		}
+	}
+	second := r.ResumeAfterIdle(first, "LUMI_SECOND_IDLE").(*session)
+	if err := second.do(t.Context(), func(p *process) error {
+		if (p.server == before) != shared || !continued.Load() {
+			return errors.New("wrong app-server lifetime or missing Responses history")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCLIBackgroundCommand(t *testing.T) {
+	// Windows imposes a 10-second floor on exec_command's initial yield.
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	spec := isolatedSpec(t, func(n int) object {
+		if n == 1 {
+			return object{"type": "function_call", "call_id": "bg", "name": "exec_command",
+				"arguments": `{"cmd":"sleep 15","yield_time_ms":100,"sandbox_permissions":"require_escalated","justification":"Allow the local sleep test?"}`}
+		}
+		return object{"type": "message", "id": "answer", "role": "assistant",
+			"content": []object{{"type": "output_text", "text": "done"}}}
+	})
+	s := openSession(t, ctx, New(t.TempDir()), spec)
+	submit(t, ctx, s, core.OriginUser, "Background test", false)
+	req := expect(t, ctx, s, core.EvRequest).Request
+	if req.Kind != core.RequestPermission || !strings.Contains(req.Title, "sleep 15") {
+		t.Fatal(req)
+	}
+	if err := s.Resolve(ctx, req.ID, core.Resolution{Allow: true}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, ctx, s, core.EvTurnCompleted)
+	if !s.Busy() {
+		t.Fatal("background command lost at turn end")
+	}
+	var terminals struct{ Data []json.RawMessage }
+	if err := s.do(ctx, func(p *process) error {
+		return p.call(ctx, "thread/backgroundTerminals/list", object{"threadId": s.NativeID()}, &terminals)
+	}); err != nil || len(terminals.Data) != 1 {
+		t.Fatalf("background terminal snapshot: %d, %v", len(terminals.Data), err)
+	}
+	t.Log("background terminal still running after turn completion")
+	expect(t, ctx, s, core.EvToolCompleted)
+	if s.Busy() {
+		t.Fatal("background command retained after exit")
+	}
 }
 
 func TestCLIRequests(t *testing.T) {

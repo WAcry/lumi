@@ -97,6 +97,7 @@ func (i *instance) dispatch(msg packet) {
 	var n notification
 	switch msg.Method {
 	case "turn/started", "turn/completed", "item/started", "item/completed",
+		"item/commandExecution/outputDelta", "item/commandExecution/terminalInteraction",
 		"item/agentMessage/delta", "thread/tokenUsage/updated", "account/rateLimits/updated",
 		"thread/status/changed", "thread/settings/updated", "thread/closed", "serverRequest/resolved", "error", "warning":
 		if err := json.Unmarshal(msg.Params, &n); err != nil {
@@ -111,7 +112,7 @@ func (i *instance) dispatch(msg packet) {
 	if msg.Method == "account/rateLimits/updated" {
 		for _, s := range i.sessions {
 			s.usage.Limits = limits(n.RateLimits.Primary, n.RateLimits.Secondary)
-			s.usageEvent("")
+			s.usageEvent("", true)
 		}
 	} else if s := i.sessions[n.ThreadID]; s != nil {
 		s.notify(msg.Method, n)
@@ -133,6 +134,11 @@ func (s *session) notify(method string, n notification) {
 		}
 	}
 	switch method {
+	case "item/commandExecution/outputDelta", "item/commandExecution/terminalInteraction":
+		if s.turn == "" && s.commands[n.ItemID] {
+			s.emit(core.Event{Kind: core.EvBackground})
+		}
+		return
 	case "thread/settings/updated":
 		s.updateSettings(n.ThreadSettings.settings())
 		return
@@ -193,6 +199,19 @@ func (s *session) notify(method string, n notification) {
 		}
 		e.ItemID = it.ID
 		done := method == "item/completed"
+		// Unified exec can complete a PTY long after its turn ended. Match
+		// by call ID, even if another turn has since started.
+		if it.Type == "commandExecution" && it.ID != "" {
+			if done {
+				delete(s.commands, it.ID)
+			} else {
+				if s.commands == nil {
+					s.commands = make(map[string]bool)
+				}
+				s.commands[it.ID] = true
+			}
+			s.background.Store(len(s.commands) != 0)
+		}
 		switch {
 		case done && (it.Type == "userMessage" || it.Type == "functionCallOutput"):
 			s.confirm(e, it)
@@ -215,7 +234,7 @@ func (s *session) notify(method string, n notification) {
 	case "thread/tokenUsage/updated":
 		s.usage.ContextTokens = n.TokenUsage.Last.TotalTokens
 		s.usage.ContextWindow = n.TokenUsage.ModelContextWindow
-		s.usageEvent(n.TurnID)
+		s.usageEvent(n.TurnID, false)
 		return
 	case "thread/status/changed":
 		e.Kind = core.EvState
@@ -448,7 +467,7 @@ func limits(windows ...*window) []core.RateLimit {
 	return result
 }
 
-func (s *session) usageEvent(turnID string) {
+func (s *session) usageEvent(turnID string, instanceWide bool) {
 	u := s.usage
-	s.emit(core.Event{Kind: core.EvUsage, TurnID: turnID, Usage: &u})
+	s.emit(core.Event{Kind: core.EvUsage, TurnID: turnID, Usage: &u, InstanceWide: instanceWide})
 }

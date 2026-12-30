@@ -70,6 +70,9 @@ func (h *harness) stub() {
 			answer = "lumi"
 		case strings.Contains(last, "PASTE_OK"):
 			answer = "PASTE_OK"
+		case strings.Contains(last, "LUMI_BACKGROUND_TEST"):
+			tool = "Bash"
+			input = object{"command": "sleep 6", "run_in_background": true}
 		case strings.Contains(last, "mkdir okdir"):
 			tool = "Bash"
 			input = object{"command": "mkdir okdir"}

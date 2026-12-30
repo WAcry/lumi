@@ -14,7 +14,7 @@ import (
 
 func hookSettings(url string) []byte {
 	hooks := map[string]any{}
-	for _, event := range []string{"PermissionRequest", "PreToolUse", "Interrupt", "StopFailure", "Notification", "PreCompact", "PostCompact"} {
+	for _, event := range []string{"PermissionRequest", "PreToolUse", "Interrupt", "Stop", "StopFailure", "Notification", "PreCompact", "PostCompact"} {
 		timeout := 10
 		if event == "PermissionRequest" || event == "PreToolUse" {
 			timeout = 86400
@@ -30,13 +30,15 @@ func hookSettings(url string) []byte {
 }
 
 type hookInput struct {
-	Event          string          `json:"hook_event_name"`
-	Agent          string          `json:"agent_id"`
-	Tool           string          `json:"tool_name"`
-	Input          json.RawMessage `json:"tool_input"`
-	Summary        string          `json:"compact_summary"`
-	Details        string          `json:"error_details"`
-	Message, Error string
+	Event           string            `json:"hook_event_name"`
+	Agent           string            `json:"agent_id"`
+	Tool            string            `json:"tool_name"`
+	Input           json.RawMessage   `json:"tool_input"`
+	Summary         string            `json:"compact_summary"`
+	Details         string            `json:"error_details"`
+	BackgroundTasks []json.RawMessage `json:"background_tasks"`
+	SessionCrons    []json.RawMessage `json:"session_crons"`
+	Message, Error  string
 }
 
 type request struct {
@@ -100,6 +102,13 @@ func (s *session) hook(w http.ResponseWriter, r *http.Request) {
 	} else if h.Agent == "" {
 		s.mu.Lock()
 		switch h.Event {
+		case "Stop":
+			// Stop is a snapshot of the whole main session, independent of
+			// which tool started the task. Never overwrite it from a subagent.
+			busy := len(h.BackgroundTasks) != 0 || len(h.SessionCrons) != 0
+			if s.background.Swap(busy) || busy {
+				s.emit(core.Event{Kind: core.EvBackground})
+			}
 		case "Interrupt":
 			if s.turn != "" {
 				s.interrupted = true

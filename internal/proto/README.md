@@ -158,13 +158,27 @@ previews. The thread topic carries the full request.
 
 Each summary includes `id`, optional `parent`, `name` (up to 100 characters),
 `harness`, `instance`, `cwd`, `state`, `status`, `turn`, `loaded`, optional `inbox`,
-`activity` (RFC 3339 timestamp of the latest durable event, initially creation),
+`activity` (RFC 3339 timestamp of the latest durable activity, initially creation),
 `settings` (selected), `effective` (last reported), `model` (effective model
 with selected model as fallback), `pinned`, `order` and `archived`. For each
 unselected setting show the corresponding effective value.
 
-`thread.archive` affects the selected subtree. A new message or durable
-event reveals its thread and ancestors. At startup and hourly the daemon
+`loaded` reports whether lumid has a native session for the thread. It can
+be true before startup finishes. An idle thread with `loaded:false` still
+has its full history. Sending input or requesting `thread.load` resumes the
+saved native ID, waiting for any previous shutdown to finish. Reading,
+subscribing and pinning in the sidebar do not keep sessions loaded.
+
+After 120 eligible idle seconds by default, the scheduler publishes an
+`unloaded` thread event and updates the index. This event needs no display,
+does not advance `activity` and leaves archived threads archived. Pending
+requests, blocked input, queued or active work, deliverable messages, open
+terminal channels and background work defer the countdown. After four hours
+without session events, background work alone stops deferring it.
+
+`thread.archive` affects the selected subtree. New messages and durable
+events other than `unloaded` reveal the thread and its ancestors.
+At startup and hourly the daemon
 archives idle root threads with their descendants after `archiveAfterDays`
 in `config.json` (default 7, zero disables). Activity, pinned members, pending
 messages and requests keep the tree visible.
@@ -202,7 +216,11 @@ requests may need approval first. Stopped threads stay stopped. Loading
 a failed session does not authorize a retry of pending input. Such delivery
 still waits for explicit user input.
 
-`term.open {thread}` returns a connection-local channel. Use
+`term.open {thread}` returns a connection-local channel. If it races an
+unload and returns `session not loaded`, request `thread.load`, wait for
+startup and open again. Each channel keeps the session loaded until closed
+or disconnected. Idle timing starts anew when the last channel across all
+connections closes and the session is otherwise eligible. Use
 `term.resize {channel,cols,rows}` after fitting and `term.close {channel}` to
 release it. Terminal output starts with a full repaint. Send raw keystrokes on the same
 channel. Over 256 KiB of backlog triggers a repaint. Terminal operations are
@@ -212,13 +230,13 @@ and sends a control frame with `t:"error"`, `channel` and an `error` object.
 
 The first viewer of a Codex session starts a native TUI connected to the
 same private app-server and thread as the conversation. Viewers share the
-PTY. Closing the last channel stops the TUI and leaves the session loaded.
+PTY. Closing the last channel stops the TUI. The session can then idle out.
 An independent TUI exit ends each channel with
 `{"t":"error","channel":1,"error":{"code":"terminal","message":"terminal exited","layer":"adapter"}}`.
 Open a fresh channel to start another TUI. A launch error fails `term.open`.
 A repaint restores the visible screen, not the entire scrollback.
 
-Claude's PTY stays alive without viewers. Native session changes produce
+Claude's PTY stays alive until the session ends. Native session changes produce
 a notice and update the persisted resume ID. A clean idle exit unloads the
 session. Send new input or use `thread.load` to resume. The fake terminal
 accepts `/exit` followed by Enter to simulate a TUI exit without unloading.

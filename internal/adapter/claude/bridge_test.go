@@ -109,6 +109,30 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+func TestBackgroundWork(t *testing.T) {
+	s := testSession()
+	for _, tc := range []struct {
+		body string
+		busy bool
+	}{
+		{`{"hook_event_name":"Stop","session_crons":[{"id":"wakeup"}]}`, true},
+		{`{"hook_event_name":"Stop","agent_id":"child","background_tasks":[]}`, true},
+		{`{"hook_event_name":"Stop","session_crons":[]}`, false},
+		{`{"hook_event_name":"Stop","background_tasks":[{"type":"monitor"},{"type":"subagent"}]}`, true},
+		{`{"hook_event_name":"Stop","background_tasks":[]}`, false},
+	} {
+		s.hook(httptest.NewRecorder(), httptest.NewRequest("POST", "/hook", strings.NewReader(tc.body)))
+		if s.Busy() != tc.busy {
+			t.Fatal(tc.body)
+		}
+	}
+	s.handle(modEvent{Kind: "toolEnd", Tool: "Bash", Background: true})
+	s.handle(modEvent{Kind: "complete", Reason: "aborted"})
+	if !s.Busy() {
+		t.Fatal("lost a successful launch when Stop was skipped")
+	}
+}
+
 func TestHookOutcomes(t *testing.T) {
 	for _, test := range []struct {
 		hook    string

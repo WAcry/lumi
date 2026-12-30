@@ -170,7 +170,11 @@ export function register(on) {
     await post($, 'tool', { item, tool, text: detail.split('\n')[0].slice(0, 180) })
     const r = await next(e)
     const status = r.deny ? 'denied' : r.isError ? 'error' : 'ok'
-    await post($, 'toolEnd', { item, tool, status, text: (r.deny ?? r.text ?? '').slice(-2048) })
+    // An interrupt or API error can skip Stop. Keep a successful launch
+    // until the next main-session Stop supplies a complete snapshot.
+    const background = status === 'ok' && (e.run_in_background === true ||
+      ['Monitor', 'ScheduleWakeup', 'CronCreate'].includes(tool))
+    await post($, 'toolEnd', { item, tool, status, background, text: (r.deny ?? r.text ?? '').slice(-2048) })
     return r
   })
   on('turn.complete', async ($, e, next) => {

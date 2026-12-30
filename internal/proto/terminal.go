@@ -10,25 +10,27 @@ import (
 const terminalLimit = 256 << 10
 
 type terminal struct {
-	term   core.Terminal
-	out    <-chan []byte
-	cancel func()
-	id     uint32
-	input  chan []byte
-	done   chan struct{}
-	mu     sync.Mutex
-	buf    []byte
-	queued bool
-	ready  chan struct{}
+	term    core.Terminal
+	out     <-chan []byte
+	cancel  func()
+	release func()
+	id      uint32
+	input   chan []byte
+	done    chan struct{}
+	mu      sync.Mutex
+	buf     []byte
+	queued  bool
+	ready   chan struct{}
 }
 
 func (p *peer) attach(id core.ThreadID, ch uint32) error {
-	term, err := p.server.Bus.Terminal(id)
+	term, release, err := p.server.Bus.Terminal(id)
 	if err != nil {
 		return err
 	}
-	t := &terminal{term: term, id: ch, input: make(chan []byte, 16), done: make(chan struct{}), ready: make(chan struct{}, 1)}
+	t := &terminal{term: term, release: release, id: ch, input: make(chan []byte, 16), done: make(chan struct{}), ready: make(chan struct{}, 1)}
 	if err := t.subscribe(); err != nil {
+		release()
 		return err
 	}
 	p.termsMu.Lock()
@@ -75,7 +77,12 @@ func (t *terminal) writeInput(p *peer) {
 		}
 	}
 }
-func (t *terminal) close() { close(t.done) }
+func (t *terminal) close() {
+	close(t.done)
+	if t.release != nil {
+		t.release()
+	}
+}
 func (t *terminal) pop() Frame {
 	t.mu.Lock()
 	defer t.mu.Unlock()
