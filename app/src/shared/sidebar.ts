@@ -30,6 +30,7 @@ export function applyUpdate(index: MachineIndex, update: Update) {
   }
   if (update.topic !== 'index') return
   switch (update.t) {
+    case 'status': index.status = update.data; break
     case 'reset':
       index.threads.clear()
       break

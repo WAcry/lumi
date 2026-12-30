@@ -1,0 +1,96 @@
+.settings {
+  --line: color-mix(in srgb, var(--ink) 10%, transparent);
+  --tint: color-mix(in srgb, var(--ink) 5%, transparent);
+  --hover: color-mix(in srgb, var(--ink) 8%, transparent);
+  width: min(880px, 92vw); height: min(620px, 88vh);
+  max-width: none; max-height: none; margin: auto; padding: 0; border: none;
+  border-radius: var(--r-overlay); overflow: hidden;
+  color: var(--ink); background: var(--paper); font-size: 13.5px; line-height: 1.5;
+  box-shadow: 0 0 0 .5px var(--line), 0 24px 72px -12px rgb(0 0 0 / 32%), 0 4px 12px rgb(0 0 0 / 6%);
+}
+.settings[open] { display: grid; grid-template-columns: 184px minmax(0, 1fr); }
+.settings::backdrop { background: rgb(20 16 26 / 16%); }
+.settings nav { padding: 24px 12px; overflow: auto; background: color-mix(in srgb, var(--accent) 7%, var(--paper)); }
+.settings nav button {
+  width: 100%; height: 36px; justify-content: start; gap: 8px; margin-bottom: 4px;
+  padding: 0 12px; border-radius: var(--r-row); transition: background-color var(--t-hover);
+}
+.settings nav button[aria-current] { font-weight: 600; background: var(--paper); box-shadow: var(--shadow); }
+.settings nav button span, .instance-label > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settings nav button span:only-child { padding-left: 24px; }
+.settings nav svg, .settings-close, .instance-summary svg, .machine-name svg { color: var(--muted); }
+.settings-close { position: absolute; right: 16px; top: 16px; width: 28px; height: 28px; background: var(--paper); }
+.settings-content { padding: 28px 36px 36px; overflow: auto; overflow-wrap: anywhere; }
+.settings h2 { font-size: 18px; font-weight: 600; margin: 0 0 20px; padding-right: 20px; }
+.settings h3 { font-size: 14px; margin: 20px 0 8px; font-weight: 600; }
+.settings p, .machine-details { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
+.settings h2 + :is(p, .machine-details) { margin-top: -12px; }
+.machine-details { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; }
+.machine-details span { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.settings fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+.settings small { display: block; color: var(--muted); font-size: 12px; }
+.settings [role=alert] { color: var(--danger); margin-top: 4px; }
+.settings-card {
+  border-radius: var(--r-card); margin-bottom: 16px;
+  box-shadow: 0 0 0 1px var(--line), 0 2px 4px rgb(0 0 0 / 2%);
+}
+.setting-row { padding: 12px 16px; min-width: 0; }
+.settings-card > * + *, .instance-edit, .instance-add > .setting-row + .setting-row {
+  box-shadow: inset 0 .5px var(--line);
+}
+.setting-line { display: flex; align-items: center; gap: 8px; }
+.setting-label { flex: 1; min-width: 0; }
+.setting-label small { margin-top: 4px; max-width: 400px; }
+.setting-line > small { white-space: nowrap; }
+.settings-content button, .settings :is(input, select) {
+  display: inline-flex; justify-content: center; align-items: center; gap: 4px; flex: none;
+  font: inherit; color: inherit; height: 28px; padding: 0 12px; background: var(--tint);
+  border-radius: var(--r-control); border: 0; transition: background-color var(--t-hover);
+}
+.settings-content button:enabled:hover { background-color: var(--hover); }
+.settings :is(input, select) { width: 200px; max-width: 44%; min-width: 0; padding: 0 8px; outline-color: var(--accent); }
+.settings input { box-shadow: inset 0 0 0 .5px var(--line); background: var(--paper); }
+.settings input[type=number] { width: 88px; }
+.settings select { width: 148px; text-overflow: ellipsis; }
+.settings :is(select, input):disabled { opacity: .5; }
+.settings-content button.primary { color: var(--paper); background: var(--ink); }
+.settings-content button.primary:enabled:hover { background: color-mix(in srgb, var(--ink) 85%, var(--paper)); }
+.settings-content button.flat { background: none; padding: 0 8px; }
+.settings-content button.danger { color: var(--danger); }
+.shortcut-keys { display: flex; gap: 4px; max-width: 70%; flex-wrap: wrap; justify-content: end; }
+.settings-content kbd { margin: 0; padding: 0 8px; line-height: 20px; font-size: 12px; border-radius: var(--r-control); background: var(--tint); color: var(--muted); }
+.segments { display: flex; padding: 2px; background: var(--tint); border-radius: var(--r-row); }
+.segments button { background: none; height: 26px; font-size: 13px; color: var(--muted); }
+.segments button[aria-pressed=true], .segments button[aria-pressed=true]:enabled:hover {
+  color: var(--ink); background: var(--paper); box-shadow: 0 0 0 .5px var(--line), 0 1px 2px rgb(0 0 0 / 8%);
+}
+.add-machine { margin: 8px 0; }
+.settings .add-machine input { flex: 1; max-width: none; }
+.settings-content button.machine-name { flex: 1; justify-content: start; gap: 8px; min-width: 0; text-align: left; height: auto; min-height: 28px; padding: 4px 8px; margin-left: -8px; }
+.machine-name > span { min-width: 0; }
+.confirm { margin-top: 8px; }
+.confirm small { flex: 1; white-space: normal; }
+.settings-content .instance-summary { width: calc(100% + 16px); height: auto; padding-block: 4px; gap: 12px; margin: -4px -8px; }
+.instance-summary[aria-expanded=true] svg { transform: rotate(180deg); }
+.instance-summary .swatch { flex: none; width: 12px; height: 12px; border-radius: 50%; }
+.instance-label { display: flex; align-items: center; flex: 1; min-width: 0; gap: 4px 8px; flex-wrap: wrap; text-align: left; }
+.instance-label small[title] { flex-basis: 100%; }
+.default-badge { font-size: 11px; border-radius: var(--r-control); color: var(--muted); background: var(--tint); padding: 0 4px; }
+.instance-edit { margin: 12px 0 0 24px; padding-top: 4px; }
+.instance-edit .setting-row { padding: 8px 0; }
+.instance-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+.instance-add .instance-actions { padding: 0 16px 12px; }
+.instance-actions [role=alert] { width: 100%; }
+.palette { display: flex; gap: 8px; flex-wrap: wrap; justify-content: end; max-width: 85%; }
+.palette button { width: 20px; height: 20px; border-radius: 50%; padding: 0; color: white; }
+.palette button:is([aria-pressed=true], :enabled:hover) { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3px var(--line); }
+.settings-foot { padding: 12px 16px; }
+.settings-content button.github { color: var(--muted); margin-left: -8px; }
+@media (max-width: 800px) {
+  .settings-content { padding: 24px 16px; }
+  .segments button { padding: 0 8px; }
+}
+@media (prefers-color-scheme: dark) {
+  .settings { box-shadow: 0 0 0 .5px rgb(255 255 255 / 12%), 0 24px 72px -12px rgb(0 0 0 / 60%); }
+  .settings nav { background: color-mix(in srgb, var(--accent) 8%, #161419); }
+}

@@ -1,4 +1,4 @@
-import type { MainMessage, TerminalFrame, ToMain, Update } from '../shared/messages'
+import type { MainMessage, PreferenceChange, Preferences, TerminalFrame, ToMain, Update } from '../shared/messages'
 
 type Listener = (update: Update) => void
 
@@ -43,6 +43,11 @@ export function bridge(port: MessagePort) {
   }
 
   return {
+    preferences(change: PreferenceChange) {
+      return request<Preferences>({ t: 'preferences', id: next++, change })
+    },
+    install(host: string) { return request<void>({ t: 'install', id: next++, host }) },
+    openHome() { return request<void>({ t: 'open-home', id: next++ }) },
     command<T = unknown>(host: string, op: string, args: object = {}) {
       return request<T>({ t: 'cmd', id: next++, host, op, args })
     },

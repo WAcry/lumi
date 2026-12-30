@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, MessageSquare, PanelLeft, Pencil, Pin,
-  PinOff, Plus, Search, Square, SquareTerminal, X, type LucideIcon } from 'lucide-react'
+  PinOff, Plus, Search, Settings, Square, SquareTerminal, X, type LucideIcon } from 'lucide-react'
+import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, hasTerminal, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import type { Destination } from '../composer/Composer'
@@ -19,6 +20,7 @@ interface Props {
   mac: boolean
   layout: Layout
   setLayout: Dispatch<SetStateAction<Layout>>
+  settings(): void
   toggle(): void
   compose(text?: string, split?: boolean): void
   destination?: Destination
@@ -26,7 +28,6 @@ interface Props {
 interface Action {
   name: string
   icon: LucideIcon
-  shortcut?: string
   run(): void
 }
 interface Result {
@@ -39,7 +40,7 @@ interface Result {
   run(split: boolean, tab: boolean): void
 }
 
-export function CommandBar({ store, machines, mac, layout, setLayout, compose, toggle, destination }: Props) {
+export function CommandBar({ store, machines, mac, layout, setLayout, compose, toggle, settings, destination }: Props) {
   const { panes, focused } = layout
   const selected = panes[focused], { host } = selected
   const machine = machines.find(m => m.host === host)!
@@ -65,7 +66,6 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     target?.focus({ preventScroll: true })
   }, [layout])
   const mode = panel?.mode, split = mode === 'split'
-  const mod = mac ? '⌘' : 'Ctrl+'
   const q = query.trim().toLowerCase()
   const scoped = mode === 'thread'
   const messages = useMessages(store.bridge, machines, mode && mode !== 'recent' ? query.trim() : '', scoped ? selected : undefined)
@@ -93,25 +93,26 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (!request) focusPane()
   }
   const actions: Action[] = [
-    { name: '新建线程', icon: Plus, shortcut: mod + 'N', run: () => compose() },
+    { name: '新建线程', icon: Plus, run: () => compose() },
   ]
   if (panes.length > 1 || selected.thread) actions.push({
-    name: '关闭窗格', icon: X, shortcut: mod + 'W',
+    name: '关闭窗格', icon: X,
     run() { setLayout(current => close(current, current.focused)); focusPane() },
   })
   actions.push(
-    { name: '在右边分屏', icon: Columns2, shortcut: mod + '\\', run: () => show('split') },
-    { name: '切换侧边栏', icon: PanelLeft, shortcut: mod + 'S', run: toggle },
+    { name: '在右边分屏', icon: Columns2, run: () => show('split') },
+    { name: '切换侧边栏', icon: PanelLeft, run: toggle },
+    { name: '设置', icon: Settings, run: settings },
   )
-  if (focused > 0) actions.push({ name: '聚焦左窗格', icon: ArrowLeft, shortcut: mod + 'Alt+←', run: () => go(focused - 1) })
+  if (focused > 0) actions.push({ name: '聚焦左窗格', icon: ArrowLeft, run: () => go(focused - 1) })
   if (focused + 1 < panes.length) actions.push({
-    name: '聚焦右窗格', icon: ArrowRight, shortcut: mod + 'Alt+→', run: () => go(focused + 1),
+    name: '聚焦右窗格', icon: ArrowRight, run: () => go(focused + 1),
   })
   if (t) {
     const thread = t.id, online = machine.connection.state === 'online'
-    actions.push({ name: '在当前线程中搜索', icon: Search, shortcut: mod + 'F', run: () => show('thread') })
+    actions.push({ name: '在当前线程中搜索', icon: Search, run: () => show('thread') })
     if (online && t.state === 'running' && t.turn > 0) actions.push({
-      name: '打断当前回合', icon: Square, shortcut: mod + '.',
+      name: '打断当前回合', icon: Square,
       run: () => store.bridge.command(host, 'thread.interrupt', { thread, turn: t.turn }).catch(fail),
     })
     if (online && t.state !== 'stopped') actions.push({
@@ -119,7 +120,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     })
     if (hasTerminal(t, machine.status) && (t.state !== 'stopped' || selected.view === 'terminal')) actions.push({
       name: selected.view === 'terminal' ? '切换到对话视图' : '切换到终端视图',
-      icon: selected.view === 'terminal' ? MessageSquare : SquareTerminal, shortcut: 'Ctrl+`',
+      icon: selected.view === 'terminal' ? MessageSquare : SquareTerminal,
       run() {
         const view = selected.view === 'terminal' ? 'chat' : 'terminal'
         window.dispatchEvent(new CustomEvent('lumi-open', { detail: { host, thread, view } }))
@@ -169,7 +170,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (!split) entries('等你处理', match(items.inbox, q))
     for (const action of actions) {
       if (rows.length === 50 || split && action !== actions[0] || !fuzzy(action.name, q)) continue
-      rows.push({ ...action, group: '命令', shortcut: action.shortcut ?? '↵',
+      rows.push({ ...action, group: '命令', shortcut: actionKey(action.name, mac) ?? '↵',
         run: split ? () => compose(undefined, true) : action.run })
     }
     if (q) entries('线程', match(items.threads, q))
@@ -232,18 +233,12 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       return
     }
     if (primary && !e.altKey && k === 'K') { stop(); if (!e.repeat) show('all'); return }
-    let shortcut = ''
-    if (e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'Backquote' || k === '`')) shortcut = 'Ctrl+`'
-    else if (primary && e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
-      shortcut = mod + 'Alt+' + (e.key === 'ArrowLeft' ? '←' : '→')
-    } else if (primary && !e.altKey && ['N', 'S', 'W', 'F', '\\', '.'].includes(k)) {
-      if (k === 'F' && (!t || terminal || selected.view === 'terminal')) return
-      if (terminal && !mac && (k === 'W' || k === 'S')) return
-      shortcut = mod + k
-    }
+    const shortcut = commandKey(e, mac)
     if (!shortcut) return
+    if (k === 'F' && (!t || terminal || selected.view === 'terminal')) return
+    if (terminal && !mac && (k === 'W' || k === 'S')) return
     stop()
-    if (!e.repeat || e.altKey) actions.find(a => a.shortcut === shortcut)?.run()
+    if (!e.repeat || e.altKey) actions.find(a => commandKeys[a.name as keyof typeof commandKeys] === shortcut)?.run()
   })
   const release = useEffectEvent((e: KeyboardEvent) => {
     if (e.key === 'Control' && dialog.current?.open && mode === 'recent' && !composing.current && !e.isComposing) execute()

@@ -1,9 +1,15 @@
 import { app, BrowserWindow, Menu, MessageChannelMain, nativeTheme, shell } from 'electron'
+import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { Client } from './client'
-import { dial, hosts } from './transport'
+import { readPreferences, savePreferences } from './preferences'
+import { dial, home, hosts } from './transport'
 import type { MainMessage, ToMain } from '../shared/messages'
 
+const preferencesDir = app.getPath('userData')
+let preferences = readPreferences(preferencesDir)
+nativeTheme.themeSource = preferences.theme
+const background = () => nativeTheme.shouldUseDarkColors ? '#272126' : '#f6d8c6'
 const mac = process.platform === 'darwin'
 const overlay = () => ({
   height: 32, color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#f3edef' : '#1f1d22',
@@ -11,7 +17,7 @@ const overlay = () => ({
 
 // Only allowlisted operations can cross the renderer boundary.
 const OPS = new Set([
-  'status', 'thread.create', 'thread.send', 'thread.configure', 'thread.rename', 'thread.pin',
+  'status', 'config.get', 'config.set', 'thread.create', 'thread.send', 'thread.configure', 'thread.rename', 'thread.pin',
   'thread.archive', 'thread.page', 'thread.around', 'thread.interrupt', 'thread.stop', 'thread.load', 'budget.reset',
   'term.open', 'term.resize', 'term.close',
   'request.resolve', 'search', 'caps.list', 'fs.search', 'draft.get', 'draft.put', 'prefs.get', 'prefs.put',
@@ -23,7 +29,6 @@ function connect(win: BrowserWindow) {
   const clients = new Map<string, Client>()
   const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
   const binary = process.env.LUMI_BIN || join(resources, process.platform === 'win32' ? 'lumid.exe' : 'lumid')
-  const machines = hosts()
   let closed = false
   function send(message: MainMessage) {
     if (!closed) port1.postMessage(message)
@@ -33,6 +38,22 @@ function connect(win: BrowserWindow) {
     closed = true
     for (const client of clients.values()) client.close()
     port1.close()
+  }
+  function syncClients() {
+    const machines = hosts(preferences.machines)
+    for (const [host, client] of clients) {
+      if (!machines.includes(host)) {
+        client.close()
+        clients.delete(host)
+      }
+    }
+    for (const host of machines) {
+      if (clients.has(host)) continue
+      const client = new Client(dial(host, binary), update => send({ t: 'update', host, update }),
+        frame => send({ t: 'terminal', host, frame }))
+      clients.set(host, client)
+      client.start()
+    }
   }
   port1.on('close', close)
   port1.on('message', ({ data }: { data: ToMain }) => {
@@ -44,6 +65,31 @@ function connect(win: BrowserWindow) {
           void shell.openExternal(url.href).catch(() => {})
         }
       } catch { /* Ignore malformed links. */ }
+      return
+    }
+    if (data?.t === 'preferences' || data?.t === 'open-home' || data?.t === 'install') {
+      const fail = (error: string) => send({ t: 'res', id: data.id, ok: false, error })
+      const done = (result?: unknown) => send({ t: 'res', id: data.id, ok: true, result })
+      if (data.t === 'open-home') {
+        void shell.openPath(home).then(error => error ? fail(error) : done(), err => fail(err.message))
+      } else if (data.t === 'install') {
+        const client = clients.get(data.host)
+        if (!client || !data.host) return fail('未知机器')
+        execFile(binary, ['remote', 'install', data.host], {
+          windowsHide: true, cwd: app.isPackaged ? resources : join(app.getAppPath(), '..'),
+        }, (err, _, stderr) => {
+          if (err) return fail(stderr.trim() || err.message)
+          if (!closed && clients.get(data.host) === client) client.reconnectNow()
+          done()
+        }).stdin?.end()
+      } else {
+        try {
+          preferences = savePreferences(preferencesDir, preferences, data.change)
+          nativeTheme.themeSource = preferences.theme
+          done(preferences)
+          syncClients()
+        } catch (err) { fail((err as Error).message) }
+      }
       return
     }
     const client = clients.get(data?.host)
@@ -64,13 +110,9 @@ function connect(win: BrowserWindow) {
   })
   port1.start()
   win.webContents.postMessage('lumi', null, [port2])
-  send({ t: 'init', mac, hosts: machines })
-  for (const host of machines) {
-    const client = new Client(dial(host, binary), update => send({ t: 'update', host, update }),
-      frame => send({ t: 'terminal', host, frame }))
-    clients.set(host, client)
-    client.start()
-  }
+  send({ t: 'init', mac, preferences: { ...preferences, machines: hosts(preferences.machines).slice(1) },
+    info: { version: app.getVersion(), home, log: join(home, 'logs', 'lumid.log') } })
+  syncClients()
   return close
 }
 
@@ -79,13 +121,16 @@ function openWindow() {
     width: 1200, height: 720, minWidth: 640, minHeight: 400, show: false,
     frame: mac, titleBarStyle: mac ? 'hiddenInset' : 'hidden',
     titleBarOverlay: mac ? false : overlay(),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#272126' : '#f6d8c6',
+    backgroundColor: background(),
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
     },
   })
-  const themeChanged = () => { if (!mac) win.setTitleBarOverlay(overlay()) }
+  const themeChanged = () => {
+    win.setBackgroundColor(background())
+    if (!mac) win.setTitleBarOverlay(overlay())
+  }
   nativeTheme.on('updated', themeChanged)
   let disconnect: (() => void) | undefined
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

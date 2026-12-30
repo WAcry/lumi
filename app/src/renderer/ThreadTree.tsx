@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
+import { useDensityAnchor, useSizes } from './density'
 import { ChevronRight } from 'lucide-react'
 import { dragThread, dropped, threadMime } from './strip/drag'
 import { flatten, type Row } from '../shared/sidebar'
@@ -8,7 +9,7 @@ import { ThreadRow } from './ThreadRow'
 import { ThreadMenu, type MenuState } from './ThreadMenu'
 
 // Attention items are two-line cards with a 4 px gap below each.
-const dimensions = (row: Row) => row.kind === 'request' ? { height: 56, slot: 60 } : { height: 32, slot: 32 }
+const dimensions = (row: Row, size: number) => row.kind === 'request' ? { height: 56, slot: 60 } : { height: size, slot: size }
 const rowId = (key: string) => 'row-' + encodeURIComponent(key)
 
 export function ThreadTree({ store, selected }: {
@@ -25,10 +26,11 @@ export function ThreadTree({ store, selected }: {
   const box = useRef<HTMLDivElement>(null)
   const current = positions.get(cursor) ?? 0
   const active = rows[current]
+  const size = useSizes().row
   const v = useVirtualizer({
     count: rows.length, getScrollElement: () => box.current,
     getItemKey: useCallback(i => rows[i].key, [rows]),
-    estimateSize: useCallback(i => dimensions(rows[i]).slot, [rows]), overscan: 18, scrollEndThreshold: 0,
+    estimateSize: useCallback(i => dimensions(rows[i], size).slot, [rows, size]), overscan: 18, scrollEndThreshold: 0,
     rangeExtractor(range) {
       const items = defaultRangeExtractor(range)
       const source = positions.get(drag)
@@ -36,6 +38,7 @@ export function ThreadTree({ store, selected }: {
       return items
     },
   })
+  useDensityAnchor(v)
   const visible = v.getVirtualItems()
   const pin = {
     onDragOver(e: React.DragEvent) {
@@ -126,7 +129,7 @@ export function ThreadTree({ store, selected }: {
             aria-expanded={row.expanded} aria-level={row.depth + 1}
             aria-selected={thread ? selected?.thread === thread.id && selected.host === row.index?.host && !row.attention : undefined}
             style={{
-              height: dimensions(row).height, transform: 'translateY(' + item.start + 'px)',
+              height: dimensions(row, size).height, transform: 'translateY(' + item.start + 'px)',
               paddingLeft: row.kind === 'request' ? undefined : 12 + Math.max(0, row.depth - 1) * 16,
             }}
             draggable={!!thread}

@@ -70,24 +70,44 @@ export type Snapshot = {
 }
 
 export type Update = Snapshot
+  | { t: 'status', topic: 'index', data: Status }
   | { t: 'ev', topic: string, seq: number, ev: Summary | ThreadEvent }
   | { t: 'delta', topic: string, item: string, off: number, text: string }
   | { t: 'reset', topic: string }
   | { t: 'connection', state: 'connecting' | 'online' | 'reconnecting', machine?: Machine, error?: string }
 
 export interface Instance { id: string, harness: string, terminal: boolean, name?: string, color?: string }
-export interface Status { instances: Instance[], default: string }
+export interface Status { version: string, instances: Instance[], default: string }
+
+export interface Preferences {
+  theme: 'system' | 'light' | 'dark'
+  density: 'compact' | 'default' | 'comfortable'
+  machines: string[]
+}
+export type PreferenceChange = { theme: Preferences['theme'] } | { density: Preferences['density'] }
+  | { add: string } | { remove: string }
+export interface AppInfo { version: string, home: string, log: string }
+export interface ConfigInstance {
+  id: string, harness: string, name: string, color: string, configDir: string, builtin: boolean, threads: number
+}
+export interface Config {
+  home: string, path: string, version: string, instances: ConfigInstance[]
+  default: string, wakeBudget: number, archiveAfterDays: number, idleUnloadSeconds: number
+}
 
 export type TerminalFrame = { channel: number } & ({ bytes: Uint8Array } | { error: string })
 
 export type MainMessage =
   | { t: 'terminal', host: string, frame: TerminalFrame }
-  | { t: 'init', mac: boolean, hosts: string[] }
+  | { t: 'init', mac: boolean, preferences: Preferences, info: AppInfo }
   | { t: 'update', host: string, update: Update }
   | { t: 'res', id: number, ok: boolean, result?: unknown, error?: string }
 
 // Renderer → main. Main forwards allowlisted ops; lumid validates arguments.
 export type ToMain =
+  | { t: 'preferences', id: number, change: PreferenceChange }
+  | { t: 'install', id: number, host: string }
+  | { t: 'open-home', id: number }
   | { t: 'terminal', host: string, channel: number, bytes: Uint8Array }
   | { t: 'cmd', id: number, host: string, op: string, args: object }
   | { t: 'upload', id: number, host: string, name: string, data: ArrayBuffer }

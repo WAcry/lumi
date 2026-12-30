@@ -2,9 +2,11 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties }
 import { PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from 'lucide-react'
 import { color } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
+import { Density } from './density'
+import { SettingsDialog } from './settings/SettingsDialog'
 import { ThreadTree } from './ThreadTree'
 import { Strip } from './strip/Strip'
-import { blank, insert, open, view, type Address, type Pane } from './strip/layout'
+import { blank, insert, open, restore, view, type Address, type Pane } from './strip/layout'
 import { useLayout } from './strip/useLayout'
 import type { Target } from './threadStore'
 import { CommandBar } from './commands/CommandBar'
@@ -18,15 +20,18 @@ interface Props {
 }
 
 export function App({ store, mac }: Props) {
+  const preferences = useSyncExternalStore(store.subscribe, store.getPreferences)
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const state = useLayout(store, machines[0].connection.state === 'online')
   const { layout, setLayout } = state
+  const [settings, setSettings] = useState(false)
+  const showSettings = () => { setPeek(false); setSettings(true) }
   const [target, setTarget] = useState<Navigation>()
   const [prefill, setPrefill] = useState<{ text: string, done(): void }>()
   const [destination, setDestination] = useState<Destination>()
   const [newColor, setNewColor] = useState('')
   const selected = layout.panes[layout.focused]
-  const machine = machines.find(m => m.host === selected.host)!
+  const machine = machines.find(m => m.host === selected.host) ?? machines[0]
   const fallback = color(undefined, machines[0].status, '#d97a4a')
   const accent = selected.thread ? color(machine.threads.get(selected.thread), machine.status) : newColor || fallback
   const [width, setWidth] = useState(240)
@@ -96,10 +101,14 @@ export function App({ store, mac }: Props) {
     }
   }, [])
 
+  if (layout.panes.some(p => !machines.some(m => m.host === p.host))) {
+    setLayout(restore(layout, machines.map(m => m.host)))
+    return null
+  }
   const style = {
     '--accent': accent, '--default-accent': fallback, '--frame-color': accent, '--width': width + 'px',
   } as CSSProperties
-  return <div className="frame" style={style} data-mac={mac} data-collapsed={collapsed}
+  return <Density value={preferences.density}><div className="frame" style={style} data-mac={mac} data-collapsed={collapsed}
     data-peek={peek} data-resizing={resizing}>
     <div className="drag-region" />
     {collapsed && !peek && <>
@@ -121,7 +130,7 @@ export function App({ store, mac }: Props) {
       <ThreadTree store={store} selected={selected} />
       <footer>
         <button aria-label="新建线程" title={'新建线程（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={() => compose()}><Plus size={18} /></button>
-        <button aria-label="设置" aria-disabled="true"><Settings /></button>
+        <button aria-label="设置" title={mac ? '⌘,' : 'Ctrl+,'} onClick={showSettings}><Settings /></button>
       </footer>
       <div className="resize" role="separator" aria-orientation="vertical" aria-label="调整侧边栏宽度"
         aria-valuemin={200} aria-valuemax={400} aria-valuenow={width}
@@ -141,7 +150,8 @@ export function App({ store, mac }: Props) {
         newColor={newColor || fallback} onNewColor={setNewColor} prefill={prefill}
         onDestination={setDestination} />}</main>
     <CommandBar store={store} machines={machines} mac={mac} layout={layout} setLayout={setLayout}
-      compose={compose} toggle={toggle} destination={destination} />
+      compose={compose} toggle={toggle} destination={destination} settings={showSettings} />
+    <SettingsDialog store={store} machines={machines} mac={mac} open={settings} close={() => setSettings(false)} />
     {error && <div className="error" role="alert">{error}</div>}
-  </div>
+  </div></Density>
 }

@@ -25,10 +25,11 @@ const User ID = "user"
 const lumi ID = "lumi"
 
 type Config struct {
-	Instances  map[string]core.Instance
-	Default    string
-	Budget     int
-	IdleUnload time.Duration // zero disables automatic unloading
+	Instances        map[string]core.Instance
+	Default          string
+	Budget           int
+	ArchiveAfterDays int
+	IdleUnload       time.Duration // zero disables automatic unloading
 	// Open builds the session environment and mounts the per-thread MCP endpoint.
 	Open    func(context.Context, Thread) (core.Session, func(), error)
 	Publish func(ledger.Record)
@@ -116,6 +117,53 @@ func (b *Bus) Persist(write func(*ledger.DB) error) error {
 		return b.fatal(err)
 	}
 	return nil
+}
+
+func (b *Bus) Instance(id string) (core.Instance, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	i, ok := b.cfg.Instances[id]
+	return i, ok
+}
+
+func (b *Bus) counts() map[string]int {
+	counts := make(map[string]int)
+	for _, t := range b.state.Threads {
+		counts[t.Instance]++
+	}
+	return counts
+}
+
+// Configuration returns a snapshot. Instance maps are immutable once installed.
+func (b *Bus) Configuration() (Config, map[string]int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cfg, b.counts()
+}
+
+// Reconfigure serializes checking instance usage and replacing the file with
+// thread creation. Replan immediately, including any outstanding idle timer.
+func (b *Bus) Reconfigure(apply func(*Config, map[string]int) error) error {
+	return b.update(func(c *change) error {
+		cfg := b.cfg
+		if err := apply(&cfg, b.counts()); err != nil {
+			return err
+		}
+		b.cfg.Instances, b.cfg.Default = cfg.Instances, cfg.Default
+		b.cfg.Budget, b.cfg.IdleUnload, b.cfg.ArchiveAfterDays = cfg.Budget, cfg.IdleUnload, cfg.ArchiveAfterDays
+		for id, t := range c.Threads {
+			if t.Paused && t.Wakes < cfg.Budget {
+				t.Paused = false
+				c.Threads[id] = t
+			}
+		}
+		if cfg.IdleUnload == 0 {
+			for _, l := range b.live {
+				c.edit(l).idleSince = time.Time{}
+			}
+		}
+		return nil
+	})
 }
 
 func (b *Bus) Close() {

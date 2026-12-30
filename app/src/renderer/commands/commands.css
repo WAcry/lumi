@@ -24,7 +24,7 @@
 [data-mode=recent] .command-results { max-height: 90vh; }
 .command-group { padding: 8px 12px 4px; font-weight: 600; font-size: 12px; color: var(--muted); }
 .command-results [role=option] {
-  height: 36px; display: flex; align-items: center; gap: 8px; border-radius: var(--r-row);
+  height: var(--row); display: flex; align-items: center; gap: 8px; border-radius: var(--r-row);
   padding: 0 12px; white-space: nowrap;
 }
 .command-results [aria-selected=true] { background: color-mix(in srgb, var(--ink) 9%, transparent); }

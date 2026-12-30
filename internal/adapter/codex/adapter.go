@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -44,8 +45,15 @@ func (a *adapter) instance(spec core.SessionSpec) *instance {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	id := spec.Instance.ID
+	// Existing sessions retain their loop. A new account must never inherit
+	// the previous account's app-server, even if it reuses the same id.
 	if i := a.instances[id]; i != nil {
-		return i
+		old, next := i.cfg, spec.Instance
+		if old.ConfigDir == next.ConfigDir && old.Binary == next.Binary &&
+			slices.Equal(old.Args, next.Args) && maps.Equal(old.Env, next.Env) &&
+			old.KeepNativeSubagents == next.KeepNativeSubagents {
+			return i
+		}
 	}
 	i := &instance{
 		home: a.home, cfg: spec.Instance, env: slices.Clone(spec.Env),

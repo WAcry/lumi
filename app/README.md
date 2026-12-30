@@ -15,8 +15,17 @@ npm test
 
 - `dev` 启动 Vite 和 Electron，渲染进程支持 React Fast Refresh 和 CSS 热更新。改主进程或 preload 后重启开发命令。
 - `build` 构建仓库的 `cmd/lumid` 到 `resources/`，检查 TypeScript，输出到 `dist/`。用 `npx electron .` 打开生产构建。指定 `LUMI_BIN` 可以跳过 Go 构建并使用已有程序。
-- `LUMI_HOME` 默认是用户目录下的 `.lumi`。`LUMI_REMOTES` 是逗号分隔的 SSH 主机名或 URI，例如 `ssh://lumi@127.0.0.1:2222,workbox`。远程需已安装 lumid。可用 `LUMI_SSH` 指定 SSH 程序。
+- `LUMI_HOME` 默认是用户目录下的 `.lumi`。在“设置”的“机器”中添加 SSH 别名或 `me@example.com`，端口、密钥和跳板机写在 `~/.ssh/config`。可用 `LUMI_SSH` 指定 SSH 程序。
 - `test` 会重新构建、运行单元和 Electron 测试。设置 `LUMI_SCREENSHOTS=1` 时才会重写 [screenshots](screenshots/) 里的截图。测试使用独立临时目录，将默认实例和线程都明确设为 `fake`，并清空远程列表。手动开发时仅设置 `LUMI_FAKE=1` 会注册假适配器，仍需指定 `-H fake` 或配置默认实例。
+
+## 设置
+
+点击侧栏齿轮、按 Ctrl+,（macOS 为 ⌘,）或在命令栏选“设置”。上下键切换页面，Tab 移动焦点，左右键切换分段选项，Esc 关闭。修改即时生效，失败时在对应行显示错误。
+
+- 主进程在创建窗口前读取 Electron `userData/settings.json`。`theme` 为 `system`、`light` 或 `dark`，`density` 为 `compact`、`default` 或 `comfortable`。`machines` 按显示顺序保存 SSH 主机，本机始终在最前面。移除机器只断开连接并移除本机记录。
+- 安装和更新调用本机 `lumid remote install HOST`，成功后重新连接。开发环境先在仓库根目录执行 `go run ./scripts/dist`，让 CLI 能在根目录的 `dist/` 中找到 Linux 和 macOS 目标程序。分发时把这些程序放在本机 lumid 旁边。正在运行的旧版守护进程继续使用原进程，重启后才会报告新版本。
+- 每台机器通过 `config.get` 和 `config.set` 管理自己的 `config.json`。可改实例名、颜色、默认实例、自动归档、空闲释放和唤醒上限。模型、MCP、技能和权限继承各 harness 的配置。高级启动选项手动修改后重启该机器上的 lumid。
+- `LUMI_SCREENSHOTS=1` 下运行 `node --test tests/settings.test.cjs` 可更新设置的明暗两套截图。测试使用私有用户目录、两个独立的 lumid 和测试 SSH 程序。
 
 ## 目录
 
@@ -32,10 +41,10 @@ npm test
 ## 连接与状态
 
 - `frames.ts` 按大端读取 u32 长度和通道，长度含通道、不含长度字段，范围 4 至 1,048,576。支持拆包、粘包和二进制通道。通道 0 传 JSON，0xffffffff 上传图片，其余非零通道传终端字节。
-- `transport.ts` 集中读取远程列表。本机用 Windows 命名管道或 Unix socket。非默认 Windows 目录用小写绝对路径的 SHA-256 前 8 字节作十六进制后缀。拨号失败时每次断线期间只发起一次 `serve --detach`。远程复用 Go 的 SSH 参数和数字版本选择脚本，通过标准输入输出通信。
+- `preferences.ts` 保存远程列表，`transport.ts` 建立连接。本机用 Windows 命名管道或 Unix socket。非默认 Windows 目录用小写绝对路径的 SHA-256 前 8 字节作十六进制后缀。拨号失败时每次断线期间只发起一次 `serve --detach`。远程复用 Go 的 SSH 参数和数字版本选择脚本，通过标准输入输出通信。
 - `client.ts` 完成协议 1 握手、ping/pong 和 30 秒收帧超时。断线后从 250 ms 起指数退避，上限 15 秒。每个命令使用随机 UUID。等待响应期间重连会重发同一份字节，最长等 120 秒。终端命令不重试，目标机器 ID 改变时废弃旧命令和游标。
 - 每个 topic 独立保留游标。每次订阅使用新的 `gen`，主进程丢弃与当前订阅不匹配的帧。分页结束才发布完整快照，index 的两个数组分别合并。增量按序号替换摘要及其待办。线程 delta 按 UTF-8 字节偏移接受连续片段、丢弃重复片段。收到 reset 或发现缺口就清空该 topic 并无游标重订。重连时从最后完整游标续订，未完成文本前缀由服务端重放。
-- preload 转交专用 MessagePort 和本机文件路径接口。主进程检查操作名是否在允许列表内、`args` 是否为对象且不为 `null`，字段由 lumid 校验。每台机器上线时，index store 通过 `status` 取得公开的实例信息和默认实例。渲染进程开启沙箱和上下文隔离，没有 Node API。index store 每帧最多通知一次，React 用 `useSyncExternalStore` 订阅。折叠只重算行数组，行键区分机器、区域和线程，`scrollEndThreshold: 0`。
+- preload 转交专用 MessagePort 和本机文件路径接口。主进程检查操作名是否在允许列表内、`args` 是否为对象且不为 `null`，字段由 lumid 校验。每台机器上线时，index store 通过 `status` 取得公开的实例信息和默认实例，随后接收 index 上的 `status` 更新。渲染进程开启沙箱和上下文隔离，没有 Node API。index store 每帧最多通知一次，React 用 `useSyncExternalStore` 订阅。折叠只重算行数组，行键区分机器、区域和线程，`scrollEndThreshold: 0`。
 
 ## 窗格条带
 

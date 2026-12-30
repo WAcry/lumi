@@ -26,7 +26,7 @@ export function ThreadRow({ row, now, store }: Props) {
   const title = [label, host || '本机', [model, effort].filter(Boolean).join(' · '),
     approval ? approval.text : q?.title || attention?.title || t.status, q?.detail]
     .filter(Boolean).join('\n')
-  const dot = <span className="dot" style={{ backgroundColor: color(t, row.index?.status) }} title={t.instance} />
+  const dot = <span className="dot" style={{ backgroundColor: color(t, row.index?.status) }} title={row.index?.status?.instances.find(i => i.id === t.instance)?.name || t.instance} />
   if (attention) {
     // Two lines: who, then what they need. Approvals are answered in place.
     return <>

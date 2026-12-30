@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { color, type MachineIndex } from '../../shared/sidebar'
+import { useDensityAnchor, useSizes } from '../density'
 import { plainSnippet } from './snippet'
 import { matches } from './terms'
 import { metadata, type useMessages } from './useMessages'
@@ -36,10 +37,12 @@ export function MessageList({ messages: { hits, more }, machines, query, offset,
   const [margin, setMargin] = useState(0)
   // The preceding groups share this scroll container and can change height.
   useLayoutEffect(() => { setMargin(list.current!.offsetTop) })
+  const sizes = useSizes()
   const v = useVirtualizer({
     count: hits.length, getScrollElement: () => list.current?.parentElement ?? null,
-    estimateSize: () => 36, scrollMargin: margin, overscan: 8,
+    estimateSize: () => sizes.row, scrollMargin: margin, overscan: 8,
   })
+  useDensityAnchor(v)
   const items = v.getVirtualItems()
   const cursor = active - offset
   useLayoutEffect(() => {

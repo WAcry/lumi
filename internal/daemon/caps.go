@@ -26,11 +26,11 @@ type cachedList struct {
 	files   []configStamp
 }
 
-func capabilityLister(home string, instances map[string]core.Instance, adapters map[core.Harness]core.Adapter) func(context.Context, core.ListQuery) (core.Listing, error) {
+func capabilityLister(home string, lookup func(string) (core.Instance, bool), adapters map[core.Harness]core.Adapter) func(context.Context, core.ListQuery) (core.Listing, error) {
 	var mu sync.Mutex
 	cache := map[listKey]cachedList{}
 	return func(ctx context.Context, q core.ListQuery) (core.Listing, error) {
-		inst, ok := instances[q.Instance.ID]
+		inst, ok := lookup(q.Instance.ID)
 		if !ok {
 			return core.Listing{}, fmt.Errorf("unknown instance %q", q.Instance.ID)
 		}
