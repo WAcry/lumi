@@ -434,17 +434,23 @@ func (c *change) settle(i int, outcome string) {
 
 func (c *change) replied(i int) {
 	c.settle(i, "replied")
-	// Settled messages leave Pending. Keep the task ID for later updates.
-	if m := c.Pending[i]; m.Kind == "task" {
-		t := c.Threads[m.To]
-		t.AnsweredTask = m.ID
-		c.Threads[m.To] = t
+	m := c.Pending[i]
+	t := c.Threads[m.To]
+	if t.Problem == noReplyProblem {
+		t.Problem = ""
 	}
+	// Settled messages leave Pending. Keep the task ID for later updates.
+	if m.Kind == "task" {
+		t.AnsweredTask = m.ID
+	}
+	c.Threads[m.To] = t
 }
 
 func (c *change) userInput(t *Thread) {
 	t.Held = false
-	t.Problem = ""
+	if t.Problem != noReplyProblem {
+		t.Problem = ""
+	}
 	if t.State == ledger.Failed {
 		t.State = ledger.Idle
 	}
@@ -555,10 +561,19 @@ func (c *change) ack(i int, e *core.Event) {
 		}
 	}
 }
+
+const noReplyProblem = "没有产生答复"
+
+func (c *change) requestLabel(m Message) string {
+	return fmt.Sprintf("%s from %s", m.ID, label(c.Threads[m.From]))
+}
+
 func (c *change) complete(t Thread, e core.Event, p *progress) {
 	waiting := p.flush || slices.ContainsFunc(c.Pending, func(m Message) bool { return m.From == t.ID && open(m) })
+	blank := strings.TrimSpace(e.Text) == ""
 	update := t.AnsweredTask != "" && c.Threads[t.Parent].State != ledger.Stopped && !p.repliedToParent &&
-		e.Outcome == core.OutcomeDone && strings.TrimSpace(e.Text) != ""
+		e.Outcome == core.OutcomeDone && !blank
+	var owed []string
 	for i, m := range c.Pending {
 		if m.To != t.ID {
 			continue
@@ -578,10 +593,23 @@ func (c *change) complete(t Thread, e core.Event, p *progress) {
 		if waiting || e.Outcome != core.OutcomeDone {
 			continue
 		}
+		if blank {
+			if m.BlankNoted {
+				t.Problem = noReplyProblem
+				c.Threads[t.ID] = t
+			} else {
+				c.Pending[i].BlankNoted = true
+				owed = append(owed, c.requestLabel(m))
+			}
+			continue
+		}
 		c.replied(i)
 		if c.Threads[m.From].State != ledger.Stopped {
 			c.store(Message{From: t.ID, To: m.From, Text: e.Text, Kind: "reply", ReplyTo: m.ID, WakeGroup: m.WakeGroup})
 		}
+	}
+	if len(owed) > 0 {
+		c.note(t.ID, fmt.Sprintf("Your last turn ended without a final message, so nothing was sent to %s. End your next turn with a complete final message; it will be sent as your answer.", strings.Join(owed, "; ")), "")
 	}
 	if update {
 		c.store(Message{From: t.ID, To: t.Parent, Text: e.Text, Kind: "update", ReplyTo: t.AnsweredTask})

@@ -183,39 +183,43 @@ function Conversation({ history, data, ctx, remember, terms }: {
     left.current = value
     setAway(value)
   }
+  function rememberTop(el: HTMLElement) {
+    top.current = el.scrollTop
+    const item = left.current && v.getVirtualItemForOffset(el.scrollTop)
+    if (!item) return remember()
+    const { id, seq } = history.getSnapshot().rows[item.index]
+    remember({ id, seq, offset: el.scrollTop - item.start })
+  }
   const last = useRef<typeof position>(undefined)
-  const positioning = useRef(false)
   useLayoutEffect(() => {
     if (!rows.length || last.current === position) return
     last.current = position
+    const el = box.current!
     const index = rows.findIndex(row => row.id === position.id)
     if (index < 0 || index === rows.length - 1 && position.offset === undefined && !position.terms) {
       setReading(historical)
-      positioning.current = false
+      el.ariaBusy = 'false'
       v.scrollToEnd()
       return
     }
     setReading(true)
-    positioning.current = true
+    el.ariaBusy = 'true'
     v.scrollToIndex(index, {
       align: position.offset === undefined ? 'center' : 'start',
       onSettled(reached) {
-        if (last.current !== position) return
-        positioning.current = false
-        const el = box.current
-        // Clamping to the start of the list can leave scrollTop unchanged,
-        // so there is no scroll event to save the corrected offset.
-        if (reached && position.offset !== undefined && index === 0 && el?.scrollTop === 0) {
-          remember({ id: rows[0].id, seq: rows[0].seq, offset: 0 })
-        }
-        if (!historical && el && el.scrollHeight - el.clientHeight - el.scrollTop < 1) setReading(false)
+        if (last.current !== position || box.current !== el) return
+        el.ariaBusy = 'false'
+        if (!historical && el.scrollHeight - el.clientHeight - el.scrollTop < 1) setReading(false)
+        // A single user scroll can cancel the command before this callback
+        // runs. Its offset differs from the last write in scrollToFn.
+        if (reached || el.scrollTop !== top.current) rememberTop(el)
       },
     })
   }, [v, position, rows, historical])
   useLayoutEffect(() => {
     // TanStack refreshes options each render and rechecks the scrollToIndex
     // target as rows mount. Skip pixels only once we know the actual height.
-    if (!positioning.current || !position.id || position.offset === undefined) return
+    if (box.current?.ariaBusy !== 'true' || !position.id || position.offset === undefined) return
     const size = v.itemSizeCache.get(position.id)
     if (size !== undefined) v.options.scrollPaddingStart = -Math.max(0, Math.min(position.offset, size - 1))
   })
@@ -285,14 +289,10 @@ function Conversation({ history, data, ctx, remember, terms }: {
       data-first={data.first} onScroll={e => {
         const el = e.currentTarget
         const gap = el.scrollHeight - el.clientHeight - el.scrollTop
-        if (gap < 1 && !historical && !positioning.current) setReading(false)
+        const positioning = el.ariaBusy === 'true'
+        if (gap < 1 && !historical && !positioning) setReading(false)
         else if (el.scrollTop < top.current) setReading(true)
-        top.current = el.scrollTop
-        const item = left.current && v.getVirtualItemForOffset(el.scrollTop)
-        if (item) {
-          const { id, seq } = rows[item.index]
-          remember({ id, seq, offset: el.scrollTop - item.start })
-        } else remember()
+        if (!positioning) rememberTop(el)
         if (el.scrollTop < 240) history.older()
         if (historical && gap < 240) history.newer()
       }}

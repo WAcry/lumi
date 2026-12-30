@@ -116,6 +116,30 @@ func TestStopDuringFollowup(t *testing.T) {
 	}
 }
 
+func TestInterruptDuringSecondBatch(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"parent"}`)
+	p := &process{wire: make(chan packet, 2)}
+	var interrupts []string
+	p.writeJSON = func(msg any) error {
+		m := msg.(object)
+		params := m["params"].(object)
+		id := params["threadId"].(string)
+		interrupts = append(interrupts, id+"/"+params["turnId"].(string))
+		switch id {
+		case "s":
+			p.wire <- packet{Method: "turn/started", Params: json.RawMessage(`{"threadId":"child","turn":{"id":"first","rootTurnId":"parent"}}`)}
+		case "child":
+			p.wire <- packet{Method: "turn/started", Params: json.RawMessage(`{"threadId":"nested","turn":{"id":"second","rootTurnId":"parent"}}`)}
+		}
+		p.wire <- packet{ID: json.RawMessage(fmt.Sprint(m["id"])), Result: json.RawMessage(`{}`)}
+		return nil
+	}
+	if err := s.stop(t.Context(), p, false); err != nil || strings.Join(interrupts, ",") != "s/parent,child/first,nested/second" {
+		t.Fatal(err, interrupts)
+	}
+}
+
 func TestInterruptIdleChild(t *testing.T) {
 	s := testSession()
 	s.children["child"] = childTurn{id: "a", active: true}
