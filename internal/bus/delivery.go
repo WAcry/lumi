@@ -215,7 +215,7 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 	return batch, due
 }
 
-const replyHint = "Messages marked needs-reply expect an answer. Your final message becomes that answer automatically when you end a turn with nothing pending: everything you asked or handed out has been answered, and no new message is waiting for you. Make it a complete report. Ending a turn while you wait sends nothing. If you find something that changes a task's premise, tell its sender right away with thread_send, without reply_to. To ask the sender something, use thread_send with needs_reply and end your turn; the answer will wake you."
+const replyHint = "Messages marked needs-reply expect an answer. Your final message becomes that answer automatically when you end a turn with nothing pending: everything you asked or handed out has been answered, and no new message is waiting for you. Make it a complete report. Ending a turn while you wait sends nothing. If you find something that changes a task's premise, tell its sender right away with thread_send, without reply_to. To ask the sender something, use thread_send with needs_reply and end your turn; the answer will wake you. After you have answered a task, the final message of each later turn also reaches the thread that gave it to you, as an update."
 
 const replyReminder = "You still owe an answer to %s. Your final message will be sent as that answer once nothing is pending, so make it the complete report, not only a response to the messages above."
 
