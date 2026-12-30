@@ -194,14 +194,14 @@ func TestRequests(t *testing.T) {
 		{commandApproval, `"command":"echo test"`, `{"decision":"accept"}`},
 		{fileApproval, `"grantRoot":"dir"`, `{"decision":"accept"}`},
 		{permissions, `"permissions":{"network":{"enabled":true}}`, `{"permissions":{"network":{"enabled":true}},"scope":"turn"}`},
-		{userInput, `"questions":[{"id":"one","question":"Which?"}]`, `{"answers":{"one":{"answers":["Pear"]}}}`},
+		{userInput, `"questions":[{"id":"a","question":"Proceed?"},{"id":"b","question":"Proceed?"}]`, `{"answers":{"a":{"answers":["Yes"]},"b":{"answers":["No"]}}}`},
 	} {
 		p := packet{Method: tc.method, ID: json.RawMessage(`"req"`),
 			Params: json.RawMessage(`{"threadId":"s","turnId":"t","itemId":"cmd",` + tc.fields + `}`)}
 		s.instance.dispatch(p)
 		e := next(t, s, core.EvRequest)
 		r := s.requests[string(p.ID)]
-		got, err := json.Marshal(r.reply(core.Resolution{Allow: true, Answers: map[string]string{"Which?": "Pear"}}))
+		got, err := json.Marshal(r.reply(core.Resolution{Allow: true, Answers: map[string]string{"a": "Yes", "b": "No"}}))
 		if err != nil || string(got) != tc.reply || e.Request.ID != r.id || e.ItemID != "cmd" {
 			t.Fatalf("%s: got %s, %v", tc.method, got, err)
 		}

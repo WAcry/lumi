@@ -75,6 +75,7 @@ type Message struct {
 	WakeGroup    string         `json:"wake_group"`
 	State        string         `json:"state"`
 	Outcome      string         `json:"outcome"`
+	Error        string         `json:"error,omitempty"`
 	StoredAt     time.Time      `json:"stored_at"`
 	DeliveringAt time.Time      `json:"delivering_at"`
 	ContextAt    time.Time      `json:"in_context_at"`

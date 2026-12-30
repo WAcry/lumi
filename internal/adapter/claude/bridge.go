@@ -54,7 +54,7 @@ func (s *session) busy() bool {
 func (s *session) Submit(ctx context.Context, in core.Input) error {
 	c, err := delivery(in)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", core.ErrRejected, err)
 	}
 	if !c.input.Steer {
 		if !s.submitMu.TryLock() {
@@ -149,6 +149,9 @@ func (s *session) send(ctx context.Context, c *call) (modEvent, error) {
 				timeout = time.After(5 * time.Second)
 				continue
 			}
+			if r.Rejected {
+				return modEvent{}, fmt.Errorf("%w: Claude Code: %s", core.ErrRejected, r.Error)
+			}
 			if r.Error != "" {
 				return modEvent{}, fmt.Errorf("Claude Code: %s", r.Error)
 			}
@@ -177,7 +180,7 @@ func (s *session) paste(text string) error {
 
 func (s *session) pasteLocked(text string) error {
 	if strings.ContainsRune(text, 27) {
-		return errors.New("cannot paste escape characters")
+		return fmt.Errorf("%w: cannot paste escape characters", core.ErrRejected)
 	}
 	_, err := s.term.WriteLocked([]byte("\x1b[200~" + text + "\x1b[201~"))
 	if err != nil {
@@ -197,6 +200,7 @@ type modEvent struct {
 	Tool, Status, Reason, Error string
 	Source, Plugin              string
 	Found, Paste, Background    bool
+	Rejected                    bool
 	Context                     struct{ Tokens, Window int64 }
 	Expires                     int64
 	RateLimits                  []struct {

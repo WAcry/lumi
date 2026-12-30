@@ -413,6 +413,40 @@ func testLumiTools(t *testing.T, model string) {
 	}
 }
 
+func TestCLIRejectedCommand(t *testing.T) {
+	spec := isolatedSpec(t, func(n int) object {
+		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant",
+			"content": []object{{"type": "output_text", "text": "done"}}}
+	})
+	r := adaptertest.Start(t, New(t.TempDir()), spec, "first")
+	s := r.Idle(1)
+	id, err := r.SendUser(bus.UserSend{Send: bus.Send{To: r.ID}, Parts: []core.Part{
+		{Kind: core.PartCommand, Name: "compact"}, {Kind: core.PartText, Text: " extra"},
+	}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Say("after rejection")
+	if r.Idle(2) != s {
+		t.Fatal("rejection replaced the session")
+	}
+	var failed, delivered bool
+	for _, e := range r.History() {
+		if slices.Contains(e.Markers, id) {
+			if e.Kind != core.EvNotice || !strings.Contains(e.Error, "/compact does not accept arguments") || e.Text != "/compact extra" {
+				t.Fatal(e)
+			}
+			failed = true
+		}
+		if e.Kind == core.EvInput && e.Text == "after rejection" {
+			delivered = true
+		}
+	}
+	if !failed || !delivered {
+		t.Fatalf("failure reported %v, follow-up delivered %v", failed, delivered)
+	}
+}
+
 func TestCLIIdleResume(t *testing.T) {
 	for _, shared := range []bool{false, true} {
 		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
@@ -531,10 +565,10 @@ func TestCLIRequests(t *testing.T) {
 		t.Fatalf("command result: %+v", end.Tool)
 	}
 	req = expect(t, ctx, s, core.EvRequest).Request
-	if req.Kind != core.RequestQuestion || len(req.Questions) != 1 || req.Questions[0].Text != "Which fruit?" {
+	if req.Kind != core.RequestQuestion || len(req.Questions) != 1 || req.Questions[0].ID != "fruit" || req.Questions[0].Text != "Which fruit?" {
 		t.Fatalf("question: %+v", req)
 	}
-	if err := s.Resolve(ctx, req.ID, core.Resolution{Answers: map[string]string{"Which fruit?": "Pear"}}); err != nil {
+	if err := s.Resolve(ctx, req.ID, core.Resolution{Answers: map[string]string{"fruit": "Pear"}}); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, ctx, s, core.EvRequestResolved)

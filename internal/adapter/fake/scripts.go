@@ -57,8 +57,15 @@ func (s *Session) script(ctx context.Context, prompt string) bool {
 	case "script:ask":
 		q.Kind, q.Title = core.RequestQuestion, "发布设置"
 		q.Questions = []core.Question{
-			{Text: "发布到哪个环境？", Options: []core.Option{{Label: "预览", Description: "仅团队可见"}, {Label: "正式"}}},
-			{Text: "需要哪些检查？", Multi: true, Options: []core.Option{{Label: "单元测试"}, {Label: "集成测试"}}},
+			{ID: "env", Text: "发布到哪个环境？", Options: []core.Option{{Label: "预览", Description: "仅团队可见"}, {Label: "正式"}}},
+			{ID: "checks", Text: "需要哪些检查？", Multi: true, Options: []core.Option{{Label: "单元测试"}, {Label: "集成测试"}}},
+		}
+	case "script:ask-same":
+		q.Kind, q.Title = core.RequestQuestion, "继续发布"
+		options := []core.Option{{Label: "是"}, {Label: "否"}}
+		q.Questions = []core.Question{
+			{ID: "a", Header: "预览", Text: "继续吗？", Options: options},
+			{ID: "b", Header: "正式", Text: "继续吗？", Options: options},
 		}
 	case "script:stream":
 		s.stream(ctx)

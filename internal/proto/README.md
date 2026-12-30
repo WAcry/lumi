@@ -49,9 +49,11 @@ commands, subscriptions, `thread.page`, `thread.around`, `caps.list`, `fs.search
 | term.resize | channel, cols, rows | true |
 | term.close | channel | true |
 
-`answers` maps question text to the answer. The CLI can also supply top-level
-`answers` as an ordered string array. A successful trust decision immediately
-removes the inbox entry. Session readiness still comes from the adapter.
+`resolution.answers` maps each question's `id` to its answer. Codex keeps
+native ids. Claude uses the zero-based index as a string. Use the same
+index fallback for older questions with no id. The CLI can also supply
+top-level `answers` as an ordered string array. A successful trust decision
+immediately removes the inbox entry. Session readiness still comes from the adapter.
 
 ### Composer and settings
 
@@ -192,6 +194,11 @@ in `config.json` (default 7, zero disables). Activity, pinned members, pending
 messages and requests keep the tree visible.
 
 ### Thread history
+
+If the adapter rejects a submission before delivery, a `notice` carries
+the message ids in `markers` and the reason in `error`. For user messages
+it also includes the original `text` and `parts`. There is no `input` event
+for that submission and the session stays loaded.
 
 A thread snapshot contains a `data` array of core events. Its top-level `turn`
 matches the summary and is omitted when zero. A stale interrupt fails with

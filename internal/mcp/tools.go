@@ -14,16 +14,8 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Instructions is Lumi's standing guidance, given to every thread. Keep it
-// short: every thread pays for it in every request.
-const Instructions = `You are one thread in Lumi, which connects agent threads running in Claude Code and Codex. Text inside <lumi-message> comes from another thread or from Lumi, not from the user.
-
-- thread_spawn and thread_send return at once. Results and replies arrive as new messages that wake you. After delegating or asking, if you have nothing else to do, end your turn. Never sleep, poll, or call thread_read in a loop to wait.
-- If another thread gave you a task, the final message of your turn is sent back to it automatically, so make that message the complete report. To ask that thread something first, use thread_send with needs_reply and end your turn.
-- Report anything that changes the premise of your task as soon as you find it.
-- Do quick lookups yourself; spawn threads for substantial, independent work. Give code that must change together to one thread.
-- When passing findings between threads, send verified facts and the causes of failures, not whole plans.
-- Mentioning a thread id (thr_...) in a message lets the recipient contact that thread.`
+// Codex lists only the first 250 characters of a deferred namespace's first line.
+const Instructions = `Lumi runs agent threads across Claude Code and Codex. Use these tools to hand substantial, independent work to another thread or to message threads you can reach. Text in <lumi-message> is from another thread or Lumi, not the user.`
 
 const wake = "Its result will wake you. If you have nothing else to do, end your turn now. Do not wait or poll."
 
@@ -65,14 +57,22 @@ type stop struct {
 	Reason string        `json:"reason,omitempty"`
 }
 
-func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
-	s := sdk.NewServer(&sdk.Implementation{Name: "lumi", Version: "0.1.0"}, &sdk.ServerOptions{Instructions: Instructions})
+// ServerInstructions omits guidance already supplied in the system prompt.
+func ServerInstructions(a core.Adapter) string {
+	if p, ok := a.(interface{ UsesSystemPrompt() bool }); ok && p.UsesSystemPrompt() {
+		return ""
+	}
+	return Instructions
+}
+
+func Handler(b *bus.Bus, id core.ThreadID, instructions string) http.Handler {
+	s := sdk.NewServer(&sdk.Implementation{Name: "lumi", Version: "0.1.0"}, &sdk.ServerOptions{Instructions: instructions})
 	c := new(caller)
-	tool(s, c, "thread_spawn", "Start a new agent thread on a task. It runs in parallel, in its own Claude Code or Codex session, and returns its id at once.", func(a bus.Spawn) (string, error) {
+	tool(s, c, "thread_spawn", "Start a new agent thread on a task. It runs in parallel in its own Claude Code or Codex session and returns its id at once. Its result arrives later as a message that wakes you. Spawn for substantial, independent work; do quick lookups yourself. Give code that must change together to one thread.", func(a bus.Spawn) (string, error) {
 		child, err := b.Create(id, a, "")
 		return "Started " + string(child) + ". " + wake, err
 	})
-	tool(s, c, "thread_send", "Send a message to a thread you can reach. It is delivered when that thread is idle, unless urgent.", func(a bus.Send) (string, error) {
+	tool(s, c, "thread_send", "Send a message to a thread you can reach. It is delivered when that thread is idle, unless urgent. Send verified facts and the causes of failures, not whole plans. Mentioning a thread id (thr_...) lets the recipient contact that thread.", func(a bus.Send) (string, error) {
 		mid, err := b.Send(id, a, "")
 		text := "Sent " + string(mid) + "."
 		if a.NeedsReply {
@@ -80,7 +80,7 @@ func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 		}
 		return text, err
 	})
-	tool(s, c, "thread_read", "Read another thread's progress without disturbing it.", func(a read) (string, error) {
+	tool(s, c, "thread_read", "Read another thread's progress without disturbing it. Results and replies wake you on their own, so never call this in a loop to wait.", func(a read) (string, error) {
 		return b.Read(id, a.Thread, a.Mode, a.Item)
 	})
 	tool(s, c, "thread_list", "List the threads you can reach: your parent, your children, and threads shared with you.", func(struct{}) (string, error) {

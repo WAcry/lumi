@@ -144,7 +144,8 @@ func TestDelivery(t *testing.T) {
 		_, err := r.Send(child, Send{To: id, Message: "urgent", Urgent: true}, "")
 		check(t, err)
 		urgent := r.input(s)
-		if !urgent.Steer || urgent.Origin != core.OriginAgent || !strings.Contains(urgent.Text, `from-name="worker" harness="fake"`) {
+		if !urgent.Steer || urgent.Origin != core.OriginAgent || !strings.Contains(urgent.Text, `from-name="worker" harness="fake"`) ||
+			strings.Contains(urgent.Text, "needs-reply") {
 			t.Fatal(urgent)
 		}
 		ack(s, urgent)
@@ -160,6 +161,27 @@ func TestDelivery(t *testing.T) {
 		}
 		if r.field(in.Markers[0], "state") != "settled" {
 			t.Fatal("not settled")
+		}
+	})
+}
+
+func TestReplyHint(t *testing.T) {
+	run(t, func(r *rig) {
+		p, root, _ := r.begin(User, "")
+		child, _, task := r.begin(p, "")
+		if !strings.Contains(task.Text, `kind="task" needs-reply="true"`) || !strings.HasSuffix(task.Text, "</lumi-message>\n"+replyHint) {
+			r.Fatal(task.Text)
+		}
+		for _, body := range []string{"one", "two"} {
+			_, err := r.Send(child, Send{To: p, Message: body, NeedsReply: true}, "")
+			check(r.T, err)
+		}
+		r.send(child, p, "FYI")
+		done(root, "")
+		in := r.input(root)
+		if strings.Count(in.Text, `needs-reply="true"`) != 2 || strings.Count(in.Text, replyHint) != 1 ||
+			!strings.HasSuffix(in.Text, "kind=\"message\">\nFYI\n</lumi-message>\n"+replyHint) {
+			r.Fatal(in.Text)
 		}
 	})
 }
@@ -222,7 +244,8 @@ func TestWakeAllAndExplicitReply(t *testing.T) {
 		done(sb, "second")
 		time.Sleep(debounce)
 		in := r.input(root)
-		if len(in.Markers) != 2 || strings.Contains(in.Text, "must not repeat") || !strings.Contains(in.Text, `kind="reply" reply-to="`+string(task.Markers[0])) || !strings.Contains(in.Text, "second") {
+		if len(in.Markers) != 2 || strings.Contains(in.Text, "must not repeat") || !strings.Contains(in.Text, `kind="reply" reply-to="`+string(task.Markers[0])) ||
+			!strings.Contains(in.Text, "second") || strings.Contains(in.Text, "needs-reply") {
 			t.Fatal(in)
 		}
 	})
@@ -389,7 +412,7 @@ func TestRequestAndBudget(t *testing.T) {
 		synctest.Wait()
 		key := r.Index().Inbox[0].Request.ID
 		check(t, r.Resolve(t.Context(), key, core.Resolution{}, []string{"here"}))
-		if (<-root.Resolved).Answers["where?"] != "here" || r.Resolve(t.Context(), key, core.Resolution{}, nil) == nil {
+		if (<-root.Resolved).Answers["0"] != "here" || r.Resolve(t.Context(), key, core.Resolution{}, nil) == nil {
 			t.Fatal("resolution")
 		}
 		done(root, "")

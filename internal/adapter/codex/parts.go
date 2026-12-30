@@ -2,7 +2,6 @@ package codex
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,7 +47,7 @@ func commandRPC(in core.Input) (string, object, error) {
 		switch name {
 		case "compact":
 			if args != "" {
-				return "", nil, errors.New("codex: /compact does not accept arguments")
+				return "", nil, fmt.Errorf("%w: codex: /compact does not accept arguments", core.ErrRejected)
 			}
 			return "thread/compact/start", object{}, nil
 		case "review":
@@ -58,12 +57,12 @@ func commandRPC(in core.Input) (string, object, error) {
 			}
 			for _, p := range in.Parts {
 				if p.Kind == core.PartImage {
-					return "", nil, errors.New("codex: /review cannot attach images")
+					return "", nil, fmt.Errorf("%w: codex: /review cannot attach images", core.ErrRejected)
 				}
 			}
 			return "review/start", object{"target": target}, nil
 		default:
-			return "", nil, fmt.Errorf("codex: unsupported command /%s (no RPC)", name)
+			return "", nil, fmt.Errorf("%w: codex: unsupported command /%s (no RPC)", core.ErrRejected, name)
 		}
 	}
 	return "", nil, nil

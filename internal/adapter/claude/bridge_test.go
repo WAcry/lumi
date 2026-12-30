@@ -41,7 +41,7 @@ func TestCommand(t *testing.T) {
 	if !slices.Equal(cmd.Args, want) {
 		t.Fatalf("args %q", cmd.Args)
 	}
-	if !slices.Equal(cmd.Env, []string{"KEEP=one", "CLAUDE_CONFIG_DIR=old", "LUMI_BRIDGE=http://test/", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1", "CLAUDE_CONFIG_DIR=C config"}) {
+	if !slices.Equal(cmd.Env, []string{"KEEP=one", "CLAUDE_CONFIG_DIR=old", "LUMI_BRIDGE=http://test/", "LUMI_STEP_SETTINGS={}", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1", "CLAUDE_CONFIG_DIR=C config"}) {
 		t.Fatalf("env %q", cmd.Env)
 	}
 	data, err := os.ReadFile(cmd.Args[8])
@@ -57,7 +57,8 @@ func TestCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmd.Args[1] != "--resume" || !slices.Equal(cmd.Args[11:], []string{"--model", "haiku", "--effort", "low", "--append-system-prompt", "instructions", "--verbose"}) {
+	if cmd.Args[1] != "--resume" || !slices.Equal(cmd.Args[11:], []string{"--append-system-prompt", "instructions", "--verbose"}) ||
+		!slices.Contains(cmd.Env, `LUMI_STEP_SETTINGS={"model":"haiku","effort":"low"}`) {
 		t.Fatal(cmd.Args)
 	}
 }

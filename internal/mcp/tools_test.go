@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/WAcry/lumi/internal/adapter/codex"
 	"github.com/WAcry/lumi/internal/adapter/fake"
 	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
@@ -14,6 +16,12 @@ import (
 	"github.com/WAcry/lumi/internal/loopback"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestInstructionsFitDeferredNamespace(t *testing.T) {
+	if strings.ContainsAny(Instructions, "\r\n") || utf8.RuneCountInString(Instructions) > 250 {
+		t.Fatal("Codex would truncate the namespace description")
+	}
+}
 
 func TestScopedTools(t *testing.T) {
 	check := func(err error) {
@@ -41,7 +49,7 @@ func TestScopedTools(t *testing.T) {
 	ln, err := loopback.Listen()
 	check(err)
 	defer ln.Close()
-	url, remove := ln.Mount(Handler(b, root))
+	url, remove := ln.Mount(Handler(b, root, ServerInstructions(codex.New(home))))
 	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil)
 	ctx := t.Context()
 	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: url, DisableStandaloneSSE: true}, nil)
@@ -51,6 +59,16 @@ func TestScopedTools(t *testing.T) {
 	check(err)
 	if len(tools.Tools) != 5 || session.InitializeResult().Instructions != Instructions {
 		t.Fatal(tools)
+	}
+	rules := map[string]string{
+		"thread_spawn": "Give code that must change together to one thread.",
+		"thread_send":  "Send verified facts and the causes of failures",
+		"thread_read":  "never call this in a loop to wait",
+	}
+	for _, tool := range tools.Tools {
+		if rule, ok := rules[tool.Name]; ok && !strings.Contains(tool.Description, rule) {
+			t.Errorf("missing %s guidance: %q", tool.Name, tool.Description)
+		}
 	}
 	call := func(name string, args map[string]any, fail bool) string {
 		res, err := session.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: args})

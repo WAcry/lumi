@@ -125,7 +125,7 @@ func TestClaudeComposer(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(250 * time.Millisecond)
-	if err := h.Submit(t.Context(), core.Input{Origin: core.OriginUser, Parts: []core.Part{attach}}); err == nil || errors.Is(err, core.ErrBusy) || !strings.Contains(err.Error(), "draft") {
+	if err := h.Submit(t.Context(), core.Input{Origin: core.OriginUser, Parts: []core.Part{attach}}); !errors.Is(err, core.ErrRejected) || !strings.Contains(err.Error(), "draft") {
 		t.Fatalf("draft %v", err)
 	}
 	h.close()
@@ -143,7 +143,8 @@ func TestClaudeFullResume(t *testing.T) {
 	if h.spec.Instance.ConfigDir == "" {
 		t.Skip("requires isolated Messages server")
 	}
-	h.spec.Settings.Permission = core.PermissionAsk
+	h.spec.Instance.Args = append(h.spec.Instance.Args, "--permission-mode", "manual")
+	h.spec.Settings.Permission = core.PermissionEdits
 	h.open()
 	h.submit(core.Input{Text: "Before", Origin: core.OriginUser, Settings: core.Settings{Permission: core.PermissionEdits}})
 	h.finish()
@@ -177,11 +178,14 @@ func TestClaudeFullResume(t *testing.T) {
 			t.Fatal("lost session, terminal or settings", ready)
 		}
 		if step == "decline" {
-			if err == nil || !strings.Contains(err.Error(), "user declined") || ready.Settings.Permission != core.PermissionEdits {
+			if !errors.Is(err, core.ErrRejected) || !strings.Contains(err.Error(), "user declined") || ready.Settings.Permission != core.PermissionEdits {
 				t.Fatal(err, ready.Settings)
 			}
 			h.submit(core.Input{Text: "Still here", Origin: core.OriginUser})
 			h.finish()
+			if state, err := h.Session.(*session).checkComposer(t.Context(), ""); err != nil || permission(state.Mode) != core.PermissionAsk {
+				t.Fatal("failed to restore instance default", state.Mode, err)
+			}
 			continue
 		}
 		if err != nil || ready.Settings.Permission != core.PermissionFull {
@@ -207,6 +211,12 @@ func TestClaudeLocalCommand(t *testing.T) {
 	h.open()
 	h.submit(core.Input{Text: "Before compact", Origin: core.OriginUser})
 	h.finish()
+	if err := h.Submit(t.Context(), core.Input{Origin: core.OriginUser, Parts: []core.Part{{Kind: core.PartCommand, Name: "missing-lumi-command"}}}); !errors.Is(err, core.ErrRejected) {
+		t.Fatal("missing command", err)
+	}
+	if err := h.Submit(t.Context(), core.Input{Origin: core.OriginUser, Text: "/compact"}); !errors.Is(err, core.ErrRejected) {
+		t.Fatal("plain slash command", err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	id := core.NewMessageID()

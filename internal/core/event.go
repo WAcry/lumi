@@ -170,6 +170,7 @@ type Request struct {
 }
 
 type Question struct {
+	ID      string   `json:"id,omitempty"`
 	Header  string   `json:"header,omitempty"`
 	Text    string   `json:"text"`
 	Options []Option `json:"options,omitempty"`
@@ -183,7 +184,7 @@ type Option struct {
 
 // Resolution answers a Request. For permission and trust, Allow decides and
 // Message gives a reason only where the harness supports it. For questions,
-// Answers maps Question.Text to the chosen label or free text.
+// Answers maps Question.ID to the chosen label or free text.
 type Resolution struct {
 	Allow   bool              `json:"allow"`
 	Message string            `json:"message,omitempty"`

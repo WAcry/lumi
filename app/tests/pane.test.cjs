@@ -56,6 +56,17 @@ test('restore seeks directly to an older record and keeps its pixel offset', asy
   h.stop()
 })
 
+test('a rejected submission shows the original chips and error without a turn', t => {
+  const h = harness(t)
+  const parts = [{ kind: 'command', name: 'compact' }, { kind: 'text', text: ' extra' }]
+  h.snapshot(1, { kind: 'notice', origin: 'user', text: '/compact extra', parts, error: 'invalid arguments' })
+  const { rows } = h.flush()
+  assert.deepEqual(rows.map(row => row.kind), ['user', 'notice'])
+  assert.deepEqual(rows[0].parts, parts)
+  assert.equal(rows[1].text, 'invalid arguments')
+  h.stop()
+})
+
 test('one notification per frame, stable streamed row, replayed prefix and reset', async t => {
   const page = Promise.withResolvers()
   const h = harness(t, () => page.promise)

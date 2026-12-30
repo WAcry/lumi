@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -146,8 +147,8 @@ func (s *session) approve(ctx context.Context, h hookInput) map[string]any {
 		if json.Unmarshal(h.Input, &in) != nil || len(in.Questions) == 0 {
 			return nil
 		}
-		for _, q := range in.Questions {
-			req.Questions = append(req.Questions, core.Question{Header: q.Header, Text: q.Question, Options: q.Options, Multi: q.MultiSelect})
+		for i, q := range in.Questions {
+			req.Questions = append(req.Questions, core.Question{ID: strconv.Itoa(i), Header: q.Header, Text: q.Question, Options: q.Options, Multi: q.MultiSelect})
 		}
 		req.Title = req.Questions[0].Text
 	} else {
@@ -182,7 +183,14 @@ func (s *session) approve(ctx context.Context, h hookInput) map[string]any {
 		if req.Kind == core.RequestQuestion {
 			var input map[string]any
 			json.Unmarshal(h.Input, &input)
-			input["answers"] = r.Answers
+			// AskUserQuestion requires unique texts and keys answers by them.
+			answers := map[string]string{}
+			for _, question := range req.Questions {
+				if a, ok := r.Answers[question.ID]; ok {
+					answers[question.Text] = a
+				}
+			}
+			input["answers"] = answers
 			out["permissionDecision"] = "allow"
 			out["updatedInput"] = input
 		} else {
