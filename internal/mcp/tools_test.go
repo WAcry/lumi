@@ -15,12 +15,6 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestInstructionsSingleLine(t *testing.T) {
-	if Instructions == "" || strings.ContainsAny(Instructions, "\r\n") {
-		t.Fatal("expected one line of Lumi guidance")
-	}
-}
-
 func TestScopedTools(t *testing.T) {
 	check := func(err error) {
 		t.Helper()

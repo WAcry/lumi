@@ -223,7 +223,7 @@ func (c *change) touch(id ID, at time.Time) {
 
 type Spawn struct {
 	Task    string `json:"task" jsonschema:"Self-contained instructions: goal, context, constraints, what to report. The new thread cannot see your conversation."`
-	Harness string `json:"harness,omitempty" jsonschema:"claude, codex or a harness instance id. Default: the same as yours."`
+	Harness string `json:"harness,omitempty" jsonschema:"A harness such as claude or codex, or a harness instance id. Default: the same as yours."`
 	Model   string `json:"model,omitempty" jsonschema:"Model id. Default: the harness default."`
 	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, if the harness supports it."`
 	Cwd     string `json:"cwd,omitempty" jsonschema:"Working directory. Default: yours."`

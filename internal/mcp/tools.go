@@ -14,8 +14,11 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Instructions is the standing guidance each adapter supplies to its harness.
-const Instructions = `Lumi runs agent threads across Claude Code and Codex. Use the lumi tools to hand substantial, independent work to another thread or to message threads you can reach. Text in <lumi-message> is from another thread or Lumi, not the user.`
+// Instructions is the only Lumi text a thread carries from the start. Tools
+// load lazily and carry their own usage rules, so this says what Lumi is,
+// how to read Lumi messages and which tools to look for. Keep it
+// harness-neutral.
+const Instructions = `You are one thread in Lumi, a workspace where several agent threads work for the user in parallel. Each thread is its own agent session, possibly with a different agent or model, and threads can hand off work and message each other. Text inside <lumi-message> tags comes from another thread or from Lumi itself, not from the user. When substantial work can proceed independently, you can start a parallel thread or message a thread you can reach with the lumi tools: thread_spawn, thread_send, thread_read, thread_list and thread_stop.`
 
 const wake = "Its result will wake you. If you have nothing else to do, end your turn now. Do not wait or poll."
 
@@ -60,7 +63,7 @@ type stop struct {
 func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 	s := sdk.NewServer(&sdk.Implementation{Name: "lumi", Version: "0.1.0"}, nil)
 	c := new(caller)
-	tool(s, c, "thread_spawn", "Start a new agent thread on a task. It runs in parallel in its own Claude Code or Codex session and returns its id at once. Its result arrives later as a message that wakes you. Spawn for substantial, independent work; do quick lookups yourself. Give code that must change together to one thread.", func(a bus.Spawn) (string, error) {
+	tool(s, c, "thread_spawn", "Start a new agent thread on a task. It runs in parallel in its own agent session and returns its id at once. Its result arrives later as a message that wakes you. Spawn for substantial, independent work; do quick lookups yourself. Give code that must change together to one thread.", func(a bus.Spawn) (string, error) {
 		child, err := b.Create(id, a, "")
 		return "Started " + string(child) + ". " + wake, err
 	})
