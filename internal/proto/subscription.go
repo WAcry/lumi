@@ -10,6 +10,7 @@ import (
 
 type subscription struct {
 	topic string
+	gen   *int64
 	queue chan Packet
 	stop  chan struct{}
 	reset bool
@@ -120,14 +121,17 @@ func (s *Server) Publish(e ledger.Record) {
 
 func (p *peer) subscribe(m Packet) {
 	s := p.server
+	fail := func(message string) {
+		p.send(control(Packet{T: "error", Topic: m.Topic, Gen: m.Gen, Error: &Error{"topic", message, "lumid"}}))
+	}
 	if m.Tail < 0 || m.Tail != 0 && m.Topic == "index" {
-		p.send(control(Packet{T: "error", Topic: m.Topic, Error: &Error{"topic", "tail requires a thread and a positive count", "lumid"}}))
+		fail("tail requires a thread and a positive count")
 		return
 	}
 	if old := p.subs[m.Topic]; old != nil {
 		s.unsubscribe(old)
 	}
-	sub := &subscription{topic: m.Topic, queue: make(chan Packet, 64), stop: make(chan struct{})}
+	sub := &subscription{topic: m.Topic, gen: m.Gen, queue: make(chan Packet, 64), stop: make(chan struct{})}
 	var partial []Packet
 	seq, snapshot, data, turn, err := s.Bus.Subscribe(m.Topic, m.Since, func() {
 		s.mu.Lock()
@@ -147,7 +151,7 @@ func (p *peer) subscribe(m Packet) {
 		s.mu.Unlock()
 	})
 	if err != nil {
-		p.send(control(Packet{T: "error", Topic: m.Topic, Error: &Error{"topic", err.Error(), "lumid"}}))
+		fail(err.Error())
 		return
 	}
 	p.subs[m.Topic] = sub
@@ -157,12 +161,14 @@ func (p *peer) subscribe(m Packet) {
 			select {
 			case <-sub.stop:
 				if sub.reset {
-					p.send(control(Packet{T: "reset", Topic: m.Topic}))
+					p.send(control(Packet{T: "reset", Topic: m.Topic, Gen: sub.gen}))
 				}
 			default:
 			}
 		}()
 		enqueue := func(m Packet) bool {
+			// Broadcast packets are shared. Tag only this subscriber's wire copy.
+			m.Gen = sub.gen
 			f := control(m)
 			select {
 			case <-p.done:

@@ -87,6 +87,7 @@ type Packet struct {
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *Error          `json:"error,omitempty"`
 	Topic   string          `json:"topic,omitempty"`
+	Gen     *int64          `json:"gen,omitempty"`
 	Since   *int64          `json:"since,omitempty"`
 	Tail    int64           `json:"tail,omitempty"`
 	First   int64           `json:"first,omitempty"`

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
@@ -160,5 +161,66 @@ func TestUnsubscribe(t *testing.T) {
 	// The connection stays open and only b's event arrives.
 	if p := next(t, c); p.T != "ev" || p.Topic != "thread/"+string(b) {
 		t.Fatal("unsubscribed topic still delivered", p.Topic)
+	}
+}
+
+func TestResubscribeDuringSnapshot(t *testing.T) {
+	for _, mode := range []string{"unsub", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := setup(t)
+				id, err := s.Bus.Create(bus.User, bus.Spawn{Task: "history"}, "")
+				must(t, err)
+				topic := "thread/" + string(id)
+				event := core.Event{Kind: core.EvMessage, Text: strings.Repeat("x", 3800)}
+				records := make([]ledger.Record, 256)
+				for i := range records {
+					event.Offset = i + 1
+					records[i] = ledger.Record{Topic: topic, Data: ledger.JSON(event)}
+				}
+				must(t, s.DB.Commit(ledger.State{}, ledger.State{}, nil, records, "", nil))
+				c := connect(t, s)
+				old, current := int64(1), int64(2)
+				must(t, c.send(control(Packet{T: "sub", Topic: topic, Gen: &old})))
+				if mode == "unsub" {
+					must(t, c.send(control(Packet{T: "unsub", Topic: topic})))
+				} else {
+					// Force the old snapshot into the pipe before replacing it.
+					synctest.Wait()
+				}
+				must(t, c.send(control(Packet{T: "sub", Topic: topic, Gen: &current, Tail: 1})))
+				synctest.Wait()
+				var got []core.Event
+				for len(c.frames) > 0 {
+					p := next(t, c)
+					if p.T != "snapshot" || p.Topic != topic || p.Gen == nil {
+						t.Fatal("expected tagged snapshot", p.T, p.Topic, p.Gen)
+					}
+					if *p.Gen == old {
+						continue
+					}
+					if *p.Gen != current || p.First != 256 || p.Seq != 256 || p.More {
+						t.Fatal("unexpected snapshot", *p.Gen, p.First, p.Seq)
+					}
+					var page []core.Event
+					must(t, json.Unmarshal(p.Data, &page))
+					got = append(got, page...)
+				}
+				if len(got) != 1 || got[0].Offset != event.Offset || got[0].Text != event.Text {
+					t.Fatal("expected only the last event", len(got))
+				}
+			})
+		})
+	}
+}
+
+func TestSubscriptionErrorGeneration(t *testing.T) {
+	c := connect(t, setup(t))
+	gen := int64(0)
+	for _, sub := range []Packet{{T: "sub", Topic: "index", Tail: 1, Gen: &gen}, {T: "sub", Topic: "missing", Gen: &gen}} {
+		must(t, c.send(control(sub)))
+		if p := next(t, c); p.T != "error" || p.Topic != sub.Topic || p.Gen == nil || *p.Gen != gen {
+			t.Fatal(p)
+		}
 	}
 }
