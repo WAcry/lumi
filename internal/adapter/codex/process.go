@@ -98,44 +98,66 @@ func (p *process) close() {
 
 func (p *process) send(v object) error { return p.writeJSON(v) }
 
-// The instance loop is the only writer and makes one RPC at a time. Buffer
-// interleaved notifications until the response binds the thread or turn ID.
-// In particular turn/started may arrive before turn/start returns.
+type rpc struct {
+	params object
+	result any
+	err    error
+}
+
 func (p *process) call(ctx context.Context, method string, params object, result any) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	p.nextID++
-	if err := p.send(object{"id": p.nextID, "method": method, "params": params}); err != nil {
-		return err
-	}
+	calls := []rpc{{params: params, result: result}}
+	p.batch(ctx, method, calls)
+	return calls[0].err
+}
+
+// The instance loop owns the wire. Write the whole batch before waiting
+// for any response and buffer interleaved notifications for dispatch.
+func (p *process) batch(ctx context.Context, method string, calls []rpc) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	for {
+	pending := make(map[string]*rpc, len(calls))
+	for k := range calls {
+		c := &calls[k]
+		if c.err = ctx.Err(); c.err != nil {
+			continue
+		}
+		p.nextID++
+		c.err = p.send(object{"id": p.nextID, "method": method, "params": c.params})
+		if c.err == nil {
+			pending[strconv.Itoa(p.nextID)] = c
+		}
+	}
+	for len(pending) > 0 {
+		var err error
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("codex %s: %w", method, ctx.Err())
+			err = fmt.Errorf("codex %s: %w", method, ctx.Err())
 		case msg, ok := <-p.wire:
 			if !ok {
-				return p.err
+				err = p.err
+				break
 			}
 			if msg.Method != "" {
 				p.queue = append(p.queue, msg)
 				continue
 			}
-			if string(msg.ID) != strconv.Itoa(p.nextID) {
+			c := pending[string(msg.ID)]
+			if c == nil {
 				continue // late response to a canceled call
 			}
+			delete(pending, string(msg.ID))
 			if msg.Error != nil {
-				return fmt.Errorf("codex %s (%d): %s", method, msg.Error.Code, msg.Error.Message)
+				c.err = fmt.Errorf("codex %s (%d): %s", method, msg.Error.Code, msg.Error.Message)
+			} else if msg.Result == nil {
+				c.err = errors.New("codex " + method + ": missing result")
+			} else if c.result != nil {
+				c.err = json.Unmarshal(msg.Result, c.result)
 			}
-			if msg.Result == nil {
-				return errors.New("codex " + method + ": missing result")
-			}
-			if result != nil {
-				return json.Unmarshal(msg.Result, result)
-			}
-			return nil
+			continue
 		}
+		for _, c := range pending {
+			c.err = err
+		}
+		return
 	}
 }

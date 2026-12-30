@@ -1,6 +1,6 @@
 # 阶段 0 实施计划：内核
 
-2026-12-29。总体设计见 [harness-design.md](harness-design.md)，本文只写阶段 0 怎么做。两份冲突时以本文为准，并回头改总体设计。
+2026-12-29。本文是阶段 0 的历史实施计划，已由 [harness-design.md](harness-design.md) 取代。
 
 原则：**能不做就不做，做就做简单。** 参考产品（T3 Code、Kettu、Alma、Orca）只在具体细节上翻看，不照搬它们的结构。
 

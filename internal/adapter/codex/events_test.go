@@ -14,7 +14,7 @@ import (
 func testSession() *session {
 	i := &instance{sessions: make(map[string]*session)}
 	s := &session{instance: i, spec: core.SessionSpec{NativeID: "s"}, events: make(chan core.Event, 32),
-		children: make(map[string]string), offsets: make(map[string]int), requests: make(map[string]*request)}
+		children: make(map[string]childTurn), offsets: make(map[string]int), requests: make(map[string]*request)}
 	i.sessions["s"] = s
 	return s
 }
@@ -34,7 +34,11 @@ func next(t *testing.T, s *session, kind core.EventKind) core.Event {
 }
 
 func feed(s *session, method, fields string) {
-	s.instance.dispatch(packet{Method: method, Params: json.RawMessage(`{"threadId":"s","turnId":"t",` + fields + `}`)})
+	feedThread(s, "s", method, fields)
+}
+
+func feedThread(s *session, thread, method, fields string) {
+	s.instance.dispatch(packet{Method: method, Params: json.RawMessage(fmt.Sprintf(`{"threadId":%q,"turnId":"t",%s}`, thread, fields))})
 }
 
 func TestSelfTurnAndStream(t *testing.T) {
@@ -144,6 +148,89 @@ func TestToolEvents(t *testing.T) {
 	c := item{Type: "commandExecution", AggregatedOutput: strings.Repeat("好", 2000) + "ok"}.toolCall(true)
 	if len(c.Output) > 4096 || !utf8.ValidString(c.Output) || !strings.HasSuffix(c.Output, "ok") {
 		t.Fatal("invalid output tail")
+	}
+}
+
+func TestChildStillRunningAtParentCompletion(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"t"}`)
+	next(t, s, core.EvTurnStarted)
+	feed(s, "item/started", `"item":{"type":"subAgentActivity","kind":"started","agentThreadId":"child"}`)
+	next(t, s, core.EvToolStarted)
+	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed"}`)
+	next(t, s, core.EvTurnCompleted)
+	if !s.Busy() || s.turn != "" {
+		t.Fatal("expected an idle parent and a running child")
+	}
+	feedThread(s, "child", "turn/completed", `"turn":{"id":"first"}`)
+	next(t, s, core.EvBackground)
+	if s.Busy() || s.instance.owner("child", "") != s {
+		t.Fatal("lost ownership or missed completion during startup")
+	}
+}
+
+func TestLateTurnCompletion(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"new"}`)
+	next(t, s, core.EvTurnStarted)
+	feedThread(s, "child", "turn/started", `"turn":{"id":"new","rootTurnId":"new"}`)
+	s.last, s.active = "current", true
+	for _, thread := range []string{"s", "child"} {
+		for _, turn := range []string{"old", "new"} {
+			key := thread + turn
+			s.requests[key] = &request{id: key, ThreadID: thread, TurnID: turn}
+		}
+	}
+	for _, thread := range []string{"s", "child"} {
+		feedThread(s, thread, "turn/completed", `"turn":{"id":"old","status":"completed"}`)
+		if e := next(t, s, core.EvRequestResolved); e.Request.ID != thread+"old" {
+			t.Fatal(e)
+		}
+	}
+	if len(s.events) != 0 || !s.active || s.turn != "new" || s.last != "current" || !s.Busy() ||
+		s.requests["snew"] == nil || s.requests["childnew"] == nil {
+		t.Fatal("stale completion disturbed the current turns")
+	}
+	feed(s, "turn/completed", `"turn":{"id":"new","status":"completed"}`)
+	next(t, s, core.EvRequestResolved)
+	if e := next(t, s, core.EvTurnCompleted); e.Text != "current" || len(s.requests) != 1 || s.requests["childnew"] == nil {
+		t.Fatal(e, s.requests)
+	}
+	s.instance.dispatch(packet{Method: "thread/closed", Params: json.RawMessage(`{"threadId":"child"}`)})
+	next(t, s, core.EvRequestResolved)
+	if s.Busy() || len(s.requests) != 0 || s.instance.owner("child", "") != nil {
+		t.Fatal("closed child still tracked")
+	}
+}
+
+func TestChildOwnership(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"t"}`)
+	feed(s, "item/completed", `"item":{"type":"subAgentActivity","kind":"interacted","agentThreadId":"child"}`)
+	if s.instance.owner("child", "") != s || s.Busy() {
+		t.Fatal("an interaction should only establish ownership")
+	}
+	feedThread(s, "child", "turn/started", `"turn":{"id":"first"}`)
+	feedThread(s, "child", "turn/completed", `"turn":{"id":"first"}`)
+	feed(s, "item/started", `"item":{"type":"subAgentActivity","kind":"started","agentThreadId":"child"}`)
+	if s.Busy() {
+		t.Fatal("late V2 spawn revived a finished child")
+	}
+	spawn := `"item":{"type":"collabAgentToolCall","tool":"spawnAgent","receiverThreadIds":["nested"]}`
+	feedThread(s, "child", "item/completed", spawn)
+	if !s.Busy() || s.instance.owner("nested", "") != s {
+		t.Fatal("missed nested V1 spawn")
+	}
+	for _, status := range []string{"notLoaded", "systemError"} {
+		feedThread(s, "nested", "turn/started", fmt.Sprintf(`"turn":{"id":%q}`, status))
+		if !s.Busy() {
+			t.Fatal("lost follow-up")
+		}
+		feedThread(s, "nested", "thread/status/changed", fmt.Sprintf(`"status":{"type":%q}`, status))
+		feedThread(s, "child", "item/completed", spawn)
+		if s.Busy() || s.instance.owner("nested", "") != s {
+			t.Fatal(status)
+		}
 	}
 }
 

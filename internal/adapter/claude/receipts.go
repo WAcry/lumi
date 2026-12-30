@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,13 +36,40 @@ func (s *session) record(id string, markers []core.MessageID) error {
 	return f.Sync()
 }
 
-func projectsDir(env []string) string {
-	home := getenv(env, "CLAUDE_CONFIG_DIR")
-	if home == "" {
-		user, _ := os.UserHomeDir()
-		home = filepath.Join(user, ".claude")
+// A partial receipt never reached stdin. Remove it before the next append.
+func trimReceipts(dir string) error {
+	if dir == "" {
+		return nil
 	}
-	return filepath.Join(home, "projects")
+	f, err := os.OpenFile(filepath.Join(dir, "inputs.jsonl"), os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	end, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	var buf [4096]byte
+	pos := end
+	for pos > 0 {
+		n := min(pos, int64(len(buf)))
+		pos -= n
+		if _, err := f.ReadAt(buf[:n], pos); err != nil {
+			return err
+		}
+		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
+			pos += int64(i + 1)
+			break
+		}
+	}
+	if pos < end {
+		return f.Truncate(pos)
+	}
+	return nil
 }
 
 // As in the SDK's session lookup by ID, use the exact session filename
@@ -55,13 +83,18 @@ func (s *session) Contains(ctx context.Context, marker core.MessageID) (bool, er
 		return false, err
 	}
 	defer f.Close()
-	dec := json.NewDecoder(f)
+	rd := bufio.NewReader(f)
 	var ids []string
 	for {
-		var r receipt
-		if err := dec.Decode(&r); err == io.EOF {
+		line, err := rd.ReadBytes('\n')
+		if err == io.EOF {
 			break
-		} else if err != nil {
+		}
+		if err != nil {
+			return false, err
+		}
+		var r receipt
+		if err := json.Unmarshal(line, &r); err != nil {
 			return false, err
 		}
 		if slices.Contains(r.Markers, marker) {

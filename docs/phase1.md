@@ -356,7 +356,7 @@ Codex 适配器在启动线程前就能通过 `skills/list` 查询 skill。查�
 |---|---|---|
 | R1 | `@tanstack/react-virtual`，`scrollEndThreshold: 0`；横向条带用原生滚动，每栏独立实例 | [phase1-virtual-lists.md](research/phase1-virtual-lists.md) |
 | R2 | CodeMirror 6；上线前实机验收输入法 | [phase1-composer.md](research/phase1-composer.md) |
-| R3 | 见 9.3 的表和三条规则；`caps.list` 草案 | [phase1-capabilities.md](research/phase1-capabilities.md) |
+| R3 | 见 §9.3 和 `caps.list` 草案 | [phase1-capabilities.md](research/phase1-capabilities.md) |
 
 ## 13. 实施顺序与进度
 

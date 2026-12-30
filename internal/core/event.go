@@ -190,10 +190,9 @@ type Resolution struct {
 // Usage is what the harness reports about context and quota. Zero values
 // mean "not reported".
 type Usage struct {
-	ContextTokens  int64       `json:"contextTokens,omitempty"`
-	ContextWindow  int64       `json:"contextWindow,omitempty"`
-	CacheExpiresAt *time.Time  `json:"cacheExpiresAt,omitempty"`
-	Limits         []RateLimit `json:"limits,omitempty"`
+	ContextTokens int64       `json:"contextTokens,omitempty"`
+	ContextWindow int64       `json:"contextWindow,omitempty"`
+	Limits        []RateLimit `json:"limits,omitempty"`
 }
 
 type RateLimit struct {

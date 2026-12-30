@@ -32,6 +32,7 @@ type live struct {
 type progress struct {
 	ready, checking, submitting bool
 	flush, active, nativeBusy   bool
+	repliedToParent             bool
 	recover                     []core.MessageID
 	lastEvent, idleSince        time.Time
 }
@@ -334,7 +335,7 @@ func (b *Bus) start(t Thread, markers []core.MessageID) {
 		for {
 			select {
 			case <-ctx.Done():
-				b.closeSession(s)
+				b.closeSession(t.ID, s)
 				return
 			case e, ok := <-s.Events():
 				if !ok {
@@ -352,15 +353,22 @@ func (b *Bus) start(t Thread, markers []core.MessageID) {
 
 // Keep draining until Close returns, even if Events closes before cleanup
 // finishes. A daemon shutdown still has a five-second grace period.
-func (b *Bus) closeSession(s core.Session) {
+func (b *Bus) closeSession(id ID, s core.Session) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	closed := make(chan struct{})
-	go func() { defer close(closed); s.Close(ctx) }()
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close(ctx) }()
 	events, timeout := s.Events(), ctx.Done()
 	for {
 		select {
-		case <-closed:
+		case err := <-closed:
+			if err != nil {
+				b.apply(func(c *change) {
+					if c.Threads[id].State == ledger.Stopped {
+						c.record(id, core.Event{Kind: core.EvNotice, Error: err.Error()})
+					}
+				})
+			}
 			return
 		case <-timeout:
 			if b.ctx.Err() != nil {
@@ -458,6 +466,9 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 			for i, m := range c.Pending {
 				if m.State == ledger.Delivering && slices.Contains(in.Markers, m.ID) {
 					c.Pending[i].State = ledger.Stored
+					if in.Steer {
+						c.Pending[i].Urgent = false
+					}
 				}
 			}
 			return

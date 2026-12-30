@@ -117,6 +117,9 @@ func (i *instance) dispatch(msg packet) {
 			s.usageEvent("", true)
 		}
 	} else if s := i.owner(n.ThreadID, n.Turn.RootTurnID); s != nil {
+		if msg.Method == "item/started" || msg.Method == "item/completed" {
+			s.observeChild(n.Item, msg.Method == "item/completed")
+		}
 		if s.NativeID() == n.ThreadID {
 			s.notify(msg.Method, n)
 		} else {
@@ -139,36 +142,86 @@ func (i *instance) owner(thread, rootTurn string) *session {
 	return nil
 }
 
+type childTurn struct {
+	id     string // empty until turn/started, retained after completion
+	active bool
+}
+
+// A spawn can arrive before the first turn, or even after it finished.
+// Only a new native thread needs a startup placeholder.
+func (s *session) observeChild(it item, done bool) {
+	register := func(id string, spawning bool) {
+		if _, known := s.children[id]; id != "" && !known && id != s.NativeID() {
+			s.children[id] = childTurn{active: spawning}
+			s.childChanged()
+		}
+	}
+	switch it.Type {
+	case "subAgentActivity":
+		if it.Kind == "interacted" || it.Kind == "started" && !done {
+			register(it.AgentThreadID, it.Kind == "started")
+		}
+	case "collabAgentToolCall":
+		if it.Tool == "spawnAgent" && done {
+			for _, id := range it.ReceiverThreadIDs {
+				register(id, true)
+			}
+		}
+	}
+}
+
 func (s *session) childEvent(method string, n notification) {
 	switch method {
 	case "turn/started":
-		s.trackChild(n.ThreadID, n.Turn.ID)
+		s.children[n.ThreadID] = childTurn{id: n.Turn.ID, active: true}
+		s.childChanged()
 	case "serverRequest/resolved":
 		s.resolved(string(n.RequestID), nil)
-	case "turn/completed", "thread/closed":
-		// An interrupt can end the child without withdrawing its approval.
-		for id, r := range s.requests {
-			if r.ThreadID == n.ThreadID {
-				s.resolved(id, nil)
-			}
+	case "turn/completed":
+		s.endChild(n.ThreadID, n.Turn.ID)
+	case "thread/status/changed":
+		if n.Status.Type == "notLoaded" || n.Status.Type == "systemError" {
+			s.endChild(n.ThreadID, "")
 		}
+	case "thread/closed":
+		s.clearRequests(n.ThreadID)
 		delete(s.children, n.ThreadID)
-		s.updateBusy()
-		if len(s.children) == 0 && s.completion != nil {
-			s.finish(*s.completion)
+		s.childChanged()
+	}
+}
+
+func (s *session) endChild(thread, turn string) {
+	child := s.children[thread]
+	if turn == "" {
+		s.clearRequests(thread)
+	} else {
+		s.clearRequests(thread, turn)
+		if child.id != "" && child.id != turn {
+			return
+		}
+		child.id = turn
+	}
+	child.active = false
+	s.children[thread] = child
+	s.childChanged()
+}
+
+func (s *session) childChanged() {
+	// Child turns have no corresponding tool event to recheck idle unload.
+	if s.updateBusy() && s.turn == "" {
+		s.emit(core.Event{Kind: core.EvBackground})
+	}
+}
+
+func (s *session) updateBusy() bool {
+	busy := len(s.commands) != 0
+	for _, child := range s.children {
+		if child.active {
+			busy = true
+			break
 		}
 	}
-}
-
-func (s *session) trackChild(id, turn string) {
-	if s.children[id] == "" || turn != "" {
-		s.children[id] = turn
-		s.updateBusy()
-	}
-}
-
-func (s *session) updateBusy() {
-	s.background.Store(len(s.commands) != 0 || len(s.children) != 0)
+	return s.background.Swap(busy) != busy
 }
 
 func (s *session) notify(method string, n notification) {
@@ -183,9 +236,6 @@ func (s *session) notify(method string, n notification) {
 		s.updateSettings(n.ThreadSettings.settings())
 		return
 	case "turn/started":
-		if s.completion != nil {
-			s.finish(*s.completion)
-		}
 		if s.reviewID != "" {
 			// app-server now expects the delegate's ID for turn/interrupt.
 			s.reviewID = n.Turn.ID
@@ -217,6 +267,10 @@ func (s *session) notify(method string, n notification) {
 		}
 		return
 	case "turn/completed":
+		if s.turn != "" && n.Turn.ID != s.turn {
+			s.clearRequests(s.NativeID(), n.Turn.ID)
+			return
+		}
 		e.Kind, e.TurnID, e.Text, e.Error = core.EvTurnCompleted, n.Turn.ID, s.last, n.Turn.Error.Message
 		for _, it := range n.Turn.Items {
 			if it.Type == "agentMessage" {
@@ -231,11 +285,8 @@ func (s *session) notify(method string, n notification) {
 		default:
 			e.Outcome = core.OutcomeFailed
 		}
-		if len(s.children) > 0 {
-			s.completion = &e
-			return
-		}
-		s.finish(e)
+		s.reset(e.TurnID, errors.New("codex turn ended before input was confirmed"))
+		s.emit(e)
 		return
 	case "item/agentMessage/delta":
 		e.Kind, e.Text, e.Offset = core.EvTextDelta, n.Delta, s.offsets[n.ItemID]
@@ -251,15 +302,6 @@ func (s *session) notify(method string, n notification) {
 		}
 		e.ItemID = it.ID
 		done := method == "item/completed"
-		// Spawn can finish before the child announces its first turn.
-		if it.Type == "subAgentActivity" && it.Kind == "started" && !done && it.AgentThreadID != "" {
-			s.trackChild(it.AgentThreadID, "")
-		}
-		if it.Type == "collabAgentToolCall" && it.Tool == "spawnAgent" && done {
-			for _, id := range it.ReceiverThreadIDs {
-				s.trackChild(id, "")
-			}
-		}
 		// Unified exec can finish a command long after its turn ended. Match
 		// by call ID, even if another turn has since started.
 		if it.Type == "commandExecution" && it.ID != "" {
@@ -349,9 +391,13 @@ func (s *session) confirm(e core.Event, it item) {
 
 }
 
-func (s *session) finish(e core.Event) {
-	s.reset(e.TurnID, errors.New("codex turn ended before input was confirmed"))
-	s.emit(e)
+// An interrupt can end a turn without withdrawing its approval.
+func (s *session) clearRequests(thread string, turns ...string) {
+	for id, r := range s.requests {
+		if r.ThreadID == thread && (len(turns) == 0 || slices.Contains(turns, r.TurnID)) {
+			s.resolved(id, nil)
+		}
+	}
 }
 
 func (s *session) reset(turnID string, cause error) {
@@ -362,12 +408,7 @@ func (s *session) reset(turnID string, cause error) {
 		sub.ack <- cause
 		return true
 	})
-	for id, r := range s.requests {
-		if _, active := s.children[r.ThreadID]; !active {
-			s.resolved(id, nil)
-		}
-	}
-	s.completion = nil
+	s.clearRequests(s.NativeID(), turnID, s.reviewID)
 	s.turn, s.last, s.active = "", "", false
 	s.reviewID = ""
 	clear(s.offsets)
@@ -378,6 +419,9 @@ func (s *session) interrupted(cause error) {
 	clear(s.children)
 	s.background.Store(false)
 	s.reset("", cause)
+	for id := range s.requests {
+		s.resolved(id, nil)
+	}
 	if e.TurnID != "" {
 		s.emit(e)
 	}

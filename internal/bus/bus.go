@@ -402,7 +402,10 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 			}
 			m.Kind = "reply"
 			m.WakeGroup = c.Pending[i].WakeGroup
-			c.settle(i, "replied")
+			c.replied(i)
+			if l := b.live[from]; l != nil && a.To == c.Threads[from].Parent {
+				c.edit(l).repliedToParent = true
+			}
 		}
 		id = c.store(m)
 		c.cmd = cmd
@@ -428,6 +431,17 @@ func (c *change) settle(i int, outcome string) {
 	m.Outcome = outcome
 	m.SettledAt = c.now
 }
+
+func (c *change) replied(i int) {
+	c.settle(i, "replied")
+	// Settled messages leave Pending. Keep the task ID for later updates.
+	if m := c.Pending[i]; m.Kind == "task" {
+		t := c.Threads[m.To]
+		t.AnsweredTask = m.ID
+		c.Threads[m.To] = t
+	}
+}
+
 func (c *change) userInput(t *Thread) {
 	t.Held = false
 	t.Problem = ""
@@ -541,10 +555,20 @@ func (c *change) ack(i int, e *core.Event) {
 		}
 	}
 }
-func (c *change) complete(id ID, e core.Event, unread bool) {
-	waiting := unread || slices.ContainsFunc(c.Pending, func(m Message) bool { return m.From == id && open(m) })
+func (c *change) complete(t Thread, e core.Event, p *progress) {
+	waiting := p.flush || slices.ContainsFunc(c.Pending, func(m Message) bool { return m.From == t.ID && open(m) })
+	update := t.AnsweredTask != "" && c.Threads[t.Parent].State != ledger.Stopped && !p.repliedToParent &&
+		e.Outcome == core.OutcomeDone && strings.TrimSpace(e.Text) != ""
 	for i, m := range c.Pending {
-		if m.To != id || m.State != ledger.InContext {
+		if m.To != t.ID {
+			continue
+		}
+		// An open request from the parent will get its own reply, either
+		// below or in a later turn. This includes messages still in transit.
+		if m.From == t.Parent && open(m) {
+			update = false
+		}
+		if m.State != ledger.InContext {
 			continue
 		}
 		if !m.NeedsReply {
@@ -554,10 +578,13 @@ func (c *change) complete(id ID, e core.Event, unread bool) {
 		if waiting || e.Outcome != core.OutcomeDone {
 			continue
 		}
-		c.settle(i, "replied")
+		c.replied(i)
 		if c.Threads[m.From].State != ledger.Stopped {
-			c.store(Message{From: id, To: m.From, Text: e.Text, Kind: "reply", ReplyTo: m.ID, WakeGroup: m.WakeGroup})
+			c.store(Message{From: t.ID, To: m.From, Text: e.Text, Kind: "reply", ReplyTo: m.ID, WakeGroup: m.WakeGroup})
 		}
+	}
+	if update {
+		c.store(Message{From: t.ID, To: t.Parent, Text: e.Text, Kind: "update", ReplyTo: t.AnsweredTask})
 	}
 }
 func open(m Message) bool { return m.NeedsReply && m.State != ledger.Settled }
