@@ -1,6 +1,5 @@
 import { useId, useState } from 'react'
 import { MessageCircleQuestion, ShieldQuestion } from 'lucide-react'
-import { requestLabels } from '../../shared/sidebar'
 import type { Prompt, Question, Resolution } from '../threadStore'
 
 function Field({ question, change }: { question: Question, change: (value: string) => void }) {
@@ -36,13 +35,11 @@ export function RequestCard({ prompt, resolve }: {
   const [pending, setPending] = useState(false)
   const question = prompt.kind === 'question'
   const missing = question ? prompt.questions?.findIndex(q => !answers[q.id]) ?? -1 : -1
-  const trust = prompt.kind === 'trust'
-  const labels = requestLabels(prompt)
   async function send(allow: boolean) {
     setPending(true)
     try {
       await resolve(question ? { allow, answers } : { allow, message: !allow && message.trim() || undefined },
-        !allow ? '已拒绝' : question ? '已回答' : labels.done)
+        !allow ? '已拒绝' : question ? '已回答' : '已允许')
     } finally {
       setPending(false)
     }
@@ -50,18 +47,18 @@ export function RequestCard({ prompt, resolve }: {
   return <section className="decision">
     <div className="decision-title">
       {question ? <MessageCircleQuestion /> : <ShieldQuestion />}
-      {question ? '等你回答' : labels.allow === '信任' ? '请求信任' : '等你批准'}
+      {question ? '等你回答' : '等你批准'}
     </div>
-      {question ? prompt.questions?.map(q =>
-        <Field key={q.id} question={q} change={value => setAnswers({ ...answers, [q.id]: value })} />)
+    {question ? prompt.questions?.map(q =>
+      <Field key={q.id} question={q} change={value => setAnswers({ ...answers, [q.id]: value })} />)
       : <>
-        <strong>{labels.text}</strong>
+        <strong>{prompt.title}</strong>
         {prompt.detail && <div className="detail">{prompt.detail}</div>}
       </>}
     <div className="decision-controls">
       {!question && <>
-        {!trust && <input type="text" aria-label="拒绝原因" placeholder="拒绝原因（选填）" value={message}
-          onChange={e => setMessage(e.target.value)} />}
+        <input type="text" aria-label="拒绝原因" placeholder="拒绝原因（选填）" value={message}
+          onChange={e => setMessage(e.target.value)} />
         <button disabled={pending} onClick={() => send(false)}>拒绝</button>
       </>}
       <button className="confirm" disabled={pending} aria-disabled={missing >= 0 || undefined}
@@ -70,7 +67,7 @@ export function RequestCard({ prompt, resolve }: {
           if (missing < 0) return void send(true)
           const fields = e.currentTarget.closest('.decision')?.querySelectorAll('fieldset')
           fields?.[missing]?.querySelector('input')?.focus()
-        }}>{question ? '提交回答' : labels.allow}</button>
+        }}>{question ? '提交回答' : '允许'}</button>
     </div>
   </section>
 }

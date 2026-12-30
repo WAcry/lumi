@@ -38,10 +38,6 @@ function buildApprovalFixture(dir) {
       s.script(ctx, "script:approve")
       s.script(ctx, "script:long 70")
       return nil
-    case "consent":
-      s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
-        ID:"script-consent", Kind:core.RequestTrust, Title:"Allow Claude Code to run without asking for permission?"}})
-      return nil
     case "approval":
       s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
         ID:"check", Kind:core.RequestPermission, Title:"go test ./...", Detail:"运行迁移测试"}})
@@ -90,7 +86,7 @@ function daemon(env) {
   return { start, stop }
 }
 
-async function fixture(t, count = 0, devURL = '', prepare, fakeTerminal = false) {
+async function fixture(t, count = 0, devURL = '', prepare) {
   const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
   const dir = tmp.path
   let app
@@ -107,7 +103,7 @@ async function fixture(t, count = 0, devURL = '', prepare, fakeTerminal = false)
   }
   delete env.ELECTRON_RUN_AS_NODE
   fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
-    default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a', fakeTerminal }],
+    default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }],
   }))
   const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count)], { env })) : []
   const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()

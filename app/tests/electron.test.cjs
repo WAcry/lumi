@@ -139,31 +139,26 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   assert.deepEqual(errors, [])
 })
 
-test('trust, full-access consent and approval labels agree throughout Electron', async t => {
+test('approval labels agree throughout Electron', async t => {
   const { page, cli, seeded, errors } = await fixture(t, 30)
   const id = seeded[2].id
   await threadRow(page, id).click()
-  for (const [script, title, action] of [
-    ['script:trust', '信任此工作目录？', '信任'],
-    ['consent', '允许不经询问直接运行？', '允许'],
-    ['script:approve', 'Shell: npm test', '允许'],
-  ]) {
-    cli('send', id, script)
-    const item = page.locator('.row[data-kind=request][data-thread="' + id + '"]')
-    await item.waitFor()
-    assert.equal(await item.locator('.what').innerText(), title)
-    assert.ok((await item.locator('.what').getAttribute('title')).includes(title))
-    assert.equal(await item.locator('.allow').innerText(), action)
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-    await page.locator('.command-request').filter({ hasText: title }).waitFor()
-    await page.keyboard.press('Escape')
-    const card = page.locator('.decision')
-    await card.locator('strong').waitFor()
-    assert.equal(await card.locator('strong').innerText(), title)
-    await card.getByRole('button', { name: action }).click()
-    await page.locator('.notice').filter({ hasText: '已' + action + ' · ' + title }).waitFor()
-    await item.waitFor({ state: 'detached' })
-  }
+  cli('send', id, 'script:approve')
+  const title = 'Shell: npm test'
+  const item = page.locator('.row[data-kind=request][data-thread="' + id + '"]')
+  await item.waitFor()
+  assert.equal(await item.locator('.what').innerText(), title)
+  assert.ok((await item.locator('.what').getAttribute('title')).includes(title))
+  assert.equal(await item.locator('.allow').innerText(), '允许')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+  await page.locator('.command-request').filter({ hasText: title }).waitFor()
+  await page.keyboard.press('Escape')
+  const card = page.locator('.decision')
+  await card.locator('strong').waitFor()
+  assert.equal(await card.locator('strong').innerText(), title)
+  await card.getByRole('button', { name: '允许' }).click()
+  await page.locator('.notice').filter({ hasText: '已允许 · ' + title }).waitFor()
+  await item.waitFor({ state: 'detached' })
   assert.deepEqual(errors, [])
 })
 
@@ -452,9 +447,6 @@ test('conversation, Markdown, tools, changes, decisions and stop in Electron', a
   assert.ok(await first.isChecked())
   await card.getByText('提交回答').click()
   await pane.locator('.markdown').filter({ hasText: 'a:是 b:否' }).waitFor()
-  await send(page, 'script:trust')
-  await card.getByText('信任', { exact: true }).click()
-  await pane.getByText(/已信任 · /).waitFor()
   await send(page, 'script:stream')
   await pane.locator('[data-writing=true]').waitFor()
   await pane.getByRole('button', { name: '停止', exact: true }).click()
@@ -471,7 +463,7 @@ test('conversation, Markdown, tools, changes, decisions and stop in Electron', a
 })
 
 
-test('stored approvals, denial reason, trust and question answers survive a reload', async t => {
+test('stored approvals, denial reason and question answers survive a reload', async t => {
   const { page, seeded, errors } = await fixture(t, 8)
   const id = seeded[0].id
   await threadRow(page, id).click()
@@ -484,8 +476,6 @@ test('stored approvals, denial reason, trust and question answers survive a relo
   await card.getByLabel('拒绝原因').fill('先修复测试环境')
   await card.getByText('拒绝', { exact: true }).click()
   await decisions.getByText('理由：先修复测试环境').waitFor()
-  await send(page, 'script:trust')
-  await card.getByText('信任', { exact: true }).click()
   await send(page, 'script:ask')
   await card.getByText('正式', { exact: true }).click()
   await card.getByText('集成测试').click()
@@ -493,11 +483,10 @@ test('stored approvals, denial reason, trust and question answers survive a relo
   await page.locator('.markdown').filter({ hasText: 'checks:集成测试' }).waitFor()
   await page.reload()
   await threadRow(page, id).click()
-  await decisions.nth(3).waitFor()
+  await decisions.nth(2).waitFor()
   assert.deepEqual(await decisions.allInnerTexts(), [
     '已允许 · Shell: npm test',
     '已拒绝 · Shell: npm test\n理由：先修复测试环境',
-    '已信任 · 信任此工作目录？',
     '已回答 · 发布设置\n发布到哪个环境？ → 正式\n需要哪些检查？ → 集成测试',
   ])
   assert.deepEqual(errors, [])

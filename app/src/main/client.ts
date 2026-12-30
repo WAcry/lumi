@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
-import type { Machine, Snapshot, TerminalFrame, Update } from '../shared/messages'
+import type { Machine, Snapshot, Update } from '../shared/messages'
 import { control, Decoder, frame } from './frames'
 import type { Transport } from './transport'
 
@@ -9,12 +9,11 @@ type Packet =
   | { t: 'welcome', protocol: number, machine: Machine }
   | { t: 'ping' }
   | { t: 'res', id: string, ok: boolean, result?: unknown, error?: { message: string } }
-  | { t: 'error', error: { message: string }, channel?: number }
+  | { t: 'error', error: { message: string } }
   | { t: 'error', error: { message: string }, topic: string, gen: number }
 
 interface Pending {
   frames: Buffer[]
-  terminal: boolean
   finish(error?: Error, result?: unknown): void
 }
 
@@ -47,30 +46,11 @@ export class Client {
   private machine?: Machine
   private transport?: Transport
   private online = false
-  private channels = new Set<number>()
-  private refreshing = false
   private idle?: NodeJS.Timeout
   private retry?: NodeJS.Timeout
   private delay = 250
 
-  constructor(private dial: () => Transport, private emit: (update: Update) => void,
-    private terminal?: (frame: TerminalFrame) => void) {}
-
-  input(channel: number, bytes: Uint8Array) {
-    if (!this.online || !Number.isInteger(channel) || channel <= 0 || channel >= 0xffffffff ||
-      !(bytes instanceof Uint8Array)) return
-    const chunk = (1 << 20) - 4
-    for (let i = 0; i < bytes.length; i += chunk) {
-      this.transport!.output.write(frame(channel, Buffer.from(bytes.subarray(i, i + chunk))))
-    }
-  }
-
-  // A single read can contain the open reply and its first repaint. Post
-  // the reply's Promise callback first, before handing bytes to the port.
-  private output(data: TerminalFrame) {
-    const transport = this.transport
-    queueMicrotask(() => { if (this.transport === transport) this.terminal?.(data) })
-  }
+  constructor(private dial: () => Transport, private emit: (update: Update) => void) {}
 
   reconnectNow() {
     if (this.transport) {
@@ -131,13 +111,11 @@ export class Client {
       const finish = (error?: Error, result?: unknown) => {
         clearTimeout(timer)
         this.pending.delete(id)
-        if (!error && op === 'term.open' && typeof result === 'number') this.channels.add(result)
-        if (op === 'term.close' && 'channel' in args) this.channels.delete(Number(args.channel))
         if (error) reject(error)
         else resolve(result)
       }
       const timer = setTimeout(() => finish(new Error('操作超时，不确定是否已生效')), 120_000)
-      this.pending.set(id, { frames, finish, terminal: op.startsWith('term.') })
+      this.pending.set(id, { frames, finish })
       for (const bytes of frames) this.transport!.output.write(bytes)
     })
   }
@@ -180,10 +158,9 @@ export class Client {
       if (this.transport !== transport) return
       try {
         decoder.push(chunk, (channel, payload) => {
+          if (channel !== 0) throw new Error('unexpected frame channel')
           armDeadline()
-          if (channel === 0) this.receive(JSON.parse(payload.toString('utf8')))
-          else if (!this.online) throw new Error('expected welcome')
-          else if (channel !== 0xffffffff) this.output({ channel, bytes: new Uint8Array(payload) })
+          this.receive(JSON.parse(payload.toString('utf8')))
         })
       } catch (err) {
         lost(err as Error)
@@ -196,22 +173,11 @@ export class Client {
 
   private reconnect(error?: string) {
     this.online = false
-    // Cursor replay has no end marker. When live channels were lost, get
-    // an authoritative loaded/starting state before reopening any of them.
-    const index = this.topics.get('index')
-    if (index && this.channels.size) {
-      index.seq = undefined
-      this.refreshing = true
-    }
-    this.channels.clear()
     for (const sub of this.topics.values()) {
       // Only completed snapshots advance seq. lumid replays the entire
       // transient prefix (off=0) even when resuming from a retained cursor.
       sub.pages = undefined
       sub.offsets.clear()
-    }
-    for (const command of this.pending.values()) {
-      if (command.terminal) command.finish(new Error('终端已断开'))
     }
     this.emit({ t: 'connection', state: 'reconnecting', machine: this.machine, error })
     this.retry = setTimeout(() => this.connect(), this.delay)
@@ -223,12 +189,7 @@ export class Client {
     const sub = 'topic' in m ? this.topics.get(m.topic) : undefined
     // Pages and errors from a previous subscription can still be in flight.
     if ('topic' in m && (!sub || m.gen !== sub.gen)) return
-    if (m.t === 'error') {
-      if (!('channel' in m) || !m.channel) throw new Error(m.error.message)
-      this.channels.delete(m.channel)
-      this.output({ channel: m.channel, error: m.error.message })
-      return
-    }
+    if (m.t === 'error') throw new Error(m.error.message)
     if (!this.online) {
       if (m.t !== 'welcome' || m.protocol !== 1 || !m.machine?.id) throw new Error('invalid welcome')
       if (this.machine && this.machine.id !== m.machine.id) {
@@ -239,7 +200,7 @@ export class Client {
       this.machine = m.machine
       this.online = true
       this.delay = 250
-      if (!this.refreshing) this.emit({ t: 'connection', state: 'online', machine: m.machine })
+      this.emit({ t: 'connection', state: 'online', machine: m.machine })
       for (const [topic, sub] of this.topics) this.sendSubscription(topic, sub)
       for (const command of this.pending.values()) {
         for (const bytes of command.frames) out.write(bytes)
@@ -265,10 +226,6 @@ export class Client {
         sub.offsets.clear()
         this.emit({ ...m, first: sub.first, data: sub.pages })
         sub.pages = undefined
-        if (m.topic === 'index' && this.refreshing) {
-          this.refreshing = false
-          this.emit({ t: 'connection', state: 'online', machine: this.machine })
-        }
         break
       case 'ev':
         if (sub.seq === undefined) return

@@ -10,7 +10,7 @@ export interface Attention {
   title: string
   request?: {
     id: string
-    kind: 'permission' | 'trust' | 'question'
+    kind: 'permission' | 'question'
     title: string
     detail?: string
     questions?: { id: string, text: string }[]
@@ -76,7 +76,7 @@ export type Update = Snapshot
   | { t: 'reset', topic: string }
   | { t: 'connection', state: 'connecting' | 'online' | 'reconnecting', machine?: Machine, error?: string }
 
-export interface Instance { id: string, harness: string, terminal: boolean, name?: string, color?: string }
+export interface Instance { id: string, harness: string, name?: string, color?: string }
 export interface Status { version: string, instances: Instance[], default: string }
 
 export interface Preferences {
@@ -95,10 +95,7 @@ export interface Config {
   default: string, wakeBudget: number, archiveAfterDays: number, idleUnloadSeconds: number
 }
 
-export type TerminalFrame = { channel: number } & ({ bytes: Uint8Array } | { error: string })
-
 export type MainMessage =
-  | { t: 'terminal', host: string, frame: TerminalFrame }
   | { t: 'init', mac: boolean, preferences: Preferences, info: AppInfo }
   | { t: 'update', host: string, update: Update }
   | { t: 'res', id: number, ok: boolean, result?: unknown, error?: string }
@@ -108,7 +105,6 @@ export type ToMain =
   | { t: 'preferences', id: number, change: PreferenceChange }
   | { t: 'install', id: number, host: string }
   | { t: 'open-home', id: number }
-  | { t: 'terminal', host: string, channel: number, bytes: Uint8Array }
   | { t: 'cmd', id: number, host: string, op: string, args: object }
   | { t: 'upload', id: number, host: string, name: string, data: ArrayBuffer }
   | { t: 'sub', host: string, topic: string, tail?: number }

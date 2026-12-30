@@ -14,7 +14,7 @@ export interface Resolution { allow: boolean, message?: string, answers?: Record
 
 export interface Prompt {
   id: string
-  kind: 'permission' | 'question' | 'trust'
+  kind: 'permission' | 'question'
   title: string
   detail?: string
   questions?: Question[]

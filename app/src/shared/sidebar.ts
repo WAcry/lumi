@@ -19,10 +19,6 @@ export function instanceName(id: string, status?: Status) {
   return status?.instances.find(i => i.id === id)?.name || harnessName(id)
 }
 
-export function hasTerminal(thread: Summary, status?: Status) {
-  return status?.instances.some(i => i.id === thread.instance && i.terminal) ?? false
-}
-
 export function color(thread?: { color?: string, instance?: string, harness?: string }, status?: Status,
   accent = 'var(--default-accent)') {
   const id = thread ? thread.instance : status?.default
@@ -160,26 +156,12 @@ export function age(t: Pick<Summary, 'activity'>, now: number) {
   return Math.floor(minutes / 1440) + ' 天'
 }
 
-// Our adapters' fixed startup prompts; any other title is the harness's own words.
-export function requestLabels({ title, kind }: NonNullable<Attention['request']>) {
-  switch (title) {
-    case 'Trust this folder?':
-      return { text: '信任此文件夹？', allow: '信任', done: '已信任' }
-    case 'Allow Claude Code to run without asking for permission?':
-      return { text: '允许不经询问直接运行？', allow: '允许', done: '已允许' }
-    default:
-      return kind === 'trust' ? { text: title, allow: '信任', done: '已信任' }
-        : { text: title, allow: '允许', done: '已允许' }
-  }
-}
-
 export function attentionText(item: Attention) {
   const q = item.request
   if (q?.kind === 'question') return q.questions?.length ? '问了 ' + q.questions.length + ' 个问题' : '等你回答'
-  if (q) return q.kind === 'trust' ? requestLabels(q).text : '等你批准'
+  if (q) return '等你批准'
   if (item.title.startsWith('failed:')) return '出错'
   if (item.title.startsWith('paused:')) return '已暂停'
-  if (item.title.includes('terminal')) return '等待终端操作'
   if (item.title.includes('waiting on each other')) return '线程互相等待'
   return '等你处理'
 }

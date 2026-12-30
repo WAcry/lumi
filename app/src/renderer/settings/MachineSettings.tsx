@@ -77,7 +77,7 @@ export function MachineSettings({ store, index, status }: { store: IndexStore, i
             {options(days, archive, n => '空闲 ' + n + ' 天后')}
           </select>
         </Row>
-        <Row label="释放空闲会话" description="会话空闲这么久后结束进程以节省资源，记录完整保留，下次发消息时自动恢复。运行中、等你处理和开着终端的线程不受影响。" error={errors.idle}>
+        <Row label="释放空闲会话" description="会话空闲这么久后结束进程以节省资源，记录完整保留，下次发消息时自动恢复。运行中和等你处理的线程不受影响。" error={errors.idle}>
           <select aria-label="释放空闲会话" value={idle} onChange={e => save('idle', { idleUnloadSeconds: +e.target.value })}>
             {options(seconds, idle, n => n % 60 ? n + ' 秒后' : n / 60 + ' 分钟后')}
           </select>

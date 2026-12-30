@@ -108,7 +108,6 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
     if (root.current) refreshLabels(root.current, target)
   }, [machine?.threads, status, cwd])
   const running = thread?.state === 'running'
-  const queue = running && thread.harness === 'claude' && (info?.file || images.length > 0)
   const disabled = !online || busy || !!uploads || !doc || info?.invalid ||
     (info?.empty && !images.length) || (!thread && !(instance && cwd))
 
@@ -189,7 +188,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
     setBusy(true)
     try {
       const id = thread
-        ? await bridge.command<string>(host, 'thread.send', { to: thread.id, parts, urgent: running && steer && !queue })
+        ? await bridge.command<string>(host, 'thread.send', { to: thread.id, parts, urgent: running && steer })
         : await bridge.command<string>(host, 'thread.create', { harness: instance, cwd, ...settings, parts })
       // A slow remote reply must not erase anything typed in the meantime.
       if (editor.current === edit && edit.view.state.doc === state.doc && latest.current.images === images) {
@@ -258,7 +257,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
       <button className="composer-attach" aria-label="添加附件" onClick={() => picker.current?.click()}><Paperclip /></button>
     </div>
     <SettingsRow target={target} recent={recent} settings={settings} change={change} configure={configure}>
-      {queue ? <span className="composer-queue">附件将在回合结束后发送</span> : running &&
+      {running &&
         <button className="composer-steer" role="switch" aria-checked={steer} onClick={() => {
           setSteer(!steer)
           bridge.command('', 'prefs.put', { key: steerKey, value: !steer }).catch(() => setError('插话偏好保存失败'))
