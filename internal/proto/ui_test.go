@@ -178,7 +178,13 @@ func TestSearchFiles(t *testing.T) {
 	clear(s.files.dirs)
 	s.files.mu.Unlock()
 	got := search("", 20)
-	if n := len(slices.DeleteFunc(slices.Clone(got), func(e fileEntry) bool { return e.Path != "conflict.txt" })); n != 1 {
+	n := 0
+	for _, e := range got {
+		if e.Path == "conflict.txt" {
+			n++
+		}
+	}
+	if n != 1 {
 		t.Fatal("unmerged path listed", n, "times")
 	}
 	for _, e := range []fileEntry{{"source", "directory"}, {"new.txt", "file"}, {"source/目录.go", "file"}} {

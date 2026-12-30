@@ -51,8 +51,9 @@ type peer struct {
 	device  string
 	upload  *upload
 	high    chan Frame
+	slots   chan struct{}
 	low     chan *terminal
-	subs    map[string]*subscription
+	subs    map[string]*subscription // guarded by server.mu until each producer exits
 	termsMu sync.Mutex
 	channel uint32
 	terms   map[uint32]*terminal
@@ -84,6 +85,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 }
 func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 	p := &peer{stream: newStream(rw, s.timeout), server: s, high: make(chan Frame, 16), low: make(chan *terminal, 16), subs: make(map[string]*subscription), terms: make(map[uint32]*terminal)}
+	p.slots = make(chan struct{}, cap(p.high))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { p.Close() })
@@ -112,9 +114,11 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 	go p.writer()
 	go p.heartbeat()
 	defer func() {
+		s.mu.Lock()
 		for _, sub := range p.subs {
 			s.unsubscribe(sub)
 		}
+		s.mu.Unlock()
 		p.termsMu.Lock()
 		for id, term := range p.terms {
 			delete(p.terms, id)
@@ -169,10 +173,9 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 		case "sub":
 			p.subscribe(m)
 		case "unsub":
-			if sub := p.subs[m.Topic]; sub != nil {
-				delete(p.subs, m.Topic)
-				s.unsubscribe(sub)
-			}
+			s.mu.Lock()
+			s.unsubscribe(p.subs[m.Topic])
+			s.mu.Unlock()
 		default:
 			return
 		}
@@ -180,12 +183,36 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 }
 
 func (p *peer) send(f Frame) bool {
+	return p.enqueue(f, nil, nil)
+}
+
+func (p *peer) enqueue(f Frame, stop, reset <-chan struct{}) bool {
+	// Reserve space before taking the lock that serializes enqueue with
+	// cancellation. A slow writer must never hold up the reader or the bus.
 	select {
 	case <-p.done:
 		return false
-	case p.high <- f:
-		return true
+	case <-stop:
+		return false
+	case <-reset:
+		return false
+	case p.slots <- struct{}{}:
 	}
+	if stop != nil {
+		p.server.mu.Lock()
+		defer p.server.mu.Unlock()
+		select {
+		case <-stop:
+			<-p.slots
+			return false
+		case <-reset:
+			<-p.slots
+			return false
+		default:
+		}
+	}
+	p.high <- f
+	return true
 }
 func (p *peer) writer() {
 	defer p.Close()
@@ -195,6 +222,7 @@ func (p *peer) writer() {
 		case <-p.done:
 			return
 		case f := <-p.high:
+			<-p.slots
 			if WriteFrame(p, f) != nil {
 				return
 			}
@@ -212,6 +240,7 @@ func (p *peer) writer() {
 		case <-p.done:
 			return
 		case f := <-p.high:
+			<-p.slots
 			if WriteFrame(p, f) != nil {
 				return
 			}

@@ -99,9 +99,10 @@ preserves any pending selection for the next delivery.
 and current session if loaded. Listing never loads a thread. `kinds` filters
 by `model`, `permission`, `skill`, `command`, `server` or `tool`. Omit it to ask
 for all kinds. `server` restricts tools to one MCP server. Items have `kind`,
-`name` and optional `server`, `path`, `description`, `scope`, `efforts`, `default`
-and `terminal`. `partial:true` means unavailable data, including an adapter
-without a lister (`items:[]`). Results are cached per daemon, instance, cwd,
+`name` and optional `server`, `path`, `description`, `scope`, `efforts`,
+`defaultEffort`, `default` and `terminal`. `partial:true` means some data is
+unavailable. An adapter without a lister returns `items:[]` and `partial:true`.
+Results are cached per daemon, instance, cwd,
 session and filters for 30 seconds. Changes to the daemon, user or project
 configuration files invalidate cached listings. A command with `terminal:true`
 opens the terminal and pre-fills `/name` without Enter. Codex `compact` and
@@ -185,10 +186,10 @@ messages and requests keep the tree visible.
 
 ### Thread history
 
-A thread snapshot contains a `data` array of core events and a top-level
-numeric `turn` matching the summary. A stale interrupt fails with "turn already
-ended". Use `{"t":"sub","topic":"thread/thr_…","tail":500}` for only the last
-500 events followed by live updates. A valid `since` takes precedence over
+A thread snapshot contains a `data` array of core events. Its top-level `turn`
+matches the summary and is omitted when zero. A stale interrupt fails with
+"turn already ended". Use `{"t":"sub","topic":"thread/thr_…","tail":500}` for
+the last 500 events followed by live updates. A valid `since` takes precedence over
 `tail`. Omit `tail` for a full snapshot. Each nonempty frame gives the
 inclusive `first` and `seq` of its array. An empty snapshot has `seq:0`.
 

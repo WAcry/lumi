@@ -58,7 +58,8 @@ const (
 	// EvUsage: context and quota figures (Usage).
 	EvUsage EventKind = "usage"
 
-	// EvCompacted: the harness compacted the conversation (Text = summary).
+	// EvCompacted: the harness compacted the conversation. Text holds the
+	// summary if the harness provides one.
 	EvCompacted EventKind = "compacted"
 
 	// EvNotice: something worth showing that changes no state (Text).
@@ -70,7 +71,8 @@ const (
 )
 
 // Event is one normalized harness event. Fields not used by a kind are empty.
-// It is stored as JSON in the ledger and sent to clients unchanged.
+// Text deltas and background notices are transient. The bus adds Parts to
+// user input before storage. The protocol truncates oversized events on the wire.
 type Event struct {
 	// Instance-wide updates (account quota, for example) are not
 	// evidence of work in every session sharing an app-server.
@@ -180,7 +182,7 @@ type Option struct {
 }
 
 // Resolution answers a Request. For permission and trust, Allow decides and
-// Message (if any) is passed to the model as the reason. For questions,
+// Message gives a reason only where the harness supports it. For questions,
 // Answers maps Question.Text to the chosen label or free text.
 type Resolution struct {
 	Allow   bool              `json:"allow"`

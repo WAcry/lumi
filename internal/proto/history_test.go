@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
@@ -161,4 +162,76 @@ func TestUnsubscribe(t *testing.T) {
 	if p := next(t, c); p.T != "ev" || p.Topic != "thread/"+string(b) {
 		t.Fatal("unsubscribed topic still delivered", p.Topic)
 	}
+}
+
+func TestResubscribeDuringSnapshot(t *testing.T) {
+	for _, mode := range []string{"unsub", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := setup(t)
+				id, err := s.Bus.Create(bus.User, bus.Spawn{Task: "history"}, "")
+				must(t, err)
+				topic := "thread/" + string(id)
+				data := ledger.JSON(core.Event{Kind: core.EvMessage, Text: strings.Repeat("x", 3800)})
+				records := make([]ledger.Record, 256)
+				for i := range records {
+					records[i] = ledger.Record{Topic: topic, Data: data}
+				}
+				must(t, s.DB.Commit(ledger.State{}, ledger.State{}, nil, records, "", nil))
+				c := connect(t, s)
+				must(t, c.Subscribe(topic, nil))
+				if mode == "unsub" {
+					must(t, c.send(control(Packet{T: "unsub", Topic: topic})))
+				}
+				must(t, c.send(control(Packet{T: "sub", Topic: topic, Tail: 1})))
+				// Let both producers finish their snapshot work before checking the wire.
+				synctest.Wait()
+				p := next(t, c)
+				if p.T == "snapshot" && p.First == 1 {
+					// The old frame may already have been queued before cancellation.
+					p = next(t, c)
+				}
+				if p.T != "snapshot" || p.First != 256 || p.Seq != 256 || p.More {
+					t.Fatal("expected tail snapshot", p.T, p.First, p.Seq)
+				}
+				if len(c.frames) != 0 {
+					p = next(t, c)
+					t.Fatal("late frame after tail snapshot", p.T, p.First, p.Seq)
+				}
+			})
+		})
+	}
+}
+
+func TestReplaceWhileResetBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := setup(t)
+		conn := pipe(t, s)
+		hello(t, conn)
+		sub := control(Packet{T: "sub", Topic: "index"})
+		must(t, WriteFrame(conn, sub))
+		_, err := ReadFrame(conn)
+		must(t, err)
+		// Stop reading. First fill the writer queue, then overflow the live
+		// queue so the producer is waiting for room to send a reset.
+		for i := range 100 {
+			s.Publish(ledger.Record{Topic: "index", Seq: int64(i + 1), Data: ledger.JSON(i)})
+			synctest.Wait()
+		}
+		must(t, WriteFrame(conn, sub))
+		// The reader must still accept another frame before we drain the pipe.
+		must(t, WriteFrame(conn, control(Packet{T: "pong"})))
+		for {
+			f, err := ReadFrame(conn)
+			must(t, err)
+			var p Packet
+			must(t, json.Unmarshal(f.Data, &p))
+			if p.T == "snapshot" {
+				break
+			}
+			if p.T != "ev" {
+				t.Fatal("unexpected frame before new snapshot", p.T)
+			}
+		}
+	})
 }

@@ -31,12 +31,14 @@ harness names. The daemon resolves `secret:WORK_VALUE` from its own environment.
 Configuration changes take effect at daemon startup.
 Set `idleUnloadSeconds` to the number of seconds to keep a ready, idle
 session loaded (default 120, zero disables unloading, negative values
-are invalid). Open terminal channels and background work keep sessions
-loaded. Sending input resumes the saved session automatically.
+are invalid). Open terminal channels keep sessions loaded. Background work
+defers the countdown until four hours pass without a session event.
+Sending input resumes the saved session automatically.
 
 Set `archiveAfterDays` to zero to disable automatic archiving. The default
-is seven days. An idle tree is kept visible while any member is pinned,
-active, waiting for a person or has unsettled messages.
+is seven days. The root must be idle. Descendants may be idle or stopped.
+Pinned members, recent activity, pending decisions and unsettled messages
+keep the tree visible.
 
 For offline development set `LUMI_HOME` to a fresh temporary directory and
 `LUMI_FAKE=1` before starting the daemon. `lumid new -H fake "hello"` uses
@@ -44,5 +46,6 @@ the echo adapter. A non-default Windows home has its own named pipe.
 
 Run `go run ./scripts/dist` from the module root. `lumid remote install HOST`
 looks for the Linux or macOS binary beside the CLI, in its `dist` subdirectory,
-then in `./dist`. The SSH host needs a POSIX shell, `uname`, and either
-`sha256sum` or `shasum`. `LUMI_SSH` can select a test ssh executable.
+then in `./dist`. Remote install and attach use a POSIX shell, `uname`,
+`grep`, `sort`, `head`, `cut`, `dirname`, `basename` and either `sha256sum`
+or `shasum`. `LUMI_SSH` can select a test ssh executable.

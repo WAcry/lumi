@@ -49,8 +49,8 @@ type Settings struct {
 type Permission string
 
 const (
-	PermissionAsk   Permission = "ask"   // ask before edits and commands
-	PermissionEdits Permission = "edits" // accept file edits, ask for the rest
+	PermissionAsk   Permission = "ask"   // manual approval in Claude, read-only access in Codex
+	PermissionEdits Permission = "edits" // accept edits in Claude, workspace write access in Codex
 	PermissionAuto  Permission = "auto"  // the harness's automatic reviewer decides
 	PermissionFull  Permission = "full"  // never ask
 )
@@ -109,6 +109,7 @@ type ListQuery struct {
 
 type Listing struct {
 	Items []Capability `json:"items"`
-	// Partial: some requested kinds need a live session.
+	// Partial: some data is unavailable (no live session, MCP still
+	// starting, or part of the query failed).
 	Partial bool `json:"partial,omitempty"`
 }

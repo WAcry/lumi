@@ -10,7 +10,7 @@
 
 1. 在 Claude 线程里让它派一个 Codex 线程审查一次真实改动，Claude 被结果叫醒并总结。
 2. Codex 线程派活后结束回合，不自己 `sleep`、不反复 `thread_read`。
-3. 子线程干活时杀掉 lumid 再启动，消息不丢不重，结果照常回到父线程。
+3. 子线程干活时杀掉 lumid 再启动，线程间的消息不丢不重（用户输入的限制见 4.2），结果照常回到父线程。
 4. 同样的流程在 SSH 远程机器上跑通（Linux）。暂时用本机 Docker 里的 sshbox 代替真实远程机器（9 节）。
 
 ## 2. 相对总体设计的改动
@@ -39,7 +39,7 @@ internal/proto/       界面协议：分帧、握手、订阅、命令、心跳�
 internal/remote/      ssh 载体、远程安装
 internal/cli/         命令行客户端
 internal/adapter/claude/   PTY + 终端模拟 + Claude mod + HTTP hooks
-internal/adapter/codex/    codex app-server（stdio JSON-RPC）
+internal/adapter/codex/    codex app-server（私有 Unix 套接字上的 WebSocket JSON-RPC）
 internal/adapter/fake/     测试用的假适配器
 ```
 
@@ -54,7 +54,7 @@ internal/adapter/fake/     测试用的假适配器
 - 存储状态：`queued`（等并发名额）、`starting`、`idle`、`running`、`stopped`、`failed`。另有 `loaded` 表示进程在不在跑：在列表里和进程在跑是两回事。
 - 显示状态由 lumid 算出来，用文字写：“在等 thr_x（Codex 审查）”“等你批准：Bash rm -rf build”“已暂停：自动唤醒次数用完”“出错：…”。
 - 树：用户新建的线程是根。深度上限 2（根 → 子 → 孙）。总线为每棵树同时调度最多 6 个回合，超出的进 `queued`，有名额时自动启动。用户在原生终端直接发起的回合和 harness 自主回合不受这个上限约束，但会占用名额，推迟总线的后续调度。
-- 空闲线程不主动卸载。lumid 重启后只恢复有待办的线程，其余等收到消息时再恢复。
+- 阶段 0 不主动卸载空闲会话。现在符合条件的会话默认空闲 120 秒后卸载（`idleUnloadSeconds`，0 关闭），收到消息或 `thread.load` 时再加载。lumid 重启后只恢复有待办的线程。
 
 ### 4.2 消息
 
@@ -63,7 +63,9 @@ internal/adapter/fake/     测试用的假适配器
 状态：`stored` → `delivering` → `in_context` → `settled`。
 
 - **先落盘再投递。** 账本提交失败时总线停止，lumid 以非零码退出。重启从最后一次成功提交的状态恢复。投递前把状态改成 `delivering`，`Submit` 之后等适配器的 `EvInput` 带回这条消息的 id 才改成 `in_context`。
-- **恰好一次。** 投递的文字里带着消息 id（见 4.3 的格式）。lumid 重启时，`delivering` 状态的消息先用 `Session.Contains(id)` 查原生记录：查到就算 `in_context`，查不到退回 `stored` 重投。
+- **重启去重。** 阶段 0 以线程间消息恰好投递一次为目标。代理和 Lumi 的消息正文带 id（见 4.3），Codex 的普通用户输入用 `clientUserMessageId`。重启时对 `delivering` 消息调用 `Session.Contains(id)`，查到就算 `in_context`，查不到退回 `stored` 重投。
+  - Claude 的普通用户输入不带 Lumi 消息 id。若 lumid 在 Claude 接受输入后、账本提交确认前崩溃，重启后可能再投一次。
+  - 命令和经 PTY 投递的输入用本地回执核对。回执仍是 `pending` 时就报错，不自动重投。
 - **何时投递。**
   - 用户的消息：立即投递。对方在跑回合时排队，回合结束后投；它和代理消息分开投，因为两者在 harness 里的身份不同。
   - 代理消息：等对方空闲。对方变空闲或空闲时来了新消息，等 1.5 秒再投，期间来的消息一起投，最多等 5 秒。
@@ -87,7 +89,7 @@ internal/adapter/fake/     测试用的假适配器
 
 - **回合正常结束时**，如果这个线程没有可投递的未读消息，自己也没有未了结的 `needs_reply` 请求，就把发给它、已经 `in_context`、还没了结的 `needs_reply` 请求全部了结，回复正文是这一回合最后一句话（`EvTurnCompleted.Text`），作为 `reply` 投回各请求方。线程显式 `thread_send(reply_to=…)` 过的请求已经了结，不重复回传。
 - **线程自己还有未了结的请求时**，这次结束算“在等”，不回传。
-- **回合出错**（`failed`）：请求不了结，线程进“等你处理”，用户可以让它继续。
+- **回合出错或被打断。** 已进入上下文的 `needs_reply` 请求仍是 `in_context`，等用户重试或停止线程。出错时线程进“等你处理”。
 - **线程被停止**：发给它的未了结请求结局记为 `stopped`；请求方如果不是发起停止的一方，就投一条 `note` 通知它。
 - **`wake: each`（默认）**：回复按 4.2 的代理消息规则投，1.5 秒内先后到达的会合并成一次唤醒。
 - **`wake: all`**：同一个父线程在同一回合里用 `all` 派出的任务算一组（`wake_group`），父回合结束时封组。封组且组里全部了结后才能投，`urgent` 也不能提前投。
@@ -95,8 +97,8 @@ internal/adapter/fake/     测试用的假适配器
 
 ### 4.5 死锁和预算
 
-- **等待图**：边 A → B 表示 A 有发给 B、还没了结的 `needs_reply` 请求。用户也是一个节点（等你批准、等你回答都算 A → 用户）。每次请求或线程状态变化都重查。
-- **死锁**：从空闲、未被用户打断且无需用户介入的线程中，只取已经进入上下文的请求边，按强连通分量识别等待环。叫醒分量里离根最近的线程（同样近就选请求最早的），投一条 `note`，写明谁在等它、回复时用 `reply_to=…`。成员相同的分量只叫醒一次，再次出现就放进“等你处理”。环里有用户时，直接放进“等你处理”。
+- **等待图。** 只看空闲、未被打断且无需用户介入的线程。边 A → B 表示 A 发给 B 的 `needs_reply` 请求已经进入 B 的上下文，尚未了结。等用户批准或回答的请求直接进“等你处理”，用户不入图。
+- **死锁。** 按强连通分量识别等待环。叫醒分量里离根最近的线程（同样近就选请求最早的），投一条 `note`，写明谁在等它、回复时用 `reply_to=…`。成员相同的分量只叫醒一次，再次出现就放进“等你处理”。
 - **自动唤醒预算**：每棵树记一个数，收到 `EvInput` 确认后，代理和 Lumi 发起的投递每批加一，用户在这棵树里任何地方说话就清零。达到上限（默认 30，可配置）就暂停这棵树的代理投递，消息照存，放进“等你处理”。在途投递不预占预算，收到确认时可能超出上限。
 
 ### 4.6 授权：引用即授权
@@ -117,7 +119,7 @@ lumid 启动时：
 
 ## 5. 界面协议
 
-载体是一条双向字节流：本机 socket、`ssh 主机 lumid attach` 的 stdio，以后加 WebSocket。
+本机 socket 和经 SSH 运行的 `lumid attach` 的 stdio 都提供双向字节流，以后加 WebSocket。
 
 ### 5.1 分帧
 
@@ -129,7 +131,7 @@ lumid 启动时：
 
 ### 5.3 命令
 
-`{"t":"cmd","id":"<客户端生成>","op":"thread.create","args":{…}}` → `{"t":"res","id":…,"ok":true,"result":{…}}` 或 `{"t":"res","id":…,"ok":false,"error":{"code":…,"message":…,"layer":"connection|lumid|adapter|harness"}}`。除 `term.*` 外，lumid 按 id 去重并保存结果 24 小时，断线后客户端可以原样重发。`thread.interrupt` 必须带上客户端看到的 `turn` 号，只打断正在运行的这个回合。`request.resolve` 只接受仍待处理的请求 id。
+`{"t":"cmd","id":"<客户端生成>","op":"thread.create","args":{…}}` → `{"t":"res","id":…,"ok":true,"result":{…}}` 或 `{"t":"res","id":…,"ok":false,"error":{"code":…,"message":…,"layer":"connection|lumid|adapter|harness"}}`。阶段 0 的命令中，除 `term.*` 外，lumid 按 id 去重并保存结果 24 小时，断线后客户端可以原样重发。`thread.interrupt` 必须带上客户端看到的 `turn` 号，只打断正在运行的这个回合。`request.resolve` 只接受仍待处理的请求 id。
 
 阶段 0 的命令：`thread.create`、`thread.send`、`thread.stop`、`thread.interrupt`、`request.resolve`、`budget.reset`、`term.open`、`term.resize`、`term.close`、`status`。
 
@@ -137,7 +139,7 @@ lumid 启动时：
 
 - `{"t":"sub","topic":"index"|"thread/<id>","since":<序号或省略>}`。每个话题有自己的递增序号。
 - `since` 在账本里还有，就从那里补发 `{"t":"ev","topic":…,"seq":…,"ev":{…}}`；没带或太旧，就先发 `{"t":"snapshot","topic":…,"seq":…,"data":{…}}`，再接着发实时事件。
-- `index` 的内容：所有线程的摘要和“等你处理”列表。`thread/<id>` 的内容：这个线程的事件。线程摘要和线程快照带 `turn` 号。两种快照均按 `more:true` 分页，客户端依次拼接数组。索引只保留请求的标题和详情预览，完整请求见线程话题。单条事件超限时只截断线上展示内容，并标 `truncated:true`。
+- `index` 的内容：所有线程的摘要和“等你处理”列表。`thread/<id>` 的内容：这个线程的事件。线程摘要带 `turn` 号，线程快照在 `turn` 为 0 时省略该字段。两种快照均按 `more:true` 分页，客户端依次拼接数组。索引只保留请求的标题和详情预览，完整请求见线程话题。单条事件超限时只截断线上展示内容，并标 `truncated:true`。
 - 流式文本不进账本，单独发 `{"t":"delta","topic":…,"item":…,"off":…,"text":…}`，lumid 合并约 25 毫秒再发。偏移等于已有长度就追加，小于就忽略，大于就重新订阅。
 - 每个订阅有有界队列，满了就发 `{"t":"reset","topic":…}` 并取消订阅，客户端重新订阅拿快照。适配器和总线永远不等客户端。
 
@@ -169,22 +171,22 @@ MCP `instructions`（两个 harness 共用，英文，短）要写清：`<lumi-m
 
 ### 7.1 Claude
 
-- 启动：`claude --session-id <uuid>`（新建）或 `--resume <uuid>`，加 `--plugin-dir <mod>`、`--settings <本线程的 hooks>`、`--mcp-config <lumi 服务>`，默认加 `--disallowedTools Agent Workflow`（实例可以保留原生子代理）。指定了才加 `--model`。**不要**用 `--setting-sources`、`--strict-mcp-config`、`--permission-mode`：用户自己的设置、MCP 和权限模式都要生效。
+- 启动：`claude --session-id <uuid>`（新建）或 `--resume <uuid>`，加 `--plugin-dir <mod>`、`--settings <本线程的 hooks>`、`--mcp-config <lumi 服务>`，默认加 `--disallowedTools Agent Workflow`（实例可以保留原生子代理）。阶段 0 只按需加 `--model`，沿用用户的权限模式。现在明确选择模型、推理强度或权限时才分别加 `--model`、`--effort` 或 `--permission-mode`。不用 `--setting-sources`、`--strict-mcp-config`，保留用户的设置和 MCP。
 - PTY：Windows 用 ConPTY，Unix 用 openpty。PTY 输出喂给 Go 写的终端模拟器，用来生成重绘、识别对话框；同时原样转发给终端订阅者。
-- Claude mod（JS，嵌在程序里，启动时释放到 `~/.lumi/mod/<版本>/`）：用 `$.http.fetch` 长轮询 lumid 拿命令，把 `turn.start`、`turn.step` 的文本块、`turn.complete`、`session.state`、工具调用和用量发回来。
+- Claude mod（JS，嵌在程序里，启动时释放到 `~/.lumi/mod/<版本>/`）：用 `$.http.fetch` 长轮询 lumid 拿命令，把 `turn.start`、`turn.step` 的文本块、`turn.complete`、`session.state`、工具调用和用量发回来。用 `session.append` 确认输入已写入会话。普通提交也接受 `prompt.submit` 的成功返回。
 - 投递：用户的话用 `$.prompt.submit({text, asUser:true})`；代理和 Lumi 的话不带 `asUser`；`Steer` 用 `wait:false`。用户按 Esc 后 mod 的提交会被拒绝，这时用户的话改走 PTY 粘贴。
-- hooks（HTTP，`--settings` 传入）：`PermissionRequest` 挂起到用户答复；`PreToolUse` 遇到 `AskUserQuestion` 时用 `updatedInput.answers` 回答；`UserPromptSubmit`（用来确认输入进了上下文）、`Interrupt`、`StopFailure`、`Notification`、`PreCompact`/`PostCompact`。不用 `SessionStart`：它只支持 command 类型，而 mod 的 `session.start` 已经能报告就绪。
+- hooks（HTTP，`--settings` 传入）：`PermissionRequest` 挂起到用户答复；`PreToolUse` 遇到 `AskUserQuestion` 时用 `updatedInput.answers` 回答；`Interrupt`、`Stop`、`StopFailure`、`Notification`、`PreCompact`/`PostCompact`。不用 `SessionStart`：它只支持 command 类型，而 mod 的 `session.start` 已经能报告就绪。
 - 信任对话框：在屏幕上识别出来后发 `EvRequest{Kind: trust}`；用户同意时，确认光标在“Yes”上再按回车，按完对照屏幕确认。
-- `Contains`：用 mod 的 `$.session.messages()` 找消息 id。
-- 环境变量：lumid 构造好后整个传入，适配器只加 mod 需要的 `LUMI_*`。
+- `Contains` 先查本地回执，再用 mod 的 `$.session.messages({as:"api"})` 找消息 id。
+- 环境变量由 lumid 传入，适配器加 `LUMI_BRIDGE` 和 `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`，实例指定配置目录时还设 `CLAUDE_CONFIG_DIR`。
 
 ### 7.2 Codex
 
-- 每个 Codex 实例一个私有的 `codex app-server`（stdio），承载这个实例的所有线程；进程退出就重启并恢复线程。
-- `thread/start` 和 `thread/resume` 的配置覆盖只有三项：`features.multi_agent_v2=false`、`agents.enabled=false`（实例保留原生子代理时都不设）、`mcp_servers.lumi.url=<本线程 URL>`。用点号键追加，不要替换用户已有的 MCP 服务。线程不要用 `ephemeral`，否则不能恢复。
+- 同一实例的线程共用一个私有的 `codex app-server`，进程退出就重启并恢复线程。阶段 0 走 stdio，现在通过私有 Unix 套接字上的 WebSocket 交换 JSON-RPC。
+- `thread/start` 和 `thread/resume` 设 `thread_unload_delay_secs=0`，由总线统一计时。默认设 `features.multi_agent_v2=false` 和 `agents.enabled=false`（实例保留原生子代理时都不设）。接入 Lumi MCP 时追加 `mcp_servers.lumi.url=<本线程 URL>` 和 `mcp_servers.lumi.default_tools_approval_mode="approve"`，保留用户已有的 MCP 服务。指定推理强度时设 `model_reasoning_effort`。线程不要用 `ephemeral`，否则不能恢复。
 - 投递：用户的话是 `turn/start` 的普通 `input`；代理和 Lumi 的话是 `input:[]` 加 `toolOutput{namespace:"lumi", kind:"delegation", output}`；`Steer` 就是在回合进行中调 `turn/start`。
 - 批准和提问是服务端发来的请求，转成 `EvRequest`，`Resolve` 时回复。
-- `Contains`：`thread/read` 读出条目后找消息 id。
+- `Contains` 先查命令回执，普通输入用 `thread/read` 读出条目后找消息 id。
 - 有激活的 goal 时 Codex 会自己开回合，发 `EvTurnStarted{Origin: self}`。
 
 ### 7.3 两者共同
@@ -269,4 +271,4 @@ A、B、C 并行，共同的约定只有 `internal/core`。要改 `internal/core
 **由此定下的两点**
 
 - `Submit` 可能阻塞到 harness 确认输入为止（插话时要等到下一个工具边界），总线不能在消费事件的协程里调用它（已写进 `core`）。
-- Claude 的用户消息正文里没有消息 id，`Contains` 查不到。lumid 恰好在提交后约 100 毫秒内崩溃时，这条消息会重投一次。宁可重复，不要丢；只影响 Claude 的用户消息，代理消息和 Codex 的消息都是恰好一次。
+- 阶段 0 实测中，Claude 的普通用户输入不带 Lumi 消息 id，`Contains` 查不到。提交后到确认落账约有 100 毫秒，期间崩溃可能重投一次。命令和 PTY 输入的回执处理见 4.2。
