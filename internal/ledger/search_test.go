@@ -88,7 +88,7 @@ func TestSearchOnlyMessageBodies(t *testing.T) {
 	at := time.Now().UTC()
 	appendEvents(t, d, "t",
 		core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: "body user", At: at, Markers: []core.MessageID{"m1"}},
-		core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: "body terminal", At: at},
+		core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: "body message", At: at},
 		core.Event{Kind: core.EvMessage, Text: "body interim", At: at, ItemID: "internal"},
 		core.Event{Kind: core.EvMessage, Text: "body final", At: at},
 		core.Event{Kind: core.EvInput, Origin: core.OriginAgent, At: at,
@@ -113,7 +113,7 @@ func TestSearchOnlyMessageBodies(t *testing.T) {
 		{"t", 5, "a", "agent", "other", at, "body first"},
 		{"t", 4, "", "assistant", "", at, "body final"},
 		{"t", 3, "", "assistant", "", at, "body interim"},
-		{"t", 2, "", "user", "", at, "body terminal"},
+		{"t", 2, "", "user", "", at, "body message"},
 		{"t", 1, "m1", "user", "", at, "body user"},
 	}
 	if got := search(t, d, "body", "", 0, 0); !reflect.DeepEqual(got.Hits, want) {

@@ -23,7 +23,7 @@ lumid [--host HOST] status | ls | inbox
 lumid [--host HOST] new [-H INSTANCE] [-C DIR] [-m MODEL] [-e EFFORT] TASK
 lumid [--host HOST] configure THREAD [-m MODEL] [-e EFFORT] [-p ask|edits|auto|full]
 lumid [--host HOST] rename THREAD NAME | pin THREAD [-order N] [-off] | archive THREAD [-off]
-lumid [--host HOST] send THREAD TEXT | log THREAD [-f] | term THREAD
+lumid [--host HOST] send THREAD TEXT | log THREAD [-f]
 lumid [--host HOST] allow|deny REQUEST [REASON] | answer REQUEST ANSWER...
 lumid [--host HOST] interrupt|stop THREAD | budget reset THREAD`
 
@@ -279,11 +279,7 @@ func execute(c *proto.Client, op string, args []string, isRemote bool, out io.Wr
 			break
 		}
 		return logThread(out, c, fs.Arg(0), *follow)
-	case "term":
-		if len(args) != 1 {
-			break
-		}
-		return terminal(out, c, arg.Thread)
+
 	}
 	return errors.New(usage)
 }

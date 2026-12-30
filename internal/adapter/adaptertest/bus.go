@@ -115,16 +115,7 @@ func (h *Thread) Wait(check func(bus.Thread) bool) (bus.Thread, core.Session) {
 			return state, s
 		}
 		if state.Problem != "" || time.Now().After(deadline) {
-			var screen string
-			if s != nil {
-				screen = s.Terminal().Text()
-			}
-			h.Fatalf("unexpected state %+v\n%s", state, screen)
-		}
-		if len(state.Requests) > 0 && state.Requests[0].Kind == core.RequestTrust {
-			if err := h.Resolve(h.Context(), string(h.ID)+"/"+state.Requests[0].ID, core.Resolution{Allow: true}, nil); err != nil {
-				h.Fatal(err)
-			}
+			h.Fatalf("unexpected state %+v", state)
 		}
 		time.Sleep(40 * time.Millisecond)
 	}

@@ -21,7 +21,7 @@ func TestStatusPublicInstances(t *testing.T) {
 	s.SetInstances(map[string]core.Instance{
 		"claude": {Harness: core.HarnessClaude},
 		"codex":  {Harness: core.HarnessCodex},
-		"work": {Harness: fake.Harness, FakeTerminal: true, Name: "Work", Color: "#abcdef",
+		"work": {Harness: fake.Harness, Name: "Work", Color: "#abcdef",
 			Env: map[string]string{"TOKEN": "private"}, Args: []string{"private"}, Binary: "private", ConfigDir: "private"},
 		"fake": {Harness: fake.Harness},
 	}, "work")
@@ -30,7 +30,7 @@ func TestStatusPublicInstances(t *testing.T) {
 		Instances json.RawMessage
 	}
 	must(t, connect(t, s).Call("status", nil, &status))
-	if status.Default != "work" || string(status.Instances) != `[{"id":"claude","harness":"claude","terminal":true},{"id":"codex","harness":"codex","terminal":true},{"id":"fake","harness":"fake","terminal":false},{"id":"work","harness":"fake","name":"Work","color":"#abcdef","terminal":true}]` {
+	if status.Default != "work" || string(status.Instances) != `[{"id":"claude","harness":"claude"},{"id":"codex","harness":"codex"},{"id":"fake","harness":"fake"},{"id":"work","harness":"fake","name":"Work","color":"#abcdef"}]` {
 		t.Fatal("unexpected instance metadata")
 	}
 }
@@ -82,7 +82,7 @@ func TestDraftAndDevicePreferences(t *testing.T) {
 
 func TestListUsesOnlyLoadedSession(t *testing.T) {
 	s, start := sessions(t)
-	session := start(nil)
+	session := start()
 	id := session.Spec.Thread
 	calls := make(chan core.ListQuery, 3)
 	s.List = func(ctx context.Context, q core.ListQuery) (core.Listing, error) {

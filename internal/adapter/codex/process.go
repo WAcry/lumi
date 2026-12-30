@@ -3,19 +3,14 @@ package codex
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/WAcry/lumi/internal/adapter/child"
 )
 
 type object = map[string]any
@@ -32,9 +27,7 @@ type packet struct {
 }
 
 type process struct {
-	server    *child
-	socket    string
-	conn      *websocket.Conn
+	server    *child.Process
 	writeJSON func(any) error
 	wire      chan packet
 	stop      chan struct{}
@@ -44,98 +37,27 @@ type process struct {
 	queue  []packet
 }
 
-func socketPath(home string) (string, error) {
-	if home == "" {
-		return "", errors.New("codex: missing lumid home")
-	}
-	dir, err := filepath.Abs(filepath.Join(home, "run"))
-	if err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, rand.Text()[:10]+".sock")
-	maxBytes := 107 // sun_path includes the trailing NUL.
-	if runtime.GOOS == "darwin" {
-		maxBytes = 103
-	}
-	if len(path) > maxBytes {
-		return "", fmt.Errorf("codex: socket path too long (%d bytes, maximum %d). Choose a shorter LUMI_HOME: %s", len(path), maxBytes, path)
-	}
-	// On Windows only Codex can create run with its required protected DACL.
-	if runtime.GOOS == "windows" {
-		return path, nil
-	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", err
-	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
 func (i *instance) command(args ...string) *exec.Cmd {
 	for _, override := range i.cfg.Args {
 		args = append(args, "-c", override)
 	}
 	cmd := exec.Command(cmp.Or(i.cfg.Binary, "codex"), args...)
 	cmd.Env = append([]string{}, i.env...)
-	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
 	if i.cfg.ConfigDir != "" {
 		cmd.Env = append(cmd.Env, "CODEX_HOME="+i.cfg.ConfigDir)
 	}
 	return cmd
 }
 
-// The URL only supplies the WebSocket handshake. Never dial TCP or use
-// Codex's default control socket, including on a startup failure.
-func dial(ctx context.Context, path, route string) (*websocket.Conn, error) {
-	d := websocket.Dialer{HandshakeTimeout: 2 * time.Second, NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", path)
-	}}
-	conn, resp, err := d.DialContext(ctx, "ws://localhost"+route, nil)
-	if resp != nil {
-		resp.Body.Close()
-	}
-	return conn, err
-}
-
 func (i *instance) launch(ctx context.Context) (*process, error) {
-	path, err := socketPath(i.home)
+	server, err := child.Start(i.command("app-server"))
 	if err != nil {
 		return nil, err
 	}
-	cmd := i.command("app-server", "--listen", "unix://"+path)
-	server, _, err := startChild(cmd, false)
-	if err != nil {
-		return nil, err
-	}
-	p := &process{server: server, socket: path, wire: make(chan packet), stop: make(chan struct{})}
+	p := &process{server: server, wire: make(chan packet), stop: make(chan struct{}), writeJSON: server.WriteJSON}
+	go p.read()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	for {
-		p.conn, err = dial(ctx, path, "/")
-		if err == nil {
-			break
-		}
-		select {
-		case <-server.done:
-			return nil, fmt.Errorf("codex app-server exited before listening on %s: %w", path, err)
-		case <-ctx.Done():
-			server.kill()
-			<-server.done
-			return nil, fmt.Errorf("codex app-server startup: %w (%v)", ctx.Err(), err)
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-	p.writeJSON = func(v any) error {
-		p.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		if err := p.conn.WriteJSON(v); err != nil {
-			p.conn.Close()
-			return err
-		}
-		return nil
-	}
-	go p.read()
 	// 0.180 gates named permission profiles, thread/settings/update and
 	// the reviewer in config/read on experimentalApi.
 	err = p.call(ctx, "initialize", object{"clientInfo": object{"name": "lumi", "version": "0"},
@@ -152,10 +74,10 @@ func (i *instance) launch(ctx context.Context) (*process, error) {
 
 func (p *process) read() {
 	defer close(p.wire)
+	decoder := json.NewDecoder(p.server.Stdout)
 	for {
 		var msg packet
-		// ReadJSON reassembles continuation frames, including large thread/read replies.
-		if err := p.conn.ReadJSON(&msg); err != nil {
+		if err := decoder.Decode(&msg); err != nil {
 			p.err = fmt.Errorf("codex app-server: %w", err)
 			return
 		}
@@ -169,21 +91,9 @@ func (p *process) read() {
 
 func (p *process) close() {
 	close(p.stop)
-	p.conn.Close()
+	p.server.Close()
 	for range p.wire {
 	}
-	select {
-	case <-p.server.done:
-	default:
-		p.shutdown()
-		select {
-		case <-p.server.done:
-		case <-time.After(2 * time.Second):
-			p.server.kill()
-			<-p.server.done
-		}
-	}
-	os.Remove(p.socket)
 }
 
 func (p *process) send(v object) error { return p.writeJSON(v) }

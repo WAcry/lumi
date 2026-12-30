@@ -14,7 +14,7 @@ import (
 	"github.com/WAcry/lumi/internal/ledger"
 )
 
-// Client answers heartbeats even when the CLI is waiting for terminal input.
+// Client answers heartbeats independently of calls and subscriptions.
 // Use one reader (Call or Next) at a time. Unrelated frames survive a Call.
 type Client struct {
 	*stream
@@ -154,7 +154,6 @@ func (c *Client) Index() (bus.Index, error) {
 		}
 	}
 }
-func (c *Client) Keys(channel uint32, p []byte) error { return c.send(Frame{channel, p}) }
 
 func (c *Client) Call(op string, args, result any) error {
 	return c.CallID(string(core.NewMessageID()), op, args, result)

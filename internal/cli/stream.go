@@ -1,15 +1,12 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/proto"
-	"golang.org/x/term"
 )
 
 func logThread(out io.Writer, c *proto.Client, id string, follow bool) error {
@@ -109,73 +106,4 @@ func logThread(out io.Writer, c *proto.Client, id string, follow bool) error {
 			return err
 		}
 	}
-}
-func terminal(out io.Writer, c *proto.Client, id core.ThreadID) error {
-	var ch uint32
-	if err := c.Call("term.open", proto.CommandArgs{Thread: id}, &ch); err != nil {
-		return err
-	}
-	fd := int(os.Stdin.Fd())
-	if term.IsTerminal(fd) {
-		state, err := term.MakeRaw(fd)
-		if err != nil {
-			return err
-		}
-		defer term.Restore(fd, state)
-		if cols, rows, err := term.GetSize(fd); err == nil {
-			if err = c.Call("term.resize", proto.CommandArgs{Channel: ch, Cols: cols, Rows: rows}, nil); err != nil {
-				return err
-			}
-		}
-	}
-	done := make(chan error, 2)
-	go func() {
-		buf := make([]byte, 4096)
-		for {
-			n, err := os.Stdin.Read(buf)
-			data := buf[:n]
-			i := bytes.IndexByte(data, 0x1d)
-			if i >= 0 {
-				data = data[:i]
-			}
-			if len(data) > 0 {
-				if writeErr := c.Keys(ch, data); writeErr != nil {
-					done <- writeErr
-					return
-				}
-			}
-			if i >= 0 || err == io.EOF {
-				done <- nil
-				return
-			}
-			if err != nil {
-				done <- err
-				return
-			}
-		}
-	}()
-	go func() {
-		for {
-			f, err := c.Next()
-			if err != nil {
-				done <- err
-				return
-			}
-			if f.Channel == 0 {
-				var p proto.Packet
-				if json.Unmarshal(f.Data, &p) == nil && p.Channel == ch && p.Error != nil {
-					done <- p.Error
-					return
-				}
-			}
-			if f.Channel == ch {
-				if _, err = out.Write(f.Data); err != nil {
-					done <- err
-					return
-				}
-			}
-		}
-	}()
-	// This connection owns exactly one terminal. Closing it releases the channel.
-	return <-done
 }

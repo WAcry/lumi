@@ -15,8 +15,7 @@ import (
 // machine a thread lives on is stored next to it, not encoded in the id.
 type ThreadID string
 
-// MessageID is "msg_" followed by a ULID. It is also the marker Lumi embeds in
-// delivered text, so a restarted lumid can tell whether a harness already
+// MessageID is "msg_" followed by a ULID. Adapters use it so a restarted lumid can tell whether a harness already
 // received a message.
 type MessageID string
 

@@ -1,4 +1,4 @@
-// Package codex drives a private Codex app-server over a Unix socket.
+// Package codex drives a private Codex app-server over stdio.
 package codex
 
 import (
@@ -19,13 +19,12 @@ import (
 )
 
 type adapter struct {
-	home      string
 	mu        sync.Mutex
 	instances map[string]*instance
 }
 
-func New(home string) core.Adapter {
-	return &adapter{home: home, instances: make(map[string]*instance)}
+func New() core.Adapter {
+	return &adapter{instances: make(map[string]*instance)}
 }
 
 func (*adapter) Harness() core.Harness { return core.HarnessCodex }
@@ -33,7 +32,6 @@ func (*adapter) Harness() core.Harness { return core.HarnessCodex }
 // One loop owns the process, its RPCs and all mutable session state. Model
 // turns run concurrently in Codex. No RPC waits for a turn to finish.
 type instance struct {
-	home     string
 	cfg      core.Instance
 	env      []string
 	ops      chan func()
@@ -56,7 +54,7 @@ func (a *adapter) instance(spec core.SessionSpec) *instance {
 		}
 	}
 	i := &instance{
-		home: a.home, cfg: spec.Instance, env: slices.Clone(spec.Env),
+		cfg: spec.Instance, env: slices.Clone(spec.Env),
 		ops: make(chan func()), sessions: make(map[string]*session),
 	}
 	a.instances[id] = i
@@ -107,11 +105,8 @@ func (i *instance) run() {
 
 func (i *instance) restart() {
 	cause := i.proc.err
-	i.proc.server.kill()
-	<-i.proc.server.done
 	i.proc.close()
 	for _, s := range i.sessions {
-		s.term.close()
 		s.interrupted(cause)
 		s.emit(core.Event{Kind: core.EvNotice, Text: cause.Error() + ". Restarting Codex."})
 	}
@@ -132,21 +127,18 @@ type session struct {
 	spec     core.SessionSpec
 	events   chan core.Event
 
-	term         tui
-	pendingStart bool
-	turn         string
-	reviewID     string // interrupt target: outer review until the delegate starts
-	active       bool
-	commands     map[string]bool // running commandExecution items, across turn boundaries
-	background   atomic.Bool
-	last         string
-	offsets      map[string]int
-	seen         map[string]bool // native user items already recorded this turn
-	inputs       []*submission
-	requests     map[string]*request
-	usage        core.Usage
-	effective    core.Settings
-	servers      map[string]string
+	turn       string
+	reviewID   string // interrupt target: outer review until the delegate starts
+	active     bool
+	commands   map[string]bool // running commandExecution items, across turn boundaries
+	background atomic.Bool
+	last       string
+	offsets    map[string]int
+	inputs     []*submission
+	requests   map[string]*request
+	usage      core.Usage
+	effective  core.Settings
+	servers    map[string]string
 }
 
 func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
@@ -252,10 +244,8 @@ func (s *session) open(ctx context.Context) error {
 		s.spec.NativeID = id
 	}
 	s.instance.sessions[id] = s
-	// A replacement app-server cannot own the old process's terminals.
 	clear(s.commands)
 	s.background.Store(false)
-	s.term.bind(s.instance, s.instance.proc.socket, id, spec.Cwd)
 	s.servers = make(map[string]string)
 	s.effective = result.settings()
 	s.emit(core.Event{Kind: core.EvReady})
@@ -265,7 +255,6 @@ func (s *session) open(ctx context.Context) error {
 func (s *session) NativeID() string          { return s.spec.NativeID }
 func (s *session) Busy() bool                { return s.background.Load() }
 func (s *session) Events() <-chan core.Event { return s.events }
-func (s *session) Terminal() core.Terminal   { return &s.term }
 
 func (s *session) emit(e core.Event) {
 	if e.Kind == core.EvReady || e.Kind == core.EvTurnStarted {
@@ -419,7 +408,6 @@ func (s *session) Close(ctx context.Context) error {
 	// A sibling's RPC may occupy the loop longer than the shutdown grace
 	// period. Never abandon our slot in sessions: a queued resume needs it.
 	err := s.do(context.WithoutCancel(ctx), func(p *process) error {
-		s.term.close()
 		if ctx.Err() != nil {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
@@ -442,7 +430,6 @@ func (s *session) Close(ctx context.Context) error {
 }
 
 func (s *session) exit(err error) {
-	s.term.close()
 	delete(s.instance.sessions, s.NativeID())
 	s.interrupted(errClosed)
 	e := core.Event{Kind: core.EvExited}

@@ -244,39 +244,6 @@ func TestDelta(t *testing.T) {
 	}
 }
 
-type screen struct {
-	out      chan []byte
-	attached chan struct{}
-}
-
-func (s screen) Attach() ([]byte, <-chan []byte, func(), error) {
-	s.attached <- struct{}{}
-	return []byte("screen"), s.out, func() {}, nil
-}
-func (screen) Write(p []byte) (int, error) { return len(p), nil }
-func (screen) Resize(int, int) error       { return nil }
-func (screen) Text() string                { return "screen" }
-func TestTerminalOverflow(t *testing.T) {
-	scr := screen{make(chan []byte), make(chan struct{}, 2)}
-	term := &terminal{term: scr, done: make(chan struct{}), ready: make(chan struct{}, 1)}
-	p := &peer{stream: &stream{done: make(chan struct{})}, low: make(chan *terminal, 1)}
-	must(t, term.subscribe())
-	go term.pump(p)
-	defer term.close()
-	<-scr.attached
-	scr.out <- make([]byte, terminalLimit+1)
-	select {
-	case <-scr.attached:
-	case <-time.After(time.Second):
-		t.Fatal("no repaint")
-	}
-	// The pump has replaced the pending output before accepting the next bytes.
-	scr.out <- []byte{}
-	if got := string((<-p.low).pop().Data); got != "screen" {
-		t.Fatal(len(got))
-	}
-}
-
 func TestClientHeartbeatTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client, server := net.Pipe()
@@ -293,60 +260,6 @@ func TestClientHeartbeatTimeout(t *testing.T) {
 			t.Fatal("no disconnect", err)
 		}
 	})
-}
-
-func TestTerminalPreventsIdleUnload(t *testing.T) {
-	for _, last := range []string{"close", "disconnect"} {
-		t.Run(last, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				db, err := ledger.Open(":memory:")
-				must(t, err)
-				t.Cleanup(func() { db.Close() })
-				s := NewServer(db)
-				const delay = 500 * time.Millisecond
-				a := &fake.Adapter{Echo: true}
-				inst := core.Instance{Harness: fake.Harness, FakeTerminal: true}
-				s.Bus, err = bus.Open(db, bus.Config{
-					Default: "fake", Instances: map[string]core.Instance{"fake": inst},
-					IdleUnload: delay, Publish: s.Publish, Clear: s.Clear,
-					Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
-						session, err := a.Open(ctx, core.SessionSpec{Thread: th.ID, Instance: inst, NativeID: th.NativeID})
-						return session, nil, err
-					},
-				})
-				must(t, err)
-				t.Cleanup(s.Bus.Close)
-				c1, c2 := connect(t, s), connect(t, s)
-				var id core.ThreadID
-				must(t, c1.Call("thread.create", bus.Spawn{Task: "terminal"}, &id))
-				synctest.Wait()
-				checkLoaded := func(d time.Duration, want bool) {
-					t.Helper()
-					time.Sleep(d)
-					synctest.Wait()
-					if th := s.Bus.Index().Threads[0]; th.Loaded != want || th.State != ledger.Idle {
-						t.Fatalf("want loaded=%t, got %+v", want, th)
-					}
-				}
-				checkLoaded(delay/2, true)
-				var ch1, ch2 uint32
-				must(t, c1.Call("term.open", CommandArgs{Thread: id}, &ch1))
-				must(t, c2.Call("term.open", CommandArgs{Thread: id}, &ch2))
-				subscribe(t, c1, "thread/"+string(id), nil)
-				checkLoaded(2*delay, true)
-				must(t, c1.Call("term.close", CommandArgs{Channel: ch1}, nil))
-				checkLoaded(2*delay, true)
-				if last == "close" {
-					must(t, c2.Call("term.close", CommandArgs{Channel: ch2}, nil))
-				} else {
-					c2.Close()
-				}
-				synctest.Wait()
-				checkLoaded(delay-time.Millisecond, true)
-				checkLoaded(time.Millisecond, false) // c1 is still subscribed
-			})
-		})
-	}
 }
 
 func TestDedupeExpiryAndServerRestart(t *testing.T) {

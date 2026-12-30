@@ -76,13 +76,11 @@ func TestIdleUnloadDisabled(t *testing.T) {
 	})
 }
 
-func TestIdleUnloadLoadAndQuota(t *testing.T) {
+func TestIdleUnloadQuota(t *testing.T) {
 	run(t, func(r *rig) {
 		r.cfg.IdleUnload = idleDelay
 		id, s, _ := r.begin(User, "")
 		done(s, "")
-		r.after(time.Minute, id, true)
-		check(r.T, r.Load(id, "terminal"))
 		r.after(time.Minute, id, true)
 		s.Emit(core.Event{Kind: core.EvUsage, InstanceWide: true})
 		r.after(time.Minute, id, false)
@@ -110,8 +108,8 @@ func TestIdleUnloadGuards(t *testing.T) {
 		r.after(5*time.Hour, id, true)
 		s.Emit(core.Event{Kind: core.EvRequestResolved, Request: q})
 		r.after(time.Minute, id, true)
-		s.Emit(core.Event{Kind: core.EvState, State: core.StateBlocked})
-		r.after(5*time.Hour, id, true)
+		s.Emit(core.Event{Kind: core.EvState, State: core.StateBusy})
+		r.after(time.Hour, id, true)
 		s.Emit(core.Event{Kind: core.EvState, State: core.StateIdle})
 		r.after(idleDelay-time.Second, id, true)
 		r.after(time.Second, id, false)
@@ -174,27 +172,12 @@ func (r *rig) idleProbe(closing, release chan struct{}) *atomic.Bool {
 	busy := new(atomic.Bool)
 	r.cfg.IdleUnload = idleDelay
 	r.cfg.Open = func(ctx context.Context, t Thread) (core.Session, func(), error) {
-		s, err := r.adapter.Open(ctx, core.SessionSpec{Thread: t.ID, NativeID: t.NativeID, Instance: core.Instance{FakeTerminal: true}})
+		s, err := r.adapter.Open(ctx, core.SessionSpec{Thread: t.ID, NativeID: t.NativeID})
 		wrapped := idleSession{s, busy, closing, release}
 		closing, release = nil, nil
 		return wrapped, nil, err
 	}
 	return busy
-}
-
-func TestIdleUnloadTerminal(t *testing.T) {
-	run(t, func(r *rig) {
-		r.idleProbe(nil, nil)
-		id, s, _ := r.begin(User, "")
-		done(s, "")
-		r.after(time.Minute, id, true)
-		_, release, err := r.Terminal(id)
-		check(r.T, err)
-		r.after(5*time.Hour, id, true)
-		release()
-		r.after(idleDelay-time.Second, id, true)
-		r.after(time.Second, id, false)
-	})
 }
 
 func TestIdleUnloadBackground(t *testing.T) {
@@ -241,44 +224,23 @@ func TestIdleUnloadAtSend(t *testing.T) {
 }
 
 func TestWorkDuringIdleClose(t *testing.T) {
-	for _, op := range []string{"send", "load"} {
-		t.Run(op, func(t *testing.T) {
-			run(t, func(r *rig) {
-				closing, release := make(chan struct{}), make(chan struct{})
-				r.idleProbe(closing, release)
-				id, old, _ := r.begin(User, "")
-				done(old, "")
-				r.after(idleDelay, id, false)
-				<-closing
-				var marker core.MessageID
-				if op == "send" {
-					marker = r.send(User, id, "during close")
-				} else {
-					if _, _, err := r.Terminal(id); err == nil || err.Error() != "session not loaded" {
-						r.Fatal("expected terminal reload signal", err)
-					}
-					check(r.T, r.Load(id, "load"))
-					check(r.T, r.Load(id, "again"))
-				}
-				synctest.Wait()
-				if len(r.adapter.Opened) != 0 {
-					r.Fatal("opened before Close returned")
-				}
-				close(release)
-				s := r.ready(id)
-				if s.Spec.NativeID != old.NativeID() {
-					r.Fatal("lost native ID")
-				}
-				if op == "send" {
-					r.deliveredOnce(s, marker)
-				} else {
-					r.quiet(s)
-					_, releaseTerminal, err := r.Terminal(id)
-					check(r.T, err)
-					releaseTerminal()
-					r.after(idleDelay, id, false)
-				}
-			})
-		})
-	}
+	run(t, func(r *rig) {
+		closing, release := make(chan struct{}), make(chan struct{})
+		r.idleProbe(closing, release)
+		id, old, _ := r.begin(User, "")
+		done(old, "")
+		r.after(idleDelay, id, false)
+		<-closing
+		marker := r.send(User, id, "during close")
+		synctest.Wait()
+		if len(r.adapter.Opened) != 0 {
+			r.Fatal("opened before Close returned")
+		}
+		close(release)
+		s := r.ready(id)
+		if s.Spec.NativeID != old.NativeID() {
+			r.Fatal("lost native ID")
+		}
+		r.deliveredOnce(s, marker)
+	})
 }

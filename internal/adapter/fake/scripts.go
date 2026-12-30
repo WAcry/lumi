@@ -51,9 +51,7 @@ func (s *Session) script(ctx context.Context, prompt string) bool {
 	case "script:approve":
 		q.Kind, q.Tool = core.RequestPermission, "commandExecution"
 		q.Title, q.Detail = "Shell: npm test", "验证运费计算的边界条件，运行项目的本地测试。"
-	case "script:trust":
-		q.Kind, q.Title = core.RequestTrust, "信任此工作目录？"
-		q.Detail = s.Spec.Cwd
+
 	case "script:ask":
 		q.Kind, q.Title = core.RequestQuestion, "发布设置"
 		q.Questions = []core.Question{

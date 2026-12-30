@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,7 +20,6 @@ import (
 )
 
 func TestClaudeSettingsReset(t *testing.T) {
-	t.Setenv("LUMI_LIVE_E2E", "0")
 	h := setup(t)
 	h.spec.Settings = core.Settings{Model: "opus", Effort: "high"}
 	h.spec.Instance.Args = append(h.spec.Instance.Args, "--permission-mode", "manual")
@@ -73,7 +71,6 @@ func TestClaudeSettingsReset(t *testing.T) {
 }
 
 func TestClaudeLumiTools(t *testing.T) {
-	t.Setenv("LUMI_LIVE_E2E", "0")
 	h := setup(t)
 	db, err := ledger.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -144,7 +141,6 @@ func TestClaudeLumiTools(t *testing.T) {
 }
 
 func TestClaudeIdleResume(t *testing.T) {
-	t.Setenv("LUMI_LIVE_E2E", "0")
 	h := setup(t)
 	var continued atomic.Bool
 	h.observe = func(body string) {
@@ -161,7 +157,6 @@ func TestClaudeIdleResume(t *testing.T) {
 }
 
 func TestClaudeBackground(t *testing.T) {
-	t.Setenv("LUMI_LIVE_E2E", "0")
 	h := setup(t)
 	h.open()
 	h.submit(core.Input{Origin: core.OriginUser, Text: "LUMI_BACKGROUND_TEST"})
@@ -178,105 +173,15 @@ func TestClaudeBackground(t *testing.T) {
 	if e.Tool.Status != "ok" {
 		t.Fatal(e.Tool)
 	}
-	h.wait(core.EvBackground) // emitted by Stop, separately from the mod's tool result
 	h.finish()
 	if !h.Session.(core.BackgroundWork).Busy() {
-		t.Fatal("Stop did not report the background shell")
+		t.Fatal("background shell not reported")
 	}
-}
-
-func TestClaudeNativeSession(t *testing.T) {
-	t.Setenv("LUMI_LIVE_E2E", "0")
-	h := setup(t)
-	cmd, err := command(h.spec, sessionID(), "mod", "http://127.0.0.1/")
-	if err != nil || !slices.Contains(cmd.Environ(), "CLAUDE_CODE_DISABLE_AGENT_VIEW=1") {
-		t.Fatal("Agent View not disabled", err)
+	if start := h.wait(core.EvTurnStarted); start.Origin != core.OriginSelf {
+		t.Fatal(start)
 	}
-	r := adaptertest.Start(t, h.adapter, h.spec, "first")
-	s := r.Idle(1).(*session)
-	before := s.NativeID()
-	inventory, err := s.send(t.Context(), &call{Query: "list"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range inventory.Inventory.Commands {
-		if c.Name == "bg" {
-			t.Fatal("/bg still available")
-		}
-	}
-	if _, err := s.term.Write([]byte("\x1b[D")); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(400 * time.Millisecond)
-	if !strings.Contains(s.term.Text(), "first") {
-		t.Fatal("left arrow left the conversation", s.term.Text())
-	}
-	if _, err := s.checkComposer(t.Context(), ""); err != nil {
-		t.Fatal("composer unavailable after left arrow", err)
-	}
-	if err := s.paste("/clear"); err != nil {
-		t.Fatal(err)
-	}
-	state, _ := r.Wait(func(t bus.Thread) bool { return t.NativeID != "" && t.NativeID != before })
-	current := state.NativeID
-	if current != s.NativeID() {
-		t.Fatal("native session mismatch")
-	}
-	t.Log("clear", before, current)
-	var notice bool
-	for _, e := range r.History() {
-		if e.Kind == core.EvNotice && strings.Contains(e.Text, current) {
-			notice = true
-		}
-	}
-	if !notice {
-		t.Fatal("no notice for session change")
-	}
-	r.Restart(New(t.TempDir()))
-	r.Say("after restart")
-	s = r.Idle(2).(*session)
-	if s.NativeID() != current {
-		t.Fatal("resumed original session")
-	}
-	if err := s.paste("/exit"); err != nil {
-		t.Fatal(err)
-	}
-	state, _ = r.Wait(func(t bus.Thread) bool { return !t.Loaded })
-	if state.State != ledger.Idle || state.Problem != "" {
-		t.Fatal(state)
-	}
-	r.Say("after exit")
-	s = r.Idle(3).(*session)
-	if s.NativeID() != current {
-		t.Fatal("did not resume after /exit")
-	}
-	if err := s.paste("/resume " + before); err != nil {
-		t.Fatal(err)
-	}
-	r.Wait(func(t bus.Thread) bool { return t.NativeID == before })
-	if s.NativeID() != before {
-		t.Fatal("no resume")
-	}
-	if err := s.paste("/bg"); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(s.term.Text(), "Unknown command: /bg"); {
-		if time.Now().After(deadline) {
-			t.Fatal("expected /bg to be unavailable", s.term.Text())
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if _, err := s.checkComposer(t.Context(), ""); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if _, err := s.term.Write([]byte{3}); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	state, _ = r.Wait(func(t bus.Thread) bool { return !t.Loaded })
-	if state.State != ledger.Idle || state.Problem != "" {
-		t.Fatal("Ctrl+C did not cleanly unload the session", state)
+	h.finish()
+	if h.Session.(core.BackgroundWork).Busy() {
+		t.Fatal("stale background work")
 	}
 }

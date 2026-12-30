@@ -24,7 +24,6 @@ type live struct {
 	cancel    context.CancelFunc
 	session   core.Session
 	resolving map[string]bool
-	terminals int
 	progress
 }
 
@@ -58,9 +57,7 @@ func (c *change) edit(l *live) *progress {
 
 func clearSession(t *Thread) {
 	t.Loaded = false
-	t.LoadRequested = false
 	t.Requests = nil
-	t.Blocked = false
 }
 
 func (b *Bus) scheduleUnload(c *change, t *Thread) {
@@ -80,38 +77,6 @@ func (b *Bus) unload(id ID) {
 	}
 }
 
-// Load requests a process, without creating a message or resetting wake or
-// interrupt policies. The normal planner owns the slot until EvReady.
-func (b *Bus) Load(id ID, cmd string) error {
-	return b.update(func(c *change) error {
-		t, ok := c.Threads[id]
-		if !ok {
-			return errors.New("unknown thread")
-		}
-		if t.State == ledger.Stopped {
-			return errors.New("thread stopped")
-		}
-		if l := b.live[id]; t.Loaded && l != nil {
-			// Give an explicit load a full interval to open its terminal
-			// even if the previous deadline is due in this transaction.
-			c.edit(l).idleSince = time.Time{}
-		}
-		if !t.Loaded && b.live[id] == nil && t.State != ledger.Queued {
-			if t.State == ledger.Failed {
-				// Retrying uncertain delivery requires explicit user input.
-				t.RetryHeld = slices.ContainsFunc(c.Pending, func(m Message) bool {
-					return m.To == id && (m.State == ledger.Stored || m.State == ledger.Delivering)
-				})
-				t.State, t.Problem = ledger.Idle, ""
-			}
-			t.LoadRequested = true
-			c.Threads[id] = t
-		}
-		c.cmd, c.result = cmd, true
-		return nil
-	})
-}
-
 // plan reserves slots and writes delivering markers in the same transaction as
 // the change that made the work runnable. Running counts turns, not processes.
 func (b *Bus) plan(c *change) time.Time {
@@ -125,8 +90,7 @@ func (b *Bus) plan(c *change) time.Time {
 	for _, t := range ordered(c.State) {
 		id := t.ID
 		l := b.live[id]
-		if t.State == ledger.Stopped || t.State == ledger.Failed || t.Blocked || len(t.Requests) > 0 ||
-			t.RetryHeld && !t.LoadRequested {
+		if t.State == ledger.Stopped || t.State == ledger.Failed || len(t.Requests) > 0 {
 			continue
 		}
 		// A clean exit can unblock pending input. Plan against the new
@@ -158,12 +122,12 @@ func (b *Bus) plan(c *change) time.Time {
 			continue // A live submit waits for EvInput.
 		}
 		batch, due := c.batch(t)
-		if !t.LoadRequested && len(batch) == 0 && len(uncertain) == 0 {
+		if len(batch) == 0 && len(uncertain) == 0 {
 			continue
 		}
 		auto := len(batch) > 0 && c.Pending[batch[0]].From != User
 		root := c.Threads[t.Root]
-		if !t.LoadRequested && auto && len(uncertain) == 0 && root.Wakes >= b.cfg.Budget {
+		if auto && len(uncertain) == 0 && root.Wakes >= b.cfg.Budget {
 			root.Paused = true
 			c.Threads[root.ID] = root
 			if t.State == ledger.Starting || t.State == ledger.Queued {
@@ -218,11 +182,7 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 			continue
 		}
 		if m.From == User {
-			// Claude expands attachments only at the idle prompt.
-			attachments := t.Harness == core.HarnessClaude && slices.ContainsFunc(m.Parts, func(p core.Part) bool {
-				return p.Kind == core.PartFile || p.Kind == core.PartDirectory || p.Kind == core.PartImage
-			})
-			if !busy || m.Urgent && !attachments {
+			if !busy || m.Urgent {
 				return []int{i}, time.Time{}
 			}
 			continue
@@ -332,7 +292,7 @@ func (b *Bus) start(t Thread, markers []core.MessageID) {
 	ctx, cancel := context.WithCancel(b.ctx)
 	l := &live{ctx: ctx, cancel: cancel, resolving: make(map[string]bool), progress: progress{recover: markers}}
 	b.live[t.ID] = l
-	// The ledger can accept a load or delivery as soon as unload commits.
+	// The ledger can accept a delivery as soon as unload commits.
 	// Wait outside the bus lock before reopening the same native ID.
 	previous := b.finishing[t.ID]
 	finished := make(chan struct{})

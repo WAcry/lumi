@@ -121,18 +121,6 @@ func (i *instance) dispatch(msg packet) {
 
 func (s *session) notify(method string, n notification) {
 	e := core.Event{TurnID: n.TurnID, ItemID: n.ItemID}
-	// turn/started has an empty items array. For an unclaimed turn the
-	// first item distinguishes a TUI message from an autonomous goal.
-	if s.pendingStart {
-		switch method {
-		case "item/started", "item/completed":
-			if n.TurnID == s.turn {
-				s.beginTurn(n.Item)
-			}
-		case "item/agentMessage/delta", "turn/completed", "error":
-			s.beginTurn(item{})
-		}
-	}
 	switch method {
 	case "item/commandExecution/outputDelta", "item/commandExecution/terminalInteraction":
 		if s.turn == "" && s.commands[n.ItemID] {
@@ -149,12 +137,18 @@ func (s *session) notify(method string, n notification) {
 			return
 		}
 		s.turn = n.Turn.ID
-		s.pendingStart = true
+		origin := core.OriginSelf
+		for _, sub := range s.inputs {
+			if sub.turn == s.turn || (sub.command && sub.turn == "") {
+				origin = sub.Origin
+				break
+			}
+		}
+		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: origin})
 		for k, sub := range s.inputs {
 			if !sub.command || (sub.turn != "" && sub.turn != s.turn) {
 				continue
 			}
-			s.beginTurn(item{})
 			s.inputs = slices.Delete(s.inputs, k, k+1)
 			for _, id := range sub.Markers {
 				if err := os.WriteFile(s.receipt(id), []byte("confirmed"), 0600); err != nil {
@@ -165,9 +159,6 @@ func (s *session) notify(method string, n notification) {
 			s.emit(core.Event{Kind: core.EvInput, Origin: sub.Origin, Text: sub.Text, Markers: sub.Markers, TurnID: s.turn})
 			sub.ack <- nil
 			return
-		}
-		if len(n.Turn.Items) > 0 {
-			s.beginTurn(n.Turn.Items[0])
 		}
 		return
 	case "turn/completed":
@@ -191,8 +182,8 @@ func (s *session) notify(method string, n notification) {
 		s.offsets[n.ItemID] += len(n.Delta)
 	case "item/started", "item/completed":
 		it := n.Item
-		// 0.180 starts the outer review with this item, even for a TUI
-		// review. Keep its ID for the ledger through turn/completed.
+		// 0.180 starts the outer review with this item. Keep its ID
+		// for the ledger through turn/completed.
 		if it.Type == "enteredReviewMode" && method == "item/started" {
 			s.notify("turn/started", notification{Turn: turn{ID: n.TurnID, Items: []item{it}}})
 			s.reviewID = n.TurnID
@@ -200,7 +191,7 @@ func (s *session) notify(method string, n notification) {
 		}
 		e.ItemID = it.ID
 		done := method == "item/completed"
-		// Unified exec can complete a PTY long after its turn ended. Match
+		// Unified exec can finish a command long after its turn ended. Match
 		// by call ID, even if another turn has since started.
 		if it.Type == "commandExecution" && it.ID != "" {
 			if done {
@@ -267,61 +258,6 @@ func (s *session) notify(method string, n notification) {
 	s.emit(e)
 }
 
-func (s *session) beginTurn(it item) {
-	if !s.pendingStart {
-		return
-	}
-	s.pendingStart = false
-	// A concurrent Lumi steer can share the TUI turn id. Only the
-	// client message id establishes ownership of a userMessage.
-	for _, sub := range s.inputs {
-		if sub.turn != s.turn && !(sub.command && sub.turn == "") {
-			continue
-		}
-		if it.Type == "userMessage" && (sub.Origin != core.OriginUser || sub.clientID != it.ClientID) {
-			continue
-		}
-		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: sub.Origin})
-		return // item/completed confirms Lumi deliveries.
-	}
-	if it.Type != "userMessage" {
-		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: core.OriginSelf})
-		return
-	}
-	s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: core.OriginUser})
-	s.native(it)
-}
-
-// native records a person's message typed in another client, such as the
-// Codex TUI, once per item id. It may open a turn or steer a running one.
-func (s *session) native(it item) {
-	if it.ID == "" || s.seen[it.ID] {
-		return
-	}
-	var parts []struct{ Type, Text string }
-	if json.Unmarshal(it.Content, &parts) != nil {
-		return
-	}
-	var text []string
-	for _, part := range parts {
-		if part.Type == "text" {
-			text = append(text, part.Text)
-		}
-	}
-	s.mark(it.ID)
-	s.emit(core.Event{Kind: core.EvInput, TurnID: s.turn, ItemID: it.ID, Origin: core.OriginUser, Text: strings.Join(text, "\n")})
-}
-
-func (s *session) mark(id string) {
-	if id == "" {
-		return
-	}
-	if s.seen == nil {
-		s.seen = make(map[string]bool)
-	}
-	s.seen[id] = true
-}
-
 func (s *session) confirm(e core.Event, it item) {
 	text, delegation := it.delegation()
 	for k, sub := range s.inputs {
@@ -336,21 +272,12 @@ func (s *session) confirm(e core.Event, it item) {
 			continue
 		}
 		s.inputs = slices.Delete(s.inputs, k, k+1)
-		s.mark(it.ID)
 		e.Kind, e.Origin, e.Markers, e.Text = core.EvInput, sub.Origin, sub.Markers, sub.Text
 		s.emit(e)
 		sub.ack <- nil
 		return
 	}
-	// Not Lumi's: a steer typed in the TUI while the turn was running.
-	if it.Type != "userMessage" || s.reviewID != "" || s.turn == "" || e.TurnID != s.turn {
-		return
-	}
-	if !slices.ContainsFunc(s.inputs, func(sub *submission) bool {
-		return sub.clientID != "" && sub.clientID == it.ClientID
-	}) {
-		s.native(it)
-	}
+
 }
 
 func (s *session) reset(turnID string, cause error) {
@@ -367,11 +294,9 @@ func (s *session) reset(turnID string, cause error) {
 	s.turn, s.last, s.active = "", "", false
 	s.reviewID = ""
 	clear(s.offsets)
-	clear(s.seen)
 }
 
 func (s *session) interrupted(cause error) {
-	s.beginTurn(item{})
 	e := core.Event{Kind: core.EvTurnCompleted, TurnID: s.turn, Outcome: core.OutcomeInterrupted, Text: s.last}
 	s.reset("", cause)
 	if e.TurnID != "" {

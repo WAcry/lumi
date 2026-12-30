@@ -17,12 +17,10 @@ import (
 
 type controlledSession struct {
 	*fake.Session
-	term      core.Terminal
 	resolving chan context.Context
 	release   chan struct{}
 }
 
-func (s *controlledSession) Terminal() core.Terminal { return s.term }
 func (s *controlledSession) Resolve(ctx context.Context, id string, r core.Resolution) error {
 	if s.resolving != nil {
 		s.resolving <- ctx
@@ -34,18 +32,17 @@ func (s *controlledSession) Resolve(ctx context.Context, id string, r core.Resol
 	}
 	return s.Session.Resolve(ctx, id, r)
 }
-func sessions(t *testing.T) (*Server, func(core.Terminal) *controlledSession) {
+func sessions(t *testing.T) (*Server, func() *controlledSession) {
 	opened := make(chan *controlledSession, 1)
 	s := setupWithSession(t, func(session *fake.Session) core.Session {
 		v := &controlledSession{Session: session}
 		opened <- v
 		return v
 	})
-	return s, func(term core.Terminal) *controlledSession {
+	return s, func() *controlledSession {
 		_, err := s.Bus.Create(bus.User, bus.Spawn{Task: "test"}, "")
 		must(t, err)
 		v := <-opened
-		v.term = term
 		v.Emit(core.Event{Kind: core.EvReady})
 		select {
 		case in := <-v.Inputs:
@@ -68,153 +65,9 @@ func waitFor(t *testing.T, f func() bool) {
 	}
 }
 
-type keyScreen struct {
-	screen
-	keys    chan string
-	release chan struct{}
-}
-
-func newScreen() *keyScreen {
-	return &keyScreen{screen: screen{make(chan []byte), make(chan struct{}, 4)}, keys: make(chan string, 4)}
-}
-func (s *keyScreen) Write(p []byte) (int, error) {
-	s.keys <- string(p)
-	if s.release != nil {
-		<-s.release
-	}
-	return len(p), nil
-}
-
-type slowResize struct {
-	*keyScreen
-	started chan struct{}
-}
-
-func (s *slowResize) Resize(int, int) error {
-	close(s.started)
-	<-s.release
-	return nil
-}
-
-func TestServeStopsWithBlockedTerminal(t *testing.T) {
-	s, start := sessions(t)
-	scr := &slowResize{newScreen(), make(chan struct{})}
-	scr.release = make(chan struct{})
-	defer close(scr.release)
-	v := start(scr)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	must(t, err)
-	defer ln.Close()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, ln) }()
-	conn, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
-	must(t, err)
-	defer conn.Close()
-	must(t, conn.SetDeadline(time.Now().Add(4*time.Second)))
-	c, err := Connect(conn)
-	must(t, err)
-	defer c.Close()
-	var ch uint32
-	must(t, c.Call("term.open", CommandArgs{Thread: v.Spec.Thread}, &ch))
-	must(t, c.Keys(ch, []byte("blocked")))
-	select {
-	case <-scr.keys:
-	case <-time.After(time.Second):
-		t.Fatal("write did not start")
-	}
-	args := CommandArgs{Channel: ch, Cols: 70, Rows: 24}
-	must(t, c.send(control(Packet{T: "cmd", Op: "term.resize", ID: "resize", Args: ledger.JSON(args)})))
-	select {
-	case <-scr.started:
-	case <-time.After(time.Second):
-		t.Fatal("resize blocked behind input")
-	}
-	must(t, c.Call("status", nil, nil))
-	cancel()
-	select {
-	case err := <-done:
-		must(t, err)
-	case <-time.After(time.Second):
-		t.Fatal("shutdown waiting on terminal")
-	}
-}
-
-func TestTerminalCommandsAreConnectionLocal(t *testing.T) {
-	s, start := sessions(t)
-	one, two := newScreen(), newScreen()
-	a, b := start(one), start(two)
-	c := connect(t, s)
-	var ch, other uint32
-	args := CommandArgs{Thread: a.Spec.Thread}
-	must(t, c.CallID("old", "term.open", args, &ch))
-	c.Close()
-	restart := NewServer(s.DB)
-	restart.Bus = s.Bus
-	c = connect(t, restart)
-	must(t, c.Call("term.open", CommandArgs{Thread: b.Spec.Thread}, &other))
-	must(t, c.CallID("old", "term.open", args, &ch))
-	if ch == other {
-		t.Fatal("old channel now belongs to a different thread")
-	}
-	must(t, c.Keys(ch, []byte("key")))
-	select {
-	case <-one.keys:
-	case <-two.keys:
-		t.Fatal("key sent to the wrong thread")
-	case <-time.After(time.Second):
-		t.Fatal("lost key")
-	}
-	must(t, c.CallID("resize", "term.resize", CommandArgs{Channel: ch, Cols: 40, Rows: 25}, nil))
-	must(t, c.CallID("close", "term.close", CommandArgs{Channel: ch}, nil))
-	for _, id := range []string{"old", "resize", "close"} {
-		cached, err := s.DB.Command(id)
-		must(t, err)
-		if cached != nil {
-			t.Fatal("cached", id)
-		}
-	}
-}
-func TestTerminalInputOverflowIsLocal(t *testing.T) {
-	s, start := sessions(t)
-	scr := newScreen()
-	scr.release = make(chan struct{})
-	session := start(scr)
-	c := connect(t, s)
-	defer close(scr.release)
-	var ch uint32
-	must(t, c.Call("term.open", CommandArgs{Thread: session.Spec.Thread}, &ch))
-	must(t, c.Keys(ch, []byte("first")))
-	<-scr.keys
-	for range 80 {
-		must(t, c.Keys(ch, make([]byte, 8192)))
-	}
-	must(t, c.Call("status", nil, nil))
-	for {
-		frame, err := c.Next()
-		must(t, err)
-		if frame.Channel != 0 {
-			continue
-		}
-		var packet struct {
-			T       string `json:"t"`
-			Channel uint32 `json:"channel"`
-			Error   *Error `json:"error"`
-		}
-		must(t, json.Unmarshal(frame.Data, &packet))
-		if packet.T != "error" || packet.Channel != ch || packet.Error == nil {
-			t.Fatal(packet)
-		}
-		break
-	}
-	if err := c.Call("term.close", CommandArgs{Channel: ch}, nil); err == nil {
-		t.Fatal("channel still open")
-	}
-}
 func TestSlowResolveDoesNotBlockConnection(t *testing.T) {
 	s, start := sessions(t)
-	session := start(nil)
+	session := start()
 	session.resolving = make(chan context.Context, 1)
 	session.release = make(chan struct{})
 	defer close(session.release)
@@ -249,7 +102,7 @@ func TestSlowResolveDoesNotBlockConnection(t *testing.T) {
 }
 func TestInterruptTargetsObservedTurn(t *testing.T) {
 	s, start := sessions(t)
-	session := start(nil)
+	session := start()
 	session.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})
 	session.Emit(core.Event{Kind: core.EvTurnStarted, Origin: core.OriginSelf})
 	session.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "barrier"}})
@@ -279,7 +132,7 @@ func TestInterruptTargetsObservedTurn(t *testing.T) {
 }
 func TestResolvedRequestCannotReplay(t *testing.T) {
 	s, start := sessions(t)
-	session := start(nil)
+	session := start()
 	session.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "one"}})
 	waitFor(t, func() bool { return len(s.Bus.Index().Inbox) == 1 })
 	args := CommandArgs{Request: s.Bus.Index().Inbox[0].Request.ID}
@@ -328,7 +181,7 @@ func TestIndexSnapshotPages(t *testing.T) {
 }
 func TestIndexHasShortRequestPreview(t *testing.T) {
 	s, start := sessions(t)
-	v := start(nil)
+	v := start()
 	long := strings.Repeat("界", 10000)
 	v.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "ask", Title: long, Detail: long}})
 	waitFor(t, func() bool { return len(s.Bus.Index().Inbox) > 0 })
@@ -344,7 +197,7 @@ func TestIndexHasShortRequestPreview(t *testing.T) {
 }
 func TestOversizeEventOnWire(t *testing.T) {
 	s, start := sessions(t)
-	v := start(nil)
+	v := start()
 	topic := "thread/" + string(v.Spec.Thread)
 	v.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "barrier"}})
 	waitFor(t, func() bool { return len(s.Bus.Index().Inbox) > 0 })
@@ -378,7 +231,7 @@ func TestOversizeEventOnWire(t *testing.T) {
 }
 func TestStopClearsStreamingText(t *testing.T) {
 	s, start := sessions(t)
-	v := start(nil)
+	v := start()
 	topic := "thread/" + string(v.Spec.Thread)
 	v.Emit(core.Event{Kind: core.EvTextDelta, ItemID: "cut", Text: "unfinished"})
 	waitFor(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.partial) > 0 })
@@ -396,7 +249,7 @@ func TestStopClearsStreamingText(t *testing.T) {
 
 func TestLargeDeltaOffsets(t *testing.T) {
 	s, start := sessions(t)
-	v := start(nil)
+	v := start()
 	topic := "thread/" + string(v.Spec.Thread)
 	text := strings.Repeat("界<&", 100000)
 	v.Emit(core.Event{Kind: core.EvTextDelta, ItemID: "large", Text: text})
@@ -425,7 +278,7 @@ func TestLargeDeltaOffsets(t *testing.T) {
 
 func TestCommandCacheFailureStopsBus(t *testing.T) {
 	s, start := sessions(t)
-	start(nil)
+	start()
 	_, err := s.DB.Exec("CREATE TRIGGER fail BEFORE INSERT ON commands BEGIN SELECT RAISE(ABORT, 'disk failure'); END")
 	must(t, err)
 	c := connect(t, s)
