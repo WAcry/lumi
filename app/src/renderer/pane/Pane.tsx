@@ -183,7 +183,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
     initialOffset: v => historical || position.id ? 0 : v.getTotalSize(),
     estimateSize: i => rows[i].kind === 'turn' ? sizes.turn : rows[i].kind === 'user' ? sizes.user : sizes.record,
     overscan: 8, anchorTo: reading ? 'start' : 'end', followOnAppend: !away && !historical && !left.current,
-    scrollEndThreshold: 0, scrollPaddingStart: -(position.offset ?? 0),
+    scrollEndThreshold: 0,
     scrollToFn(offset, options, instance) {
       elementScroll(offset, options, instance)
       // Compare the next scroll event to the applied (possibly clamped)
@@ -212,14 +212,26 @@ function Conversation({ history, data, ctx, remember, terms }: {
     positioning.current = true
     v.scrollToIndex(index, {
       align: position.offset === undefined ? 'center' : 'start',
-      onSettled() {
+      onSettled(reached) {
         if (last.current !== position) return
         positioning.current = false
         const el = box.current
+        // Clamping to the start of the list can leave scrollTop unchanged,
+        // so there is no scroll event to save the corrected offset.
+        if (reached && position.offset !== undefined && index === 0 && el?.scrollTop === 0) {
+          remember({ id: rows[0].id, seq: rows[0].seq, offset: 0 })
+        }
         if (!historical && el && el.scrollHeight - el.clientHeight - el.scrollTop < 1) setReading(false)
       },
     })
   }, [v, position, rows, historical])
+  useLayoutEffect(() => {
+    // TanStack refreshes options each render and rechecks the scrollToIndex
+    // target as rows mount. Skip pixels only once we know the actual height.
+    if (!positioning.current || !position.id || position.offset === undefined) return
+    const size = v.itemSizeCache.get(position.id)
+    if (size !== undefined) v.options.scrollPaddingStart = -Math.max(0, Math.min(position.offset, size - 1))
+  })
 
   const visible = v.getVirtualItems()
   const mounted = terms && terms === position.terms && visible.some(item => item.key === position.id)
