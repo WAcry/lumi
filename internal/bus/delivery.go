@@ -218,9 +218,9 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 			continue
 		}
 		if m.From == User {
-			// Claude expands file and image attachments only at the idle prompt.
+			// Claude expands attachments only at the idle prompt.
 			attachments := t.Harness == core.HarnessClaude && slices.ContainsFunc(m.Parts, func(p core.Part) bool {
-				return p.Kind == core.PartFile || p.Kind == core.PartImage
+				return p.Kind == core.PartFile || p.Kind == core.PartDirectory || p.Kind == core.PartImage
 			})
 			if !busy || m.Urgent && !attachments {
 				return []int{i}, time.Time{}

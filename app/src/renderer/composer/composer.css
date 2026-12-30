@@ -40,7 +40,7 @@
 .composer-attach { position: absolute; right: 8px; top: 8px; width: 32px; height: 32px; color: var(--muted); }
 .composer-images { display: flex; align-items: center; gap: 8px; overflow: auto; padding-bottom: 8px; flex: none; }
 .composer-images .chip { position: relative; height: 56px; min-width: 56px; justify-content: center; flex: none; }
-.composer-images img { height: 56px; max-width: 100px; }
+.composer-images .chip:not(:has(img)) { padding-right: 24px; }
 .composer-images button {
   color: var(--ink);
   background: var(--paper);

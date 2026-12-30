@@ -14,8 +14,8 @@ type Part struct {
 	Text string `json:"text,omitempty"`
 	// ID: the thread id of PartThread or the uploaded blob id of PartImage.
 	ID string `json:"id,omitempty"`
-	// Path: PartFile (absolute, on the thread's machine), PartSkill (as the
-	// harness listed it) and PartImage (the uploaded file).
+	// Path: PartFile or PartDirectory (absolute, on the thread's machine),
+	// PartSkill (as the harness listed it) and PartImage (the uploaded file).
 	Path string `json:"path,omitempty"`
 	// Name: PartSkill, PartTool, PartCommand, and the original file name of
 	// PartImage.
@@ -27,13 +27,14 @@ type Part struct {
 type PartKind string
 
 const (
-	PartText    PartKind = "text"
-	PartThread  PartKind = "thread"
-	PartFile    PartKind = "file"
-	PartSkill   PartKind = "skill"
-	PartTool    PartKind = "tool"
-	PartCommand PartKind = "command"
-	PartImage   PartKind = "image"
+	PartText      PartKind = "text"
+	PartThread    PartKind = "thread"
+	PartFile      PartKind = "file"
+	PartDirectory PartKind = "directory"
+	PartSkill     PartKind = "skill"
+	PartTool      PartKind = "tool"
+	PartCommand   PartKind = "command"
+	PartImage     PartKind = "image"
 )
 
 // Settings are a thread's choices that a person can change between turns. An

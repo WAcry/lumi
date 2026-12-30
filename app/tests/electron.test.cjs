@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { test } = require('node:test')
-const { fixture, settle, screenshots, screenshotStyle } = require('./fixture.cjs')
+const { fixture, settle, pasteImage, screenshots, screenshotStyle } = require('./fixture.cjs')
 
 // Tracked files: rewrite them only when asked (LUMI_SCREENSHOTS=1).
 const shots = process.env.LUMI_SCREENSHOTS === '1'
@@ -286,7 +286,9 @@ test('transcript keys and wheel respect controls, composition and nested scrolli
   await page.waitForFunction(() => document.querySelector('.detail').scrollTop === 0)
   assert.equal(await latest.count(), 0)
   // A synthetic key has no native scroll. Resume must work without a scroll event.
-  await box.dispatchEvent('keydown', { key: 'Home' })
+  const atBottom = await box.evaluate(el => el.scrollTop)
+  await box.dispatchEvent('keydown', { key: 'PageUp' })
+  assert.equal(await box.evaluate(el => el.scrollTop), atBottom)
   await latest.click()
   await latest.waitFor({ state: 'detached' })
   await box.press('Home')
@@ -357,8 +359,6 @@ test('conversation, Markdown, tools, changes, decisions and stop in Electron', a
   assert.equal(await pane.locator('table tbody tr').count(), 2)
   assert.equal(await pane.locator('a').count(), 2)
   assert.match(await pane.locator('.usage').getAttribute('title'), /38,720.*128,000/)
-  await page.mouse.move(600, 20)
-  await screenshots(f, 'pane')
   // Exercise both handlers without modifying the system clipboard or
   // actually launching a browser outside the private test window.
   await page.evaluate(() => {
@@ -371,6 +371,16 @@ test('conversation, Markdown, tools, changes, decisions and stop in Electron', a
   })
   await pane.getByText('Go 测试文档').click()
   assert.equal(await f.app.evaluate(() => globalThis.openedLink), 'https://go.dev/doc/tutorial/add-a-test')
+  await pane.locator('.cm-content').fill('再用 $look')
+  await pane.getByRole('option').filter({ hasText: 'lookup' }).click()
+  await page.keyboard.insertText(' 对照这张图核对运费。')
+  await pasteImage(page)
+  await page.keyboard.press('Enter')
+  await pane.locator('.user-message .chip[data-kind=tool] svg').waitFor()
+  await pane.locator('.user-message img').evaluate(el => el.decode())
+  await pane.locator('.turn').nth(1).waitFor()
+  await page.mouse.move(600, 20)
+  await screenshots(f, 'pane')
   await f.app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'light' })
   await page.emulateMedia({ colorScheme: 'light' })
   await pane.locator('.pane-header strong').dblclick()
@@ -479,43 +489,47 @@ test('stored approvals, denial reason, trust and question answers survive a relo
 })
 
 test('Electron tail paint, three history prepends, deep search jump and streaming', { timeout: 180000 }, async t => {
-  let id
+  let id, events = 0
   // Prepare before launching Electron, so neither earlier thread traffic nor
   // a warm transcript can enter the measurement. Wait on the durable log.
-  const { page, cli, errors } = await fixture(t, 0, '', async (cli, env) => {
-    id = cli('new', '-H', 'fake', 'script:long 2000')
+  const { page, errors } = await fixture(t, 0, '', async (cli, env) => {
+    id = cli('new', '-H', 'fake', 'script:long 4000')
     const log = spawn(env.LUMI_BIN, ['log', '-f', id], { env, windowsHide: true, timeout: 120000 })
     try {
       let last = false
       for await (const line of createInterface({ input: log.stdout })) {
-        if (line.includes('第 2000 批验证完成')) last = true
+        events++
+        if (line.includes('第 4000 批验证完成')) last = true
         if (last && line.endsWith('turn.completed done')) return
       }
       assert.fail('fake did not finish the last turn')
     } finally { log.kill() }
   })
   const row = threadRow(page, id)
-  // ready + four events in the first turn + 1,999 five-event turns.
-  const events = cli('log', id).split('\n').length
-  assert.equal(events, 10000)
+  // ready + four events in the first turn + 3,999 five-event turns.
+  assert.equal(events, 20000)
   await settle(page)
   const paint = await row.evaluate(async el => {
     const next = () => new Promise(resolve => requestAnimationFrame(resolve))
     const start = performance.now()
+    let firstFrame
     el.click()
     while (performance.now() - start < 2000) {
       await next()
+      firstFrame ??= +(performance.now() - start).toFixed(2)
       const box = document.querySelector('.transcript')
-      const last = box?.querySelector('[data-id="10000"]')
+      const last = box?.querySelector('[data-id="20000"]')
       if (!last || last.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom + 1) continue
-      if (!box.innerText.includes('第 2000 批验证完成')) continue
+      const message = box.querySelector('[data-id="19999"]')
+      if (!message?.innerText.includes('第 4000 批验证完成') ||
+        message.getBoundingClientRect().top < box.getBoundingClientRect().top) continue
       await next()
-      return { ms: +(performance.now() - start).toFixed(2), first: +box.dataset.first }
+      return { ms: +(performance.now() - start).toFixed(2), firstFrame, first: +box.dataset.first }
     }
     throw Error('tail was not visible')
   })
   t.diagnostic(JSON.stringify({ events, paint }))
-  assert.equal(paint.first, 9501)
+  assert.equal(paint.first, 19501)
   assert.ok(paint.ms < 300)
   await settle(page)
   const box = page.locator('.transcript')

@@ -83,16 +83,19 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
     else if (!handled && !e.repeat) actions.send()
   }, capture)
 
-  function addFiles(files: FileList, range: { from: number, to: number } = selection()) {
+  function addFiles(source: FileList | DataTransfer, range: { from: number, to: number } = selection()) {
     const paths: Inline[] = []
-    for (const file of files) {
-      if (file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name)) actions.attach(file)
+    const files = source instanceof DataTransfer ? source.files : source
+    const items = source instanceof DataTransfer ? [...source.items].filter(i => i.kind === 'file') : []
+    for (const [i, file] of [...files].entries()) {
+      const directory = items[i]?.webkitGetAsEntry()?.isDirectory
+      if (!directory && (file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name))) actions.attach(file)
       else if (target().host) actions.error('远程线程无法引用本机文件，只能附加图片')
       else {
         const path = window.getPathForFile(file)
         if (path) {
           if (paths.length) paths.push({ kind: 'text', text: ' ' })
-          paths.push({ kind: 'file', path })
+          paths.push({ kind: directory ? 'directory' : 'file', path })
         } else actions.error('无法获取本机文件路径')
       }
     }
@@ -105,7 +108,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
     if (!data || blocked()) return
     const { from, to } = selection()
     if (kind === 'paste') {
-      if (data.files.length) addFiles(data.files)
+      if (data.files.length) addFiles(data)
       else if (clipboard && clipboard.host === target().host && data.getData(clipboardMime) === clipboard.token) {
         insert(clipboard.parts)
       } else if (data.types.includes('text/plain')) {
@@ -164,7 +167,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
       }
       view.focus()
       insert([{ kind: 'thread', id: item.thread }], { from: pos, to: pos })
-    } else addFiles(data.files, { from: pos, to: pos })
+    } else addFiles(data, { from: pos, to: pos })
   }, capture)
   card.addEventListener('dragleave', hide, capture)
   document.addEventListener('dragend', hide, capture)

@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowUp, Image as ImageIcon, Paperclip, Square, X } from 'lucide-react'
+import { ArrowUp, Paperclip, Square, X } from 'lucide-react'
 import type { EditorState } from '@codemirror/state'
 import type { Settings, Summary } from '../../shared/messages'
 import { color } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { mount, type Editor } from './editor'
-import { flags, read, refreshLabels, replace, type Part, type Target } from './parts'
+import { flags, ImageChip, read, refreshLabels, replace, type Part, type Target } from './parts'
 import { Choices, type Menu } from './suggest'
 import { SettingsRow } from './SettingsRow'
 import './composer.css'
@@ -194,7 +194,6 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
       // A slow remote reply must not erase anything typed in the meantime.
       if (editor.current === edit && edit.view.state.doc === state.doc && latest.current.images === images) {
         edit.reset()
-        for (const image of images) sessionStorage.removeItem(image.id)
         setImages([])
         clearTimeout(timer.current)
         timer.current = undefined
@@ -242,17 +241,13 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
     {(info?.invalid || error) && <div role="alert">{info?.invalid ? '技能或命令只能有一个，且必须放在消息开头' : error}</div>}
     <div className="composer-card">
       {(!!images.length || !!uploads) && <div className="composer-images">
-        {images.map(image => {
-          const src = sessionStorage.getItem(image.id)
-          return <span className="chip" data-kind="image" key={image.id} title={image.name}>
-            {src ? <img src={src} alt={image.name} /> : <ImageIcon aria-label={image.name} />}
-            <button aria-label="移除图片" onClick={() => {
-              sessionStorage.removeItem(image.id)
-              setImages(images.filter(i => i.id !== image.id))
-              schedule()
-            }}><X size={12} /></button>
-          </span>
-        })}
+        {images.map(image => <ImageChip key={image.id} image={image}>
+          <button aria-label="移除图片" onClick={() => {
+            sessionStorage.removeItem(image.id)
+            setImages(images.filter(i => i.id !== image.id))
+            schedule()
+          }}><X size={12} /></button>
+        </ImageChip>)}
         {!!uploads && <small>正在上传…</small>}
       </div>}
       <div ref={root} className="composer-editor" />

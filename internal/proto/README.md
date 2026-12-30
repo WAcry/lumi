@@ -80,7 +80,7 @@ in order. Include any spaces required between chips as text.
 |---|---|---|
 | text | text | unchanged |
 | thread | id of an existing thread on this machine | thr_… |
-| file | path (absolute on this machine) | path in double quotes if it contains spaces |
+| file, directory | path (absolute on this machine) | path in double quotes if it contains spaces |
 | skill | name, path as listed | `$name` |
 | tool | server, name | `server/name` |
 | command | name | `/name` |

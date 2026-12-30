@@ -57,7 +57,7 @@ func (b *Bus) render(c *change, parts []core.Part) (string, error) {
 				return "", fmt.Errorf("unknown thread reference %q", p.ID)
 			}
 			text.WriteString(p.ID)
-		case core.PartFile:
+		case core.PartFile, core.PartDirectory:
 			if !filepath.IsAbs(p.Path) {
 				return "", errors.New("file path must be absolute")
 			}
