@@ -88,15 +88,6 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 					c.ack(i, &e)
 				}
 			}
-			if len(e.Delivered) > 0 {
-				if t.ID == t.Root {
-					t.Wakes++
-				} else {
-					root := c.Threads[t.Root]
-					root.Wakes++
-					c.Threads[t.Root] = root
-				}
-			}
 			if e.Origin == core.OriginUser {
 				t.Held = false
 			}
@@ -119,6 +110,9 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		}
 		c.record(id, e)
 		c.Threads[id] = t
+		if e.Kind == core.EvInput && len(e.Delivered) > 0 {
+			c.chargeWake(t.Root)
+		}
 		if e.Kind == core.EvTurnCompleted {
 			c.complete(t, e, p)
 		}

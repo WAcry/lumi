@@ -126,13 +126,13 @@ type session struct {
 	spec     core.SessionSpec
 	events   chan core.Event
 
-	turn       string
-	reviewID   string // interrupt target: outer review until the delegate starts
+	latestTurn string            // retained even after completion
+	finals     map[string]string // unfinished turns, including those with no answer yet
+	reviewID   string            // interrupt target: outer review until the delegate starts
 	active     bool
-	children   map[string]childTurn // owned until thread/closed, including idle children
+	children   map[string]childTurn // owned until closed or unloaded, including idle children
 	commands   map[string]bool      // running commandExecution items, across turn boundaries
 	background atomic.Bool
-	last       string
 	offsets    map[string]int
 	inputs     []*submission
 	requests   map[string]*request
@@ -143,7 +143,7 @@ type session struct {
 
 func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
 	i := a.instance(spec)
-	s := &session{instance: i, spec: spec, events: make(chan core.Event, 128),
+	s := &session{instance: i, spec: spec, events: make(chan core.Event, 128), finals: make(map[string]string),
 		children: make(map[string]childTurn), offsets: make(map[string]int), requests: make(map[string]*request)}
 	open := func() error {
 		if i.sessions[spec.NativeID] != nil {
@@ -161,7 +161,7 @@ func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session
 	// Unsubscribe is acknowledged before Codex finishes evicting a thread
 	// from a shared server. Retry only its explicit resume rejection, outside
 	// the instance loop so other threads can continue to use the server.
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()
 	for {
 		err := i.do(ctx, open)
@@ -287,7 +287,7 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 		if err != nil {
 			return err
 		}
-		if (!in.Steer || method != "") && (s.active || s.turn != "" || len(s.inputs) > 0) {
+		if (!in.Steer || method != "") && (s.active || s.currentTurn() != "" || len(s.inputs) > 0) {
 			return core.ErrBusy
 		}
 		params := object{}
@@ -352,12 +352,14 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 
 func (s *session) Interrupt(ctx context.Context) error {
 	return s.do(ctx, func(p *process) error {
-		return s.interrupt(ctx, p)
+		return s.stop(ctx, p, false)
 	})
 }
 
-func (s *session) interrupt(ctx context.Context, p *process) error {
-	id := cmp.Or(s.reviewID, s.turn)
+func (s *session) stop(ctx context.Context, p *process, closing bool) error {
+	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
+	id := cmp.Or(s.reviewID, s.currentTurn())
 	if id == "" && len(s.inputs) > 0 {
 		id = s.inputs[0].turn // turn/start returned before turn/started
 	}
@@ -365,23 +367,80 @@ func (s *session) interrupt(ctx context.Context, p *process) error {
 	if id != "" {
 		calls = append(calls, rpc{params: object{"threadId": s.NativeID(), "turnId": id}})
 	}
-	// An explicit interrupt can wait for turn completion. Send every
-	// interrupt first, even if the parent is blocked in wait_agent.
+	sent := make(map[string]string)
+	unsubscribed := make(map[string]bool)
+	var unsub context.Context
+	var err error
+	// A followup_task can start an idle child while the parent interrupt
+	// is pending. Give new turns one more pass on the original deadline.
+	for rounds := 0; ; {
+		if rounds < 2 {
+			for child, turn := range s.children {
+				if id, ok := sent[child]; turn.active && (!ok || id != turn.id) {
+					sent[child] = turn.id
+					calls = append(calls, rpc{params: object{"threadId": child, "turnId": turn.id}})
+				}
+			}
+		}
+		if len(calls) > 0 {
+			err = errors.Join(err, s.interruptBatch(ctx, p, calls))
+			rounds++
+			calls = nil
+			continue
+		}
+		if !closing {
+			break
+		}
+		if unsub == nil {
+			var cancel context.CancelFunc
+			unsub, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			calls = append(calls, rpc{params: object{"threadId": s.NativeID()}})
+		}
+		// V1 children retain their own subscriptions on a shared server.
+		for child := range s.children {
+			if !unsubscribed[child] {
+				calls = append(calls, rpc{params: object{"threadId": child}})
+				unsubscribed[child] = true
+			}
+		}
+		if len(calls) == 0 {
+			break
+		}
+		p.batch(unsub, "thread/unsubscribe", calls)
+		for _, call := range calls {
+			err = errors.Join(err, call.err)
+		}
+		calls = nil
+		s.drain(p)
+	}
 	for child, turn := range s.children {
-		if turn.active {
-			calls = append(calls, rpc{params: object{"threadId": child, "turnId": turn.id}})
+		// A startup interrupt (empty turn ID) only confirms submission.
+		if turn.active && (turn.id == "" || sent[child] != turn.id) {
+			err = errors.Join(err, fmt.Errorf("could not confirm stop of Codex thread %s", child))
 		}
 	}
+	return err
+}
+
+func (s *session) interruptBatch(ctx context.Context, p *process, calls []rpc) error {
+	// Write every interrupt before waiting, even if the parent is in wait_agent.
 	p.batch(ctx, "turn/interrupt", calls)
+	s.drain(p)
 	var err error
 	for _, call := range calls {
 		if call.err == nil {
 			continue
 		}
 		thread := call.params["threadId"].(string)
-		if thread != s.NativeID() && strings.Contains(call.err.Error(), "no active turn to interrupt") {
-			s.endChild(thread, "")
-			continue
+		if thread != s.NativeID() {
+			if turn := s.children[thread]; !turn.active || turn.id != call.params["turnId"] {
+				continue // already ended or replaced during the RPC
+			}
+			if strings.Contains(call.err.Error(), "no active turn to interrupt") {
+				s.endChild(thread, "")
+				continue
+			}
 		}
 		err = errors.Join(err, fmt.Errorf("could not confirm stop of Codex thread %s: %w", thread, call.err))
 	}
@@ -430,10 +489,7 @@ func (s *session) Close(ctx context.Context) error {
 			ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 		}
-		err := s.interrupt(ctx, p)
-		unsub, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		err = errors.Join(err, p.call(unsub, "thread/unsubscribe", object{"threadId": s.NativeID()}, nil))
+		err := s.stop(ctx, p, true)
 		if len(s.instance.sessions) == 1 {
 			// Finish graceful shutdown before the bus can stop lumid.
 			p.close()

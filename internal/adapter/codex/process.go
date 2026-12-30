@@ -15,6 +15,8 @@ import (
 
 type object = map[string]any
 
+const rpcTimeout = 45 * time.Second
+
 type packet struct {
 	ID     json.RawMessage
 	Method string
@@ -113,7 +115,7 @@ func (p *process) call(ctx context.Context, method string, params object, result
 // The instance loop owns the wire. Write the whole batch before waiting
 // for any response and buffer interleaved notifications for dispatch.
 func (p *process) batch(ctx context.Context, method string, calls []rpc) {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()
 	pending := make(map[string]*rpc, len(calls))
 	for k := range calls {

@@ -409,6 +409,12 @@ func (b *Bus) exited(id ID, l *live, e core.Event) {
 	})
 }
 
+func (c *change) chargeWake(root ID) {
+	t := c.Threads[root]
+	t.Wakes++
+	c.Threads[root] = t
+}
+
 func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 	found := map[core.MessageID]bool{}
 	var err error
@@ -433,6 +439,8 @@ func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 			c.Threads[id] = t
 			return
 		}
+		// Only one batch can be delivering to this thread at a time.
+		automatic := false
 		for i, m := range c.Pending {
 			if accepted, checked := found[m.ID]; checked && m.State == ledger.Delivering {
 				if accepted {
@@ -444,11 +452,15 @@ func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 					}
 					e := core.Event{Kind: core.EvInput, Origin: origin, Markers: []core.MessageID{m.ID}, Text: m.Text}
 					c.ack(i, &e)
+					automatic = automatic || len(e.Delivered) > 0
 					c.record(id, e)
 				} else {
 					c.Pending[i].State = ledger.Stored
 				}
 			}
+		}
+		if automatic {
+			c.chargeWake(c.Threads[id].Root)
 		}
 		if c.Threads[id].State == ledger.Starting {
 			c.status(id, ledger.Idle)

@@ -18,7 +18,7 @@ import (
 func TestCloseInterruptBatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := testSession()
-		s.turn = "parent"
+		feed(s, "turn/started", `"turn":{"id":"parent"}`)
 		s.children["slow"] = childTurn{id: "a", active: true}
 		s.children["done"] = childTurn{id: "b", active: true}
 		s.children["idle"] = childTurn{id: "c"}
@@ -27,17 +27,17 @@ func TestCloseInterruptBatch(t *testing.T) {
 		i.ops = make(chan func())
 		p := &process{wire: make(chan packet, 4)}
 		i.proc = p
-		var unsubscribed bool
+		unsubscribed := map[string]bool{}
 		requests := map[string]packet{}
 		p.writeJSON = func(msg any) error {
 			m := msg.(object)
 			reply := packet{ID: json.RawMessage(fmt.Sprint(m["id"])), Result: json.RawMessage(`{}`)}
+			id := m["params"].(object)["threadId"].(string)
 			if m["method"] == "thread/unsubscribe" {
-				unsubscribed = true
+				unsubscribed[id] = true
 				p.wire <- reply
 				return nil
 			}
-			id := m["params"].(object)["threadId"].(string)
 			requests[id] = reply
 			if len(requests) == 3 {
 				// No reply until all interrupts have reached the server.
@@ -58,10 +58,62 @@ func TestCloseInterruptBatch(t *testing.T) {
 		defer cancel()
 		err := s.Close(ctx)
 		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "slow") ||
-			strings.Contains(err.Error(), "done") || !unsubscribed || len(requests) != 3 || requests["idle"].ID != nil {
+			strings.Contains(err.Error(), "done") || len(requests) != 3 || requests["idle"].ID != nil ||
+			!reflect.DeepEqual(unsubscribed, map[string]bool{"s": true, "slow": true, "done": true, "idle": true}) {
 			t.Fatal(err, unsubscribed, requests)
 		}
 	})
+}
+
+func TestStopDuringFollowup(t *testing.T) {
+	for _, when := range []string{"interrupt", "unsubscribe", "timeout"} {
+		t.Run(when, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := testSession()
+				feed(s, "turn/started", `"turn":{"id":"parent"}`)
+				feedThread(s, "child", "turn/started", `"turn":{"id":"first","rootTurnId":"parent"}`)
+				feedThread(s, "child", "turn/completed", `"turn":{"id":"first"}`)
+				feed(s, "item/started", `"item":{"type":"collabAgentToolCall","tool":"followupTask","receiverThreadIds":["child"]}`)
+				i := s.instance
+				i.sessions["other"] = &session{}
+				i.ops = make(chan func())
+				p := &process{wire: make(chan packet, 8)}
+				i.proc = p
+				var interrupts []string
+				p.writeJSON = func(msg any) error {
+					m := msg.(object)
+					params := m["params"].(object)
+					if m["method"] == "turn/interrupt" {
+						interrupts = append(interrupts, params["threadId"].(string)+"/"+params["turnId"].(string))
+						if when == "timeout" && params["threadId"] == "child" {
+							return nil
+						}
+					}
+					if params["threadId"] == "s" && (m["method"] == "thread/unsubscribe") == (when == "unsubscribe") {
+						p.wire <- packet{Method: "turn/started", Params: json.RawMessage(`{"threadId":"other","turn":{"id":"sibling"}}`)}
+						p.wire <- packet{Method: "turn/started", Params: json.RawMessage(`{"threadId":"child","turn":{"id":"next","rootTurnId":"parent"}}`)}
+					}
+					p.wire <- packet{ID: json.RawMessage(fmt.Sprint(m["id"])), Result: json.RawMessage(`{}`)}
+					return nil
+				}
+				go func() { (<-i.ops)() }()
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				err := s.Close(ctx)
+				if when == "timeout" {
+					if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "child") {
+						t.Fatal(err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Join(interrupts, ",") != "s/parent,child/next" || len(p.queue) != 1 ||
+					!strings.Contains(string(p.queue[0].Params), "sibling") || i.sessions["other"] == nil {
+					t.Fatal(interrupts, p.queue, i.sessions)
+				}
+			})
+		})
+	}
 }
 
 func TestInterruptIdleChild(t *testing.T) {
@@ -74,7 +126,7 @@ func TestInterruptIdleChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.wire <- reply
-	if err := s.interrupt(t.Context(), p); err != nil || s.Busy() || s.instance.owner("child", "") != s {
+	if err := s.stop(t.Context(), p, false); err != nil || s.Busy() || s.instance.owner("child", "") != s {
 		t.Fatal(err, s.children)
 	}
 }

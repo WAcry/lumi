@@ -18,13 +18,15 @@ import (
 )
 
 func TestCLISubagent(t *testing.T) {
-	for _, action := range []string{"finish", "interrupt", "stop", "wait", "v1", "cancelApproval"} {
+	for _, action := range []string{"finish", "interrupt", "stop", "wait", "v1", "cancelApproval", "followup"} {
 		t.Run(action, func(t *testing.T) {
 			wait := action == "wait" || action == "interrupt" || action == "cancelApproval"
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			running := make(chan context.Context, 1)
 			release := make(chan struct{})
+			followup := make(chan struct{})
+			started := make(chan struct{})
 			spec, _ := responsesEndpoint(t, func(request context.Context, n int, body string) object {
 				var req struct {
 					Input []struct {
@@ -45,9 +47,27 @@ func TestCLISubagent(t *testing.T) {
 					}
 					return object{"type": "function_call", "call_id": "spawn", "namespace": "agents", "name": "spawn_agent", "arguments": `{"fork_turns":"none","task_name":"worker","message":"LUMI_CHILD"}`}
 				case last.CallID == "spawn":
+					if action == "followup" {
+						select {
+						case <-ctx.Done():
+							return nil
+						case <-followup:
+							return object{"type": "function_call", "call_id": "more", "namespace": "agents", "name": "followup_task", "arguments": `{"target":"worker","message":"LUMI_MORE"}`}
+						}
+					}
 					if wait {
 						return object{"type": "function_call", "call_id": "wait", "name": "wait_agent", "namespace": "agents", "arguments": "{}"}
 					}
+				case last.CallID == "more" || strings.Contains(string(last.Content), "LUMI_MORE"):
+					if last.CallID != "more" {
+						running <- request
+						close(started)
+					}
+					select {
+					case <-request.Done():
+					case <-ctx.Done():
+					}
+					return nil
 				case strings.Contains(string(last.Content), "LUMI_CHILD"):
 					return object{"type": "function_call", "call_id": "cmd", "name": "exec_command", "arguments": `{"cmd":"echo LUMI_TEST","sandbox_permissions":"require_escalated","justification":"Allow the local test?"}`}
 				case last.CallID == "cmd":
@@ -75,7 +95,7 @@ func TestCLISubagent(t *testing.T) {
 			const idle = 300 * time.Millisecond
 			r := adaptertest.StartWithIdleUnload(t, a, spec, "SPAWN", idle)
 			wantState := ledger.Idle
-			if wait {
+			if wait || action == "followup" {
 				wantState = ledger.Running
 			}
 			thread, s := r.Wait(func(th bus.Thread) bool { return len(th.Requests) == 1 && th.State == wantState })
@@ -108,6 +128,42 @@ func TestCLISubagent(t *testing.T) {
 			}
 			if action == "stop" || action == "interrupt" {
 				r.CancelChild(action == "stop", child)
+			} else if action == "followup" {
+				close(release)
+				r.Wait(func(th bus.Thread) bool { return !s.(core.BackgroundWork).Busy() })
+				// Release the parent's tool call after Stop has selected its
+				// targets. The child start must arrive during the interrupt RPC.
+				if err := other.do(ctx, func(p *process) error {
+					send := p.writeJSON
+					p.writeJSON = func(msg any) error {
+						if msg.(object)["method"] == "turn/interrupt" {
+							p.writeJSON = send
+							close(followup)
+							select {
+							case <-started:
+							case <-ctx.Done():
+								return ctx.Err()
+							}
+						}
+						return send(msg)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.Stop(bus.User, r.ID, "", ""); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case child = <-running:
+				case <-ctx.Done():
+					t.Fatal("followup did not start")
+				}
+				select {
+				case <-child.Done():
+				case <-ctx.Done():
+					t.Fatal("followup survived stop")
+				}
 			} else {
 				close(release)
 				_, live := r.Wait(func(th bus.Thread) bool {
@@ -136,6 +192,25 @@ func TestCLISubagent(t *testing.T) {
 				}
 				if !slices.Equal(titles, want) || !slices.Equal(messages, []string{"PARENT_TEXT"}) || !slices.Equal(results, messages) {
 					t.Fatalf("tools %q, messages %q, results %q", titles, messages, results)
+				}
+				r.Wait(func(th bus.Thread) bool { return !th.Loaded })
+				// Unsubscribe returns before eviction finishes. Keep the
+				// sibling alive until both parent and child have gone.
+				for {
+					var loaded struct{ Data []string }
+					if err := other.do(ctx, func(p *process) error {
+						return p.call(ctx, "thread/loaded/list", object{}, &loaded)
+					}); err != nil {
+						t.Fatal(err)
+					}
+					if slices.Equal(loaded.Data, []string{other.NativeID()}) {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatal("threads still loaded", loaded.Data)
+					case <-time.After(50 * time.Millisecond):
+					}
 				}
 			}
 			if err := other.do(ctx, func(*process) error { return nil }); err != nil {
