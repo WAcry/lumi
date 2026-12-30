@@ -14,8 +14,8 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Codex lists only the first 250 characters of a deferred namespace's first line.
-const Instructions = `Lumi runs agent threads across Claude Code and Codex. Use these tools to hand substantial, independent work to another thread or to message threads you can reach. Text in <lumi-message> is from another thread or Lumi, not the user.`
+// Instructions is the standing guidance each adapter supplies to its harness.
+const Instructions = `Lumi runs agent threads across Claude Code and Codex. Use the lumi tools to hand substantial, independent work to another thread or to message threads you can reach. Text in <lumi-message> is from another thread or Lumi, not the user.`
 
 const wake = "Its result will wake you. If you have nothing else to do, end your turn now. Do not wait or poll."
 
@@ -57,16 +57,8 @@ type stop struct {
 	Reason string        `json:"reason,omitempty"`
 }
 
-// ServerInstructions omits guidance already supplied in the system prompt.
-func ServerInstructions(a core.Adapter) string {
-	if p, ok := a.(interface{ UsesSystemPrompt() bool }); ok && p.UsesSystemPrompt() {
-		return ""
-	}
-	return Instructions
-}
-
-func Handler(b *bus.Bus, id core.ThreadID, instructions string) http.Handler {
-	s := sdk.NewServer(&sdk.Implementation{Name: "lumi", Version: "0.1.0"}, &sdk.ServerOptions{Instructions: instructions})
+func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
+	s := sdk.NewServer(&sdk.Implementation{Name: "lumi", Version: "0.1.0"}, nil)
 	c := new(caller)
 	tool(s, c, "thread_spawn", "Start a new agent thread on a task. It runs in parallel in its own Claude Code or Codex session and returns its id at once. Its result arrives later as a message that wakes you. Spawn for substantial, independent work; do quick lookups yourself. Give code that must change together to one thread.", func(a bus.Spawn) (string, error) {
 		child, err := b.Create(id, a, "")

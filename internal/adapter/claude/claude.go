@@ -49,8 +49,7 @@ func New(home string) core.Adapter {
 	})}
 }
 
-func (*adapter) Harness() core.Harness  { return core.HarnessClaude }
-func (*adapter) UsesSystemPrompt() bool { return true }
+func (*adapter) Harness() core.Harness { return core.HarnessClaude }
 
 func sessionID() string {
 	var b [16]byte

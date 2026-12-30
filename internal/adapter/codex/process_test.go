@@ -65,7 +65,7 @@ func TestOpenSettings(t *testing.T) {
 	for _, resume := range []bool{false, true} {
 		s := testSession()
 		s.spec.MCPURL = "http://localhost/test"
-		s.spec.Instructions = "Already on the MCP server"
+		s.spec.Instructions = "Sent on turn/start"
 		config := object{"thread_unload_delay_secs": float64(0), "mcp_servers.lumi.url": s.spec.MCPURL, "mcp_servers.lumi.default_tools_approval_mode": "approve"}
 		want := object{"config": config}
 		method := "thread/start"
