@@ -83,6 +83,12 @@ func connect(t *testing.T, s *Server) *Client {
 	t.Cleanup(func() { c.Close() })
 	return c
 }
+func subscribe(t *testing.T, c *Client, topic string, since *int64) int64 {
+	t.Helper()
+	gen, err := c.Subscribe(topic, since)
+	must(t, err)
+	return gen
+}
 func next(t *testing.T, c *Client) Packet {
 	t.Helper()
 	f, err := c.Next()
@@ -133,7 +139,7 @@ func TestDedupeAndReplay(t *testing.T) {
 	if c.Welcome.Machine.ID != s.DB.Machine {
 		t.Fatal(c.Welcome)
 	}
-	must(t, c.Subscribe("index", nil))
+	subscribe(t, c, "index", nil)
 	first := next(t, c)
 	if first.T != "snapshot" || first.Seq != 0 {
 		t.Fatal(first)
@@ -150,12 +156,12 @@ func TestDedupeAndReplay(t *testing.T) {
 	if id == "" || id != id2 || len(s.Bus.Index().Threads) != 1 {
 		t.Fatal(id, id2)
 	}
-	must(t, c.Subscribe("index", &first.Seq))
+	subscribe(t, c, "index", &first.Seq)
 	if ev := next(t, c); ev.T != "ev" || ev.Seq != 1 {
 		t.Fatal(ev)
 	}
 	old := int64(-1)
-	must(t, c.Subscribe("index", &old))
+	subscribe(t, c, "index", &old)
 	for ev := next(t, c); ; ev = next(t, c) {
 		if ev.T == "snapshot" {
 			if !bytes.Contains(ev.Data, []byte(id)) {
@@ -203,8 +209,9 @@ func TestDelta(t *testing.T) {
 	c := connect(t, s)
 	id, err := s.Bus.Create(bus.User, bus.Spawn{Task: "one"}, "")
 	must(t, err)
-	must(t, c.Subscribe("thread/"+string(id), nil))
-	if p := next(t, c); p.T != "snapshot" || p.Gen != nil {
+	topic := "thread/" + string(id)
+	first := subscribe(t, c, topic, nil)
+	if p := next(t, c); p.T != "snapshot" || p.Gen == nil || *p.Gen != first {
 		t.Fatal("missing thread snapshot")
 	}
 	s.Delta(id, core.Event{ItemID: "item", Text: "三"})
@@ -217,8 +224,10 @@ func TestDelta(t *testing.T) {
 	if n != 0 {
 		t.Fatal("delta persisted")
 	}
-	gen := int64(9)
-	must(t, c.send(control(Packet{T: "sub", Topic: "thread/" + string(id), Gen: &gen})))
+	gen := subscribe(t, c, topic, nil)
+	if gen == first {
+		t.Fatal("reused subscription generation")
+	}
 	if p := next(t, c); p.T != "snapshot" || p.Gen == nil || *p.Gen != gen {
 		t.Fatal("missing snapshot on resubscribe")
 	}
@@ -323,7 +332,7 @@ func TestTerminalPreventsIdleUnload(t *testing.T) {
 				var ch1, ch2 uint32
 				must(t, c1.Call("term.open", CommandArgs{Thread: id}, &ch1))
 				must(t, c2.Call("term.open", CommandArgs{Thread: id}, &ch2))
-				must(t, c1.Subscribe("thread/"+string(id), nil))
+				subscribe(t, c1, "thread/"+string(id), nil)
 				checkLoaded(2*delay, true)
 				must(t, c1.Call("term.close", CommandArgs{Channel: ch1}, nil))
 				checkLoaded(2*delay, true)
@@ -378,7 +387,7 @@ func TestThreadPagesAndReplay(t *testing.T) {
 	}
 	must(t, s.DB.Commit(ledger.State{}, ledger.State{}, nil, records, "", nil))
 	c := connect(t, s)
-	must(t, c.Subscribe(topic, nil))
+	subscribe(t, c, topic, nil)
 	count := 0
 	for {
 		p := next(t, c)
@@ -401,7 +410,7 @@ func TestThreadPagesAndReplay(t *testing.T) {
 		t.Fatal(count)
 	}
 	since := int64(258)
-	must(t, c.Subscribe(topic, &since))
+	subscribe(t, c, topic, &since)
 	for i := 259; i <= 260; i++ {
 		p := next(t, c)
 		if p.T != "ev" || p.Seq != int64(i) {

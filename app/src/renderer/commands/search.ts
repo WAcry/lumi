@@ -38,7 +38,7 @@ export function catalog(machines: MachineIndex[], recent: Address[]) {
     }
   }
   const latest = threads.filter(e => e.rank || !e.thread.archived)
-    .sort((a, b) => b.rank - a.rank || (b.thread.activity ?? '').localeCompare(a.thread.activity ?? '')).slice(0, 8)
+    .sort((a, b) => b.rank - a.rank || b.thread.activity.localeCompare(a.thread.activity)).slice(0, 8)
   return { threads, latest, inbox }
 }
 

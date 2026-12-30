@@ -30,10 +30,10 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
     </form> : <div onClick={e => {
       if ((e.target as HTMLElement).matches('button:not(.rename)')) dialog.current?.close()
     }}>
-      <button disabled={offline || t.pinned === undefined} onClick={() => store.pin(host, thread, !t.pinned)}>
+      <button disabled={offline} onClick={() => store.pin(host, thread, !t.pinned)}>
         {t.pinned ? '取消置顶' : '置顶'}
       </button>
-      <button className="rename" disabled={offline || t.pinned === undefined}
+      <button className="rename" disabled={offline}
         onClick={() => setRename(true)}>改名</button>
       <button disabled={offline || t.state === 'stopped'}
         onClick={() => store.send({ host, thread, op: 'thread.stop' })}>停止</button>
@@ -42,7 +42,7 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
           detail: { host, thread, view: 'terminal' },
         }))}>在终端打开</button>}
       <button onClick={() => void navigator.clipboard.writeText(thread)}>复制 ID</button>
-      <button disabled={offline || t.archived === undefined}
+      <button disabled={offline}
         onClick={() => store.send({ host, thread, op: 'thread.archive', archived: !t.archived })}>
         {t.archived ? '取消归档' : '归档'}
       </button>

@@ -27,7 +27,7 @@ function buildApprovalFixture(dir) {
       s.Emit(core.Event{Kind:core.EvInput, Origin:core.OriginAgent, Markers:[]core.MessageID{a,b},
         Delivered:[]core.Delivered{
           {ID:a, From:core.ThreadID(from), Kind:"reply", Text:"检查完成"},
-          {ID:b, From:core.ThreadID(from), Kind:"reply", Text:"已经通过验证"},
+          {ID:b, From:core.ThreadID(from), Kind:"reply", Text:"已经**通过验证**"},
         }})
       s.finish("收到两条消息")
       return nil

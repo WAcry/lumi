@@ -1,12 +1,10 @@
 package bus
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -197,7 +195,7 @@ func (b *Bus) Resolve(ctx context.Context, key string, r core.Resolution, answer
 		}
 		r.Answers = map[string]string{}
 		for i, a := range answers {
-			r.Answers[cmp.Or(q.Questions[i].ID, strconv.Itoa(i))] = a
+			r.Answers[q.Questions[i].ID] = a
 		}
 	} else {
 		// The adapter can publish the accepted answer after Resolve returns.

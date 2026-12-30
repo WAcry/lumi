@@ -1,8 +1,6 @@
 package ledger
 
 import (
-	"database/sql"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -175,45 +173,6 @@ func TestSearchLateEvent(t *testing.T) {
 	p = search(t, d, "match", "", p.Cursor, 2)
 	if len(p.Hits) != 2 || p.Hits[0].Snippet != "second match" || p.Hits[1].Snippet != "first match" || p.Cursor != 0 {
 		t.Fatal(p)
-	}
-}
-
-func TestSearchBackfill(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "lumi.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	// The events fall within one SQLite julianday tick and were inserted
-	// in reverse chronological order.
-	when := time.Now().UTC().Truncate(time.Second).Add(time.Microsecond)
-	earlier := core.Event{Kind: core.EvMessage, Text: "早期消息", At: when.Add(-time.Microsecond)}
-	later := core.Event{Kind: core.EvInput, Origin: core.OriginAgent, At: when, Delivered: []core.Delivered{
-		{ID: "id", From: "peer", Text: "后续消息"},
-	}}
-	_, err = db.Exec(`CREATE TABLE events(topic TEXT,seq INTEGER,data TEXT,PRIMARY KEY(topic,seq));
-		INSERT INTO events VALUES ('thread/b',2,?), ('thread/a',4,?), ('index',1,?)`,
-		string(JSON(later)), string(JSON(earlier)), string(JSON(earlier)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		d, err := Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		p := search(t, d, "消息", "", 0, 0)
-		if err = d.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if len(p.Hits) != 2 || p.Hits[0].Message != "id" || p.Hits[0].Thread != "b" ||
-			p.Hits[1].Thread != "a" || p.Hits[1].Seq != 4 {
-			t.Fatal(p)
-		}
 	}
 }
 

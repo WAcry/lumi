@@ -126,7 +126,7 @@ test('message search, mixed terms, prefix highlighting, split and focused thread
   cli('send', c, 'script:diff')
   await row(page, c).click()
   await active(page).getByText(/已将免运费门槛/).waitFor()
-  cli('send', a, '请确认每个地区的优惠规则。'.repeat(8) + '运费 ShippingCalculator 应按分计算运费。')
+  cli('send', a, '请确认每个地区的优惠规则。'.repeat(8) + '**运费** ShippingCalculator 应按分计算运费。')
   await row(page, b).click()
   await active(page).locator('.markdown').waitFor()
   await press(mod + 'k')
@@ -138,7 +138,9 @@ test('message search, mixed terms, prefix highlighting, split and focused thread
   assert.equal(await hits.count(), 5)
   assert.equal(await hits.locator('mark').count(), 8)
   assert.ok((await hits.locator('mark').allTextContents()).every(s => s === '运费'))
-  assert.match(await hits.first().innerText(), /^….*运费 ShippingCalculator/)
+  const snippets = await hits.locator('.command-name').allTextContents()
+  assert.deepEqual(snippets.slice(0, 2), Array(2).fill('…的优惠规则。运费 ShippingCalculator 应按分计算运费。'))
+  assert.ok(snippets.some(s => s.startsWith('运费计算 · 边界检查 检查了 shipping.ts 和 Go 测试文档。满 73.51 元')))
   assert.deepEqual((await hits.locator('small').allTextContents()).sort(), [
     'shipping-fix · fake · 刚刚', 'shipping-fix · 你 · 刚刚', 'tests · fake · 刚刚',
     'reviewer · fake · 刚刚', 'shipping-fix · fake · 刚刚',
@@ -192,6 +194,7 @@ test('a batched agent hit highlights the exact delivery and expires', async t =>
   await bar(page).getByRole('combobox').fill('通过验证')
   const hit = bar(page).locator('.command-messages [role=option]')
   await hit.getByText('shipping-fix · 来自 reviewer · 刚刚').waitFor()
+  assert.equal(await hit.locator('.command-name').textContent(), '已经通过验证')
   const id = await hit.getAttribute('data-message')
   await hit.click()
   await page.waitForFunction(() => CSS.highlights.get('lumi-search')?.size === 1)

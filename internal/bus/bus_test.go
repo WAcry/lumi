@@ -409,11 +409,11 @@ func TestRequestAndBudget(t *testing.T) {
 		r.cfg.Budget = 1
 		p, root, _ := r.begin(User, "")
 		a, child, _ := r.begin(p, "")
-		root.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "1", Kind: core.RequestQuestion, Questions: []core.Question{{Text: "where?"}}}})
+		root.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "1", Kind: core.RequestQuestion, Questions: []core.Question{{ID: "place", Text: "where?"}}}})
 		synctest.Wait()
 		key := r.Index().Inbox[0].Request.ID
 		check(t, r.Resolve(t.Context(), key, core.Resolution{}, []string{"here"}))
-		if (<-root.Resolved).Answers["0"] != "here" || r.Resolve(t.Context(), key, core.Resolution{}, nil) == nil {
+		if (<-root.Resolved).Answers["place"] != "here" || r.Resolve(t.Context(), key, core.Resolution{}, nil) == nil {
 			t.Fatal("resolution")
 		}
 		done(root, "")

@@ -92,12 +92,12 @@ test('welcome, heartbeat, 30s frame deadline and exponential reconnect', t => {
 test('retry same command and cursor after disconnect, discard incomplete pages', async t => {
   const { client, updates, sent, receive, welcome, drop } = harness(t)
   welcome()
-  const page = { t: 'snapshot', topic: 'index', seq: 7, more: true, data: { threads: [{ id: 'a' }], inbox: [] } }
+  const page = { t: 'snapshot', topic: 'index', gen: 1, seq: 7, more: true, data: { threads: [{ id: 'a' }], inbox: [] } }
   receive(page)
   assert.equal(updates.at(-1).state, 'online')
   receive({ ...page, more: false, data: { threads: [{ id: 'b' }], inbox: [{ thread: 'a' }] } })
   assert.deepEqual(updates.at(-1).data, { threads: [{ id: 'a' }, { id: 'b' }], inbox: [{ thread: 'a' }] })
-  receive({ t: 'ev', topic: 'index', seq: 8, ev: { id: 'a' } })
+  receive({ t: 'ev', topic: 'index', gen: 1, seq: 8, ev: { id: 'a' } })
   receive({ ...page, seq: 31 })
   const result = client.command('request.resolve', { request: 'a/q', resolution: { allow: true } })
   const cmd = sent.at(-1)
@@ -111,7 +111,7 @@ test('retry same command and cursor after disconnect, discard incomplete pages',
   assert.deepEqual(sent.slice(-2), [{ t: 'sub', topic: 'index', since: 8, gen: 2 }, cmd])
   receive({ t: 'res', id: cmd.id, ok: true, result: true })
   assert.equal(await result, true)
-  receive({ t: 'ev', topic: 'index', seq: 10, ev: { id: 'a' } })
+  receive({ t: 'ev', topic: 'index', gen: 2, seq: 10, ev: { id: 'a' } })
   assert.equal(updates.at(-1).t, 'reset')
   assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 3 })
   const failed = client.command('thread.archive', {})
@@ -139,6 +139,8 @@ test('resubscribe ignores old pages and live frames even when the seq ranges ove
   const first = { t: 'snapshot', topic, first: 501, seq: 750, more: true, data: events.slice(0, 250) }
   const last = { t: 'snapshot', topic, first: 751, seq: 1000, data: events.slice(250) }
   const start = updates.length
+  receive(first)
+  receive({ t: 'error', topic, error: { message: 'untagged' } })
   receive({ ...first, gen: old })
   receive({ ...first, gen })
   receive({ ...last, gen })
@@ -162,22 +164,23 @@ test('thread pages, UTF-8 byte offsets, duplicates, final message, gaps and serv
   const topic = 'thread/a'
   client.subscribe(topic)
   welcome()
-  receive({ t: 'snapshot', topic, more: true, seq: 1, data: [{ kind: 'ready' }] })
-  receive({ t: 'snapshot', topic, seq: 2, turn: 1, data: [{ kind: 'input' }] })
+  const { gen } = sent.at(-1)
+  receive({ t: 'snapshot', topic, gen, more: true, seq: 1, data: [{ kind: 'ready' }] })
+  receive({ t: 'snapshot', topic, gen, seq: 2, turn: 1, data: [{ kind: 'input' }] })
   assert.deepEqual(updates.at(-1).data.map(x => x.kind), ['ready', 'input'])
   assert.equal(updates.at(-1).turn, 1)
-  const delta = { t: 'delta', topic, item: 'text', off: 0, text: '测' }
+  const delta = { t: 'delta', topic, gen, item: 'text', off: 0, text: '测' }
   receive(delta)
   receive(delta)
   receive({ ...delta, off: 3, text: '试' })
   assert.deepEqual(updates.filter(u => u.t === 'delta').map(u => u.text), ['测', '试'])
-  receive({ t: 'ev', topic, seq: 3, ev: { kind: 'message', item: 'text' } })
+  receive({ t: 'ev', topic, gen, seq: 3, ev: { kind: 'message', item: 'text' } })
   receive(delta)
   assert.equal(updates.at(-1).t, 'delta')
   receive({ ...delta, off: 8 })
   assert.deepEqual(updates.at(-1), { t: 'reset', topic })
   assert.deepEqual(sent.at(-1), { t: 'sub', topic, gen: 3 })
-  receive({ t: 'reset', topic: 'index' })
+  receive({ t: 'reset', topic: 'index', gen: 1 })
   assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 4 })
 })
 
@@ -210,7 +213,7 @@ test('connection-local binary channels, coalesced reply then paint and local err
 
 test('a connection with active terminals waits for a fresh index before reporting online', async t => {
   const { client, updates, sent, receive, welcome, drop } = harness(t)
-  const snapshot = { t: 'snapshot', topic: 'index', seq: 7, data: { threads: [], inbox: [] } }
+  const snapshot = { t: 'snapshot', topic: 'index', gen: 1, seq: 7, data: { threads: [], inbox: [] } }
   welcome()
   receive(snapshot)
   const open = client.command('term.open', { thread: 'a' })
@@ -220,9 +223,9 @@ test('a connection with active terminals waits for a fresh index before reportin
   t.mock.timers.tick(250)
   welcome()
   assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 2 })
-  receive({ ...snapshot, more: true })
+  receive({ ...snapshot, gen: 2, more: true })
   assert.equal(updates.at(-1).state, 'reconnecting')
-  receive(snapshot)
+  receive({ ...snapshot, gen: 2 })
   assert.equal(updates.at(-2).t, 'snapshot')
   assert.equal(updates.at(-1).state, 'online')
 })

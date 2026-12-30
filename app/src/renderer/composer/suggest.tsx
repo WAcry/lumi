@@ -31,7 +31,7 @@ function references(t: Target, q: string): Item[] {
   const items: Item[] = []
   for (const thread of t.threads.values()) {
     if (thread.id === t.thread?.id || !fuzzy(thread.name + ' ' + thread.id, q)) continue
-    items.push({ kind: 'thread', name: thread.name || thread.id, detail: thread.instance || thread.harness,
+    items.push({ kind: 'thread', name: thread.name || thread.id, detail: thread.instance,
       color: color(thread, t.status), chip: { kind: 'thread', id: thread.id } })
     if (items.length === 12) break
   }

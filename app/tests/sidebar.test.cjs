@@ -15,18 +15,12 @@ test('instance colours are scoped to the host, with thread and harness fallbacks
 
 const online = { t: 'connection', state: 'online', machine: { name: 'box' } }
 const index = host => ({ host, connection: online, threads: new Map() })
-const summary = (id, opts) => ({ id, name: id, harness: 'fake', status: 'idle', state: 'idle', loaded: false, ...opts })
-const snapshot = (threads, inbox = []) => ({ t: 'snapshot', topic: 'index', data: { threads, inbox } })
-
-test('baseline summaries preserve order and omit unsupported time, pins and archive', () => {
-  const local = index('')
-  applyUpdate(local, snapshot([summary('b'), summary('a')]))
-  const rows = flatten([local], new Set())
-  assert.deepEqual(rows.map(x => x.label), ['本机 · box', 'b', 'a'])
-  assert.equal(status(rows[1].thread, Date.now()).text, '')
-  applyUpdate(local, { t: 'reset', topic: 'index' })
-  assert.equal(local.threads.size, 0)
+const summary = (id, opts) => ({
+  id, name: id, harness: 'fake', instance: 'fake', status: 'idle', state: 'idle', loaded: false, turn: 0,
+  cwd: '', model: '', settings: {}, effective: {}, activity: '2026-12-19T00:00:00Z',
+  pinned: false, order: 0, archived: false, ...opts,
 })
+const snapshot = (threads, inbox = []) => ({ t: 'snapshot', topic: 'index', data: { threads, inbox } })
 
 test('split inbox, event replacement, collapse badges, ordering, pins and archive across machines', () => {
   const local = index(''), remote = index('remote')
@@ -51,6 +45,8 @@ test('split inbox, event replacement, collapse badges, ordering, pins and archiv
   assert.equal(collapsed.at(-1).depth, 2)
   applyUpdate(local, { t: 'ev', topic: 'index', ev: d })
   assert.equal(flatten([local], new Set())[0].kind, 'pinned')
+  applyUpdate(local, { t: 'reset', topic: 'index' })
+  assert.equal(local.threads.size, 0)
 })
 
 test('status priority and waiting labels use real index fields', () => {

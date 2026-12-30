@@ -50,7 +50,7 @@ export function indexStore(bridge: Bridge, hosts: string[], onError: (message: s
       if (pinned) {
         for (const index of snapshot) {
           for (const other of index.threads.values()) {
-            if (other.pinned) order = Math.max(order, (other.order ?? 0) + 1)
+            if (other.pinned) order = Math.max(order, other.order + 1)
           }
         }
       }

@@ -5,11 +5,12 @@ import { control, Decoder, frame } from './frames'
 import type { Transport } from './transport'
 
 type Packet =
-  | (Exclude<Update, { t: 'connection' }> & { gen?: number })
+  | (Exclude<Update, { t: 'connection' }> & { gen: number })
   | { t: 'welcome', protocol: number, machine: Machine }
   | { t: 'ping' }
   | { t: 'res', id: string, ok: boolean, result?: unknown, error?: { message: string } }
-  | { t: 'error', error: { message: string }, channel?: number, topic?: string, gen?: number }
+  | { t: 'error', error: { message: string }, channel?: number }
+  | { t: 'error', error: { message: string }, topic: string, gen: number }
 
 interface Pending {
   frames: Buffer[]
@@ -208,11 +209,11 @@ export class Client {
 
   private receive(m: Packet) {
     const out = this.transport!.output
-    const sub = 'topic' in m && m.topic !== undefined ? this.topics.get(m.topic) : undefined
+    const sub = 'topic' in m ? this.topics.get(m.topic) : undefined
     // Pages and errors from a previous subscription can still be in flight.
-    if ('gen' in m && m.gen !== sub?.gen) return
+    if ('topic' in m && (!sub || m.gen !== sub.gen)) return
     if (m.t === 'error') {
-      if (!m.channel) throw new Error(m.error.message)
+      if (!('channel' in m) || !m.channel) throw new Error(m.error.message)
       this.channels.delete(m.channel)
       this.output({ channel: m.channel, error: m.error.message })
       return

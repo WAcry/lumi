@@ -109,8 +109,6 @@ class History {
               ? { id: message.id, seq, kind: 'notice', text: message.text }
               : { id: message.id, seq, kind: 'agent', message })
           }
-        } else {
-          rows.push({ id, seq, kind: 'notice', text: ev.origin === 'lumi' ? 'Lumi 提示（旧记录）' : '代理消息（旧记录）' })
         }
         break
       case 'notice':
@@ -259,8 +257,8 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         streams.clear()
         live = new History()
         ready = update.t === 'snapshot'
-        if (update.t === 'snapshot' && Array.isArray(update.data)) {
-          live.page({ first: update.first ?? 1, seq: update.seq, events: update.data })
+        if (update.t === 'snapshot' && Array.isArray(update.data) && update.first !== undefined) {
+          live.page({ first: update.first, seq: update.seq, events: update.data })
         }
         show(live)
         const saved = ready && anchor?.()

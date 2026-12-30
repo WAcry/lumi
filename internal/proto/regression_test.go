@@ -263,11 +263,11 @@ func TestInterruptTargetsObservedTurn(t *testing.T) {
 	if err := c.Call("thread.interrupt", args, nil); err == nil {
 		t.Fatal("missing turn accepted")
 	}
-	must(t, c.Subscribe("index", nil))
+	subscribe(t, c, "index", nil)
 	if p := next(t, c); !bytes.Contains(p.Data, []byte(`"turn":2`)) {
 		t.Fatal(string(p.Data))
 	}
-	must(t, c.Subscribe("thread/"+string(session.Spec.Thread), nil))
+	subscribe(t, c, "thread/"+string(session.Spec.Thread), nil)
 	f, err := c.Next()
 	must(t, err)
 	if !bytes.Contains(f.Data, []byte(`"turn":2`)) {
@@ -302,7 +302,7 @@ func TestIndexSnapshotPages(t *testing.T) {
 	for range 3 {
 		must(t, c.Call("thread.create", bus.Spawn{Task: "test", Model: strings.Repeat("m", 360<<10)}, nil))
 	}
-	must(t, c.Subscribe("index", nil))
+	subscribe(t, c, "index", nil)
 	var count, pages int
 	for {
 		p := next(t, c)
@@ -337,7 +337,7 @@ func TestIndexHasShortRequestPreview(t *testing.T) {
 		t.Error("unbounded request in index")
 	}
 	c := connect(t, s)
-	must(t, c.Subscribe("thread/"+string(v.Spec.Thread), nil))
+	subscribe(t, c, "thread/"+string(v.Spec.Thread), nil)
 	if !bytes.Contains(next(t, c).Data, []byte(long)) {
 		t.Fatal("lost full request")
 	}
@@ -349,7 +349,7 @@ func TestOversizeEventOnWire(t *testing.T) {
 	v.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "barrier"}})
 	waitFor(t, func() bool { return len(s.Bus.Index().Inbox) > 0 })
 	c := connect(t, s)
-	must(t, c.Subscribe(topic, nil))
+	subscribe(t, c, topic, nil)
 	since := next(t, c).Seq
 	large := strings.Repeat("<界>", 150000)
 	v.Emit(core.Event{Kind: core.EvMessage, ItemID: "big", Text: large})
@@ -360,9 +360,9 @@ func TestOversizeEventOnWire(t *testing.T) {
 		}
 	}
 	check(next(t, c))
-	must(t, c.Subscribe(topic, &since))
+	subscribe(t, c, topic, &since)
 	check(next(t, c))
-	must(t, c.Subscribe(topic, nil))
+	subscribe(t, c, topic, nil)
 	for {
 		p := next(t, c)
 		if !p.More {
@@ -384,7 +384,7 @@ func TestStopClearsStreamingText(t *testing.T) {
 	waitFor(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.partial) > 0 })
 	must(t, s.Bus.Stop(bus.User, v.Spec.Thread, "", ""))
 	c := connect(t, s)
-	must(t, c.Subscribe(topic, nil))
+	subscribe(t, c, topic, nil)
 	if next(t, c).T != "snapshot" {
 		t.Fatal("missing snapshot")
 	}
@@ -406,7 +406,7 @@ func TestLargeDeltaOffsets(t *testing.T) {
 		return len(s.partial[deltaKey{topic, "large"}]) == len(text)
 	})
 	c := connect(t, s)
-	must(t, c.Subscribe(topic, nil))
+	subscribe(t, c, topic, nil)
 	if next(t, c).T != "snapshot" {
 		t.Fatal("missing snapshot")
 	}
