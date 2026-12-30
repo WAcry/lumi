@@ -13,6 +13,7 @@ account and a wake limit per tree. For example
   "default": "claude",
   "wakeBudget": 30,
   "archiveAfterDays": 7,
+  "idleUnloadSeconds": 120,
   "instances": [
     {
       "id": "work",
@@ -28,6 +29,11 @@ account and a wake limit per tree. For example
 Use `-H work` to select this instance. Built-in ids match the registered
 harness names. The daemon resolves `secret:WORK_VALUE` from its own environment.
 Configuration changes take effect at daemon startup.
+Set `idleUnloadSeconds` to the number of seconds to keep a ready, idle
+session loaded (default 120, zero disables unloading, negative values
+are invalid). Open terminal channels and background work keep sessions
+loaded. Sending input resumes the saved session automatically.
+
 Set `archiveAfterDays` to zero to disable automatic archiving. The default
 is seven days. An idle tree is kept visible while any member is pinned,
 active, waiting for a person or has unsettled messages.

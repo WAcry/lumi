@@ -25,9 +25,10 @@ const User ID = "user"
 const lumi ID = "lumi"
 
 type Config struct {
-	Instances map[string]core.Instance
-	Default   string
-	Budget    int
+	Instances  map[string]core.Instance
+	Default    string
+	Budget     int
+	IdleUnload time.Duration // zero disables automatic unloading
 	// Open builds the session environment and mounts the per-thread MCP endpoint.
 	Open    func(context.Context, Thread) (core.Session, func(), error)
 	Publish func(ledger.Record)
@@ -36,15 +37,16 @@ type Config struct {
 }
 
 type Bus struct {
-	mu      sync.Mutex
-	db      *ledger.DB
-	cfg     Config
-	ctx     context.Context
-	cancel  context.CancelCauseFunc
-	workers sync.WaitGroup
-	state   ledger.State
-	live    map[ID]*live
-	timer   *time.Timer
+	mu        sync.Mutex
+	db        *ledger.DB
+	cfg       Config
+	ctx       context.Context
+	cancel    context.CancelCauseFunc
+	workers   sync.WaitGroup
+	state     ledger.State
+	live      map[ID]*live
+	finishing map[ID]chan struct{} // serialize Open with the previous session's Close and cleanup
+	timer     *time.Timer
 }
 
 // A change is private until Commit succeeds. Effects run after commit.
@@ -68,7 +70,7 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 		cfg.Budget = 30
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
-	b := &Bus{db: db, cfg: cfg, ctx: ctx, cancel: cancel, state: s, live: make(map[ID]*live)}
+	b := &Bus{db: db, cfg: cfg, ctx: ctx, cancel: cancel, state: s, live: make(map[ID]*live), finishing: make(map[ID]chan struct{})}
 	err = b.update(func(c *change) error {
 		for id, t := range c.Threads {
 			// A load reserves a startup slot but has no interrupted turn.
@@ -144,6 +146,9 @@ func (b *Bus) update(fn func(*change) error) error {
 	}
 	c.checkCycles()
 	next := b.plan(c)
+	if b.cfg.IdleUnload > 0 {
+		next = b.planIdle(c, next)
+	}
 	for id, at := range c.activity {
 		t := c.Threads[id]
 		if !at.IsZero() {
@@ -197,7 +202,9 @@ func (c *change) record(id ID, e core.Event) {
 	if e.At.IsZero() {
 		e.At = c.now
 	}
-	c.touch(id, e.At)
+	if e.Kind != core.EvUnloaded {
+		c.touch(id, e.At)
+	}
 	r := ledger.Record{Topic: "thread/" + string(id), Data: ledger.JSON(e)}
 	if e.Kind == core.EvInput {
 		r.Markers = e.Markers

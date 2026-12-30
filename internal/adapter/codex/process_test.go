@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -11,18 +12,60 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/gorilla/websocket"
 )
 
+func TestCloseAndResumeOnBusyInstance(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testSession()
+		i := s.instance
+		i.sessions["other"] = &session{}
+		i.ops = make(chan func())
+		var calls []string
+		i.proc = &process{wire: make(chan packet, 3), writeJSON: func(msg any) error {
+			calls = append(calls, msg.(object)["method"].(string))
+			return nil
+		}}
+		i.proc.wire <- packet{ID: json.RawMessage("1"), Result: json.RawMessage(`{}`)}
+		closing := packet{ID: json.RawMessage("2")}
+		closing.Error = new(struct {
+			Code    int
+			Message string
+		})
+		closing.Error.Message = "thread s is closing; retry thread/resume after the thread is closed"
+		i.proc.wire <- closing
+		i.proc.wire <- packet{ID: json.RawMessage("3"), Result: json.RawMessage(`{"thread":{"id":"s"}}`)}
+		go func() {
+			time.Sleep(6 * time.Second) // a sibling is using the server
+			for range 3 {
+				(<-i.ops)()
+			}
+		}()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if err := s.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		a := &adapter{instances: map[string]*instance{"": i}}
+		if _, err := a.Open(t.Context(), s.spec); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(calls, ",") != "thread/unsubscribe,thread/resume,thread/resume" {
+			t.Fatal(calls)
+		}
+	})
+}
+
 func TestOpenSettings(t *testing.T) {
 	for _, resume := range []bool{false, true} {
 		s := testSession()
 		s.spec.MCPURL = "http://localhost/test"
 		s.spec.Instructions = "Already on the MCP server"
-		config := object{"mcp_servers.lumi.url": s.spec.MCPURL, "mcp_servers.lumi.default_tools_approval_mode": "approve"}
+		config := object{"thread_unload_delay_secs": float64(0), "mcp_servers.lumi.url": s.spec.MCPURL, "mcp_servers.lumi.default_tools_approval_mode": "approve"}
 		want := object{"config": config}
 		method := "thread/start"
 		if resume {
@@ -38,6 +81,9 @@ func TestOpenSettings(t *testing.T) {
 		in := &bytes.Buffer{}
 		p := &process{writeJSON: json.NewEncoder(in).Encode, wire: make(chan packet, 2)}
 		s.instance.proc = p
+		if resume {
+			p.queue = append(p.queue, packet{Method: "thread/closed", Params: json.RawMessage(`{"threadId":"s"}`)})
+		}
 		p.wire <- packet{Method: "turn/started", Params: json.RawMessage(`{"threadId":"s","turn":{"id":"goal"}}`)}
 		p.wire <- packet{ID: json.RawMessage("1"), Result: json.RawMessage(`{"thread":{"id":"s"}}`)}
 		if err := s.open(t.Context()); err != nil {

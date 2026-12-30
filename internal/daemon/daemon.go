@@ -115,7 +115,11 @@ func Serve(ctx context.Context, home string) (err error) {
 		})
 		return s, remove, err
 	}
-	server.Bus, err = bus.Open(db, bus.Config{Instances: instances, Default: cfg.Default, Budget: cfg.Budget, Open: open, Publish: server.Publish, Delta: server.Delta, Clear: server.Clear})
+	server.Bus, err = bus.Open(db, bus.Config{
+		Instances: instances, Default: cfg.Default, Budget: cfg.Budget,
+		IdleUnload: time.Duration(cfg.IdleUnloadSeconds) * time.Second,
+		Open:       open, Publish: server.Publish, Delta: server.Delta, Clear: server.Clear,
+	})
 	if err != nil {
 		return err
 	}

@@ -196,7 +196,7 @@ type modEvent struct {
 	Kind, ID, Turn, Item, Text  string
 	Tool, Status, Reason, Error string
 	Source, Plugin              string
-	Found, Paste                bool
+	Found, Paste, Background    bool
 	Context                     struct{ Tokens, Window int64 }
 	Expires                     int64
 	RateLimits                  []struct {
@@ -375,6 +375,9 @@ func (s *session) handle(e modEvent) {
 		tool := &core.ToolCall{Name: e.Tool, Title: e.Tool, Status: e.Status}
 		kind := core.EvToolStarted
 		if e.Kind == "toolEnd" {
+			if e.Background {
+				s.background.Store(true)
+			}
 			kind = core.EvToolCompleted
 			tool.Output = e.Text
 			if e.Status == "error" && strings.HasPrefix(e.Text, declined) {

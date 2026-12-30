@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/WAcry/lumi/internal/adapter/terminal"
@@ -154,6 +155,7 @@ type session struct {
 	offset                 int
 	failure                string
 	interrupted            bool
+	background             atomic.Bool
 	calls                  map[string]*call
 	requests               map[string]*request
 }
@@ -206,6 +208,7 @@ func (s *session) NativeID() string {
 	return s.id
 }
 func (s *session) Events() <-chan core.Event { return s.events }
+func (s *session) Busy() bool                { return s.background.Load() }
 func (s *session) Terminal() core.Terminal   { return s.term }
 
 // Caller holds mu.
@@ -244,6 +247,7 @@ func (s *session) wait(unmount func()) {
 		p, proc, err = terminal.Launch(cmd)
 		if err == nil {
 			s.proc = proc
+			s.background.Store(false)
 			s.processDone = make(chan struct{})
 			s.state, s.ready = "", false
 			s.term.Replace(p)

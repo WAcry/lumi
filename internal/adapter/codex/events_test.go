@@ -147,12 +147,40 @@ func TestToolEvents(t *testing.T) {
 	}
 }
 
+func TestBackgroundCommands(t *testing.T) {
+	s := testSession()
+	a := `"item":{"type":"commandExecution","id":"a"}`
+	b := `"item":{"type":"commandExecution","id":"b"}`
+	feed(s, "item/started", a)
+	feed(s, "item/started", b)
+	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed"}`)
+	feed(s, "item/completed", a)
+	feed(s, "item/commandExecution/outputDelta", `"itemId":"b","delta":"output"`)
+	next(t, s, core.EvToolStarted)
+	next(t, s, core.EvToolStarted)
+	next(t, s, core.EvTurnCompleted)
+	next(t, s, core.EvToolCompleted)
+	next(t, s, core.EvBackground)
+	if !s.Busy() {
+		t.Fatal("lost second background command")
+	}
+	feed(s, "turn/started", `"turn":{"id":"new"}`)
+	feed(s, "item/completed", b)
+	if s.Busy() {
+		t.Fatal("late command completion was ignored")
+	}
+}
+
 func TestUsage(t *testing.T) {
 	s := testSession()
 	feed(s, "thread/tokenUsage/updated", `"tokenUsage":{"total":{"totalTokens":1000},"last":{"totalTokens":90},"modelContextWindow":4000}`)
 	first := next(t, s, core.EvUsage).Usage
 	feed(s, "account/rateLimits/updated", `"rateLimits":{"primary":{"usedPercent":33.5,"windowDurationMins":300,"resetsAt":42},"secondary":{"windowDurationMins":10080}}`)
-	u := next(t, s, core.EvUsage).Usage
+	quota := next(t, s, core.EvUsage)
+	if !quota.InstanceWide {
+		t.Fatal("quota refresh is unrelated to thread activity")
+	}
+	u := quota.Usage
 	if first.ContextTokens != 90 || first.ContextWindow != 4000 || first.Limits != nil || u.ContextTokens != 90 ||
 		len(u.Limits) != 2 || u.Limits[0].Name != "5h" || u.Limits[1].Name != "7d" ||
 		u.Limits[0].UsedPct != 33.5 || u.Limits[0].ResetsAt.Unix() != 42 {
