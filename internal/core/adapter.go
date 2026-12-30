@@ -33,9 +33,8 @@ type SessionSpec struct {
 	// carries a per-thread secret and tells lumid who is calling.
 	MCPURL string
 
-	// Instructions is Lumi's standing guidance for this thread. It is also
-	// served as the MCP server's instructions; adapters add it to the system
-	// prompt only if the harness ignores MCP instructions.
+	// Instructions is Lumi's standing guidance. Adapters that include it
+	// in the system prompt opt out of receiving it through MCP.
 	Instructions string
 
 	// Loopback serves the adapter's own callbacks (hooks, Claude mod).
@@ -114,6 +113,10 @@ type Input struct {
 
 // ErrBusy is returned by Submit when a turn is running and Steer is false.
 var ErrBusy = errors.New("session is busy")
+
+// ErrRejected means the input was definitely not accepted. The session
+// remains usable and the bus should not retry this input.
+var ErrRejected = errors.New("input rejected")
 
 // Terminal is a harness's native terminal, mirrored by lumid so any number
 // of clients can watch it and a reconnecting client gets a full repaint.

@@ -9,6 +9,7 @@ export type Part =
   | { kind: 'tool', server: string, name: string }
 
 export interface Question {
+  id?: string
   text: string
   header?: string
   multi?: boolean
@@ -113,6 +114,11 @@ class History {
       case 'compacted':
       case 'exited':
         if (ev.kind === 'exited') drafts.clear()
+        if (ev.kind === 'notice' && ev.origin === 'user' && ev.error) {
+          rows.push({ id, seq, kind: 'user', text, parts: ev.parts })
+          rows.push({ id: 'error:' + id, seq, kind: 'notice', text: ev.error })
+          break
+        }
         if (text || ev.error || ev.kind === 'compacted') rows.push({
           id, seq, kind: 'notice', text: ev.kind === 'compacted' ? '上下文已压缩' : text || ev.error!,
         })

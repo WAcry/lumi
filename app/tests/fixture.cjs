@@ -31,7 +31,7 @@ function buildApprovalFixture(dir) {
     case "questions":
       s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
         ID:"ask", Kind:core.RequestQuestion, Title:"发布说明", Questions:[]core.Question{
-          {Text:"发布到哪个版本？"}, {Text:"保留旧版说明吗？"}}}})
+          {ID:"version", Text:"发布到哪个版本？"}, {ID:"keep", Text:"保留旧版说明吗？"}}}})
       return nil
     }
     ` + submit).replace(resolved, `

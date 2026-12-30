@@ -3,6 +3,7 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"testing"
@@ -26,9 +27,12 @@ func TestStructuredInput(t *testing.T) {
 	if method, p, err := commandRPC(in); err != nil || method != "review/start" || !reflect.DeepEqual(p["target"], object{"type": "custom", "instructions": "tests"}) {
 		t.Fatal(method, p, err)
 	}
-	in.Parts[0].Name = "help"
-	if _, _, err := commandRPC(in); err == nil {
-		t.Error("unsupported command accepted")
+	for _, name := range []string{"help", "compact", "review"} {
+		in.Text = "/" + name + " extra"
+		in.Parts = []core.Part{{Kind: core.PartCommand, Name: name}, {Kind: core.PartImage}}
+		if _, _, err := commandRPC(in); !errors.Is(err, core.ErrRejected) {
+			t.Errorf("/%s: %v", name, err)
+		}
 	}
 }
 

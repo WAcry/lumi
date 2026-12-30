@@ -49,7 +49,8 @@ func New(home string) core.Adapter {
 	})}
 }
 
-func (*adapter) Harness() core.Harness { return core.HarnessClaude }
+func (*adapter) Harness() core.Harness  { return core.HarnessClaude }
+func (*adapter) UsesSystemPrompt() bool { return true }
 
 func sessionID() string {
 	var b [16]byte
@@ -82,12 +83,6 @@ func command(spec core.SessionSpec, id, mod, url string) (*exec.Cmd, error) {
 	if !spec.Instance.KeepNativeSubagents {
 		args = append(args, "--disallowedTools", "Agent", "Workflow")
 	}
-	if spec.Settings.Model != "" {
-		args = append(args, "--model", spec.Settings.Model)
-	}
-	if spec.Settings.Effort != "" {
-		args = append(args, "--effort", spec.Settings.Effort)
-	}
 	if p := spec.Settings.Permission; p != "" {
 		mode, ok := modes[p]
 		if !ok {
@@ -105,8 +100,7 @@ func command(spec core.SessionSpec, id, mod, url string) (*exec.Cmd, error) {
 	for i := 0; i < len(spec.Instance.Args); i++ {
 		arg := spec.Instance.Args[i]
 		flag, _, inline := strings.Cut(arg, "=")
-		if (flag == "--model" && spec.Settings.Model != "") || (flag == "--effort" && spec.Settings.Effort != "") ||
-			(flag == "--permission-mode" && spec.Settings.Permission != "") {
+		if flag == "--permission-mode" && spec.Settings.Permission != "" {
 			if !inline {
 				i++
 			}
@@ -119,7 +113,9 @@ func command(spec core.SessionSpec, id, mod, url string) (*exec.Cmd, error) {
 	}
 	cmd := exec.Command(cmp.Or(spec.Instance.Binary, "claude"), args...)
 	cmd.Dir = spec.Cwd
-	cmd.Env = append(spec.Env[:len(spec.Env):len(spec.Env)], "LUMI_BRIDGE="+url, "CLAUDE_CODE_DISABLE_AGENT_VIEW=1")
+	// CLI model and effort flags would become sticky defaults after a reset.
+	overrides, _ := json.Marshal(core.Settings{Model: spec.Settings.Model, Effort: spec.Settings.Effort})
+	cmd.Env = append(spec.Env[:len(spec.Env):len(spec.Env)], "LUMI_BRIDGE="+url, "LUMI_STEP_SETTINGS="+string(overrides), "CLAUDE_CODE_DISABLE_AGENT_VIEW=1")
 	if spec.Instance.ConfigDir != "" {
 		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+spec.Instance.ConfigDir)
 	}

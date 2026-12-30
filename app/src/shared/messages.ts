@@ -13,7 +13,7 @@ export interface Attention {
     kind: 'permission' | 'trust' | 'question'
     title: string
     detail?: string
-    questions?: { text: string }[]
+    questions?: { id?: string, text: string }[]
   }
 }
 

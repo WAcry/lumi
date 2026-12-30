@@ -251,6 +251,9 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 	}
 	return batch, due
 }
+
+const replyHint = "Your final message this turn is sent back automatically as the reply to each message marked needs-reply, so make it the complete report. Report anything that changes a task's premise as soon as you find it. To ask a sender something first, use thread_send with needs_reply and end your turn."
+
 func (c *change) input(t Thread, batch []int) core.Input {
 	in := core.Input{Steer: t.State == ledger.Running, Origin: core.OriginLumi, Settings: t.Settings}
 	var parts []string
@@ -276,6 +279,7 @@ func (c *change) input(t Thread, batch []int) core.Input {
 			batch = append(batch, len(c.Pending)-1)
 		}
 	}
+	needsReply := false
 	for _, i := range batch {
 		m := &c.Pending[i]
 		m.State = ledger.Delivering
@@ -297,7 +301,14 @@ func (c *change) input(t Thread, batch []int) core.Input {
 		if m.ReplyTo != "" {
 			attrs += fmt.Sprintf(` reply-to="%s"`, m.ReplyTo)
 		}
+		if m.NeedsReply {
+			attrs += ` needs-reply="true"`
+			needsReply = true
+		}
 		parts = append(parts, "<lumi-message "+attrs+">\n"+m.Text+"\n</lumi-message>")
+	}
+	if needsReply {
+		parts = append(parts, replyHint)
 	}
 	in.Text = strings.Join(parts, "\n")
 	return in
@@ -463,7 +474,8 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 		if b.live[id] != l {
 			return
 		}
-		c.edit(l).submitting = false
+		p := c.edit(l)
+		p.submitting = false
 		if err == nil {
 			return
 		}
@@ -474,6 +486,28 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 					c.Pending[i].State = ledger.Stored
 				}
 			}
+			return
+		}
+		if errors.Is(err, core.ErrRejected) {
+			// Release the reserved slot, but never end an actual turn.
+			if !in.Steer && !p.active && t.State == ledger.Running {
+				c.status(id, ledger.Idle)
+			}
+			for i, m := range c.Pending {
+				if m.State != ledger.Delivering || !slices.Contains(in.Markers, m.ID) {
+					continue
+				}
+				c.settle(i, string(core.OutcomeFailed))
+				c.Pending[i].Error = err.Error()
+				if m.NeedsReply && c.Threads[m.From].State != ledger.Stopped {
+					c.note(m.From, fmt.Sprintf("Delivery of %s to %s failed: %s", m.ID, label(t), err), m.WakeGroup)
+				}
+			}
+			e := core.Event{Kind: core.EvNotice, Origin: in.Origin, Markers: in.Markers, Error: err.Error()}
+			if in.Origin == core.OriginUser {
+				e.Text, e.Parts = in.Text, in.Parts
+			}
+			c.record(id, e)
 			return
 		}
 		// An I/O error can follow acceptance. Reopen and check Contains on retry.

@@ -42,7 +42,7 @@ func TestThreadCommands(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	get := func(turn int) bus.Summary {
+	get := func(turn int, state string) bus.Summary {
 		for {
 			c := connect()
 			x, err := c.Index()
@@ -52,7 +52,7 @@ func TestThreadCommands(t *testing.T) {
 			}
 			if len(x.Threads) == 1 {
 				s := x.Threads[0]
-				if s.Turn == turn && s.State == "idle" {
+				if s.Turn == turn && s.State == state && (state == "idle" || len(s.Inbox) > 0) {
 					return s
 				}
 			}
@@ -72,14 +72,14 @@ func TestThreadCommands(t *testing.T) {
 	}
 	connect().Close()
 	id := run("new", "-H", "fake", "-e", "high", "hello")
-	if s := get(1); s.Settings.Effort != "high" || s.Effective.Model != "echo" || s.Cwd == "" || !strings.Contains(run("ls"), "fake echo ") {
+	if s := get(1, "idle"); s.Settings.Effort != "high" || s.Effective.Model != "echo" || s.Cwd == "" || !strings.Contains(run("ls"), "fake echo ") {
 		t.Fatal(s)
 	}
 	run("configure", id, "-m", "echo-plus", "-e", "low", "-p", "edits")
 	run("rename", id, "work")
 	run("pin", id, "-order", "4")
 	run("archive", id)
-	s := get(1)
+	s := get(1, "idle")
 	want := core.Settings{Model: "echo-plus", Effort: "low", Permission: core.PermissionEdits}
 	if s.Settings != want || s.Effective.Model != "echo" || !s.Pinned || s.Order != 4 || s.Name != "work" || !s.Archived {
 		t.Fatal(s)
@@ -87,7 +87,7 @@ func TestThreadCommands(t *testing.T) {
 	run("archive", id, "-off")
 	run("pin", id, "-off")
 	run("send", id, "again")
-	s = get(2)
+	s = get(2, "idle")
 	if s.Effective != want || s.Archived || s.Pinned || !strings.Contains(run("ls"), "fake echo-plus ") {
 		t.Fatal(s)
 	}
@@ -97,5 +97,11 @@ func TestThreadCommands(t *testing.T) {
 	err := c.Call("caps.list", proto.CommandArgs{Thread: s.ID, Kinds: []core.CapabilityKind{core.CapTool}, Server: "demo"}, &got)
 	if err != nil || got.Partial || len(got.Items) != 1 {
 		t.Fatal(got, err)
+	}
+	run("send", id, "script:ask-same")
+	run("answer", get(3, "running").Inbox[0].Request.ID, "Yes", "No")
+	get(3, "idle")
+	if log := run("log", id); !strings.Contains(log, "map[a:Yes b:No]") {
+		t.Fatal(log)
 	}
 }

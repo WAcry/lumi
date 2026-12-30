@@ -86,7 +86,7 @@ func (r *request) prompt() *core.Request {
 		q.Kind, q.Tool, q.Title = core.RequestQuestion, "request_user_input", "Codex has a question"
 		for _, question := range r.Questions {
 			q.Questions = append(q.Questions, core.Question{
-				Header: question.Header, Text: question.Question, Options: question.Options,
+				ID: question.ID, Header: question.Header, Text: question.Question, Options: question.Options,
 			})
 		}
 	case elicitation:
@@ -107,7 +107,7 @@ func (r *request) reply(answer core.Resolution) object {
 	case userInput:
 		answers := object{}
 		for _, question := range r.Questions {
-			if a, ok := answer.Answers[question.Question]; ok {
+			if a, ok := answer.Answers[question.ID]; ok {
 				answers[question.ID] = object{"answers": []string{a}}
 			}
 		}

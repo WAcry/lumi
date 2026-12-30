@@ -23,6 +23,8 @@ func logThread(out io.Writer, c *proto.Client, id string, follow bool) error {
 	printEvent := func(e core.Event) {
 		text := e.Text
 		switch {
+		case e.Kind == core.EvNotice && e.Origin == core.OriginUser && e.Error != "":
+			text = e.Text + " — " + e.Error
 		case e.Error != "":
 			text = e.Error
 		case e.Tool != nil:

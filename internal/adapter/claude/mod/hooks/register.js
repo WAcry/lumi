@@ -41,7 +41,7 @@ async function run($, c) {
     if (c.command) {
       const list = await $.command.list()
       if (hidden.has(c.command) || !list.some(x => x.name === c.command)) {
-        throw new Error('Unavailable command /' + c.command)
+        return post($, 'result', { id: c.id, rejected: true, error: 'Unavailable command /' + c.command })
       }
     }
     if (c.query === 'list') {
@@ -54,7 +54,7 @@ async function run($, c) {
       if (!box.text && !box.isFilled) throw new Error('Composer unavailable: ' + (box.refusal ?? 'blocked'))
       await post($, 'result', { id: c.id, draft: !!box.text, ...await settings($) })
     } else if (c.query === 'configure') {
-      overrides = { ...overrides, ...c.settings }
+      overrides = c.settings
       await post($, 'result', { id: c.id, ...await settings($) })
     } else if (c.marker) {
       // Mid-turn deliveries are queued_command attachments. The ordinary
@@ -75,13 +75,16 @@ async function run($, c) {
       if (r.drop) {
         const stopped = r.drop.includes('the session was stopped and nobody has sent input since')
         const paste = stopped && c.args.asUser && !(await $.prompt.read()).text
-        await post($, 'result', { id: c.id, error: r.drop, paste })
+        await post($, 'result', { id: c.id, error: r.drop, rejected: !paste, paste })
       } else {
         await post($, 'result', { id: c.id, text: r.text })
       }
     }
   } catch (e) {
-    await post($, 'result', { id: c.id, error: String(e?.message ?? e) })
+    const error = String(e?.message ?? e)
+    // The host rejects slash commands before prompt.submit can enqueue them.
+    const rejected = error.includes('prompt.submit:') && error.endsWith('(host check)')
+    await post($, 'result', { id: c.id, error, rejected })
   }
 }
 
@@ -116,6 +119,7 @@ export function register(on) {
   })
   on('session.start', async ($, e, next) => {
     base = await $.env.get('LUMI_BRIDGE')
+    overrides = JSON.parse(await $.env.get('LUMI_STEP_SETTINGS'))
     $.clock.after(10, () => { poll($) })
     return next(e)
   })

@@ -232,11 +232,11 @@ func TestClaudeRequests(t *testing.T) {
 	}
 	h.submit(core.Input{Origin: core.OriginUser, Text: "Use the AskUserQuestion tool to ask me which color, with the options Red and Blue. Reply with the selected color only."})
 	q := h.wait(core.EvRequest).Request
-	if q.Kind != core.RequestQuestion || len(q.Questions) != 1 || len(q.Questions[0].Options) < 2 {
+	if q.Kind != core.RequestQuestion || len(q.Questions) != 1 || q.Questions[0].ID != "0" || len(q.Questions[0].Options) < 2 {
 		t.Fatalf("question %+v", q)
 	}
 	answer := q.Questions[0].Options[1].Label
-	if err := h.Resolve(t.Context(), q.ID, core.Resolution{Answers: map[string]string{q.Questions[0].Text: answer}}); err != nil {
+	if err := h.Resolve(t.Context(), q.ID, core.Resolution{Answers: map[string]string{q.Questions[0].ID: answer}}); err != nil {
 		t.Fatal(err)
 	}
 	if text := h.finish(); !strings.Contains(text, answer) {
@@ -256,7 +256,7 @@ func TestClaudeInterrupt(t *testing.T) {
 	if e := h.wait(core.EvTurnCompleted); e.Outcome != core.OutcomeInterrupted {
 		t.Fatalf("interrupt %+v", e)
 	}
-	if err := h.Submit(t.Context(), agentInput("Reply only STOP", false)); err == nil || !strings.Contains(err.Error(), "stopped") {
+	if err := h.Submit(t.Context(), agentInput("Reply only STOP", false)); !errors.Is(err, core.ErrRejected) || !strings.Contains(err.Error(), "stopped") {
 		t.Fatalf("agent after Esc: %v", err)
 	}
 	h.submit(core.Input{Origin: core.OriginUser, Text: "Reply only PASTE_OK. No tools.", Markers: []core.MessageID{core.NewMessageID()}})

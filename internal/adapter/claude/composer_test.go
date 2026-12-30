@@ -35,6 +35,19 @@ func TestDelivery(t *testing.T) {
 	}
 }
 
+func TestRejectedInput(t *testing.T) {
+	s := testSession()
+	for _, p := range []core.Part{
+		{Kind: core.PartCommand, Name: "help"},
+		{Kind: core.PartSkill, Name: "bad command"},
+		{Kind: core.PartFile, Path: "bad\npath"},
+	} {
+		if err := s.Submit(t.Context(), core.Input{Origin: core.OriginUser, Parts: []core.Part{p}}); !errors.Is(err, core.ErrRejected) {
+			t.Errorf("%+v: %v", p, err)
+		}
+	}
+}
+
 func TestCommandConfirmation(t *testing.T) {
 	s := testSession()
 	s.spec.StateDir = t.TempDir()

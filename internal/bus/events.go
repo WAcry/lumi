@@ -1,9 +1,11 @@
 package bus
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -194,7 +196,7 @@ func (b *Bus) Resolve(ctx context.Context, key string, r core.Resolution, answer
 		}
 		r.Answers = map[string]string{}
 		for i, a := range answers {
-			r.Answers[q.Questions[i].Text] = a
+			r.Answers[cmp.Or(q.Questions[i].ID, strconv.Itoa(i))] = a
 		}
 	}
 	l.resolving[qid] = true

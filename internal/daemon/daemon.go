@@ -108,8 +108,9 @@ func Serve(ctx context.Context, home string) (err error) {
 		if err = os.MkdirAll(dir, 0700); err != nil {
 			return nil, nil, err
 		}
-		url, remove := loop.Mount(mcp.Handler(server.Bus, t.ID))
-		s, err := registry[inst.Harness].Open(ctx, core.SessionSpec{
+		a := registry[inst.Harness]
+		url, remove := loop.Mount(mcp.Handler(server.Bus, t.ID, mcp.ServerInstructions(a)))
+		s, err := a.Open(ctx, core.SessionSpec{
 			Thread: t.ID, Instance: inst, Cwd: t.Cwd, Settings: t.Settings, NativeID: t.NativeID,
 			Env: env, MCPURL: url, Instructions: mcp.Instructions, Loopback: loop, StateDir: dir,
 		})

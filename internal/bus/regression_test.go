@@ -3,6 +3,7 @@ package bus
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -68,7 +69,7 @@ func TestUnreadReplyDelaysCompletion(t *testing.T) {
 
 type failedSubmit struct {
 	*fake.Session
-	fail <-chan struct{}
+	fail <-chan error
 }
 
 func (s failedSubmit) Submit(ctx context.Context, in core.Input) error {
@@ -76,30 +77,35 @@ func (s failedSubmit) Submit(ctx context.Context, in core.Input) error {
 		return err
 	}
 	select {
-	case <-s.fail:
-		return errors.New("submit failed")
+	case err := <-s.fail:
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
+func (r *rig) submitResults() chan<- error {
+	results := make(chan error)
+	open := r.cfg.Open
+	r.cfg.Open = func(ctx context.Context, t Thread) (core.Session, func(), error) {
+		s, cleanup, err := open(ctx, t)
+		if err != nil {
+			return nil, cleanup, err
+		}
+		return failedSubmit{s.(*fake.Session), results}, cleanup, nil
+	}
+	return results
+}
+
 func TestSubmitFailureUnloadsRequests(t *testing.T) {
 	run(t, func(r *rig) {
-		fail := make(chan struct{})
-		open := r.cfg.Open
-		r.cfg.Open = func(ctx context.Context, t Thread) (core.Session, func(), error) {
-			s, cleanup, err := open(ctx, t)
-			if err != nil {
-				return nil, cleanup, err
-			}
-			return failedSubmit{s.(*fake.Session), fail}, cleanup, nil
-		}
+		fail := r.submitResults()
 		id := r.create(User, "")
 		s := r.ready(id)
 		r.input(s)
 		s.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "approve", Kind: core.RequestPermission}})
 		s.Emit(core.Event{Kind: core.EvState, State: core.StateBlocked})
 		synctest.Wait()
-		close(fail)
+		fail <- errors.New("submit failed")
 		synctest.Wait()
 		th := r.state.Threads[id]
 		if th.Loaded || len(th.Requests) != 0 || th.Blocked || r.live[id] != nil || len(r.Index().Inbox) != 1 {
@@ -107,6 +113,42 @@ func TestSubmitFailureUnloadsRequests(t *testing.T) {
 		}
 		r.send(User, id, "retry")
 		r.ready(id)
+	})
+}
+
+func TestRejectedSubmission(t *testing.T) {
+	run(t, func(r *rig) {
+		p, root, _ := r.begin(User, "")
+		done(root, "")
+		results := r.submitResults()
+		id := r.create(p, "")
+		s := r.ready(id)
+		time.Sleep(debounce)
+		task := r.input(s).Markers[0]
+		r.send(User, id, "next")
+		rejected := fmt.Errorf("%w: bad input", core.ErrRejected)
+		results <- rejected
+		next := r.input(s)
+		if next.Text != "next" || next.Steer || r.field(task, "outcome") != "failed" || r.field(task, "data->>'error'") != rejected.Error() {
+			r.Fatal(next, r.field(task, "data"))
+		}
+		results <- nil
+		ack(s, next)
+		time.Sleep(debounce)
+		if note := r.input(root); !strings.Contains(note.Text, "bad input") || !strings.Contains(note.Text, string(task)) {
+			r.Fatal(note)
+		}
+		mid, err := r.Send(User, Send{To: id, Message: "bad steer", Urgent: true}, "")
+		check(r.T, err)
+		if !r.input(s).Steer {
+			r.Fatal("expected steer")
+		}
+		results <- rejected
+		r.quiet(s)
+		if r.field(mid, "outcome") != "failed" || r.state.Threads[id].State != ledger.Running || r.field(next.Markers[0], "state") != ledger.InContext {
+			r.Fatal("rejected steer disturbed the active turn")
+		}
+		done(s, "done")
 	})
 }
 

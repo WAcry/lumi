@@ -29,11 +29,10 @@ func permission(mode string) core.Permission {
 	return ""
 }
 
-// Caller holds mu. Keep the CLI effort when the mod only knows the
-// persisted user default. The engine reports its resolved model name.
+// Caller holds mu. A missing native effort must clear the last override.
 func (s *session) updateSettings(e modEvent) {
 	s.effective.Model = cmp.Or(e.Model, s.effective.Model)
-	s.effective.Effort = cmp.Or(s.chosen.Effort, e.Effort, s.effective.Effort)
+	s.effective.Effort = cmp.Or(s.chosen.Effort, e.Effort)
 	if e.Mode != "" {
 		s.effective.Permission = permission(e.Mode)
 	}
@@ -51,38 +50,30 @@ func (s *session) checkComposer(ctx context.Context, command string) (modEvent, 
 		return status, core.ErrBusy
 	}
 	if status.Draft {
-		return status, errors.New("Claude Code terminal contains an unsent draft")
+		return status, fmt.Errorf("%w: Claude Code terminal contains an unsent draft", core.ErrRejected)
 	}
 	return status, nil
 }
 
 func (s *session) configure(ctx context.Context, next core.Settings) error {
 	s.mu.Lock()
-	chosen := s.chosen
+	chosen, defaultMode := s.chosen, s.defaults.Permission
 	s.mu.Unlock()
-	next = core.Settings{Model: cmp.Or(next.Model, chosen.Model), Effort: cmp.Or(next.Effort, chosen.Effort), Permission: cmp.Or(next.Permission, chosen.Permission)}
 	if next == chosen {
 		return nil
 	}
 	if next.Permission != chosen.Permission {
-		if _, ok := modes[next.Permission]; !ok {
-			return fmt.Errorf("unknown Claude Code permission %q", next.Permission)
+		if _, ok := modes[next.Permission]; next.Permission != "" && !ok {
+			return fmt.Errorf("%w: unknown Claude Code permission %q", core.ErrRejected, next.Permission)
 		}
-		if err := s.switchMode(ctx, next.Permission); err != nil {
+		if err := s.switchMode(ctx, cmp.Or(next.Permission, defaultMode)); err != nil {
 			return err
 		}
 	}
-	// These are step overrides, not settings.json writes. Never let a
-	// permission preset cross the mod boundary as a turn.step parameter.
-	var changes core.Settings
-	if next.Model != chosen.Model {
-		changes.Model = next.Model
-	}
-	if next.Effort != chosen.Effort {
-		changes.Effort = next.Effort
-	}
-	if changes != (core.Settings{}) {
-		if _, err := s.send(ctx, &call{Query: "configure", Settings: &changes}); err != nil {
+	// Replace both step overrides together, including an empty set.
+	if next.Model != chosen.Model || next.Effort != chosen.Effort {
+		overrides := core.Settings{Model: next.Model, Effort: next.Effort}
+		if _, err := s.send(ctx, &call{Query: "configure", Settings: &overrides}); err != nil {
 			return err
 		}
 	}
@@ -95,7 +86,7 @@ func (s *session) configure(ctx context.Context, next core.Settings) error {
 func (s *session) switchMode(ctx context.Context, target core.Permission) error {
 	s.term.WriteMu.Lock()
 	status, err := s.checkComposer(ctx, "")
-	if err == nil && permission(status.Mode) != target && target != core.PermissionFull {
+	if err == nil && target != "" && permission(status.Mode) != target && target != core.PermissionFull {
 		// Engine state is read-only. Cycle one step at a time and verify
 		// every transition, including intermediate modes such as plan.
 		seen := map[string]bool{}
@@ -126,11 +117,12 @@ func (s *session) switchMode(ctx context.Context, target core.Permission) error 
 	if err != nil {
 		return err
 	}
+	// An explicit startup flag hid the native default. Resume without it.
+	if target == "" || target == core.PermissionFull && permission(status.Mode) != target {
+		return s.restartMode(ctx, permission(status.Mode), target)
+	}
 	if permission(status.Mode) != target {
-		if target != core.PermissionFull {
-			return fmt.Errorf("Claude Code could not switch to %s (mode %s)", target, status.Mode)
-		}
-		return s.resumeFull(ctx, permission(status.Mode))
+		return fmt.Errorf("Claude Code could not switch to %s (mode %s)", target, status.Mode)
 	}
 	s.mu.Lock()
 	s.effective.Permission = target
@@ -151,7 +143,7 @@ func (s *session) resumeCommand(p core.Permission) (*exec.Cmd, error) {
 
 // The default Shift+Tab cycle cannot enter bypassPermissions. Opting in
 // up front prompts for consent even in manual mode.
-func (s *session) resumeFull(ctx context.Context, previous core.Permission) error {
+func (s *session) restartMode(ctx context.Context, previous, target core.Permission) error {
 	s.mu.Lock()
 	if s.closing || s.exited {
 		s.mu.Unlock()
@@ -161,7 +153,7 @@ func (s *session) resumeFull(ctx context.Context, previous core.Permission) erro
 		s.mu.Unlock()
 		return core.ErrBusy
 	}
-	cmd, err := s.resumeCommand(core.PermissionFull)
+	cmd, err := s.resumeCommand(target)
 	if err != nil {
 		s.mu.Unlock()
 		return err
@@ -170,7 +162,9 @@ func (s *session) resumeFull(ctx context.Context, previous core.Permission) erro
 	s.effective.Permission = cmp.Or(previous, s.effective.Permission)
 	s.fullDeclined = false
 	s.restarted, s.restartCmd = ready, cmd
-	s.emit(core.Event{Kind: core.EvNotice, Text: "Restarting Claude Code for full access."})
+	if target == core.PermissionFull {
+		s.emit(core.Event{Kind: core.EvNotice, Text: "Restarting Claude Code for full access."})
+	}
 	go s.shutdown(s.proc, s.processDone)
 	s.mu.Unlock()
 	select {
@@ -182,9 +176,11 @@ func (s *session) resumeFull(ctx context.Context, previous core.Permission) erro
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.fullDeclined {
-			return errors.New("the user declined full access for Claude Code")
+			return fmt.Errorf("%w: the user declined full access for Claude Code", core.ErrRejected)
 		}
-		if s.effective.Permission != core.PermissionFull {
+		if target == "" {
+			s.defaults.Permission = s.effective.Permission
+		} else if s.effective.Permission != core.PermissionFull {
 			return errors.New("Claude Code did not enable full access")
 		}
 		return nil
