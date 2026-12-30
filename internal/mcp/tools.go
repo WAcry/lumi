@@ -52,7 +52,7 @@ func tool[T any](s *sdk.Server, c *caller, name, desc string, run func(T) (strin
 
 type read struct {
 	Thread core.ThreadID `json:"thread" jsonschema:"Thread id (thr_...)."`
-	Mode   string        `json:"mode,omitempty" jsonschema:"What to read. new (default): its messages and tool call titles since your last read. status: a one-line status. last: its latest message in full. item: one item in full."`
+	Mode   string        `json:"mode,omitempty" jsonschema:"What to read. new (default): its messages and tool call titles since your last read. status: a one-line status. last: its latest message in full. item: one item as Lumi recorded it; long tool output keeps only its end."`
 	Item   string        `json:"item,omitempty" jsonschema:"Item id shown in brackets in an earlier read, for mode=item."`
 }
 type stop struct {
@@ -67,7 +67,7 @@ func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 		child, err := b.Create(id, a, "")
 		return "Started " + string(child) + ". " + wake, err
 	})
-	tool(s, c, "thread_send", "Send a message to a thread you can reach: your parent, your children, or a thread shared with you. If the recipient is in the middle of a turn, the message waits until that turn ends, unless it is urgent. Share verified facts, findings and the causes of failures rather than whole plans. Mentioning a thread id (thr_...) in the message lets the recipient contact that thread too.", func(a bus.Send) (string, error) {
+	tool(s, c, "thread_send", "Send a message to a thread you can reach: your parent, your children, or a thread shared with you. If the recipient is in the middle of a turn, the message waits until that turn ends, unless it is urgent. Share verified facts, findings and the causes of failures rather than whole plans. Mentioning the id (thr_...) of a thread you can reach lets the recipient contact that thread too.", func(a bus.Send) (string, error) {
 		mid, err := b.Send(id, a, "")
 		text := "Sent " + string(mid) + "."
 		if a.NeedsReply {
@@ -79,7 +79,11 @@ func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 		return b.Read(id, a.Thread, a.Mode, a.Item)
 	})
 	tool(s, c, "thread_list", "List the threads you can reach (your parent, your children and threads shared with you) with each one's status.", func(struct{}) (string, error) {
-		self, _, _ := b.Lookup(id)
+		const empty = "There are no threads you can reach yet."
+		self, _, err := b.Lookup(id)
+		if err != nil {
+			return empty, nil
+		}
 		var out strings.Builder
 		for _, t := range b.List(id) {
 			out.WriteString(string(t.ID))
@@ -95,11 +99,11 @@ func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 			fmt.Fprintf(&out, ": %s, %s, %s\n", relation, strings.TrimSpace(string(t.Harness)+" "+t.Model), t.Status)
 		}
 		if out.Len() == 0 {
-			return "There are no threads you can reach yet.", nil
+			return empty, nil
 		}
 		return out.String(), nil
 	})
-	tool(s, c, "thread_stop", "Stop a thread you started, along with every thread it started. Their unfinished work is abandoned.", func(a stop) (string, error) {
+	tool(s, c, "thread_stop", "Stop a thread you started, or any thread below it, together with every thread it started. Their unfinished work is abandoned.", func(a stop) (string, error) {
 		return "Stopped.", b.Stop(id, a.Thread, a.Reason, "")
 	})
 	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s }, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})

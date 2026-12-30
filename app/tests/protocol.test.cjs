@@ -121,7 +121,7 @@ test('retry same command and cursor after disconnect, discard incomplete pages',
   drop()
   t.mock.timers.tick(250)
   welcome('different')
-  await assert.rejects(stale, /另一台机器/)
+  await assert.rejects(stale, /目标 Lumi 已重置或更换，原操作的结果未知/)
   assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 4 })
 })
 

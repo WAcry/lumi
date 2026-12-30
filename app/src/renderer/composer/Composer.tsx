@@ -151,8 +151,11 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
       await preview(file, id).catch(() => {})
       setImages(prev => [...prev, { kind: 'image', name: file.name, id }])
       schedule()
-    } catch {
-      setError('图片上传失败。支持 20 MiB 以内的 PNG、JPEG、GIF 和 WebP')
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      setError(message.includes('matching extension')
+        ? '图片上传失败：仅支持 PNG、JPEG、GIF 和 WebP，且扩展名要与实际格式一致'
+        : '图片上传失败：' + message)
     } finally { setUploads(n => n - 1) }
   }
 

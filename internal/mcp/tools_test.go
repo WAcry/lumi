@@ -95,4 +95,16 @@ func TestScopedTools(t *testing.T) {
 	if res.StatusCode != 404 {
 		t.Fatal(res.Status)
 	}
+
+	// An empty caller must not see all root threads as its children.
+	unknownURL, unmount := ln.Mount(Handler(b, ""))
+	defer unmount()
+	unknown, err := client.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: unknownURL, DisableStandaloneSSE: true}, nil)
+	check(err)
+	defer unknown.Close()
+	list, err := unknown.CallTool(ctx, &sdk.CallToolParams{Name: "thread_list"})
+	check(err)
+	if got := list.Content[0].(*sdk.TextContent).Text; list.IsError || got != "There are no threads you can reach yet." {
+		t.Fatal(got)
+	}
 }

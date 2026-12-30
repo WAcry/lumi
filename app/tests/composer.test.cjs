@@ -378,6 +378,16 @@ test('IME never sends or completes a chip until commit, Shift+Enter inserts one 
   assert.deepEqual(errors, [])
 })
 
+test('image uploads explain format mismatches and preserve other errors', async t => {
+  const { page, errors } = await setup(t)
+  const picker = page.locator('.pane[data-focused=true] .composer input[type=file]')
+  await picker.setInputFiles({ name: 'invalid.png', mimeType: 'image/png', buffer: Buffer.from('invalid') })
+  await page.getByText('图片上传失败：仅支持 PNG、JPEG、GIF 和 WebP，且扩展名要与实际格式一致', { exact: true }).waitFor()
+  await picker.setInputFiles({ name: 'empty.png', mimeType: 'image/png', buffer: Buffer.alloc(0) })
+  await page.getByText('图片上传失败：图片大小应在 1 字节到 20 MiB 之间', { exact: true }).waitFor()
+  assert.deepEqual(errors, [])
+})
+
 test('thread and disk file drops use actual coordinates and absolute paths', async t => {
   const { page, box, press, text, other, chip, inputs, errors, dir } = await setup(t)
   const cdp = await page.context().newCDPSession(page)
