@@ -64,7 +64,6 @@ func TestOpenSettings(t *testing.T) {
 		want := object{"config": config}
 		method := "thread/start"
 		if resume {
-			s.instance.cfg.KeepNativeSubagents = true
 			s.spec.Settings = core.Settings{Model: "luna", Effort: "low", Permission: core.PermissionAsk}
 			config["model_reasoning_effort"] = "low"
 			method = "thread/resume"
@@ -74,7 +73,6 @@ func TestOpenSettings(t *testing.T) {
 			s.spec.NativeID = ""
 			s.spec.Settings.Model, s.spec.Cwd = "luna", "/work"
 			want["model"], want["cwd"] = s.spec.Settings.Model, s.spec.Cwd
-			config["features.multi_agent_v2"], config["agents.enabled"] = false, false
 		}
 		in := &bytes.Buffer{}
 		p := &process{writeJSON: json.NewEncoder(in).Encode, wire: make(chan packet, 2)}

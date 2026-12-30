@@ -11,9 +11,9 @@ import (
 )
 
 type approval struct {
-	request core.Request
-	toolID  string
-	input   json.RawMessage
+	request         core.Request
+	toolID, agentID string
+	input           json.RawMessage
 }
 
 func (s *session) request(m packet) {
@@ -38,7 +38,7 @@ func (s *session) request(m packet) {
 			q.Questions = append(q.Questions, core.Question{ID: strconv.Itoa(i), Text: question.Question, Header: question.Header, Options: question.Options, Multi: question.MultiSelect})
 		}
 	}
-	s.requests[q.ID] = &approval{q, r.ToolID, r.Input}
+	s.requests[q.ID] = &approval{q, r.ToolID, r.AgentID, r.Input}
 	s.emit(core.Event{Kind: core.EvRequest, TurnID: s.turn, ItemID: r.ToolID, Request: &q})
 }
 
@@ -63,9 +63,10 @@ func (s *session) Resolve(ctx context.Context, id string, r core.Resolution) err
 			result["updatedInput"] = input
 		} else if !r.Allow {
 			result = object{"behavior": "deny", "message": cmp.Or(r.Message, "Declined by the user.")}
-			call := s.tools[a.toolID]
-			call.Status = "denied"
-			s.tools[a.toolID] = call
+			if call, ok := s.tools[a.toolID]; ok && a.agentID == "" {
+				call.Status = "denied"
+				s.tools[a.toolID] = call
+			}
 		}
 		if err := s.proc.WriteJSON(object{"type": "control_response", "response": object{"subtype": "success", "request_id": id, "response": result}}); err != nil {
 			return err

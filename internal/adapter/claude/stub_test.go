@@ -69,6 +69,16 @@ func (h *harness) stub() {
 		case strings.Contains(last, "LUMI_LIST_THREADS"):
 			tool = "mcp__lumi__thread_list"
 			input = object{}
+		case strings.Contains(last, "LUMI_CHILD") && !strings.Contains(last, "tool_result"):
+			tool = "Bash"
+			input = object{"command": "mkdir childdir"}
+		case strings.Contains(last, "LUMI_AGENT") && !strings.Contains(last, "tool_result"):
+			tool = "Agent"
+			input = object{"description": "Check workspace", "prompt": "LUMI_CHILD", "subagent_type": "general-purpose", "run_in_background": strings.Contains(last, "LUMI_AGENT_BG")}
+		case strings.Contains(last, "tool_result") && strings.Contains(string(body), "mkdir childdir"):
+			answer = "CHILD_TEXT"
+		case strings.Contains(last, "tool_result") && strings.Contains(string(body), "LUMI_AGENT"):
+			answer = "PARENT_TEXT"
 		case strings.Contains(last, "LUMI_BACKGROUND_TEST"):
 			tool = "Bash"
 			input = object{"command": "sleep 6", "run_in_background": true}
@@ -113,11 +123,18 @@ func (h *harness) stub() {
 		if tool != "" {
 			stop = "tool_use"
 			block = object{"type": "tool_use", "id": fmt.Sprint("toolu_stub", n), "name": tool, "input": object{}}
+			// Reuse an ID across agents to expose accidental cross-talk.
+			if tool == "Agent" || input["command"] == "mkdir childdir" {
+				block["id"] = "toolu_same"
+			}
 			data, _ := json.Marshal(input)
 			delta = object{"type": "input_json_delta", "partial_json": string(data)}
 		}
 		send("content_block_start", object{"index": 0, "content_block": block})
 		send("content_block_delta", object{"index": 0, "delta": delta})
+		if answer == "CHILD_TEXT" && h.childStream != nil {
+			h.childStream(r.Context())
+		}
 		if strings.Contains(last, "80 numbered") {
 			select {
 			case <-r.Context().Done():

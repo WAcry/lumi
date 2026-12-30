@@ -14,7 +14,7 @@ import (
 func testSession() *session {
 	i := &instance{sessions: make(map[string]*session)}
 	s := &session{instance: i, spec: core.SessionSpec{NativeID: "s"}, events: make(chan core.Event, 32),
-		offsets: make(map[string]int), requests: make(map[string]*request)}
+		children: make(map[string]string), offsets: make(map[string]int), requests: make(map[string]*request)}
 	i.sessions["s"] = s
 	return s
 }

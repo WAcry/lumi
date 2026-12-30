@@ -105,6 +105,12 @@ func TestStreamAndTools(t *testing.T) {
 		t.Fatal(a, b)
 	}
 	feed(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"echo\nok"}}]}}`)
+	feed(`{"type":"user","parent_tool_use_id":"agent","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":"child"}]}}`)
+	feed(`{"type":"stream_event","parent_tool_use_id":"agent","event":{"delta":{"type":"text_delta","text":"child"}}}`)
+	feed(`{"type":"assistant","parent_tool_use_id":"agent","message":{"content":[{"type":"text","text":"child"}]}}`)
+	if len(s.events) != 1 || s.last != "" {
+		t.Fatal("child changed the main stream")
+	}
 	feed(`{"type":"system","subtype":"permission_denied","message":"declined"}`)
 	feed(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":"` + strings.Repeat("好", 1500) + `"}]}}`)
 	if a, b := <-s.events, <-s.events; a.Tool.Title != "Bash: echo ok" || a.Tool.Status != "" || b.Tool.Status != "ok" || len(b.Tool.Output) != 4095 {

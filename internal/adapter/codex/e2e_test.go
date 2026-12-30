@@ -208,6 +208,11 @@ func responsesStub(t *testing.T, respond func(int, string) object) (core.Session
 
 func responsesServer(t *testing.T, respond func(int, string) object) (core.SessionSpec, *atomic.Int32) {
 	t.Helper()
+	return responsesEndpoint(t, func(_ context.Context, n int, body string) object { return respond(n, body) })
+}
+
+func responsesEndpoint(t *testing.T, respond func(context.Context, int, string) object) (core.SessionSpec, *atomic.Int32) {
+	t.Helper()
 	var calls atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/responses" {
@@ -229,7 +234,7 @@ func responsesServer(t *testing.T, respond func(int, string) object) (core.Sessi
 		resp := object{"id": fmt.Sprintf("resp_%d", id)}
 		event("created", object{"response": resp})
 		w.(http.Flusher).Flush()
-		item := respond(id, string(body))
+		item := respond(r.Context(), id, string(body))
 		if item == nil {
 			// Provide an item boundary for queued steers. Merely holding an
 			// SSE connection open indefinitely can leave them unconsumed.

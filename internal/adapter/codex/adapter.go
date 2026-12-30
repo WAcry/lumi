@@ -48,8 +48,7 @@ func (a *adapter) instance(spec core.SessionSpec) *instance {
 	if i := a.instances[id]; i != nil {
 		old, next := i.cfg, spec.Instance
 		if old.ConfigDir == next.ConfigDir && old.Binary == next.Binary &&
-			slices.Equal(old.Args, next.Args) && maps.Equal(old.Env, next.Env) &&
-			old.KeepNativeSubagents == next.KeepNativeSubagents {
+			slices.Equal(old.Args, next.Args) && maps.Equal(old.Env, next.Env) {
 			return i
 		}
 	}
@@ -130,7 +129,9 @@ type session struct {
 	turn       string
 	reviewID   string // interrupt target: outer review until the delegate starts
 	active     bool
-	commands   map[string]bool // running commandExecution items, across turn boundaries
+	children   map[string]string // native child thread -> active turn (empty during startup)
+	completion *core.Event       // parent finished before its children
+	commands   map[string]bool   // running commandExecution items, across turn boundaries
 	background atomic.Bool
 	last       string
 	offsets    map[string]int
@@ -144,7 +145,7 @@ type session struct {
 func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
 	i := a.instance(spec)
 	s := &session{instance: i, spec: spec, events: make(chan core.Event, 128),
-		offsets: make(map[string]int), requests: make(map[string]*request)}
+		children: make(map[string]string), offsets: make(map[string]int), requests: make(map[string]*request)}
 	open := func() error {
 		if i.sessions[spec.NativeID] != nil {
 			return fmt.Errorf("codex thread %s already open", spec.NativeID)
@@ -184,10 +185,6 @@ func (s *session) open(ctx context.Context) error {
 	// Lumi already waited for idleness. Drop the native runtime when its
 	// last client unsubscribes, even if sibling sessions keep Codex alive.
 	config := object{"thread_unload_delay_secs": 0}
-	if !s.instance.cfg.KeepNativeSubagents {
-		config["features.multi_agent_v2"] = false
-		config["agents.enabled"] = false
-	}
 	if spec.MCPURL != "" {
 		config["mcp_servers.lumi.url"] = spec.MCPURL
 		// Unannotated MCP tools need approval, and approval_policy=never
@@ -365,10 +362,20 @@ func (s *session) interrupt(ctx context.Context, p *process) error {
 	if id == "" && len(s.inputs) > 0 {
 		id = s.inputs[0].turn // turn/start returned before turn/started
 	}
-	if id == "" {
-		return nil
+	var err error
+	if s.completion != nil {
+		s.completion.Outcome = core.OutcomeInterrupted
+	} else if id != "" {
+		err = p.call(ctx, "turn/interrupt", object{"threadId": s.NativeID(), "turnId": id}, nil)
 	}
-	return p.call(ctx, "turn/interrupt", object{"threadId": s.NativeID(), "turnId": id}, nil)
+	// Codex only interrupts the addressed thread, even during wait_agent.
+	for child, turn := range s.children {
+		e := p.call(ctx, "turn/interrupt", object{"threadId": child, "turnId": turn}, nil)
+		if e != nil && !strings.Contains(e.Error(), "no active turn to interrupt") {
+			err = errors.Join(err, e)
+		}
+	}
+	return err
 }
 
 func (s *session) Contains(ctx context.Context, marker core.MessageID) (bool, error) {
