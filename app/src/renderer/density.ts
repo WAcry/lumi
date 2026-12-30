@@ -31,7 +31,10 @@ export function useDensityAnchor<S extends HTMLElement, T extends Element>(v: Vi
     }
     v.shouldAdjustScrollPositionOnItemSizeChange = undefined
     const height = v.getTotalSize()
-    const target = follow ? height : v.measurementsCache[item.index].start + offset
+    // Keep the record's top where it was, but stay inside it: the old offset
+    // can exceed the record's new height and would land in the next one.
+    const anchor = v.measurementsCache[item.index]
+    const target = follow ? height : anchor.start + Math.min(offset, Math.max(0, anchor.size - 1))
     // Grow the sizer before writing a target beyond the previous end.
     const sizer = v.scrollElement.querySelector<HTMLElement>('.rows, .timeline, .command-messages')
     if (sizer) sizer.style.height = height + 'px'
