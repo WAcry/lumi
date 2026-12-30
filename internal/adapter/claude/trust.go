@@ -93,16 +93,17 @@ func (s *session) watchStartup(done <-chan struct{}) {
 	}
 }
 
-func (s *session) answerTrust(ctx context.Context, allow, bypass bool, done <-chan struct{}) error {
+func (s *session) answerTrust(ctx context.Context, q *request, r core.Resolution, done <-chan struct{}) error {
 	screen := trustScreen
-	if bypass {
+	if q.bypass {
 		screen = bypassScreen
-	} else if !allow {
+	} else if !r.Allow {
 		if visible, _ := trustScreen(s.term.Text()); !visible {
 			return errors.New("trust prompt not visible")
 		}
 		// "No, exit" ends the process. A lone Esc is sometimes lost
 		// while the terminal is still starting.
+		q.resolution.Store(&r)
 		return s.Close(ctx)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -124,20 +125,23 @@ func (s *session) answerTrust(ctx context.Context, allow, bypass bool, done <-ch
 			return errors.New("trust prompt not visible")
 		}
 		key := "\x1b[B"
-		if yes == allow {
+		if yes == r.Allow {
 			key = "\r"
-			entered = true
-		} else if !allow {
+		} else if !r.Allow {
 			key = "\x1b[A"
 		}
 		if _, err := s.term.WriteLocked([]byte(key)); err != nil {
 			return err
 		}
+		if key == "\r" {
+			q.resolution.Store(&r)
+			entered = true
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-done:
-			if entered && !allow {
+			if entered && !r.Allow {
 				return nil // "No, exit" closed this PTY.
 			}
 			return errClosed

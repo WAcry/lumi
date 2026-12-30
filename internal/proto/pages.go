@@ -33,9 +33,16 @@ func (s *Server) history(op string, a CommandArgs) (History, error) {
 	var newer []ledger.Record
 	var err error
 	if op == "thread.around" {
-		page.Anchor, err = s.DB.ContextSeq(a.Thread, a.Message)
-		if err != nil {
-			return page, err
+		switch {
+		case a.Seq > 0 && a.Message == "":
+			page.Anchor = a.Seq
+		case a.Seq == 0 && a.Message != "":
+			page.Anchor, err = s.DB.ContextSeq(a.Thread, a.Message)
+			if err != nil {
+				return page, err
+			}
+		default:
+			return page, errors.New("specify message or a positive seq")
 		}
 		cursor = page.Anchor + 1
 		newer, err = s.DB.After(topic, page.Anchor, a.Limit-1)
@@ -48,6 +55,9 @@ func (s *Server) history(op string, a CommandArgs) (History, error) {
 	older, err := s.DB.Before(topic, cursor, a.Limit)
 	if err != nil {
 		return page, err
+	}
+	if op == "thread.around" && (len(older) == 0 || older[0].Seq != page.Anchor) {
+		return page, errors.New("event not found in this thread")
 	}
 	// Grow outwards from the anchor. Stop each side independently at the
 	// frame boundary, never skipping a large event to include a smaller one.

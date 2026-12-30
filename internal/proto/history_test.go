@@ -141,6 +141,60 @@ func TestAroundAndFrameBudget(t *testing.T) {
 	}
 }
 
+func TestSearchAndAroundBySeq(t *testing.T) {
+	s := setup(t)
+	c := connect(t, s)
+	var ids []core.ThreadID
+	for range 2 {
+		id, err := s.Bus.Create(bus.User, bus.Spawn{Task: "not yet delivered"}, "")
+		must(t, err)
+		ids = append(ids, id)
+		topic := "thread/" + string(id)
+		events := []ledger.Record{
+			{Topic: topic, Data: ledger.JSON(core.Event{Kind: core.EvTurnStarted})},
+			{Topic: topic, Data: ledger.JSON(core.Event{Kind: core.EvMessage, Text: "Welcome 搜索结果"})},
+			{Topic: topic, Data: ledger.JSON(core.Event{Kind: core.EvTurnCompleted})},
+		}
+		must(t, s.DB.Commit(ledger.State{}, ledger.State{}, nil, events, "", nil))
+	}
+	must(t, s.Bus.Archive(ids[0], true, ""))
+	must(t, s.Bus.Stop(bus.User, ids[1], "", ""))
+	args := CommandArgs{Query: "wel 搜索", Limit: 1}
+	var page ledger.SearchPage
+	must(t, c.CallID("find", "search", args, &page))
+	if len(page.Hits) != 1 || page.Hits[0].Thread != ids[1] || page.Cursor == 0 {
+		t.Fatal(page)
+	}
+	args.Cursor = page.Cursor
+	var rest ledger.SearchPage
+	must(t, c.CallID("find", "search", args, &rest))
+	if len(rest.Hits) != 1 || rest.Hits[0].Thread != ids[0] || rest.Cursor != 0 {
+		t.Fatal(rest)
+	}
+	if cached, err := s.DB.Command("find"); err != nil || cached != nil {
+		t.Fatal("cached search", err)
+	}
+	hit := page.Hits[0]
+	if hit.Seq != 2 || hit.Role != "assistant" || hit.Message != "" || hit.Snippet != "Welcome 搜索结果" {
+		t.Fatal(hit)
+	}
+	var h History
+	must(t, c.Call("thread.around", CommandArgs{Thread: hit.Thread, Seq: hit.Seq, Limit: 3}, &h))
+	if h.Anchor != 2 || h.First != 1 || h.Seq != 3 || len(h.Events) != 3 || !bytes.Contains(h.Events[1], []byte(hit.Snippet)) {
+		t.Fatal(h)
+	}
+	for _, a := range []CommandArgs{
+		{Thread: hit.Thread, Seq: 50, Limit: 1},
+		{Thread: hit.Thread, Seq: -1, Limit: 1},
+		{Thread: hit.Thread, Seq: 2, Message: "ambiguous", Limit: 1},
+		{Thread: hit.Thread, Limit: 1},
+	} {
+		if err := c.Call("thread.around", a, nil); err == nil {
+			t.Fatalf("accepted invalid anchor %+v", a)
+		}
+	}
+}
+
 func TestUnsubscribe(t *testing.T) {
 	s := setup(t)
 	a, err := s.Bus.Create(bus.User, bus.Spawn{Task: "a"}, "")

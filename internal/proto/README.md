@@ -19,7 +19,7 @@ Send `{"t":"cmd","id":"unique","op":"thread.send","args":{"to":"thr_…","messag
 Receive `{"t":"res","id":"unique","ok":true,"result":"msg_…"}` or `ok:false` and an
 `error` object as above. Responses may arrive out of order. Match them by id.
 Retry mutations with the same id and arguments within 24 hours. Terminal
-commands, subscriptions, `thread.page`, `thread.around`, `caps.list`, `fs.search`,
+commands, subscriptions, `thread.page`, `thread.around`, `search`, `caps.list`, `fs.search`,
 `draft.get` and `prefs.get` bypass the command cache.
 
 | op | args | result |
@@ -32,7 +32,8 @@ commands, subscriptions, `thread.page`, `thread.around`, `caps.list`, `fs.search
 | thread.pin | thread, pinned (boolean), order (integer) | true |
 | thread.archive | thread, archived (boolean) | true |
 | thread.page | thread, before, limit | first, seq, events |
-| thread.around | thread, message (message id), limit | first, seq, anchor, events |
+| thread.around | thread, either message (message id) or seq (event sequence), limit | first, seq, anchor, events |
+| search | query, optional thread, cursor, limit | hits, cursor? |
 | thread.interrupt | thread, turn (the number observed in the snapshot or summary) | true |
 | budget.reset | thread | true |
 | thread.load | thread | true (accepted by scheduler) |
@@ -54,6 +55,13 @@ native ids. Claude uses the zero-based index as a string. Use the same
 index fallback for older questions with no id. The CLI can also supply
 top-level `answers` as an ordered string array. A successful trust decision
 immediately removes the inbox entry. Session readiness still comes from the adapter.
+
+On the thread topic, `request.resolved` identifies the original request by
+`request.id`. Its optional `resolution` object contains `allow` (including
+`false` for a denial), optional denial `message`, and question `answers`
+keyed by question id, including answers submitted as an ordered array.
+Older events, withdrawals and native actions with no reported decision
+omit `resolution`. Treat an absent decision as unknown.
 
 ### Composer and settings
 
@@ -193,6 +201,32 @@ archives idle root threads with their descendants after `archiveAfterDays`
 in `config.json` (default 7, zero disables). Activity, pinned members, pending
 messages and requests keep the tree visible.
 
+### Message search
+
+`search` covers all threads on this machine, including archived and stopped
+threads. Supply `thread` to search just that conversation. Each hit is
+`{thread, seq, message?, role, sender?, at, snippet}`. The sequence identifies
+the event in the receiving thread. Roles are `user` (including native input),
+`assistant` (each completed message, including interim messages) and `agent`
+(one hit per delivered message from another thread). An agent hit carries
+the sending thread in `sender` and the Lumi message id in `message`. User
+input also carries `message` when available. Only message bodies are searched.
+Several deliveries can share a sequence. Use `thread.around` with the hit's
+`thread` and `seq` to open any result.
+
+Whitespace separates terms. All terms must match, in any order. Each term
+matches adjacent tokens, with a prefix match on its final token when the
+term ends in a non-CJK character. Han, Hiragana, Katakana and Hangul are
+tokenized one character at a time. Quotes and operators have no special
+syntax. Terms with no tokens are dropped. An empty query returns `hits:[]`.
+Matching ignores case and Latin diacritics. The plain-text `snippet` starts
+up to 60 characters before the first match and fits 200 characters including
+`…` at cut edges. The client supplies highlighting.
+
+Hits are newest first. The default `limit` is 30 and the maximum is 100.
+Pass the returned opaque string `cursor` unchanged with the same query and
+thread filter to get the next page. The final page omits the cursor.
+
 ### Thread history
 
 If the adapter rejects a submission before delivery, a `notice` carries
@@ -209,8 +243,9 @@ inclusive `first` and `seq` of its array. An empty snapshot has `seq:0`.
 
 `thread.page` returns events strictly before `before`. Use the earliest
 loaded `first` as the next cursor. `thread.around` centers on the input
-event for `message` in this thread. Its `anchor` is that event's seq. A
-message still awaiting confirmation has no position and returns an error.
+event for `message` or the event at a positive `seq` in this thread. Supply
+exactly one. Its `anchor` is that event's seq. A missing event or a
+message still awaiting confirmation returns an error.
 Both commands take a positive `limit`, return chronological `events` with
 inclusive `first` and `seq`, and may return fewer entries to fit one frame.
 At the start of history the result is `{"first":0,"seq":0,"events":[]}`.

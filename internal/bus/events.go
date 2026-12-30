@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -198,6 +199,9 @@ func (b *Bus) Resolve(ctx context.Context, key string, r core.Resolution, answer
 		for i, a := range answers {
 			r.Answers[cmp.Or(q.Questions[i].ID, strconv.Itoa(i))] = a
 		}
+	} else {
+		// The adapter can publish the accepted answer after Resolve returns.
+		r.Answers = maps.Clone(r.Answers)
 	}
 	l.resolving[qid] = true
 	b.mu.Unlock()

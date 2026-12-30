@@ -177,7 +177,7 @@ func (s *Session) Resolve(_ context.Context, id string, r core.Resolution) error
 	s.mu.Lock()
 	s.prompt = ""
 	s.mu.Unlock()
-	s.Emit(core.Event{Kind: core.EvRequestResolved, Request: &core.Request{ID: id}})
+	s.Emit(core.Event{Kind: core.EvRequestResolved, Request: &core.Request{ID: id}, Resolution: &r})
 	if s.adapter.Echo && strings.HasPrefix(id, "script-") {
 		s.receipt(r)
 	}

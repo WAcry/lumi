@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/WAcry/lumi/internal/core"
 )
@@ -46,6 +47,9 @@ type request struct {
 	kind   core.RequestKind
 	bypass bool
 	answer chan core.Resolution
+	// A trust dialog can disappear while answerTrust holds the terminal
+	// write lock. It must not acquire the session lock in that order.
+	resolution atomic.Pointer[core.Resolution]
 }
 
 // The model receives a permission denial as a tool error, with no other
@@ -63,7 +67,8 @@ func (s *session) resolve(id string) {
 	if q := s.requests[id]; q != nil {
 		delete(s.requests, id)
 		close(q.answer)
-		s.emit(core.Event{Kind: core.EvRequestResolved, TurnID: s.turn, Request: &core.Request{ID: id, Kind: q.kind}})
+		s.emit(core.Event{Kind: core.EvRequestResolved, TurnID: s.turn,
+			Request: &core.Request{ID: id, Kind: q.kind}, Resolution: q.resolution.Load()})
 	}
 }
 
@@ -80,8 +85,13 @@ func (s *session) Resolve(ctx context.Context, id string, r core.Resolution) err
 	if q.kind == core.RequestTrust {
 		done := s.processDone
 		s.mu.Unlock()
-		return s.answerTrust(ctx, r.Allow, q.bypass, done)
+		err := s.answerTrust(ctx, q, r, done)
+		if err != nil {
+			q.resolution.Store(nil)
+		}
+		return err
 	}
+	q.resolution.Store(&r)
 	q.answer <- r
 	s.resolve(id)
 	s.mu.Unlock()

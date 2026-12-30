@@ -69,7 +69,9 @@ type Session interface {
 	// Interrupt stops the running turn, as a person pressing Esc would.
 	Interrupt(ctx context.Context) error
 
-	// Resolve answers a Request previously sent with EvRequest.
+	// Resolve answers a Request previously sent with EvRequest. Include the
+	// accepted answer in EvRequestResolved. A withdrawal or native action
+	// with no reported decision leaves Resolution nil.
 	Resolve(ctx context.Context, requestID string, r Resolution) error
 
 	// Contains reports whether the native transcript already holds text

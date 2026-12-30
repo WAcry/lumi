@@ -147,17 +147,17 @@ func (s *session) Resolve(ctx context.Context, requestID string, answer core.Res
 			if err := p.send(object{"id": r.wireID, "result": r.reply(answer)}); err != nil {
 				return err
 			}
-			s.resolved(key)
+			s.resolved(key, &answer)
 			return nil
 		}
 		return fmt.Errorf("unknown codex request %q", requestID)
 	})
 }
 
-func (s *session) resolved(key string) {
+func (s *session) resolved(key string, answer *core.Resolution) {
 	if r := s.requests[key]; r != nil {
 		delete(s.requests, key)
 		s.emit(core.Event{Kind: core.EvRequestResolved, TurnID: r.TurnID, ItemID: r.ItemID,
-			Request: &core.Request{ID: r.id}})
+			Request: &core.Request{ID: r.id}, Resolution: answer})
 	}
 }

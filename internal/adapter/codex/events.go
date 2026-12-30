@@ -250,7 +250,7 @@ func (s *session) notify(method string, n notification) {
 			return
 		}
 	case "serverRequest/resolved":
-		s.resolved(string(n.RequestID))
+		s.resolved(string(n.RequestID), nil)
 		return
 	case "thread/closed":
 		s.exit(errors.New("codex unloaded the thread"))
@@ -362,7 +362,7 @@ func (s *session) reset(turnID string, cause error) {
 		return true
 	})
 	for id := range s.requests {
-		s.resolved(id)
+		s.resolved(id, nil)
 	}
 	s.turn, s.last, s.active = "", "", false
 	s.reviewID = ""

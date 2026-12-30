@@ -153,6 +153,18 @@ func TestHookOutcomes(t *testing.T) {
 	}
 }
 
+func TestResolvedDecision(t *testing.T) {
+	s := testSession()
+	s.ask(core.Request{ID: "a", Kind: core.RequestPermission})
+	<-s.events
+	if err := s.Resolve(t.Context(), "a", core.Resolution{Allow: true}); err != nil {
+		t.Fatal(err)
+	}
+	if e := <-s.events; e.Kind != core.EvRequestResolved || e.Resolution == nil || !e.Resolution.Allow {
+		t.Fatal(e)
+	}
+}
+
 func TestRequestWithdrawn(t *testing.T) {
 	s := testSession()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -168,7 +180,7 @@ func TestRequestWithdrawn(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("request still blocked")
 	}
-	if e := <-s.events; e.Kind != core.EvRequestResolved || e.Request.ID != req.ID {
+	if e := <-s.events; e.Kind != core.EvRequestResolved || e.Request.ID != req.ID || e.Resolution != nil {
 		t.Fatal(e)
 	}
 	if err := s.Resolve(t.Context(), req.ID, core.Resolution{Allow: true}); err == nil {
@@ -185,5 +197,10 @@ func TestTrustPromptChanged(t *testing.T) {
 	s.term.Feed([]byte("WARNING: Claude Code running in Bypass Permissions mode\r\n> No, exit\r\n  Yes, I accept\r\nenter to confirm"))
 	if err := s.Resolve(t.Context(), "folder", core.Resolution{Allow: true}); err == nil || pty.Len() != 0 {
 		t.Fatalf("stale trust answer: %v, wrote %q", err, pty.String())
+	}
+	<-s.events
+	s.clearTrust()
+	if e := <-s.events; e.Kind != core.EvRequestResolved || e.Resolution != nil {
+		t.Fatal("recorded a rejected decision", e)
 	}
 }
