@@ -20,6 +20,7 @@ import (
 func TestCLISubagent(t *testing.T) {
 	for _, action := range []string{"finish", "interrupt", "stop", "wait", "v1", "cancelApproval"} {
 		t.Run(action, func(t *testing.T) {
+			wait := action == "wait" || action == "interrupt" || action == "cancelApproval"
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			running := make(chan context.Context, 1)
@@ -44,7 +45,7 @@ func TestCLISubagent(t *testing.T) {
 					}
 					return object{"type": "function_call", "call_id": "spawn", "namespace": "agents", "name": "spawn_agent", "arguments": `{"fork_turns":"none","task_name":"worker","message":"LUMI_CHILD"}`}
 				case last.CallID == "spawn":
-					if action == "wait" || action == "interrupt" {
+					if wait {
 						return object{"type": "function_call", "call_id": "wait", "name": "wait_agent", "namespace": "agents", "arguments": "{}"}
 					}
 				case strings.Contains(string(last.Content), "LUMI_CHILD"):
@@ -73,9 +74,13 @@ func TestCLISubagent(t *testing.T) {
 			other := openSession(t, ctx, a, spec)
 			const idle = 300 * time.Millisecond
 			r := adaptertest.StartWithIdleUnload(t, a, spec, "SPAWN", idle)
-			thread, s := r.Wait(func(th bus.Thread) bool { return len(th.Requests) == 1 })
+			wantState := ledger.Idle
+			if wait {
+				wantState = ledger.Running
+			}
+			thread, s := r.Wait(func(th bus.Thread) bool { return len(th.Requests) == 1 && th.State == wantState })
 			q := thread.Requests[0]
-			if q.Kind != core.RequestPermission || !strings.Contains(q.Title, "echo LUMI_TEST") || thread.State != ledger.Running {
+			if q.Kind != core.RequestPermission || !strings.Contains(q.Title, "echo LUMI_TEST") {
 				t.Fatal(thread)
 			}
 			if action == "cancelApproval" {
@@ -98,14 +103,17 @@ func TestCLISubagent(t *testing.T) {
 				t.Fatal(ctx.Err())
 			}
 			time.Sleep(2 * idle)
-			if state, live, _ := r.Lookup(r.ID); state.State != ledger.Running || state.Turn != 1 || !state.Loaded || live != s || len(state.Requests) != 0 || !s.(core.BackgroundWork).Busy() {
+			if state, live, _ := r.Lookup(r.ID); state.State != wantState || state.Turn != 1 || !state.Loaded || live != s || len(state.Requests) != 0 || !s.(core.BackgroundWork).Busy() {
 				t.Fatal(state)
 			}
 			if action == "stop" || action == "interrupt" {
 				r.CancelChild(action == "stop", child)
 			} else {
 				close(release)
-				if r.Idle(1) != s || s.(core.BackgroundWork).Busy() {
+				_, live := r.Wait(func(th bus.Thread) bool {
+					return th.Turn == 1 && th.State == ledger.Idle && !s.(core.BackgroundWork).Busy()
+				})
+				if live != s {
 					t.Fatal("unexpected session or stale native child")
 				}
 				var titles, messages, results []string
@@ -142,5 +150,69 @@ func TestCLISubagent(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCLIStopTwoChildren(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	running := make(chan context.Context, 2)
+	spec, _ := responsesEndpoint(t, func(request context.Context, n int, body string) object {
+		var req struct {
+			Input []struct {
+				CallID  string `json:"call_id"`
+				Content json.RawMessage
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil || len(req.Input) == 0 {
+			t.Errorf("missing input: %v", err)
+			return nil
+		}
+		last := req.Input[len(req.Input)-1]
+		switch {
+		case n == 1 || last.CallID == "one":
+			name := "one"
+			if n != 1 {
+				name = "two"
+			}
+			return object{"type": "function_call", "call_id": name, "namespace": "agents", "name": "spawn_agent",
+				"arguments": fmt.Sprintf(`{"fork_turns":"none","task_name":%q,"message":"LUMI_CHILD"}`, name)}
+		case last.CallID == "two":
+			return object{"type": "function_call", "call_id": "wait", "namespace": "agents", "name": "wait_agent", "arguments": "{}"}
+		case strings.Contains(string(last.Content), "LUMI_CHILD"):
+			running <- request
+			select {
+			case <-request.Done():
+			case <-ctx.Done():
+			}
+		}
+		return nil
+	})
+	spec.Instance.Args = append(spec.Instance.Args, "features.multi_agent_v2.enabled=true", `features.multi_agent_v2.tool_namespace="agents"`, "features.multi_agent_v2.max_concurrent_threads_per_session=33")
+	a := New()
+	other := openSession(t, ctx, a, spec)
+	r := adaptertest.Start(t, a, spec, "SPAWN")
+	var children [2]context.Context
+	for i := range children {
+		select {
+		case children[i] = <-running:
+		case <-ctx.Done():
+			t.Fatal("missing child", i)
+		}
+	}
+	if err := r.Stop(bus.User, r.ID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for i, child := range children {
+		select {
+		case <-child.Done():
+		case <-ctx.Done():
+			t.Fatal("child survived stop", i)
+		}
+	}
+	if err := other.do(ctx, func(p *process) error {
+		return p.call(ctx, "thread/loaded/list", object{}, nil)
+	}); err != nil {
+		t.Fatal("sibling lost the app-server", err)
 	}
 }

@@ -72,6 +72,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			t.State = ledger.Running
 			t.Turn++
 			p.active = true
+			p.repliedToParent = false
 		case core.EvRequest:
 			if e.Request != nil {
 				t.Requests = append(slices.Clone(t.Requests), *e.Request)
@@ -115,10 +116,12 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			}
 			unread, _ := c.batch(t)
 			p.flush = len(unread) > 0 && (c.Pending[unread[0]].From == User || c.Threads[t.Root].Wakes < b.cfg.Budget)
-			c.complete(id, e, p.flush)
 		}
 		c.record(id, e)
 		c.Threads[id] = t
+		if e.Kind == core.EvTurnCompleted {
+			c.complete(t, e, p)
+		}
 	})
 }
 

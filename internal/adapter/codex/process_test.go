@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,6 +14,70 @@ import (
 
 	"github.com/WAcry/lumi/internal/core"
 )
+
+func TestCloseInterruptBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testSession()
+		s.turn = "parent"
+		s.children["slow"] = childTurn{id: "a", active: true}
+		s.children["done"] = childTurn{id: "b", active: true}
+		s.children["idle"] = childTurn{id: "c"}
+		i := s.instance
+		i.sessions["other"] = &session{}
+		i.ops = make(chan func())
+		p := &process{wire: make(chan packet, 4)}
+		i.proc = p
+		var unsubscribed bool
+		requests := map[string]packet{}
+		p.writeJSON = func(msg any) error {
+			m := msg.(object)
+			reply := packet{ID: json.RawMessage(fmt.Sprint(m["id"])), Result: json.RawMessage(`{}`)}
+			if m["method"] == "thread/unsubscribe" {
+				unsubscribed = true
+				p.wire <- reply
+				return nil
+			}
+			id := m["params"].(object)["threadId"].(string)
+			requests[id] = reply
+			if len(requests) == 3 {
+				// No reply until all interrupts have reached the server.
+				// Respond out of order and leave one child unconfirmed.
+				done := requests["done"]
+				done.Error = new(struct {
+					Code    int
+					Message string
+				})
+				done.Error.Message = "no active turn to interrupt"
+				p.wire <- done
+				p.wire <- requests["s"]
+			}
+			return nil
+		}
+		go func() { (<-i.ops)() }()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		err := s.Close(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "slow") ||
+			strings.Contains(err.Error(), "done") || !unsubscribed || len(requests) != 3 || requests["idle"].ID != nil {
+			t.Fatal(err, unsubscribed, requests)
+		}
+	})
+}
+
+func TestInterruptIdleChild(t *testing.T) {
+	s := testSession()
+	s.children["child"] = childTurn{id: "a", active: true}
+	s.updateBusy()
+	p := &process{wire: make(chan packet, 1), writeJSON: func(any) error { return nil }}
+	var reply packet
+	if err := json.Unmarshal([]byte(`{"id":1,"error":{"message":"no active turn to interrupt"}}`), &reply); err != nil {
+		t.Fatal(err)
+	}
+	p.wire <- reply
+	if err := s.interrupt(t.Context(), p); err != nil || s.Busy() || s.instance.owner("child", "") != s {
+		t.Fatal(err, s.children)
+	}
+}
 
 func TestCloseAndResumeOnBusyInstance(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

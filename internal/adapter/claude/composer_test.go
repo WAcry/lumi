@@ -25,15 +25,35 @@ func TestEnvironment(t *testing.T) {
 		if test.explicit {
 			spec.Instance.Env = map[string]string{key: test.label}
 		}
-		env := environment(spec)
+		env, _ := environment(spec)
 		if getenv(env, key) != test.want || !slices.Contains(env, "CLAUDE_CODE_ARTIFACT=0") || getenv(env, "NODE_OPTIONS") != "" || getenv(env, "DEBUG") != "" || getenv(env, "CLAUDE_AGENT_SDK_VERSION") != "" || getenv(env, "ANTHROPIC_BASE_URL") == "" {
 			t.Fatal(test)
 		}
 	}
 	for _, setting := range []string{"CLAUDE_CODE_DISABLE_ARTIFACT=0", "CLAUDE_CODE_ARTIFACT=1"} {
-		env := environment(core.SessionSpec{Env: []string{setting}})
+		env, _ := environment(core.SessionSpec{Env: []string{setting}})
 		if !slices.Contains(env, setting) || slices.Contains(env, "CLAUDE_CODE_ARTIFACT=0") {
 			t.Fatal(setting)
+		}
+	}
+}
+
+func TestConfigDir(t *testing.T) {
+	cwd := t.TempDir()
+	for _, tc := range []struct {
+		env  []string
+		want string
+	}{
+		{[]string{"CLAUDE_CONFIG_DIR=old", "CLAUDE_CONFIG_DIR=custom", "HOME=other"}, "custom"},
+		{[]string{"HOME=home"}, filepath.Join("home", ".claude")},
+		{[]string{"USERPROFILE=profile"}, filepath.Join("profile", ".claude")},
+	} {
+		cmd, err := command(core.SessionSpec{Env: tc.env, Cwd: cwd}, "id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := getenv(cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != filepath.Join(cwd, tc.want) {
+			t.Fatal(got)
 		}
 	}
 }
@@ -82,6 +102,43 @@ func TestReceipts(t *testing.T) {
 				t.Fatal(tc, got, err)
 			}
 		}
+	}
+}
+
+func TestPartialReceipt(t *testing.T) {
+	s := &session{spec: core.SessionSpec{StateDir: t.TempDir()}, projects: t.TempDir()}
+	s.id.Store("id")
+	dir := filepath.Join(s.projects, "work")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "id.jsonl"), []byte(`{"type":"user","uuid":"two"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.spec.StateDir, "inputs.jsonl")
+	good := `{"uuid":"one","markers":["a"]}` + "\n"
+	for _, tail := range []string{`{"uuid":"two","markers":["b"]}`, strings.Repeat("x", 5000)} {
+		if err := os.WriteFile(path, []byte(good+tail), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if found, err := s.Contains(t.Context(), "b"); err != nil || found {
+			t.Fatal(found, err)
+		}
+		if err := trimReceipts(s.spec.StateDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.record("three", []core.MessageID{"c"}); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != good+`{"uuid":"three","markers":["c"]}`+"\n" {
+			t.Fatal(string(data), err)
+		}
+	}
+	if err := os.WriteFile(path, []byte("bad\n"+good), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Contains(t.Context(), "a"); err == nil {
+		t.Fatal("ignored a corrupt complete record")
 	}
 }
 

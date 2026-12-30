@@ -261,9 +261,17 @@ func TestSteerAttachments(t *testing.T) {
 		msg := Message{From: User, To: "test", State: ledger.Stored, Urgent: true, Parts: []core.Part{{Kind: kind}}}
 		c := change{State: ledger.State{Pending: []Message{msg}}}
 		thread := Thread{ID: "test", Harness: core.HarnessClaude, State: ledger.Running}
+		if batch, _ := c.batch(thread); len(batch) != 1 || !c.input(thread, batch).Steer {
+			t.Fatal("did not steer urgent attachment", kind)
+		}
+		msg.Urgent = false
+		c.Pending[0] = msg
+		if batch, _ := c.batch(thread); len(batch) != 0 {
+			t.Fatal("steered queued attachment", kind)
+		}
 		thread.State = ledger.Idle
-		if batch, _ := c.batch(thread); len(batch) != 1 {
-			t.Fatal("lost", kind)
+		if batch, _ := c.batch(thread); len(batch) != 1 || c.input(thread, batch).Steer {
+			t.Fatal("did not send idle attachment normally", kind)
 		}
 	}
 }

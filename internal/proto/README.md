@@ -117,8 +117,8 @@ commands as `/name args` and MCP tools as `mcp__server__tool`.
 Omitted fields retain their values. Set a string to `""` to use the harness
 default. Permission presets are `ask`, `edits`, `auto` and `full`. Changes apply
 on the next turn. `ready` and `turn.started` events may carry the actual
-`settings` reported by the adapter. A `settings` event carries changes
-reported by another Codex client. The index reflects these updates and
+`settings` reported by the adapter. The adapter reports native settings
+changes in a `settings` event. The index reflects these updates and
 preserves any pending selection for the next delivery.
 
 ### Discovery and storage

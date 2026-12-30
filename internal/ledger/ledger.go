@@ -34,6 +34,7 @@ type Thread struct {
 	ID            core.ThreadID  `json:"id"`
 	Machine       core.MachineID `json:"machine"`
 	Parent        core.ThreadID  `json:"parent,omitempty"`
+	AnsweredTask  core.MessageID `json:"answered_task,omitempty"`
 	Root          core.ThreadID  `json:"root"`
 	Depth         int            `json:"depth"`
 	Name          string         `json:"name"`

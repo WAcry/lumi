@@ -30,9 +30,10 @@ func envName(k string) string {
 	return k
 }
 
-func environment(spec core.SessionSpec) []string {
+func environment(spec core.SessionSpec) ([]string, string) {
 	var env []string
-	var label, artifact, explicit, config bool
+	var label, artifact, explicit bool
+	dir := spec.Instance.ConfigDir
 	for k := range spec.Instance.Env {
 		if envName(k) == "CLAUDE_CODE_ENTRYPOINT" {
 			explicit = true
@@ -44,7 +45,8 @@ func environment(spec core.SessionSpec) []string {
 		case "NODE_OPTIONS", "DEBUG", "CLAUDE_AGENT_SDK_VERSION":
 			continue
 		case "CLAUDE_CONFIG_DIR":
-			config = true
+			dir = v
+			continue
 		case "CLAUDE_CODE_ENTRYPOINT":
 			v = strings.TrimSpace(v)
 			if !explicit && (v == "" || v == "cli" || v == "mcp" || v == "local-agent" || strings.HasPrefix(v, "sdk") || strings.HasPrefix(v, "claude-")) {
@@ -56,9 +58,6 @@ func environment(spec core.SessionSpec) []string {
 		}
 		env = append(env, kv)
 	}
-	if !config && spec.Instance.ConfigDir != "" {
-		env = append(env, "CLAUDE_CONFIG_DIR="+spec.Instance.ConfigDir)
-	}
 	if !label {
 		env = append(env, "CLAUDE_CODE_ENTRYPOINT=lumi")
 	}
@@ -69,7 +68,7 @@ func environment(spec core.SessionSpec) []string {
 	if getenv(env, "CLAUDE_CODE_EAGER_FLUSH") == "" {
 		env = append(env, "CLAUDE_CODE_EAGER_FLUSH=1")
 	}
-	return env
+	return env, dir
 }
 
 func getenv(env []string, key string) string {
@@ -85,7 +84,22 @@ func getenv(env []string, key string) string {
 func allowsBypass(env []string) bool { return os.Geteuid() != 0 || getenv(env, "IS_SANDBOX") == "1" }
 
 func command(spec core.SessionSpec, id string) (*exec.Cmd, error) {
-	env := environment(spec)
+	env, dir := environment(spec)
+	if dir == "" {
+		home := cmp.Or(getenv(env, "HOME"), getenv(env, "USERPROFILE"))
+		if home == "" {
+			return nil, errors.New("claude: missing config and home directories in child environment")
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(spec.Cwd, dir)
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	env = append(env, "CLAUDE_CONFIG_DIR="+dir)
 	args := []string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--include-partial-messages", "--replay-user-messages"}
 	if spec.NativeID != "" {
 		args = append(args, "--resume", spec.NativeID)
@@ -156,7 +170,7 @@ func (a *adapter) start(ctx context.Context, spec core.SessionSpec) (*session, e
 	if err != nil {
 		return nil, err
 	}
-	s := &session{adapter: a, spec: spec, proc: p, projects: projectsDir(cmd.Env),
+	s := &session{adapter: a, spec: spec, proc: p, projects: filepath.Join(getenv(cmd.Env, "CLAUDE_CONFIG_DIR"), "projects"),
 		events: make(chan core.Event, 128), wire: make(chan packet), ops: make(chan func()), stop: make(chan struct{}), done: make(chan struct{}),
 		pending: make(map[string]*submission), requests: make(map[string]*approval), tools: make(map[string]core.ToolCall)}
 	s.id.Store(id)
@@ -169,6 +183,9 @@ func (a *adapter) start(ctx context.Context, spec core.SessionSpec) (*session, e
 }
 
 func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
+	if err := trimReceipts(spec.StateDir); err != nil {
+		return nil, err
+	}
 	s, err := a.start(ctx, spec)
 	if err != nil {
 		return nil, err

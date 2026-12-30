@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -134,6 +135,14 @@ func agentInput(text string, steer bool) core.Input {
 
 func TestClaudeSession(t *testing.T) {
 	h := setup(t)
+	rel, err := filepath.Rel(h.spec.Cwd, h.spec.Instance.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.spec.Env = append(h.spec.Env, "CLAUDE_CONFIG_DIR="+rel)
+	if err := os.WriteFile(filepath.Join(h.spec.StateDir, "inputs.jsonl"), []byte(`{"uuid":`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	h.spec.Instructions = "The Lumi diagnostic word is SKYBLUE72."
 	h.open()
 	h.submit(core.Input{Origin: core.OriginUser, Text: "What is the Lumi diagnostic word?", Settings: h.spec.Settings, Markers: []core.MessageID{core.NewMessageID()}})

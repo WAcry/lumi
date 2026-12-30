@@ -30,7 +30,7 @@ func New() core.Adapter {
 func (*adapter) Harness() core.Harness { return core.HarnessCodex }
 
 // One loop owns the process, its RPCs and all mutable session state. Model
-// turns run concurrently in Codex. No RPC waits for a turn to finish.
+// turns run concurrently in Codex.
 type instance struct {
 	cfg      core.Instance
 	env      []string
@@ -129,9 +129,8 @@ type session struct {
 	turn       string
 	reviewID   string // interrupt target: outer review until the delegate starts
 	active     bool
-	children   map[string]string // native child thread -> active turn (empty during startup)
-	completion *core.Event       // parent finished before its children
-	commands   map[string]bool   // running commandExecution items, across turn boundaries
+	children   map[string]childTurn // owned until thread/closed, including idle children
+	commands   map[string]bool      // running commandExecution items, across turn boundaries
 	background atomic.Bool
 	last       string
 	offsets    map[string]int
@@ -145,7 +144,7 @@ type session struct {
 func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
 	i := a.instance(spec)
 	s := &session{instance: i, spec: spec, events: make(chan core.Event, 128),
-		children: make(map[string]string), offsets: make(map[string]int), requests: make(map[string]*request)}
+		children: make(map[string]childTurn), offsets: make(map[string]int), requests: make(map[string]*request)}
 	open := func() error {
 		if i.sessions[spec.NativeID] != nil {
 			return fmt.Errorf("codex thread %s already open", spec.NativeID)
@@ -362,18 +361,29 @@ func (s *session) interrupt(ctx context.Context, p *process) error {
 	if id == "" && len(s.inputs) > 0 {
 		id = s.inputs[0].turn // turn/start returned before turn/started
 	}
-	var err error
-	if s.completion != nil {
-		s.completion.Outcome = core.OutcomeInterrupted
-	} else if id != "" {
-		err = p.call(ctx, "turn/interrupt", object{"threadId": s.NativeID(), "turnId": id}, nil)
+	var calls []rpc
+	if id != "" {
+		calls = append(calls, rpc{params: object{"threadId": s.NativeID(), "turnId": id}})
 	}
-	// Codex only interrupts the addressed thread, even during wait_agent.
+	// An explicit interrupt can wait for turn completion. Send every
+	// interrupt first, even if the parent is blocked in wait_agent.
 	for child, turn := range s.children {
-		e := p.call(ctx, "turn/interrupt", object{"threadId": child, "turnId": turn}, nil)
-		if e != nil && !strings.Contains(e.Error(), "no active turn to interrupt") {
-			err = errors.Join(err, e)
+		if turn.active {
+			calls = append(calls, rpc{params: object{"threadId": child, "turnId": turn.id}})
 		}
+	}
+	p.batch(ctx, "turn/interrupt", calls)
+	var err error
+	for _, call := range calls {
+		if call.err == nil {
+			continue
+		}
+		thread := call.params["threadId"].(string)
+		if thread != s.NativeID() && strings.Contains(call.err.Error(), "no active turn to interrupt") {
+			s.endChild(thread, "")
+			continue
+		}
+		err = errors.Join(err, fmt.Errorf("could not confirm stop of Codex thread %s: %w", thread, call.err))
 	}
 	return err
 }
@@ -420,8 +430,10 @@ func (s *session) Close(ctx context.Context) error {
 			ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 		}
-		_ = s.interrupt(ctx, p)
-		err := p.call(ctx, "thread/unsubscribe", object{"threadId": s.NativeID()}, nil)
+		err := s.interrupt(ctx, p)
+		unsub, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err = errors.Join(err, p.call(unsub, "thread/unsubscribe", object{"threadId": s.NativeID()}, nil))
 		if len(s.instance.sessions) == 1 {
 			// Finish graceful shutdown before the bus can stop lumid.
 			p.close()
