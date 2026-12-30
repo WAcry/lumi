@@ -22,7 +22,9 @@ import (
 	"time"
 
 	"github.com/WAcry/lumi/internal/adapter/adaptertest"
+	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
+	lumi "github.com/WAcry/lumi/internal/mcp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -53,6 +55,8 @@ func mountMCP(t *testing.T, l core.Loopback, instructions string) (string, *atom
 	return url, &connections
 }
 
+var testSettings = core.Settings{Model: "gpt-6-luna", Effort: "low"}
+
 func testSpec(t *testing.T) core.SessionSpec {
 	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
@@ -66,7 +70,7 @@ func testSpec(t *testing.T) core.SessionSpec {
 	})
 	return core.SessionSpec{
 		Thread: core.NewThreadID(), Instance: core.Instance{ID: "test", Harness: core.HarnessCodex},
-		Cwd: t.TempDir(), StateDir: t.TempDir(), Settings: core.Settings{Model: "gpt-6-luna", Effort: "low"},
+		Cwd: t.TempDir(), StateDir: t.TempDir(), Settings: testSettings,
 		Env: env, Loopback: loopback{},
 	}
 }
@@ -104,7 +108,7 @@ func expect(t *testing.T, ctx context.Context, s core.Session, kind core.EventKi
 				return e
 			}
 			switch e.Kind {
-			case core.EvExited, core.EvTurnStarted, core.EvTurnCompleted, core.EvRequest:
+			case core.EvExited, core.EvTurnStarted, core.EvTurnCompleted, core.EvRequest, core.EvInput:
 				t.Fatalf("unexpected %s waiting for %s: %s %s", e.Kind, kind, e.Error, e.Text)
 			case core.EvNotice:
 				t.Log(e.Text)
@@ -119,7 +123,7 @@ func submit(t *testing.T, ctx context.Context, s core.Session, origin core.Origi
 	if origin != core.OriginUser {
 		text = fmt.Sprintf("<lumi-message id=%q>\n%s\n</lumi-message>", marker, text)
 	}
-	if err := s.Submit(ctx, core.Input{Origin: origin, Text: text, Steer: steer, Markers: []core.MessageID{marker}}); err != nil {
+	if err := s.Submit(ctx, core.Input{Origin: origin, Text: text, Steer: steer, Markers: []core.MessageID{marker}, Settings: testSettings}); err != nil {
 		t.Fatal(err)
 	}
 	if !steer {
@@ -198,6 +202,19 @@ func isolatedSpec(t *testing.T, respond func(int) object) core.SessionSpec {
 
 func responsesStub(t *testing.T, instructions string, respond func(int, string) object) (core.SessionSpec, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
+	spec, count := responsesServer(t, respond)
+	url, lumiCount := mountMCP(t, spec.Loopback, instructions)
+	spec.MCPURL = url
+	t.Cleanup(func() {
+		if count.Load() == 0 || lumiCount.Load() == 0 {
+			t.Errorf("MCP initializations: existing=%d lumi=%d", count.Load(), lumiCount.Load())
+		}
+	})
+	return spec, lumiCount, count
+}
+
+func responsesServer(t *testing.T, respond func(int, string) object) (core.SessionSpec, *atomic.Int32) {
+	t.Helper()
 	var calls atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/responses" {
@@ -246,13 +263,6 @@ func responsesStub(t *testing.T, instructions string, respond func(int, string) 
 	spec.Instance.ConfigDir = t.TempDir()
 	spec.Instance.Args = []string{"features.default_mode_request_user_input=true", "features.plugins=false", "features.apps=false"}
 	existing, count := mountMCP(t, spec.Loopback, "An existing server")
-	lumi, lumiCount := mountMCP(t, spec.Loopback, instructions)
-	spec.MCPURL = lumi
-	t.Cleanup(func() {
-		if count.Load() == 0 || lumiCount.Load() == 0 {
-			t.Errorf("MCP initializations: existing=%d lumi=%d", count.Load(), lumiCount.Load())
-		}
-	})
 	config := fmt.Sprintf(`model_provider = "localtest"
 approval_policy = "on-request"
 approvals_reviewer = "user"
@@ -267,7 +277,140 @@ url = "%s"
 	if err := os.WriteFile(filepath.Join(spec.Instance.ConfigDir, "config.toml"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return spec, lumiCount, count
+	return spec, count
+}
+
+func TestCLILumiTools(t *testing.T) {
+	for _, model := range []string{"gpt-6.3-astra", "gpt-5.5"} {
+		t.Run(model, func(t *testing.T) {
+			testLumiTools(t, model)
+		})
+	}
+}
+
+func testLumiTools(t *testing.T, model string) {
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	direct := model == "gpt-5.5"
+	spec, _ := responsesServer(t, func(n int, body string) object {
+		type tool struct {
+			Name, Description string
+			Tools             []tool
+		}
+		var req struct {
+			Model string
+			Tools json.RawMessage
+			Input []struct {
+				Type            string
+				Tools           json.RawMessage
+				Content, Output []struct{ Text string }
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil || len(req.Input) == 0 {
+			t.Errorf("request %d: missing input: %v", n, err)
+			return nil
+		}
+		if req.Model != model {
+			t.Errorf("request %d: model %q, want %q", n, req.Model, model)
+		}
+		last := req.Input[len(req.Input)-1]
+		switch n % 3 {
+		case 1:
+			first, _, _ := strings.Cut(lumi.Instructions, "\n")
+			var deferred string
+			// Responses Lite carries its declarations in additional_tools.
+			decl := string(req.Tools)
+			for _, in := range req.Input {
+				if in.Type == "additional_tools" {
+					decl += string(in.Tools)
+				}
+				for _, part := range in.Content {
+					if strings.HasPrefix(part.Text, "<tools>") {
+						deferred += part.Text
+					}
+				}
+			}
+			if strings.Contains(decl, "mcp__lumi") || strings.Contains(decl, "mcp__existing") {
+				t.Errorf("request %d: MCP tools declared before discovery", n)
+			}
+			if !strings.Contains(deferred, "- mcp__lumi: "+first+"\n") || !strings.Contains(deferred, "- mcp__existing: An existing server\n") {
+				t.Errorf("request %d: incomplete deferred namespace listing: %s", n, deferred)
+			}
+			if direct {
+				return object{"type": "tool_search_call", "execution": "client", "call_id": fmt.Sprint("find", n), "arguments": object{"query": "lumi", "limit": 5}}
+			}
+			return object{"type": "custom_tool_call", "name": "exec", "call_id": fmt.Sprint("find", n),
+				"input": "text(ALL_TOOLS.filter(t => t.name.startsWith('mcp__lumi__')))"}
+		case 2:
+			var found []tool
+			if direct {
+				var ns []tool
+				if last.Type != "tool_search_output" || json.Unmarshal(last.Tools, &ns) != nil || len(ns) != 1 ||
+					ns[0].Name != "mcp__lumi" || ns[0].Description != lumi.Instructions {
+					t.Errorf("request %d: missing Lumi namespace in tool search", n)
+					return nil
+				}
+				found = ns[0].Tools
+			} else if last.Type != "custom_tool_call_output" || len(last.Output) == 0 ||
+				json.Unmarshal([]byte(last.Output[len(last.Output)-1].Text), &found) != nil {
+				t.Errorf("request %d: missing ALL_TOOLS result", n)
+				return nil
+			}
+			var names []string
+			for _, f := range found {
+				description, _, hasInstructions := strings.Cut(f.Description, lumi.Instructions)
+				if strings.TrimSpace(description) == "" || !direct && !hasInstructions {
+					t.Errorf("request %d: missing description for %s", n, f.Name)
+				}
+				names = append(names, strings.TrimPrefix(f.Name, "mcp__lumi__"))
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, []string{"thread_list", "thread_read", "thread_send", "thread_spawn", "thread_stop"}) {
+				t.Errorf("request %d: discovered %v", n, names)
+			}
+			if direct {
+				return object{"type": "function_call", "namespace": "mcp__lumi", "name": "thread_list", "call_id": fmt.Sprint("list", n), "arguments": "{}"}
+			}
+			return object{"type": "custom_tool_call", "name": "exec", "call_id": fmt.Sprint("list", n),
+				"input": "text(await tools.mcp__lumi__thread_list({}))"}
+		}
+		want := "custom_tool_call_output"
+		if direct {
+			want = "function_call_output"
+		}
+		if last.Type != want || !slices.ContainsFunc(last.Output, func(part struct{ Text string }) bool { return strings.Contains(part.Text, "No contacts.") }) {
+			t.Errorf("request %d: thread_list output: %s %v", n, last.Type, last.Output)
+		}
+		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": "done"}}}
+	})
+	spec.Settings.Model = model
+	var unmount func()
+	spec.MCPURL, unmount = spec.Loopback.Mount(lumi.Handler(new(bus.Bus), spec.Thread))
+	t.Cleanup(unmount)
+	a := New(t.TempDir())
+	for _, resume := range []bool{false, true} {
+		s := openSession(t, ctx, a, spec)
+		if resume {
+			// Resume before discovery so the request cannot replay tool
+			// descriptions from an earlier search in the thread history.
+			spec.NativeID = s.NativeID()
+			if err := s.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			s = openSession(t, ctx, a, spec)
+		}
+		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "List contacts", Settings: spec.Settings}); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, ctx, s, core.EvTurnStarted)
+		expect(t, ctx, s, core.EvInput)
+		if e := expect(t, ctx, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || e.Text != "done" {
+			t.Fatal(e)
+		}
+		if err := s.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestCLIIdleResume(t *testing.T) {
@@ -408,6 +551,49 @@ func TestCLIRequests(t *testing.T) {
 	}
 }
 
+func TestCLINativeReview(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	running := make(chan struct{})
+	spec := isolatedSpec(t, func(n int) object {
+		if n == 2 {
+			close(running)
+			return nil
+		}
+		return object{"type": "message", "id": "review", "role": "assistant", "content": []object{{"type": "output_text", "text": "done"}}}
+	})
+	s := openSession(t, ctx, New(t.TempDir()), spec)
+	for i, target := range []object{{"type": "custom", "instructions": "custom review"}, {"type": "uncommittedChanges"}} {
+		// Like the TUI, start a review without a Lumi submission.
+		var r struct{ Turn struct{ ID string } }
+		if err := s.do(ctx, func(p *process) error {
+			return p.call(ctx, "review/start", object{"threadId": s.NativeID(), "target": target}, &r)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		start := expect(t, ctx, s, core.EvTurnStarted)
+		if start.TurnID != r.Turn.ID || start.Origin != core.OriginSelf {
+			t.Fatalf("expected review %s, got %+v", r.Turn.ID, start)
+		}
+		want := core.OutcomeDone
+		if i == 1 {
+			select {
+			case <-running:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if err := s.Interrupt(ctx); err != nil {
+				t.Fatal(err)
+			}
+			want = core.OutcomeInterrupted
+		}
+		end := expect(t, ctx, s, core.EvTurnCompleted)
+		if end.TurnID != r.Turn.ID || end.Outcome != want {
+			t.Fatalf("review %s: %+v", r.Turn.ID, end)
+		}
+	}
+}
+
 func TestCLIRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
@@ -479,6 +665,179 @@ func TestCLIRecovery(t *testing.T) {
 	resumed := openSession(t, ctx, a, spec)
 	checkContains(t, ctx, resumed, x)
 }
+
+func TestCLIDefaultsProbe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	spec, connections := responsesServer(t, func(int, string) object {
+		t.Error("defaults probe started a model turn")
+		return nil
+	})
+	spec.Settings.Effort = "" // Even implicit effort needs no catalog lookup on resume.
+	i := &instance{home: t.TempDir(), cfg: spec.Instance, env: spec.Env}
+	p, err := i.launch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	i.proc = p
+	s := &session{instance: i, spec: spec}
+	s.spec.NativeID = "resuming"
+	var calls []string
+	send := p.writeJSON
+	p.writeJSON = func(v any) error {
+		msg := v.(object)
+		method := msg["method"].(string)
+		calls = append(calls, method)
+		if method == "thread/start" {
+			params := msg["params"].(object)
+			if params["model"] != spec.Settings.Model || params["cwd"] != spec.Cwd || params["ephemeral"] != true || params["isolatedDynamicTools"] != true {
+				t.Errorf("unexpected probe: %v", params)
+			}
+		}
+		return send(v)
+	}
+	start := time.Now()
+	if _, err := s.overrides(ctx, object{}, spec.Settings, true); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("defaults probe: %v", time.Since(start))
+	p.writeJSON = send
+	if !slices.Equal(calls, []string{"thread/start", "thread/unsubscribe"}) {
+		t.Fatalf("unexpected defaults RPCs: %v", calls)
+	}
+	for _, method := range []string{"thread/list", "thread/loaded/list"} {
+		var r struct{ Data []json.RawMessage }
+		if err := p.call(ctx, method, object{}, &r); err != nil || len(r.Data) != 0 {
+			t.Fatalf("%s after probe: %s, %v", method, r.Data, err)
+		}
+	}
+	if connections.Load() != 0 {
+		t.Fatal("probe started the configured MCP server")
+	}
+	if paths, err := filepath.Glob(filepath.Join(spec.Instance.ConfigDir, "sessions", "*", "*", "*", "*.jsonl")); err != nil || len(paths) != 0 {
+		t.Fatalf("probe rollouts: %v, %v", paths, err)
+	}
+}
+
+func TestCLIResetSettings(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	defaults := core.Settings{Model: "gpt-6.2-sol", Effort: "medium", Permission: core.PermissionAsk}
+	override := core.Settings{Model: "gpt-6.3-astra", Effort: "high", Permission: core.PermissionFull}
+	turns := []struct{ selected, want core.Settings }{
+		{override, override},
+		{core.Settings{Model: override.Model, Effort: override.Effort}, core.Settings{Model: override.Model, Effort: override.Effort, Permission: defaults.Permission}},
+		{core.Settings{Model: override.Model}, core.Settings{Model: override.Model, Effort: defaults.Effort, Permission: defaults.Permission}},
+		{core.Settings{}, defaults},
+		{override, override},
+		{core.Settings{}, defaults}, // cleared while unloaded
+	}
+	spec, _, _ := responsesStub(t, "Settings", func(n int, body string) object {
+		var req struct {
+			Model     string
+			Reasoning struct{ Effort string }
+		}
+		want := turns[n-1].want
+		if err := json.Unmarshal([]byte(body), &req); err != nil || req.Model != want.Model || req.Reasoning.Effort != want.Effort {
+			t.Errorf("request %d: got %+v, want %+v (err %v)", n, req, want, err)
+		}
+		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": "done"}}}
+	})
+	spec.Instance.Args = append(spec.Instance.Args, "model="+defaults.Model, "model_reasoning_effort="+defaults.Effort)
+	spec.Settings = core.Settings{}
+	a := New(t.TempDir())
+	s := openSession(t, ctx, a, spec)
+	for i, tc := range turns {
+		if i == len(turns)-1 {
+			spec.NativeID = s.NativeID()
+			if err := s.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			s = openSession(t, ctx, a, spec)
+		}
+		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "Settings", Settings: tc.selected}); err != nil {
+			t.Fatal(err)
+		}
+		start := expect(t, ctx, s, core.EvTurnStarted)
+		if start.Settings == nil || *start.Settings != tc.want {
+			t.Errorf("turn %d: got %+v, want %+v", i+1, start.Settings, tc.want)
+		}
+		expect(t, ctx, s, core.EvInput)
+		if e := expect(t, ctx, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone {
+			t.Fatal(e)
+		}
+		// Joining a loaded thread returns Codex's actual settings.
+		var actual nativeSettings
+		if err := s.do(ctx, func(p *process) error {
+			return p.call(ctx, "thread/resume", object{"threadId": s.NativeID(), "excludeTurns": true}, &actual)
+		}); err != nil || actual.settings() != tc.want {
+			t.Errorf("Codex turn %d: got %+v, want %+v (err %v)", i+1, actual.settings(), tc.want, err)
+		}
+	}
+}
+
+func TestCLIImplicitDefaults(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	spec, lumiCount, existing := responsesStub(t, "Settings", func(n int, body string) object {
+		if n == 3 {
+			var req struct {
+				Model     string
+				Reasoning struct{ Effort string }
+			}
+			if err := json.Unmarshal([]byte(body), &req); err != nil || req.Model != "gpt-6-luna" || req.Reasoning.Effort != "medium" {
+				t.Errorf("implicit effort on resume: %+v, %v", req, err)
+			}
+		}
+		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": "done"}}}
+	})
+	// Leave the reviewer, model and effort to Codex's runtime defaults.
+	path := filepath.Join(spec.Instance.ConfigDir, "config.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(data), `approvals_reviewer = "user"`, "")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	spec.Settings = core.Settings{Model: "gpt-6-luna", Effort: "high", Permission: core.PermissionFull}
+	s := openSession(t, ctx, New(t.TempDir()), spec)
+	for _, want := range []core.Settings{
+		{Model: "gpt-6-luna", Effort: "medium", Permission: core.PermissionAsk},
+		{Model: "gpt-6.3-astra", Effort: "low", Permission: core.PermissionAsk},
+	} {
+		settings := core.Settings{}
+		if want.Model == spec.Settings.Model {
+			settings.Model = want.Model
+		}
+		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "Defaults", Settings: settings}); err != nil {
+			t.Fatal(err)
+		}
+		if start := expect(t, ctx, s, core.EvTurnStarted); start.Settings == nil || *start.Settings != want {
+			t.Fatalf("got %+v, want %+v", start.Settings, want)
+		}
+		expect(t, ctx, s, core.EvInput)
+		expect(t, ctx, s, core.EvTurnCompleted)
+	}
+	if lumiCount.Load() != 1 || existing.Load() != 1 {
+		t.Fatalf("extra MCP clients: lumi=%d existing=%d", lumiCount.Load(), existing.Load())
+	}
+	// The previous explicit low effort must not follow the new model on resume.
+	spec.NativeID = s.NativeID()
+	spec.Settings = core.Settings{Model: "gpt-6-luna"}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s = openSession(t, ctx, New(t.TempDir()), spec)
+	if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "Resumed", Settings: spec.Settings}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, ctx, s, core.EvTurnStarted)
+	expect(t, ctx, s, core.EvInput)
+	expect(t, ctx, s, core.EvTurnCompleted)
+}
+
 func TestCLIComposer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -576,7 +935,7 @@ func TestCLIComposer(t *testing.T) {
 	}
 	for _, name := range []string{"compact", "review"} {
 		id := core.NewMessageID()
-		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "/" + name, Markers: []core.MessageID{id}, Parts: []core.Part{{Kind: core.PartCommand, Name: name}}, Settings: core.Settings{Permission: core.PermissionAsk}}); err != nil {
+		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "/" + name, Markers: []core.MessageID{id}, Parts: []core.Part{{Kind: core.PartCommand, Name: name}}}); err != nil {
 			t.Fatal(name, err)
 		}
 		start = expect(t, ctx, s, core.EvTurnStarted)

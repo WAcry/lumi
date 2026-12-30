@@ -22,6 +22,7 @@ import (
 func TestCloseAndResumeOnBusyInstance(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := testSession()
+		s.spec.Settings = core.Settings{Model: "luna", Effort: "low", Permission: core.PermissionAsk}
 		i := s.instance
 		i.sessions["other"] = &session{}
 		i.ops = make(chan func())
@@ -70,7 +71,10 @@ func TestOpenSettings(t *testing.T) {
 		method := "thread/start"
 		if resume {
 			s.instance.cfg.KeepNativeSubagents = true
+			s.spec.Settings = core.Settings{Model: "luna", Effort: "low", Permission: core.PermissionAsk}
+			config["model_reasoning_effort"] = "low"
 			method = "thread/resume"
+			want["model"], want["permissions"], want["approvalPolicy"], want["approvalsReviewer"] = "luna", ":read-only", "on-request", "user"
 			want["threadId"], want["excludeTurns"] = "s", true
 		} else {
 			s.spec.NativeID = ""

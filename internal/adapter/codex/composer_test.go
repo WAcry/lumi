@@ -34,20 +34,34 @@ func TestStructuredInput(t *testing.T) {
 
 func TestPermissionProfiles(t *testing.T) {
 	for _, p := range presets {
+		s := testSession()
 		params := object{}
 		next := core.Settings{Model: "x", Effort: "low", Permission: p.name}
-		got, err := overrides(params, core.Settings{}, next)
+		got, err := s.overrides(t.Context(), params, next, false)
 		if err != nil || got != next || params["permissions"] != p.profile || params["approvalPolicy"] != p.policy || params["approvalsReviewer"] != p.reviewer {
 			t.Fatal(got, err, params)
 		}
+		s.spec.Settings, s.effective = next, got
 		params = object{}
-		if got, err = overrides(params, next, core.Settings{}); err != nil || got != next || len(params) > 0 {
+		if got, err = s.overrides(t.Context(), params, next, false); err != nil || got != next || len(params) > 0 {
 			t.Fatal(got, err, params)
 		}
 		policy, _ := json.Marshal(p.policy)
 		if got := permission(p.sandbox, policy, p.reviewer); got != p.name {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestNativeSettingsWithoutOverride(t *testing.T) {
+	s := testSession()
+	s.effective = core.Settings{Model: "first", Effort: "low", Permission: core.PermissionAsk}
+	native := core.Settings{Model: "second", Effort: "high", Permission: core.PermissionEdits}
+	s.updateSettings(native)
+	// The bus leaves unselected fields empty. A native change must not make
+	// the next delivery look like a reset.
+	if s.spec.Settings != (core.Settings{}) || s.effective != native {
+		t.Fatal(s.spec.Settings, s.effective)
 	}
 }
 

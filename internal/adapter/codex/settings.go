@@ -2,6 +2,7 @@ package codex
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -55,58 +56,131 @@ func (n nativeSettings) settings() core.Settings {
 		Permission: permission(cmp.Or(n.Sandbox.Type, n.SandboxPolicy.Type), n.ApprovalPolicy, n.ApprovalsReviewer)}
 }
 
-// Empty fields preserve both the harness defaults and earlier sticky overrides.
-func overrides(params object, prev, next core.Settings) (core.Settings, error) {
-	if next.Model != "" && next.Model != prev.Model {
-		params["model"] = next.Model
-		prev.Model = next.Model
+// Omission preserves sticky turn overrides. Resume can also restore them
+// from the rollout, so resolve empty fields before rejoining the thread.
+func (s *session) overrides(ctx context.Context, params object, next core.Settings, opening bool) (core.Settings, error) {
+	prev, actual := s.spec.Settings, s.effective
+	if opening {
+		prev = core.Settings{}
 	}
-	if next.Effort != "" && next.Effort != prev.Effort {
-		params["effort"] = next.Effort
-		prev.Effort = next.Effort
+	resume := opening && s.NativeID() != ""
+	resetModel := next.Model == "" && (resume || prev.Model != "")
+	resetEffort := next.Effort == "" && (resume || prev.Effort != "" || !opening && prev.Model != next.Model && actual.Effort != "")
+	resetPermission := next.Permission == "" && (resume || prev.Permission != "")
+	var defaults threadDefaults
+	if resetModel || resetEffort || resetPermission {
+		model := next.Model
+		if !resetModel {
+			model = cmp.Or(model, actual.Model)
+		}
+		var err error
+		defaults, err = s.probeDefaults(ctx, model)
+		if err != nil {
+			return actual, err
+		}
 	}
-	if next.Permission != "" && next.Permission != prev.Permission {
+	if resetModel || next.Model != prev.Model {
+		actual.Model = cmp.Or(next.Model, defaults.Model)
+		params["model"] = actual.Model
+	}
+	if resetEffort || next.Effort != prev.Effort {
+		actual.Effort = cmp.Or(next.Effort, defaults.ReasoningEffort)
+		// A null probe effort means the model decides. Passing model on
+		// resume already does that. On a loaded thread null keeps the old
+		// override, so only this case needs the catalog's explicit value.
+		if actual.Effort == "" && !resume {
+			cfg := configuration{Model: defaults.Model, Provider: defaults.ModelProvider}
+			var list core.Listing
+			if err := s.instance.proc.models(ctx, cfg, &list); err != nil {
+				return actual, err
+			}
+			for _, m := range list.Items {
+				if m.Default {
+					actual.Effort = m.DefaultEffort
+					break
+				}
+			}
+			if actual.Effort == "" {
+				return actual, fmt.Errorf("codex: no default reasoning effort for %q", defaults.Model)
+			}
+		}
+		if actual.Effort != "" {
+			params["effort"] = actual.Effort
+		}
+	}
+	if resetPermission {
+		var sandbox struct{ Type string }
+		if err := json.Unmarshal(defaults.Sandbox, &sandbox); err != nil {
+			return actual, err
+		}
+		params["approvalPolicy"], params["approvalsReviewer"] = defaults.ApprovalPolicy, defaults.ApprovalsReviewer
+		if defaults.ActivePermissionProfile.ID != "" {
+			params["permissions"] = defaults.ActivePermissionProfile.ID
+		} else if resume {
+			// Resume accepts a mode, while a live update takes the full policy.
+			params["sandbox"] = map[string]string{
+				"readOnly":         "read-only",
+				"workspaceWrite":   "workspace-write",
+				"dangerFullAccess": "danger-full-access",
+			}[sandbox.Type]
+		} else {
+			params["sandboxPolicy"] = defaults.Sandbox
+		}
+		actual.Permission = permission(sandbox.Type, defaults.ApprovalPolicy, defaults.ApprovalsReviewer)
+	} else if next.Permission != prev.Permission {
 		for _, p := range presets {
 			if p.name == next.Permission {
 				params["approvalPolicy"] = p.policy
 				params["approvalsReviewer"] = p.reviewer
 				params["permissions"] = p.profile
-				prev.Permission = p.name
-				return prev, nil
+				actual.Permission = p.name
+				return actual, nil
 			}
 		}
-		return prev, fmt.Errorf("codex: unknown permission preset %q", next.Permission)
+		return actual, fmt.Errorf("codex: unknown permission preset %q", next.Permission)
 	}
-	return prev, nil
+	return actual, nil
 }
 
-func (s *session) changed(next core.Settings) {
-	prev := s.spec.Settings
-	if next.Model != prev.Model {
-		s.effective.Model = next.Model
-	}
-	if next.Effort != prev.Effort {
-		s.effective.Effort = next.Effort
-	}
-	if next.Permission != prev.Permission {
-		s.effective.Permission = next.Permission
-	}
-	s.spec.Settings = next
+type threadDefaults struct {
+	Thread, ActivePermissionProfile                          struct{ ID string }
+	Model, ModelProvider, ReasoningEffort, ApprovalsReviewer string
+	ApprovalPolicy, Sandbox                                  json.RawMessage
 }
 
-// Do not turn unrelated native updates (such as service tier) into overrides.
+// Let Codex resolve project and runtime defaults without starting a turn,
+// opening MCP connections or saving a rollout.
+func (s *session) probeDefaults(ctx context.Context, model string) (threadDefaults, error) {
+	probe := object{"ephemeral": true, "environments": []string{}, "isolatedDynamicTools": true,
+		"baseInstructions": "", "developerInstructions": "", "config": object{"thread_unload_delay_secs": 0}}
+	if s.spec.Cwd != "" {
+		probe["cwd"] = s.spec.Cwd
+	}
+	if model != "" {
+		probe["model"] = model
+	}
+	var r threadDefaults
+	p := s.instance.proc
+	if err := p.call(ctx, "thread/start", probe, &r); err != nil {
+		return r, err
+	}
+	return r, p.call(ctx, "thread/unsubscribe", object{"threadId": r.Thread.ID}, nil)
+}
+
+// Match the bus's EvSettings handling. A native change to an unselected
+// field must not turn the next delivery's empty value into a reset.
 func (s *session) updateSettings(next core.Settings) {
 	prev := s.effective
 	if prev == next {
 		return
 	}
-	if next.Model != prev.Model {
+	if s.spec.Settings.Model == prev.Model {
 		s.spec.Settings.Model = next.Model
 	}
-	if next.Permission != prev.Permission {
+	if s.spec.Settings.Permission == prev.Permission {
 		s.spec.Settings.Permission = next.Permission
 	}
-	if next.Effort != prev.Effort {
+	if s.spec.Settings.Effort == prev.Effort {
 		s.spec.Settings.Effort = next.Effort
 	}
 	s.effective = next
