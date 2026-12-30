@@ -150,23 +150,22 @@ export function age(t: Summary, now: number) {
 }
 
 // Our adapters' fixed startup prompts; any other title is the harness's own words.
-const prompts: Record<string, { text: string, allow: string }> = {
-  'Trust this folder?': { text: '信任此文件夹？', allow: '信任' },
-  'Allow Claude Code to run without asking for permission?': { text: '允许不经询问直接运行？', allow: '允许' },
-}
-
-export function requestText(q: NonNullable<Attention['request']>) {
-  return prompts[q.title]?.text ?? q.title
-}
-
-export function allowLabel(q: NonNullable<Attention['request']>) {
-  return prompts[q.title]?.allow ?? '允许'
+export function requestLabels({ title, kind }: NonNullable<Attention['request']>) {
+  switch (title) {
+    case 'Trust this folder?':
+      return { text: '信任此文件夹？', allow: '信任', done: '已信任' }
+    case 'Allow Claude Code to run without asking for permission?':
+      return { text: '允许不经询问直接运行？', allow: '允许', done: '已允许' }
+    default:
+      return kind === 'trust' ? { text: title, allow: '信任', done: '已信任' }
+        : { text: title, allow: '允许', done: '已允许' }
+  }
 }
 
 export function attentionText(item: Attention) {
   const q = item.request
   if (q?.kind === 'question') return q.questions?.length ? '问了 ' + q.questions.length + ' 个问题' : '等你回答'
-  if (q) return q.kind === 'trust' ? requestText(q) : '等你批准'
+  if (q) return q.kind === 'trust' ? requestLabels(q).text : '等你批准'
   if (item.title.startsWith('failed:')) return '出错'
   if (item.title.startsWith('paused:')) return '已暂停'
   if (item.title.includes('terminal')) return '等待终端操作'

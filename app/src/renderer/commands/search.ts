@@ -1,5 +1,5 @@
 import type { Summary } from '../../shared/messages'
-import { requestText, type MachineIndex } from '../../shared/sidebar'
+import { requestLabels, type MachineIndex } from '../../shared/sidebar'
 import { key, type Address } from '../strip/layout'
 import { score } from '../fuzzy'
 
@@ -28,7 +28,7 @@ export function catalog(machines: MachineIndex[], recent: Address[]) {
       const entry = { index, thread, name, machine, fields, rank }
       threads.push(entry)
       if (connection.state === 'online') for (const item of thread.inbox ?? []) {
-        const title = item.request ? requestText(item.request) : item.title
+        const title = item.request ? requestLabels(item.request).text : item.title
         inbox.push({ ...entry, title, request: item.request?.id, fields: [...fields, title.toLowerCase()] })
       }
     }

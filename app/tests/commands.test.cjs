@@ -14,8 +14,6 @@ async function setup(t, count = 12) {
   const f = await fixture(t, count, '', undefined, true)
   const { page } = f
   await page.locator('.cm-content').waitFor()
-  // Screenshots must never include a real local machine name.
-  await page.addStyleTag({ content: '.row[data-kind=machine] .name { font-size: 0 } .row[data-kind=machine] .name::after { content:"本机"; font-size:12px }' })
   await page.evaluate(() => {
     const post = MessagePort.prototype.postMessage
     const decoder = new TextDecoder()
@@ -58,9 +56,12 @@ test('command bar, fuzzy match, split, MRU, Escape and IME', async t => {
     el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
   })
   assert.equal(await bar(page).count(), 0)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await press(mod + 'k')
   await bar(page).getByText(process.platform === 'darwin' ? '⌘N' : 'Ctrl+N').waitFor()
+  assert.equal(await bar(page).evaluate(el => getComputedStyle(el).animationName), 'pop')
   await press('Escape')
+  await page.locator('.command-input').waitFor({ state: 'detached' })
   assert.ok(await box.evaluate(el => el === document.activeElement))
   await page.locator('.search').click()
   await bar(page).getByRole('combobox').fill('shpfx')

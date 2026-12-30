@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { useVirtualizer } from '@tanstack/react-virtual'
+import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, ArrowUpRight, MessageSquare, SquareTerminal, X } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
-import { color, hasTerminal, status, type MachineIndex } from '../../shared/sidebar'
+import { color, hasTerminal, requestLabels, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadStore, type Anchor, type Part, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
 import { dragThread } from '../strip/drag'
@@ -150,7 +150,7 @@ const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, p
       const outcome = ctx.outcomes.get(id)
       const pending = thread.inbox?.some(item => item.request?.id === id)
       if (row.resolved || outcome || !pending && index.connection.state === 'online') {
-        return <div className="notice">{outcome || '已处理'} · {row.prompt.title}</div>
+        return <div className="notice">{outcome || '已处理'} · {requestLabels(row.prompt).text}</div>
       }
       return <RequestCard prompt={row.prompt} resolve={(answer, result) => ctx.resolve(id, answer, result)} />
     }
@@ -163,14 +163,13 @@ function Conversation({ history, data, ctx, remember }: {
 }) {
   const box = useRef<HTMLDivElement>(null)
   const top = useRef(0)
-  const [away, setAway] = useState(!!data.position.id)
-  const left = useRef(away)
   const { rows, streams, position, historical } = data
+  const [away, setAway] = useState(historical || !!position.id)
+  const left = useRef(away)
   const first = useRef(data.first)
   useLayoutEffect(() => { first.current = data.first }, [data.first])
-  // A wheel step can arrive in the same scroll event as the virtualizer's
-  // last write. Trust the DOM's exact bottom distance even for that 1px.
-  // Prepending still needs end anchoring to preserve the first visible key.
+  // While reading, anchor at the start except on the commit that prepends
+  // a page. End anchoring preserves the visible key across the insertion.
   const reading = away && first.current === data.first
   const v = useVirtualizer({
     count: rows.length, getScrollElement: () => box.current,
@@ -178,16 +177,41 @@ function Conversation({ history, data, ctx, remember }: {
     estimateSize: i => rows[i].kind === 'turn' ? 28 : rows[i].kind === 'user' ? 55 : 64,
     overscan: 8, anchorTo: reading ? 'start' : 'end', followOnAppend: !away && !historical && !left.current,
     scrollEndThreshold: 0, scrollPaddingStart: -(position.offset ?? 0),
+    scrollToFn(offset, options, instance) {
+      elementScroll(offset, options, instance)
+      // Compare the next scroll event to the applied (possibly clamped)
+      // correction, so even a one-pixel scrollbar drag is distinct.
+      if (instance.scrollElement) top.current = instance.scrollElement.scrollTop
+    },
   })
+  function setReading(value: boolean) {
+    left.current = value
+    setAway(value)
+  }
   const last = useRef<typeof position>(undefined)
+  const positioning = useRef(false)
   useLayoutEffect(() => {
     if (!rows.length || last.current === position) return
     last.current = position
     const index = rows.findIndex(row => row.id === position.id)
-    if (index >= 0 && position.offset !== undefined) v.scrollToIndex(index, { align: 'start' })
-    else if (index < 0 || index === rows.length - 1) v.scrollToEnd()
-    else v.scrollToIndex(index, { align: 'center' })
-  }, [v, position, rows])
+    if (index < 0 || index === rows.length - 1 && position.offset === undefined) {
+      setReading(historical)
+      positioning.current = false
+      v.scrollToEnd()
+      return
+    }
+    setReading(true)
+    positioning.current = true
+    v.scrollToIndex(index, {
+      align: position.offset === undefined ? 'center' : 'start',
+      onSettled() {
+        if (last.current !== position) return
+        positioning.current = false
+        const el = box.current
+        if (!historical && el && el.scrollHeight - el.clientHeight - el.scrollTop < 1) setReading(false)
+      },
+    })
+  }, [v, position, rows, historical])
 
   const focused = useRef<typeof position>(undefined)
   useLayoutEffect(() => {
@@ -200,55 +224,75 @@ function Conversation({ history, data, ctx, remember }: {
     }
   })
 
-  // Following the tail. Growth never leaves the bottom: a scroll event can
-  // report a gap only because content grew after the last write. Moving up
-  // leaves; reaching the bottom rejoins. Wheel and keys also leave directly,
-  // since a follow write in the same frame can hide their upward step.
+  // Wheel and keys can precede the actual scroll by a frame. Stop following
+  // immediately so an incoming delta cannot swallow that step.
   const follow = !away && !historical
   function stick() {
     const el = box.current
-    if (el && !left.current && el.scrollTop + el.clientHeight < el.scrollHeight) el.scrollTop = el.scrollHeight
+    if (el && !left.current && el.scrollTop + el.clientHeight < el.scrollHeight) {
+      el.scrollTop = el.scrollHeight
+      top.current = el.scrollTop
+    }
   }
   function leave(el: HTMLElement) {
     v.cancelScroll()
     if (el.scrollHeight <= el.clientHeight) return
-    left.current = true
-    setAway(true)
+    setReading(true)
+  }
+  function latest() {
+    remember()
+    if (historical) return history.latest()
+    setReading(false)
+    v.scrollToEnd()
+    stick()
   }
   // After every commit, so a frame sampled before the next ResizeObserver
   // tick is already at the bottom.
   useLayoutEffect(() => { if (follow) stick() })
-  // A taller composer shrinks the viewport without a commit or a scroll event.
+  // Recheck the bottom after measurements or a composer resize, even if
+  // the user flung to the end and there is no further scroll event.
   useLayoutEffect(() => {
-    if (!follow) return
+    if (!follow && !historical) return
     const el = box.current!
-    const observer = new ResizeObserver(stick)
+    const observer = new ResizeObserver(() => {
+      if (follow) stick()
+      else if (el.scrollHeight - el.clientHeight - el.scrollTop < 240) void history.newer()
+    })
     observer.observe(el)
     observer.observe(el.firstElementChild!)
     return () => observer.disconnect()
-  }, [follow])
+  }, [follow, historical, history])
 
   return <div className="conversation">
     <div className="transcript" ref={box} role="region" aria-label="对话" tabIndex={0}
       data-first={data.first} onScroll={e => {
         const el = e.currentTarget
         const gap = el.scrollHeight - el.clientHeight - el.scrollTop
-        // A virtualizer correction can step up a few pixels; a reader's step is larger.
-        if (gap < 1) left.current = false
-        else if (el.scrollTop < top.current - 2) left.current = true
+        if (gap < 1 && !historical && !positioning.current) setReading(false)
+        else if (el.scrollTop < top.current) setReading(true)
         top.current = el.scrollTop
-        const reading = left.current
-        setAway(reading)
-        const item = (reading || historical) && v.getVirtualItemForOffset(el.scrollTop)
+        const item = left.current && v.getVirtualItemForOffset(el.scrollTop)
         if (item) {
           const { id, seq } = rows[item.index]
           remember({ id, seq, offset: el.scrollTop - item.start })
         } else remember()
         if (el.scrollTop < 240) history.older()
-        if (historical && v.getDistanceFromEnd() < 240) history.newer()
+        if (historical && gap < 240) history.newer()
       }}
-      onWheel={e => { if (e.deltaY < 0) leave(e.currentTarget) }}
-      onKeyDown={e => { if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) leave(e.currentTarget) }}
+      onWheel={e => {
+        if (e.defaultPrevented || e.deltaY >= 0) return
+        for (let node = e.target as Element; node !== e.currentTarget; node = node.parentElement!) {
+          if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)) return
+        }
+        leave(e.currentTarget)
+      }}
+      onKeyDown={e => {
+        if (e.target !== e.currentTarget || e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return
+        if (e.key === 'End') {
+          e.preventDefault()
+          latest()
+        } else if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) leave(e.currentTarget)
+      }}
       onPointerDown={() => v.cancelScroll()}>
       <div className="timeline" style={{ height: v.getTotalSize() }}>
         {v.getVirtualItems().map(item => {
@@ -261,11 +305,7 @@ function Conversation({ history, data, ctx, remember }: {
         })}
       </div>
     </div>
-    {(historical || away) && <button className="latest" onClick={() => {
-      remember()
-      if (historical) history.latest()
-      else v.scrollToEnd()
-    }}>
+    {(historical || away) && <button className="latest" onClick={latest}>
       <ArrowDown size={14} />新消息
     </button>}
   </div>

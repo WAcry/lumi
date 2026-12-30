@@ -86,14 +86,15 @@ export function SettingsRow({ target, recent, settings, change, configure, child
     if (field !== 'permission') setOpen(undefined)
   }
 
-  function pill(field: Field, title: string, icon: ReactNode, text: string, readonly = false, dot = false, set = true) {
+  function pill(field: Field, title: string, icon: ReactNode, text: string,
+    { readonly, dot, inherited }: { readonly?: boolean, dot?: boolean, inherited?: boolean } = {}) {
     const display = field === 'cwd' && text.length > 40 ? text.replace(/^.*([\\/][^\\/]+)$/, '…$1') : text
     return <button type="button" className="composer-pill" data-field={field} key={field} disabled={readonly}
-      data-inherited={!set || undefined}
-      title={title + ' · ' + text + (set ? '' : ' · 默认') + (dot ? ' · 下回合生效' : '')}
+      data-inherited={inherited || undefined}
+      title={title + ' · ' + text + (inherited ? ' · 默认' : '') + (dot ? ' · 下一回合生效' : '')}
       aria-label={title} aria-expanded={open === field}
       onClick={() => { setOpen(open === field ? undefined : field); setPath(cwd) }}>
-      {icon}<span><bdi>{display}</bdi></span>{dot && <i className="dot" aria-label="下回合生效" />}
+      {icon}<span><bdi>{display}</bdi></span>{dot && <i className="dot" title="下一回合生效" aria-label="下一回合生效" />}
       {!readonly && <ChevronDown size={12} />}
     </button>
   }
@@ -104,7 +105,7 @@ export function SettingsRow({ target, recent, settings, change, configure, child
     const text = value || names[field]
     const dot = thread?.state === 'running' && (field in pending ||
       !!settings[field] && !!effective?.[field] && settings[field] !== effective[field])
-    return pill(field, names[field], icon, text, false, dot, !!settings[field])
+    return pill(field, names[field], icon, text, { dot, inherited: !settings[field] })
   }
 
   function options(field: Field, values: string[], current = '', labels?: string[]) {
@@ -160,16 +161,16 @@ export function SettingsRow({ target, recent, settings, change, configure, child
 
   return <div className="composer-settings" ref={ref}>
     <div className="composer-where">
-      {pill('host', '机器', <Monitor />, host || '本机', !!thread)}
-      {(cwd || !thread) && pill('cwd', '目录', <Folder />, cwd || '选择目录', !!thread)}
+      {pill('host', '机器', <Monitor />, host || '本机', { readonly: !!thread })}
+      {(cwd || !thread) && pill('cwd', '目录', <Folder />, cwd || '选择目录', { readonly: !!thread })}
       {!thread && pill('instance', '实例', <Box />, instances.find(i => i.id === instance)?.name || instance || '选择实例')}
     </div>
     <div className="composer-how">
       {how('model', <Cpu />)}
       {how('effort', <Gauge />)}
       {how('permission', <Shield />)}
-      {children}
     </div>
+    <div className="composer-actions">{children}</div>
     {open && <div className="composer-pop settings-popup" data-field={open}>{popover(open)}</div>}
   </div>
 }

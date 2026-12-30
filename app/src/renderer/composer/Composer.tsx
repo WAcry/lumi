@@ -189,8 +189,8 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
         ? await bridge.command<string>(host, 'thread.send', { to: thread.id, parts, urgent: running && steer && !queue })
         : await bridge.command<string>(host, 'thread.create', { harness: instance, cwd, ...settings, parts })
       // A slow remote reply must not erase anything typed in the meantime.
-      if (edit.view.state.doc === state.doc && latest.current.images === images) {
-        if (editor.current === edit) edit.reset()
+      if (editor.current === edit && edit.view.state.doc === state.doc && latest.current.images === images) {
+        edit.reset()
         for (const image of images) sessionStorage.removeItem(image.id)
         setImages([])
         clearTimeout(timer.current)

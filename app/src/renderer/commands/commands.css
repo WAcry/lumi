@@ -12,13 +12,8 @@
   backdrop-filter: blur(24px) saturate(1.4);
   box-shadow: 0 0 0 .5px rgb(0 0 0 / 10%), 0 24px 72px -12px rgb(0 0 0 / 28%), 0 4px 12px rgb(0 0 0 / 6%);
   overflow: hidden;
-  opacity: 0;
-  scale: .98;
-  transition: opacity 140ms var(--ease), scale 140ms var(--ease), display 140ms allow-discrete, overlay 140ms allow-discrete;
 }
 .command-bar::backdrop { background: rgb(20 16 26 / 5%); }
-.command-bar[open] { opacity: 1; scale: 1; }
-@starting-style { .command-bar[open] { opacity: 0; scale: .98; } }
 .command-bar[data-mode=recent] { width: min(416px, 100% - 48px); margin: auto; max-height: 90vh; }
 .command-input {
   display: flex; align-items: center; height: 48px; gap: 12px; padding: 0 16px; color: var(--muted);
@@ -27,10 +22,10 @@
 .command-input input { flex: 1; height: 100%; font-size: 16px; outline: none; color: var(--ink); }
 .command-results { max-height: min(calc(74vh - 48px), 462px); overflow: auto; padding: 8px; }
 [data-mode=recent] .command-results { max-height: 90vh; }
-.command-group { padding: 8px 10px 4px; font-weight: 600; font-size: 12px; color: var(--muted); }
+.command-group { padding: 8px 12px 4px; font-weight: 600; font-size: 12px; color: var(--muted); }
 .command-results [role=option] {
-  height: 36px; display: flex; align-items: center; gap: 10px; border-radius: var(--r-row);
-  padding: 0 10px; white-space: nowrap;
+  height: 36px; display: flex; align-items: center; gap: 8px; border-radius: var(--r-row);
+  padding: 0 12px; white-space: nowrap;
 }
 .command-results [aria-selected=true] { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .command-results .dot { margin-inline: 4px; }

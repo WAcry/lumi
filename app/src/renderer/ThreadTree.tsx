@@ -7,10 +7,8 @@ import type { IndexStore } from './indexStore'
 import { ThreadRow } from './ThreadRow'
 import { ThreadMenu, type MenuState } from './ThreadMenu'
 
-const rowHeight = 32
 // Attention items are two-line cards with a 4 px gap below each.
-const cardHeight = 56
-const slot = (row: Row) => row.kind === 'request' ? cardHeight + 4 : rowHeight
+const dimensions = (row: Row) => row.kind === 'request' ? { height: 56, slot: 60 } : { height: 32, slot: 32 }
 const rowId = (key: string) => 'row-' + encodeURIComponent(key)
 
 export function ThreadTree({ store, selected }: {
@@ -30,7 +28,7 @@ export function ThreadTree({ store, selected }: {
   const v = useVirtualizer({
     count: rows.length, getScrollElement: () => box.current,
     getItemKey: useCallback(i => rows[i].key, [rows]),
-    estimateSize: useCallback(i => slot(rows[i]), [rows]), overscan: 18, scrollEndThreshold: 0,
+    estimateSize: useCallback(i => dimensions(rows[i]).slot, [rows]), overscan: 18, scrollEndThreshold: 0,
     rangeExtractor(range) {
       const items = defaultRangeExtractor(range)
       const source = positions.get(drag)
@@ -128,8 +126,8 @@ export function ThreadTree({ store, selected }: {
             aria-expanded={row.expanded} aria-level={row.depth + 1}
             aria-selected={thread ? selected?.thread === thread.id && selected.host === row.index?.host && !row.attention : undefined}
             style={{
-              height: row.kind === 'request' ? cardHeight : rowHeight, transform: 'translateY(' + item.start + 'px)',
-              paddingLeft: row.kind === 'request' ? undefined : 10 + Math.max(0, row.depth - 1) * 14,
+              height: dimensions(row).height, transform: 'translateY(' + item.start + 'px)',
+              paddingLeft: row.kind === 'request' ? undefined : 12 + Math.max(0, row.depth - 1) * 16,
             }}
             draggable={!!thread}
             {...(row.kind === 'pinned' || row.parent === 'pinned' ? pin : {})}
