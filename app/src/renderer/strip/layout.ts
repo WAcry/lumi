@@ -1,12 +1,11 @@
 export interface Address { host: string, thread: string | null }
-export interface Pane extends Address { width: number | null, view: 'chat' | 'terminal' }
+export interface Pane extends Address { width: number | null }
 export interface Layout { panes: Pane[], focused: number }
 
 export const minWidth = 360
 export const blank: Address = { host: '', thread: null }
 export const key = ({ host, thread }: Address) => thread === null ? 'new' : host + '/' + thread
-const pane = (address: Address, width: number | null = null): Pane =>
-  ({ host: address.host, thread: address.thread, width, view: 'chat' })
+const pane = ({ host, thread }: Address, width: number | null = null): Pane => ({ host, thread, width })
 export const initial = (): Layout => ({ panes: [pane(blank)], focused: 0 })
 
 export function focus({ panes }: Layout, index: number): Layout {
@@ -56,12 +55,6 @@ export function open(layout: Layout, address: Address, newPane = false): Layout 
     : replace(layout, layout.focused, address)
 }
 
-export function view(layout: Layout, value: Pane['view']): Layout {
-  const panes = layout.panes.slice()
-  panes[layout.focused] = { ...panes[layout.focused], view: value }
-  return { ...layout, panes }
-}
-
 export function resize(layout: Layout, i: number, width: number): Layout {
   const panes = layout.panes.slice()
   panes[i] = { ...panes[i], width: Math.max(minWidth, width) }
@@ -78,7 +71,7 @@ export function restore(saved: Layout, hosts: string[]): Layout {
   saved.panes.forEach((p, i) => {
     if (!hosts.includes(p.host)) return
     if (i <= saved.focused) focused = panes.length
-    panes.push({ ...pane(p, p.width), view: p.thread && p.view === 'terminal' ? 'terminal' : 'chat' })
+    panes.push(pane(p, p.width))
   })
   return panes.length ? { panes, focused } : initial()
 }

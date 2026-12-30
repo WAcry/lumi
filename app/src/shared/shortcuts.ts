@@ -4,12 +4,10 @@ import * as cm from '@codemirror/commands'
 export const commandKeys = {
   新建线程: 'N', 切换侧边栏: 'S', 设置: ',', 关闭窗格: 'W', 在右边分屏: '\\',
   聚焦左窗格: 'Alt+←', 聚焦右窗格: 'Alt+→', 在当前线程中搜索: 'F', 打断当前回合: '.',
-  切换到终端视图: 'Ctrl+`', 切换到对话视图: 'Ctrl+`',
 }
 
-export function commandKey(event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey'>, mac: boolean) {
-  const { key, code, ctrlKey, metaKey, altKey } = event
-  if (ctrlKey && !metaKey && !altKey && (code === 'Backquote' || key === '`')) return 'Ctrl+`'
+export function commandKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>, mac: boolean) {
+  const { key, ctrlKey, metaKey, altKey } = event
   if (!(mac ? metaKey && !ctrlKey : ctrlKey && !metaKey)) return
   const k = altKey ? key === 'ArrowLeft' ? 'Alt+←' : key === 'ArrowRight' ? 'Alt+→' : '' : key.toUpperCase()
   if (Object.values(commandKeys).includes(k)) return k
@@ -26,7 +24,6 @@ export const shortcuts = {
   窗格: [
     ['在右边分屏'], ['关闭窗格'], ['聚焦左窗格'], ['聚焦右窗格'],
     ['聚焦第 1–8 个窗格', 'Mod+1–8'], ['聚焦最后一个窗格', 'Mod+9'],
-    ['切换到终端视图'], ['切换到对话视图'],
   ],
   输入框: [
     ['发送', 'Enter'], ['换行', 'Shift+Enter'], ['选择候选项', '↑', '↓'],
@@ -44,7 +41,7 @@ export function formatKey(key: string, mac: boolean) {
 
 export function actionKey(name: string, mac: boolean) {
   const key = commandKeys[name as keyof typeof commandKeys]
-  return key && formatKey(key.startsWith('Ctrl+') ? key : 'Mod+' + key, mac)
+  return key && formatKey('Mod+' + key, mac)
 }
 
 // Use the actual keymaps mounted by the composer. Its capture handler

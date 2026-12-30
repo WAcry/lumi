@@ -37,7 +37,6 @@ export interface Capability {
   efforts?: string[]
   defaultEffort?: string
   default?: boolean
-  terminal?: boolean
 }
 export function list({ store, host, instance, cwd, thread }: Target, kinds: string[], server?: string) {
   const scope = thread ? { thread: thread.id } : { instance, cwd }

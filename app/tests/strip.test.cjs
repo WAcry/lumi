@@ -173,7 +173,7 @@ test('four visible panes stream concurrently without losing the bottom', async t
   let client
   const { page, app, errors, seeded } = await fixture(t, 8, '', async (_, env, seeded) => {
     client = await connect(t, env.LUMI_HOME)
-    const panes = seeded.slice(0, 4).map(({ id }) => ({ thread: id, host: '', width: 380, view: 'chat' }))
+    const panes = seeded.slice(0, 4).map(({ id }) => ({ thread: id, host: '', width: 380 }))
     await client.command('prefs.put', { key: 'layout', value: { panes, focused: 0, scroll: 0 } })
   })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1820, 720))
@@ -314,7 +314,7 @@ test('a single scroll to a history window end loads forward without following th
     const thread = seeded[0].id
     await history(cli, thread, 160)
     const client = await connect(t, env.LUMI_HOME)
-    const pane = { host: '', thread, view: 'chat', anchor: { id: '165', seq: 165, offset: 0 } }
+    const pane = { host: '', thread, anchor: { id: '165', seq: 165, offset: 0 } }
     await client.command('prefs.put', { key: 'layout', value: { panes: [pane], focused: 0, scroll: 0 } })
   })
   const box = page.locator('.transcript[data-first="65"]')

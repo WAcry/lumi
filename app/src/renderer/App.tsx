@@ -6,13 +6,13 @@ import { Density } from './density'
 import { SettingsDialog } from './settings/SettingsDialog'
 import { ThreadTree } from './ThreadTree'
 import { Strip } from './strip/Strip'
-import { blank, insert, open, restore, view, type Address, type Pane } from './strip/layout'
+import { blank, insert, open, restore, type Address } from './strip/layout'
 import { useLayout } from './strip/useLayout'
 import type { Target } from './threadStore'
 import { CommandBar } from './commands/CommandBar'
 import { draftKey, type Destination } from './composer/Composer'
 
-type Navigation = Target & Address & { newPane?: boolean, view?: Pane['view'], command?: { text: string } }
+type Navigation = Target & Address & { newPane?: boolean }
 
 interface Props {
   store: IndexStore
@@ -58,11 +58,6 @@ export function App({ store, mac }: Props) {
     requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane[data-new] .cm-content')?.focus({ preventScroll: true }))
   }
 
-  useEffect(() => {
-    // Terminal text belongs to this view change only, never to a later remount.
-    if (target?.command) setTarget(undefined)
-  }, [target])
-
   function toggle() {
     clearTimeout(peekTimer.current)
     setPeek(false)
@@ -81,12 +76,8 @@ export function App({ store, mac }: Props) {
     }
     function navigate(event: Event) {
       const item = (event as CustomEvent<Navigation>).detail
-      setLayout(current => {
-        const layout = open(current, item, item.newPane)
-        if (item.request || item.message || item.seq) return view(layout, 'chat')
-        return item.view ? view(layout, item.view) : layout
-      })
-      setTarget(item.message || item.seq || item.request || item.command ? item : undefined)
+      setLayout(current => open(current, item, item.newPane))
+      setTarget(item.message || item.seq || item.request ? item : undefined)
       setPeek(false)
     }
     window.addEventListener('lumi-open', navigate)
