@@ -255,5 +255,5 @@ func (c *change) nudge(key string, members map[ID]bool) {
 		return
 	}
 	q := owed[target]
-	c.Nudges[key] = c.note(target, fmt.Sprintf("Threads are waiting on each other. %s is waiting for your reply: answer with thread_send reply_to=%s.", label(c.Threads[q.From]), q.ID), "")
+	c.Nudges[key] = c.note(target, fmt.Sprintf("Threads are waiting on each other in a cycle. %s is waiting for your answer to %s. Answer it now with thread_send and reply_to=%s, even if your own work is not finished.", label(c.Threads[q.From]), q.ID, q.ID), "")
 }

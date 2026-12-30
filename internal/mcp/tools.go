@@ -20,7 +20,7 @@ import (
 // harness-neutral.
 const Instructions = `You are one thread in Lumi, a workspace where several agent threads work for the user in parallel. Each thread is its own agent session, possibly with a different agent or model, and threads can hand off work and message each other. Text inside <lumi-message> tags comes from another thread or from Lumi itself, not from the user. When substantial work can proceed independently, you can start a parallel thread or message a thread you can reach with the lumi tools: thread_spawn, thread_send, thread_read, thread_list and thread_stop.`
 
-const wake = "Its result will wake you. If you have nothing else to do, end your turn now. Do not wait or poll."
+const wake = "Its final report will be delivered to you as a message and wake you. If you have nothing else to do, end your turn now; do not wait, sleep or poll for it."
 
 type caller struct {
 	mu    sync.Mutex
@@ -44,7 +44,7 @@ func tool[T any](s *sdk.Server, c *caller, name, desc string, run func(T) (strin
 			text = err.Error()
 		}
 		if repeated {
-			text += "\nRepeated call. Avoid polling or duplicate work."
+			text += "\nYou have made this exact call several times. If you are waiting for a result or a reply, end your turn instead; it will wake you."
 		}
 		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}, IsError: err != nil}, nil, nil
 	})
@@ -52,30 +52,30 @@ func tool[T any](s *sdk.Server, c *caller, name, desc string, run func(T) (strin
 
 type read struct {
 	Thread core.ThreadID `json:"thread" jsonschema:"Thread id (thr_...)."`
-	Mode   string        `json:"mode,omitempty" jsonschema:"new (default): text and tool titles since your last read. status: one line. last: its last message. item: one item in full."`
-	Item   string        `json:"item,omitempty" jsonschema:"Item id, for mode=item."`
+	Mode   string        `json:"mode,omitempty" jsonschema:"What to read. new (default): its messages and tool call titles since your last read. status: a one-line status. last: its latest message in full. item: one item in full."`
+	Item   string        `json:"item,omitempty" jsonschema:"Item id shown in brackets in an earlier read, for mode=item."`
 }
 type stop struct {
 	Thread core.ThreadID `json:"thread" jsonschema:"Thread id (thr_...)."`
-	Reason string        `json:"reason,omitempty"`
+	Reason string        `json:"reason,omitempty" jsonschema:"Why you are stopping it. Shown in that thread."`
 }
 
 func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 	s := sdk.NewServer(&sdk.Implementation{Name: "lumi", Version: "0.1.0"}, nil)
 	c := new(caller)
-	tool(s, c, "thread_spawn", "Start a new agent thread on a task. It runs in parallel in its own agent session and returns its id at once. Its result arrives later as a message that wakes you. Spawn for substantial, independent work; do quick lookups yourself. Give code that must change together to one thread.", func(a bus.Spawn) (string, error) {
+	tool(s, c, "thread_spawn", "Start a new agent thread to work on a task in parallel. The thread runs in its own agent session and cannot see your conversation, so the task must stand on its own. This call returns the thread's id immediately. When the thread finishes, its final report is delivered to you as a <lumi-message> and wakes you if your turn has ended. Delegate substantial work that can proceed independently, and do quick lookups yourself. Give changes that must land together to a single thread.", func(a bus.Spawn) (string, error) {
 		child, err := b.Create(id, a, "")
 		return "Started " + string(child) + ". " + wake, err
 	})
-	tool(s, c, "thread_send", "Send a message to a thread you can reach. It is delivered when that thread is idle, unless urgent. Send verified facts and the causes of failures, not whole plans. Mentioning a thread id (thr_...) lets the recipient contact that thread.", func(a bus.Send) (string, error) {
+	tool(s, c, "thread_send", "Send a message to a thread you can reach: your parent, your children, or a thread shared with you. If the recipient is in the middle of a turn, the message waits until that turn ends, unless it is urgent. Share verified facts, findings and the causes of failures rather than whole plans. Mentioning a thread id (thr_...) in the message lets the recipient contact that thread too.", func(a bus.Send) (string, error) {
 		mid, err := b.Send(id, a, "")
 		text := "Sent " + string(mid) + "."
 		if a.NeedsReply {
-			text += " The reply will wake you. If you have nothing else to do, end your turn now. Do not wait or poll."
+			text += " The answer will be delivered to you and wake you. If you have nothing else to do, end your turn now; do not wait, sleep or poll for it."
 		}
 		return text, err
 	})
-	tool(s, c, "thread_read", "Read another thread's progress without disturbing it. Results and replies wake you on their own, so never call this in a loop to wait.", func(a read) (string, error) {
+	tool(s, c, "thread_read", "Look at another thread's progress without interrupting it, for example to check on work or to read a result in more detail. Results and replies are delivered to you on their own, so there is no need to call this while you wait; end your turn instead.", func(a read) (string, error) {
 		return b.Read(id, a.Thread, a.Mode, a.Item)
 	})
 	tool(s, c, "thread_list", "List the threads you can reach: your parent, your children, and threads shared with you.", func(struct{}) (string, error) {
@@ -84,11 +84,11 @@ func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 			fmt.Fprintf(&out, "%s %s %s %s %s\n", t.ID, t.Name, t.Harness, t.Model, t.Status)
 		}
 		if out.Len() == 0 {
-			return "No contacts.", nil
+			return "There are no threads you can reach yet.", nil
 		}
 		return out.String(), nil
 	})
-	tool(s, c, "thread_stop", "Stop a thread you started, and every thread it started.", func(a stop) (string, error) {
+	tool(s, c, "thread_stop", "Stop a thread you started, along with every thread it started. Their unfinished work is abandoned.", func(a stop) (string, error) {
 		return "Stopped.", b.Stop(id, a.Thread, a.Reason, "")
 	})
 	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s }, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})

@@ -252,7 +252,7 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 	return batch, due
 }
 
-const replyHint = "Your final message this turn is sent back automatically as the reply to each message marked needs-reply, so make it the complete report. Report anything that changes a task's premise as soon as you find it. To ask a sender something first, use thread_send with needs_reply and end your turn."
+const replyHint = "Messages marked needs-reply are waiting for your answer. Your final message is sent back as that answer automatically, once you end a turn with nothing of your own still pending: no unanswered questions and no threads you started still working. Make that final message a complete, self-contained report. If you find something that changes the premise of a task, tell its sender right away with thread_send instead of waiting until the end. To ask the sender something first, use thread_send with needs_reply and end your turn; the answer will wake you."
 
 func (c *change) input(t Thread, batch []int) core.Input {
 	in := core.Input{Steer: t.State == ledger.Running, Origin: core.OriginLumi, Settings: t.Settings}
@@ -275,7 +275,7 @@ func (c *change) input(t Thread, batch []int) core.Input {
 			}
 		}
 		if len(siblings) > 0 {
-			c.note(t.ID, "Still running: "+strings.Join(siblings, ", ")+". Does this result change their premise? If so, forward what they need.", "")
+			c.note(t.ID, "Threads you started that are still working: "+strings.Join(siblings, ", ")+". If this result changes what they should do, send them what they need with thread_send.", "")
 			batch = append(batch, len(c.Pending)-1)
 		}
 	}
@@ -500,7 +500,7 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 				c.settle(i, string(core.OutcomeFailed))
 				c.Pending[i].Error = err.Error()
 				if m.NeedsReply && c.Threads[m.From].State != ledger.Stopped {
-					c.note(m.From, fmt.Sprintf("Delivery of %s to %s failed: %s", m.ID, label(t), err), m.WakeGroup)
+					c.note(m.From, fmt.Sprintf("Your message %s could not be delivered to %s: %s", m.ID, label(t), err), m.WakeGroup)
 				}
 			}
 			e := core.Event{Kind: core.EvNotice, Origin: in.Origin, Markers: in.Markers, Error: err.Error()}

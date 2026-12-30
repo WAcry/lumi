@@ -82,7 +82,7 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 			case ledger.Running, ledger.Starting:
 				t.State = ledger.Idle
 				c.record(id, core.Event{Kind: core.EvNotice, Text: "Interrupted by a lumid restart"})
-				c.note(id, "lumid restarted and cut off your last turn. Continue where you left off.", "")
+				c.note(id, "Lumi restarted and interrupted your last turn. Continue where you left off.", "")
 			}
 			c.Threads[id] = t
 		}
@@ -222,13 +222,13 @@ func (c *change) touch(id ID, at time.Time) {
 }
 
 type Spawn struct {
-	Task    string `json:"task" jsonschema:"Self-contained instructions: goal, context, constraints, what to report. The new thread cannot see your conversation."`
-	Harness string `json:"harness,omitempty" jsonschema:"A harness such as claude or codex, or a harness instance id. Default: the same as yours."`
-	Model   string `json:"model,omitempty" jsonschema:"Model id. Default: the harness default."`
-	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, if the harness supports it."`
-	Cwd     string `json:"cwd,omitempty" jsonschema:"Working directory. Default: yours."`
-	Name    string `json:"name,omitempty" jsonschema:"Short label for people, such as reviewer."`
-	Wake    string `json:"wake,omitempty" jsonschema:"each (default): its result wakes you when it arrives. all: one wake when every thread you spawn with wake=all in this turn has finished."`
+	Task    string `json:"task" jsonschema:"Everything the new thread needs: the goal, the relevant context and constraints, and what to report back. It cannot see your conversation."`
+	Harness string `json:"harness,omitempty" jsonschema:"Which agent runs the thread: a harness such as claude or codex, or a configured instance id. Defaults to the same as yours."`
+	Model   string `json:"model,omitempty" jsonschema:"Model to use. Defaults to the harness's default model."`
+	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, such as low or high, where the model supports it. Defaults to the model's default."`
+	Cwd     string `json:"cwd,omitempty" jsonschema:"Working directory for the thread. Defaults to yours."`
+	Name    string `json:"name,omitempty" jsonschema:"A short name shown to the user and to other threads, such as reviewer."`
+	Wake    string `json:"wake,omitempty" jsonschema:"When its result wakes you. each (default): as soon as this thread finishes. all: once, with all results together, after every thread you start with wake=all in this turn has finished."`
 }
 
 func (b *Bus) Create(from ID, a Spawn, cmd string) (ID, error) {
@@ -308,9 +308,9 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 type Send struct {
 	To         ID             `json:"to" jsonschema:"Thread id (thr_...)."`
 	Message    string         `json:"message"`
-	NeedsReply bool           `json:"needs_reply,omitempty" jsonschema:"Ask for an answer. The reply wakes you."`
-	Urgent     bool           `json:"urgent,omitempty" jsonschema:"Enter its current turn at the next tool boundary instead of waiting until it is idle."`
-	ReplyTo    core.MessageID `json:"reply_to,omitempty" jsonschema:"Id of the message you are answering (msg_...)."`
+	NeedsReply bool           `json:"needs_reply,omitempty" jsonschema:"Ask the recipient to answer. Its answer is delivered to you and wakes you."`
+	Urgent     bool           `json:"urgent,omitempty" jsonschema:"Deliver at the recipient's next tool call instead of after its current turn. Use it when the message should change what the recipient is doing right now."`
+	ReplyTo    core.MessageID `json:"reply_to,omitempty" jsonschema:"To answer a message before your turn ends, give its id (msg_...). Otherwise your final message answers it automatically."`
 }
 
 func (b *Bus) Send(from ID, a Send, cmd string) (core.MessageID, error) {
@@ -451,7 +451,7 @@ func (c *change) settleStopped(by ID) {
 		}
 		c.settle(i, "stopped")
 		if m.NeedsReply && m.From != by && c.Threads[m.From].State != ledger.Stopped {
-			c.note(m.From, label(c.Threads[m.To])+" was stopped before it answered.", m.WakeGroup)
+			c.note(m.From, label(c.Threads[m.To])+" was stopped before it answered your message.", m.WakeGroup)
 		}
 	}
 }

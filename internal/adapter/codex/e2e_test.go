@@ -497,7 +497,9 @@ func testLumiTools(t *testing.T, model string) {
 		if direct {
 			want = "function_call_output"
 		}
-		if last.Type != want || !slices.ContainsFunc(output, func(part struct{ Text string }) bool { return strings.Contains(part.Text, "No contacts.") }) {
+		if last.Type != want || !slices.ContainsFunc(output, func(part struct{ Text string }) bool {
+			return strings.Contains(part.Text, "There are no threads you can reach yet.")
+		}) {
 			t.Errorf("request %d: thread_list output: %s %v", n, last.Type, output)
 		}
 		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": "done"}}}

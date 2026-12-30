@@ -104,7 +104,7 @@ func TestClaudeLumiTools(t *testing.T) {
 		t.Fatalf("got %d requests, want one before and one after thread_list", len(requests))
 	}
 	first, second := <-requests, <-requests
-	if !strings.Contains(second, "No contacts.") {
+	if !strings.Contains(second, "There are no threads you can reach yet.") {
 		t.Error("missing thread_list result")
 	}
 	for i, body := range []string{first, second} {

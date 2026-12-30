@@ -278,7 +278,7 @@ func TestNestedWaitAndSibling(t *testing.T) {
 		got := r.delivered(p, in.Markers[0])
 		want := core.Delivered{ID: in.Markers[0], From: a, Kind: "reply", ReplyTo: task.Markers[0], Text: "last"}
 		if len(got) != 2 || got[0] != want || got[1].ID != in.Markers[1] || got[1].From != lumi ||
-			got[1].Kind != "note" || !strings.HasPrefix(got[1].Text, "Still running: ") {
+			got[1].Kind != "note" || !strings.HasPrefix(got[1].Text, "Threads you started that are still working: ") {
 			t.Fatal(got)
 		}
 	})
@@ -483,7 +483,7 @@ func TestRecovery(t *testing.T) {
 				}
 				time.Sleep(debounce)
 				note := r.input(resumed)
-				if !strings.Contains(note.Text, "lumid restarted") || len(note.Markers) != 1 {
+				if !strings.Contains(note.Text, "Lumi restarted") || len(note.Markers) != 1 {
 					t.Fatal(note)
 				}
 				if r.state.Threads[idle].Loaded || len(r.adapter.Opened) != 0 {
@@ -511,7 +511,7 @@ func TestRecoveryStartingAndPending(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(debounce)
 		for _, session := range []*fake.Session{root, child} {
-			if in := r.input(session); len(in.Markers) != 2 || !strings.Contains(in.Text, "lumid restarted") {
+			if in := r.input(session); len(in.Markers) != 2 || !strings.Contains(in.Text, "Lumi restarted") {
 				t.Fatal(in)
 			}
 		}
@@ -526,7 +526,7 @@ func TestRead(t *testing.T) {
 		s.Emit(core.Event{Kind: core.EvMessage, ItemID: "2", Text: "message"})
 		synctest.Wait()
 		read := func(mode, item string) string { v, err := r.Read(p, a, mode, item); check(t, err); return v }
-		if x := read("", ""); !strings.Contains(x, "test") || strings.Contains(x, "private tail") || !strings.Contains(x, "Still running") {
+		if x := read("", ""); !strings.Contains(x, "test") || strings.Contains(x, "private tail") || !strings.Contains(x, "still running") {
 			t.Fatal(x)
 		}
 		if strings.Contains(read("new", ""), "message") || !strings.Contains(read("item", "1"), "private tail") || !strings.Contains(read("last", ""), "message") {

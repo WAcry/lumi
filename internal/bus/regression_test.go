@@ -181,7 +181,7 @@ func TestRecoveryDuringAutonomousTurn(t *testing.T) {
 				time.Sleep(debounce)
 				r.quiet(s)
 				done(s, "autonomous")
-				if !strings.Contains(r.input(s).Text, "lumid restarted") {
+				if !strings.Contains(r.input(s).Text, "Lumi restarted") {
 					r.Fatal("missing restart note")
 				}
 			})
@@ -233,7 +233,7 @@ func TestSiblingNoteReusedOnRetry(t *testing.T) {
 		ack(root, r.input(root))
 		done(root, "")
 		retry := r.input(root)
-		if !slices.Equal(in.Markers, retry.Markers) || strings.Count(retry.Text, "Still running:") != 1 {
+		if !slices.Equal(in.Markers, retry.Markers) || strings.Count(retry.Text, "Threads you started that are still working:") != 1 {
 			r.Fatal(retry)
 		}
 	})

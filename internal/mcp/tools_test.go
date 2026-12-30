@@ -56,9 +56,9 @@ func TestScopedTools(t *testing.T) {
 		t.Fatal(tools)
 	}
 	rules := map[string]string{
-		"thread_spawn": "Give code that must change together to one thread.",
-		"thread_send":  "Send verified facts and the causes of failures",
-		"thread_read":  "never call this in a loop to wait",
+		"thread_spawn": "Give changes that must land together to a single thread.",
+		"thread_send":  "Share verified facts, findings and the causes of failures",
+		"thread_read":  "no need to call this while you wait",
 	}
 	for _, tool := range tools.Tools {
 		if rule, ok := rules[tool.Name]; ok && !strings.Contains(tool.Description, rule) {
@@ -82,7 +82,7 @@ func TestScopedTools(t *testing.T) {
 	}
 	for i := 1; i <= 4; i++ {
 		text = call("thread_list", map[string]any{}, false)
-		if !strings.Contains(text, child) || strings.Contains(text, string(other)) || strings.Contains(text, "Repeated") != (i == 4) {
+		if !strings.Contains(text, child) || strings.Contains(text, string(other)) || strings.Contains(text, "this exact call several times") != (i == 4) {
 			t.Fatal(text)
 		}
 	}

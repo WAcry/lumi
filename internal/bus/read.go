@@ -36,6 +36,9 @@ func (b *Bus) Subscribe(topic string, since *int64, register func()) (seq int64,
 	register()
 	return last, snapshot, data, turn, nil
 }
+
+const truncated = "\n[Truncated at 8 KB. Read again for the rest, or read one item in full with mode=item.]"
+
 func (b *Bus) Read(from, to ID, mode, item string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -46,7 +49,7 @@ func (b *Bus) Read(from, to ID, mode, item string) (string, error) {
 	topic := "thread/" + string(to)
 	suffix := ""
 	if t.State == ledger.Running || t.State == ledger.Starting {
-		suffix = "\nStill running."
+		suffix = "\nThe thread is still running."
 	}
 	switch mode {
 	case "status":
@@ -102,16 +105,16 @@ func (b *Bus) Read(from, to ID, mode, item string) (string, error) {
 			if e.ItemID != "" {
 				text = fmt.Sprintf("[%s] %s", e.ItemID, text)
 			}
-			if buf.Len()+len(text)+1 > 8192-64 {
+			if limit := 8192 - len(truncated) - len(suffix); buf.Len()+len(text)+1 > limit {
 				if buf.Len() == 0 {
-					text = text[:8192-64]
+					text = text[:limit]
 					for !utf8.ValidString(text) {
 						text = text[:len(text)-1]
 					}
 					buf.WriteString(text)
 					cursor = seq
 				}
-				buf.WriteString("\n[Truncated at 8 KB. Read an item for details.]")
+				buf.WriteString(truncated)
 				break
 			}
 			buf.WriteString(text)
