@@ -267,7 +267,7 @@ func (c *change) touch(id ID, at time.Time) {
 
 type Spawn struct {
 	Task    string `json:"task" jsonschema:"Everything the new thread needs to work on its own: the goal, relevant context and constraints, and what to report back."`
-	Harness string `json:"harness,omitempty" jsonschema:"Which agent runs the thread: a harness such as claude or codex, or a configured instance id. Defaults to the same as yours."`
+	Harness string `json:"harness,omitempty" jsonschema:"Which agent runs the thread: the id of a configured agent instance. Defaults to your own instance."`
 	Model   string `json:"model,omitempty" jsonschema:"Model to use. Defaults to the harness's default model."`
 	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, such as low or high, where the model supports it. Defaults to the harness's configured effort."`
 	Cwd     string `json:"cwd,omitempty" jsonschema:"Working directory for the thread. Defaults to yours."`
@@ -333,7 +333,8 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 		}
 		inst, ok := b.cfg.Instances[t.Instance]
 		if !ok {
-			return fmt.Errorf("unknown instance %q", t.Instance)
+			ids := slices.Sorted(maps.Keys(b.cfg.Instances))
+			return fmt.Errorf("No agent instance has the id %q. Available instances: %s.", t.Instance, strings.Join(ids, ", "))
 		}
 		t.Harness = inst.Harness
 		if t.Name == "" {
