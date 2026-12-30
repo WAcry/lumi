@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WAcry/lumi/internal/adapter/fake"
 	"github.com/WAcry/lumi/internal/core"
@@ -532,10 +533,35 @@ func TestRead(t *testing.T) {
 		if strings.Contains(read("new", ""), "message") || !strings.Contains(read("item", "1"), "private tail") || !strings.Contains(read("last", ""), "message") {
 			t.Fatal("read modes")
 		}
-		s.Emit(core.Event{Kind: core.EvMessage, ItemID: "3", Text: strings.Repeat("字", 4000)})
+		const suffix = "\nThe thread is still running."
+		const truncated = "\n[Truncated at 8 KB. Read again for the rest.]"
+		first := strings.Repeat("x", 8192-len(truncated)-len(suffix))
+		long := strings.Repeat("字", 4000)
+		s.Emit(core.Event{Kind: core.EvMessage, Text: first})
+		s.Emit(core.Event{Kind: core.EvMessage, ItemID: "3", Text: long})
+		s.Emit(core.Event{Kind: core.EvMessage, Text: long})
+		s.Emit(core.Event{Kind: core.EvMessage, Text: "after"})
 		synctest.Wait()
-		if x := read("new", ""); len(x) > 8192 || !strings.Contains(x, "Truncated") {
-			t.Fatal("limit", len(x))
+		if x := read("new", ""); x != first+truncated+suffix || len(x) > 8192 {
+			t.Fatal("stopped before item", len(x))
+		}
+		for _, tc := range []struct{ prefix, trailer string }{
+			{"[3] 字", "\n[Item 3 is cut off at 8 KB. Read it in full with mode=item and item=3. Read again for anything after it.]"},
+			{"字", "\n[This message is cut off at 8 KB. Read again for anything after it.]"},
+		} {
+			x := read("new", "")
+			if len(x) > 8192 || len(x) < 8192-2 || !utf8.ValidString(x) ||
+				!strings.HasPrefix(x, tc.prefix) || !strings.HasSuffix(x, tc.trailer+suffix) {
+				t.Fatalf("cut off %q: %d bytes", tc.prefix, len(x))
+			}
+		}
+		if !strings.Contains(read("item", "3"), long) || read("new", "") != "after"+suffix {
+			t.Fatal("lost full item or cursor after truncation")
+		}
+		s.Emit(core.Event{Kind: core.EvMessage, ItemID: strings.Repeat("x", 4096), Text: long})
+		synctest.Wait()
+		if x := read("new", ""); len(x) > 8192 || !strings.HasSuffix(x, cutText+suffix) {
+			t.Fatal("oversized item id", len(x))
 		}
 	})
 }

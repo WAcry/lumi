@@ -54,7 +54,8 @@ func TestUnreadReplyDelaysCompletion(t *testing.T) {
 			r.Fatal("returned waiting as the final result")
 		}
 		in := r.input(sa)
-		if !strings.Contains(in.Text, "result") {
+		want := fmt.Sprintf("</lumi-message>\nYou still owe an answer to %s from %s (worker). Your final message will be sent as that answer once nothing is pending, so make it the complete report, not only a response to the messages above.", task.Markers[0], p)
+		if !strings.Contains(in.Text, "result") || !strings.HasSuffix(in.Text, want) {
 			r.Fatal(in)
 		}
 		ack(sa, in)
@@ -62,6 +63,35 @@ func TestUnreadReplyDelaysCompletion(t *testing.T) {
 		time.Sleep(debounce)
 		in = r.input(root)
 		if !strings.Contains(in.Text, "final") || strings.Contains(in.Text, "waiting") {
+			r.Fatal(in)
+		}
+	})
+}
+
+func TestOwedAnswersOnLumiAndUserInput(t *testing.T) {
+	run(t, func(r *rig) {
+		p, _, _ := r.begin(User, "")
+		a, sa, task := r.begin(p, "")
+		b, _, _ := r.begin(a, "")
+		q, err := r.Send(b, Send{To: a, Message: "question", NeedsReply: true, Urgent: true}, "")
+		check(r.T, err)
+		in := r.input(sa)
+		if !strings.HasSuffix(in.Text, replyHint) || strings.Contains(in.Text, "You still owe") {
+			r.Fatal(in.Text)
+		}
+		ack(sa, in)
+		r.send(User, a, "user input")
+		r.apply(func(c *change) { c.note(a, "notice", "") })
+		done(sa, "waiting")
+		in = r.input(sa)
+		if in.Origin != core.OriginUser || in.Text != "user input" {
+			r.Fatal(in)
+		}
+		ack(sa, in)
+		done(sa, "waiting")
+		in = r.input(sa)
+		want := fmt.Sprintf("</lumi-message>\nYou still owe an answer to %s from %s (worker); %s from %s (worker).", task.Markers[0], p, q, b)
+		if in.Origin != core.OriginLumi || !strings.Contains(in.Text, want) || strings.Contains(in.Text, replyHint) {
 			r.Fatal(in)
 		}
 	})
@@ -278,9 +308,31 @@ func TestWakeAllWaitsForParentTurn(t *testing.T) {
 		time.Sleep(debounce)
 		r.quiet(root)
 		done(sb, "second")
+		r.quiet(root)
 		time.Sleep(debounce)
 		in := r.input(root)
 		if !strings.Contains(in.Text, "first") || !strings.Contains(in.Text, "second") || in.Steer {
+			r.Fatal(in)
+		}
+	})
+}
+
+func TestWakeAllDuringLaterTurn(t *testing.T) {
+	run(t, func(r *rig) {
+		p, root, _ := r.begin(User, "")
+		a, _, task := r.begin(p, "all")
+		_, sb, _ := r.begin(p, "all")
+		done(root, "")
+		r.send(User, p, "turn two")
+		ack(root, r.input(root))
+		_, err := r.Send(a, Send{To: p, ReplyTo: task.Markers[0], Message: "first", Urgent: true}, "")
+		check(r.T, err)
+		done(sb, "second")
+		time.Sleep(maxDelay)
+		r.quiet(root)
+		done(root, "")
+		in := r.input(root)
+		if in.Steer || len(in.Markers) != 2 || !strings.Contains(in.Text, "first") || !strings.Contains(in.Text, "second") {
 			r.Fatal(in)
 		}
 	})

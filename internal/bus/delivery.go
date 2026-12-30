@@ -227,12 +227,14 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 			}
 			continue
 		}
-		if t.Held || busy && !m.Urgent {
+		grouped := m.Kind != "task" && m.WakeGroup != ""
+		isUrgent := m.Urgent && !grouped
+		if t.Held || busy && !isUrgent {
 			continue
 		}
-		if m.Kind != "task" && m.WakeGroup != "" && (busy && m.WakeGroup == fmt.Sprintf("%s/%d", t.ID, t.Turn) || slices.ContainsFunc(c.Pending, func(q Message) bool {
+		if grouped && slices.ContainsFunc(c.Pending, func(q Message) bool {
 			return q.Kind == "task" && q.WakeGroup == m.WakeGroup && open(q)
-		})) {
+		}) {
 			continue
 		}
 		if first.IsZero() {
@@ -240,7 +242,7 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 		}
 		last = m.StoredAt
 		batch = append(batch, i)
-		urgent = urgent || m.Urgent
+		urgent = urgent || isUrgent
 	}
 	if urgent || len(batch) == 0 {
 		return batch, time.Time{}
@@ -252,7 +254,9 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 	return batch, due
 }
 
-const replyHint = "Messages marked needs-reply expect an answer. Your final message becomes that answer automatically when you end a turn with nothing pending: no unanswered questions of yours and no threads you started still working. Make it a complete report. Ending a turn while you wait sends nothing. If you find something that changes a task's premise, tell its sender right away with thread_send. To ask the sender something, use thread_send with needs_reply and end your turn; the answer will wake you."
+const replyHint = "Messages marked needs-reply expect an answer. Your final message becomes that answer automatically when you end a turn with nothing pending: everything you asked or handed out has been answered, and no new message is waiting for you. Make it a complete report. Ending a turn while you wait sends nothing. If you find something that changes a task's premise, tell its sender right away with thread_send, without reply_to. To ask the sender something, use thread_send with needs_reply and end your turn; the answer will wake you."
+
+const replyReminder = "You still owe an answer to %s. Your final message will be sent as that answer once nothing is pending, so make it the complete report, not only a response to the messages above."
 
 func (c *change) input(t Thread, batch []int) core.Input {
 	in := core.Input{Steer: t.State == ledger.Running, Origin: core.OriginLumi, Settings: t.Settings}
@@ -309,6 +313,16 @@ func (c *change) input(t Thread, batch []int) core.Input {
 	}
 	if needsReply {
 		parts = append(parts, replyHint)
+	} else {
+		var owed []string
+		for _, m := range c.Pending {
+			if m.To == t.ID && m.NeedsReply && m.State == ledger.InContext {
+				owed = append(owed, fmt.Sprintf("%s from %s", m.ID, label(c.Threads[m.From])))
+			}
+		}
+		if len(owed) > 0 {
+			parts = append(parts, fmt.Sprintf(replyReminder, strings.Join(owed, "; ")))
+		}
 	}
 	in.Text = strings.Join(parts, "\n")
 	return in

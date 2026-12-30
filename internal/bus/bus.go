@@ -225,7 +225,7 @@ type Spawn struct {
 	Task    string `json:"task" jsonschema:"Everything the new thread needs to work on its own: the goal, relevant context and constraints, and what to report back."`
 	Harness string `json:"harness,omitempty" jsonschema:"Which agent runs the thread: a harness such as claude or codex, or a configured instance id. Defaults to the same as yours."`
 	Model   string `json:"model,omitempty" jsonschema:"Model to use. Defaults to the harness's default model."`
-	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, such as low or high, where the model supports it. Defaults to the model's default."`
+	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, such as low or high, where the model supports it. Defaults to the harness's configured effort."`
 	Cwd     string `json:"cwd,omitempty" jsonschema:"Working directory for the thread. Defaults to yours."`
 	Name    string `json:"name,omitempty" jsonschema:"A short name shown to the user and to other threads, such as reviewer."`
 	Wake    string `json:"wake,omitempty" jsonschema:"When its result wakes you. each (default): as soon as this thread finishes. all: once, with all results together, after every thread you start with wake=all in this turn has finished."`
@@ -309,8 +309,8 @@ type Send struct {
 	To         ID             `json:"to" jsonschema:"Thread id (thr_...)."`
 	Message    string         `json:"message"`
 	NeedsReply bool           `json:"needs_reply,omitempty" jsonschema:"Ask the recipient to answer. Its answer is delivered to you and wakes you."`
-	Urgent     bool           `json:"urgent,omitempty" jsonschema:"Deliver at the recipient's next tool call instead of after its current turn. Use it when the message should change what the recipient is doing right now."`
-	ReplyTo    core.MessageID `json:"reply_to,omitempty" jsonschema:"To answer a message before your turn ends, give its id (msg_...). Otherwise your final message answers it automatically."`
+	Urgent     bool           `json:"urgent,omitempty" jsonschema:"Deliver at the recipient's next tool call instead of after its current turn. Use it when the message should change what the recipient is doing right now. Replies to a task started with wake=all still wait for the rest of the group."`
+	ReplyTo    core.MessageID `json:"reply_to,omitempty" jsonschema:"Only for your final answer to a message marked needs-reply, when you want to give it before your turn ends. It settles that message, so your final message is no longer sent back for it. Leave it empty for progress updates or early warnings."`
 }
 
 func (b *Bus) Send(from ID, a Send, cmd string) (core.MessageID, error) {

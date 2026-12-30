@@ -221,7 +221,7 @@ export class Client {
       if (m.t !== 'welcome' || m.protocol !== 1 || !m.machine?.id) throw new Error('invalid welcome')
       if (this.machine && this.machine.id !== m.machine.id) {
         // A host alias can point to a different ledger after reconnecting.
-        for (const command of this.pending.values()) command.finish(new Error('已连到另一台机器，原操作的结果未知'))
+        for (const command of this.pending.values()) command.finish(new Error('目标 Lumi 已重置或更换，原操作的结果未知'))
         for (const topic of this.topics.keys()) this.reset(topic)
       }
       this.machine = m.machine

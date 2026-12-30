@@ -37,7 +37,11 @@ func (b *Bus) Subscribe(topic string, since *int64, register func()) (seq int64,
 	return last, snapshot, data, turn, nil
 }
 
-const truncated = "\n[Truncated at 8 KB. Read again for the rest, or read one item in full with mode=item.]"
+const (
+	truncated = "\n[Truncated at 8 KB. Read again for the rest.]"
+	cutItem   = "\n[Item %s is cut off at 8 KB. Read it in full with mode=item and item=%s. Read again for anything after it.]"
+	cutText   = "\n[This message is cut off at 8 KB. Read again for anything after it.]"
+)
 
 func (b *Bus) Read(from, to ID, mode, item string) (string, error) {
 	b.mu.Lock()
@@ -80,6 +84,7 @@ func (b *Bus) Read(from, to ID, mode, item string) (string, error) {
 		return "", err
 	}
 	defer rows.Close()
+	limit := 8192 - len(suffix)
 	var buf strings.Builder
 	var cursor int64
 	for rows.Next() {
@@ -105,20 +110,31 @@ func (b *Bus) Read(from, to ID, mode, item string) (string, error) {
 			if e.ItemID != "" {
 				text = fmt.Sprintf("[%s] %s", e.ItemID, text)
 			}
-			if limit := 8192 - len(truncated) - len(suffix); buf.Len()+len(text)+1 > limit {
-				if buf.Len() == 0 {
-					text = text[:limit]
-					for !utf8.ValidString(text) {
-						text = text[:len(text)-1]
-					}
-					buf.WriteString(text)
-					cursor = seq
+			if buf.Len() > 0 {
+				if buf.Len()+1+len(text) > limit-len(truncated) {
+					buf.WriteString(truncated)
+					break
 				}
-				buf.WriteString(truncated)
+				buf.WriteByte('\n')
+			} else if len(text) > limit-len(truncated) {
+				trailer := cutText
+				if e.ItemID != "" {
+					// Native item IDs have no length bound. Only advertise
+					// mode=item if the full ID fits in both places.
+					if hint := fmt.Sprintf(cutItem, e.ItemID, e.ItemID); len(hint) <= limit {
+						trailer = hint
+					}
+				}
+				text = text[:limit-len(trailer)]
+				for !utf8.ValidString(text) {
+					text = text[:len(text)-1]
+				}
+				buf.WriteString(text)
+				buf.WriteString(trailer)
+				cursor = seq
 				break
 			}
 			buf.WriteString(text)
-			buf.WriteByte('\n')
 		}
 		cursor = seq
 	}
