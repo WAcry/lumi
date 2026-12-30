@@ -36,7 +36,6 @@ test('private lumid, renderer isolation, reconnect and resume', async t => {
   await start()
   await page.waitForFunction(() => window.sawDisconnect)
   await page.locator('.dot[data-state=online]').waitFor()
-  await page.locator('[data-thread="' + id + '"][data-dim=true]').waitFor()
   const next = cli('new', '-H', 'fake', 'after')
   await page.locator('[data-thread="' + next + '"]').waitFor()
   assert.equal(await row.count(), 1)

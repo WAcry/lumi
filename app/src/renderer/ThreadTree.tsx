@@ -123,7 +123,8 @@ export function ThreadTree({ store, selected }: {
           return <div key={row.key} id={rowId(row.key)} role="treeitem"
             className={group ? 'row heading' : 'row thread'}
             data-kind={row.kind} data-active={current === item.index} data-thread={thread?.id}
-            data-dim={thread?.loaded === false || connection?.state === 'reconnecting'}
+            // Unloaded is the normal resting state once idle sessions are released.
+            data-dim={connection?.state === 'reconnecting'}
             aria-expanded={row.expanded} aria-level={row.depth + 1}
             aria-selected={thread ? selected?.thread === thread.id && selected.host === row.index?.host && !row.attention : undefined}
             style={{
