@@ -44,7 +44,7 @@ func (i *instance) handleRequest(msg packet) {
 	if r.ThreadID == "" {
 		r.ThreadID, r.ItemID = r.ConversationID, r.CallID
 	}
-	s := i.sessions[r.ThreadID]
+	s := i.owner(r.ThreadID, "")
 	q := r.prompt()
 	if s == nil || q == nil {
 		_ = i.proc.send(object{"id": msg.ID, "error": object{"code": -32601, "message": "unsupported request: " + msg.Method}})

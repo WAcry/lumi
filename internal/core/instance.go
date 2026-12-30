@@ -44,8 +44,4 @@ type Instance struct {
 	// Args are appended to the harness command line (Claude) or passed as
 	// config overrides (Codex, "key=value").
 	Args []string `json:"args,omitempty"`
-
-	// KeepNativeSubagents leaves the harness's own subagents enabled. By
-	// default Lumi turns them off so delegation goes through Lumi threads.
-	KeepNativeSubagents bool `json:"keepNativeSubagents,omitempty"`
 }

@@ -22,9 +22,10 @@ import (
 
 type harness struct {
 	*testing.T
-	adapter core.Adapter
-	spec    core.SessionSpec
-	observe func(string)
+	adapter     core.Adapter
+	spec        core.SessionSpec
+	observe     func(string)
+	childStream func(context.Context)
 	core.Session
 }
 
@@ -166,8 +167,7 @@ func TestClaudeSession(t *testing.T) {
 
 func TestClaudeRequests(t *testing.T) {
 	h := setup(t)
-	// Only this test opts in to manual approval, including on machines
-	// configured to bypass prompts by default.
+	// Require manual approval even on machines configured to bypass prompts.
 	h.spec.Instance.Args = append(h.spec.Instance.Args, "--permission-mode", "manual")
 	h.open()
 	h.submit(core.Input{Origin: core.OriginUser, Text: "Use Bash to run exactly 'mkdir okdir' then 'mkdir nodir', sequentially in separate calls. Never retry. If one is declined, quote the reason in one short line."})

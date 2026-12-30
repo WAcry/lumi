@@ -142,7 +142,7 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 **启动与配置**
 
 - 使用 `--output-format stream-json --verbose --input-format stream-json --permission-prompt-tool stdio --include-partial-messages --replay-user-messages`。新会话用 `--session-id <uuid>`，恢复用 `--resume <id>`。
-- 用 `--mcp-config` 加入当前线程的 `lumi` HTTP 服务，`--allowedTools mcp__lumi` 放行 Lumi 工具，`--append-system-prompt` 追加常驻说明。保留用户自己的 CLAUDE.md、设置、MCP 服务、插件、技能和 hooks。默认禁用 Agent 和 Workflow，实例可用 `keepNativeSubagents` 保留它们。
+- 用 `--mcp-config` 加入当前线程的 `lumi` HTTP 服务，`--allowedTools mcp__lumi` 放行 Lumi 工具，`--append-system-prompt` 追加常驻说明。保留用户自己的 CLAUDE.md、设置、MCP 服务、插件、技能和 hooks。保留 Agent 和 Workflow，让 Claude 用训练中学到的方式处理内部子任务。
 - 允许切换完全访问时传入 `--allow-dangerously-skip-permissions`。root 只有在环境已经声明 `IS_SANDBOX=1` 时才能使用。`initialize` 是第一条控制请求。`get_settings` 读取启动时的实际模型和推理强度。用户更改选择时，下一回合前发送 `set_model`、`apply_flag_settings`（`effortLevel`）和 `set_permission_mode`。清空选择恢复启动值。四档权限依次映射到 `default`、`acceptEdits`、`auto` 和 `bypassPermissions`。这些控制请求不改写用户的 `settings.json` **[实测]**。
 - `caps.list` 从 `initialize` 获取命令和模型。没有加载会话时只启动短时进程做握手，同实例、同目录共享 30 秒缓存。首次运行该版本前只列出已知能用的内置命令和用户扩展。之后按版本保存每回合 `system/init` 返回的 `terminal_slash_commands` 排除名单。实时工具用 `mcp_status` 查询。
 
@@ -168,7 +168,7 @@ Lumi 用自己的 `CLAUDE_CODE_ENTRYPOINT=lumi`，所有提供商一致。继承
 - 卸载时发送 `thread/unsubscribe`。配置 `thread_unload_delay_secs=0`，最后一个会话结束时关闭 stdin，等待进程退出，超时后清理进程树。下一次投递时按需启动。
 
 - **代理消息走专用通道** **[实测]**：`turn/start` 带 `toolOutput {namespace:"lumi", kind:"delegation"}`。线程空闲时开始新回合，忙时进入当前回合。模型看到的是工具输出，不是用户在说话。
-- **关闭原生子代理要同时设两个开关** **[实测]**：`features.multi_agent_v2=false` 和 `agents.enabled=false`。本机配置下只设后者无效。
+- 沿用用户的 Codex 多代理配置，让模型用熟悉的原生工具分派子任务。
 - **批准交给用户时**要显式设 `approvalsReviewer:"user"`，否则符合条件的会话默认走自动审查。
 - 回退用 `thread/revert`，fork 用 `thread/fork` 加 `lastTurnId`。旧的 `thread/rollback` 已删除。
 - 有激活的 goal 时，Codex 会自己开始新回合，状态机要允许“不是我发起的回合”。
@@ -276,7 +276,7 @@ Oh My Pi 的方向变化最有参考价值：它先鼓励代理互相通知，�
 
 **层级和并发 [判断]：** 默认允许两层（编排者 → 执行者 → 执行者自己的审查或调研线程），总线为每棵树同时调度最多 6 个回合。harness 自主回合可以突破上限，但会占用后续调度的名额。
 
-**关闭原生子代理：同意你的想法，有一个代价。** 每开一个线程都有固定开销，实测一个新的 Claude 线程首次请求约 2.8 万 token（其中约三分之二命中缓存）。所以要在提示词里写明：几次工具调用能查清的事自己查，不要派线程。T3 Code 和 Orca 都选择保留原生子代理，代价是要在界面、空闲判断和停止逻辑里处处照顾它们。
+**原生子代理和 Lumi 线程各有分工。** 模型最熟悉训练中用过的子代理和工作流，可以用它们完成只需自己查看结果的调研和子任务。需要把工作交给其他代理或模型，或者让用户能单独跟进和指挥时，用 `thread_spawn` 创建 Lumi 线程。
 
 ## 7. 观察线程和审查
 
@@ -350,7 +350,7 @@ Oh My Pi 的方向变化最有参考价值：它先鼓励代理互相通知，�
 要做到的只有一点：启动参数不能绕过用户配置。
 
 - Claude：不要用 `--setting-sources` 排除用户设置，也不要设 `CLAUDE_CODE_DISABLE_AUTO_MEMORY`。
-- Codex：私有 app-server 覆盖子代理开关、MCP 配置和取消订阅后的卸载延迟，保留用户的 `memories` 设置。
+- Codex：私有 app-server 覆盖 MCP 配置和取消订阅后的卸载延迟，保留用户的 `memories` 设置。
 
 开启后，Lumi 的子线程、侧聊和定时线程也会写记忆，多个 Claude 线程可能同时写同一个记忆目录。Codex 只在临时线程和自己的原生子代理里跳过记忆生成，而 Lumi 的线程对它来说都是普通线程 **[源码]**。
 
@@ -437,7 +437,6 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 
 仍未验证：
 
-- Claude 关闭原生子代理后，在大任务上的表现。只确认了参数可用。
 - `--resume` 之后第一次请求是否命中缓存。Kettu 发现部分 Claude Code 版本恢复会话后会丢缓存。
 - Windows 作为远程主机：命名管道加 `lumid attach` 在 OpenSSH 下是否可用，断开后进程能否存活。
 - Codex 订阅缓存的真实时长。

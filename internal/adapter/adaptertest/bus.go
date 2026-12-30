@@ -96,6 +96,29 @@ func (h *Thread) ResumeAfterIdle(first core.Session, text string) core.Session {
 	return second
 }
 
+// CancelChild verifies that stopping the thread or interrupting its turn
+// also closes the native child's in-flight model request.
+func (h *Thread) CancelChild(stop bool, child context.Context) {
+	h.Helper()
+	var err error
+	if stop {
+		err = h.Stop(bus.User, h.ID, "", "")
+	} else {
+		err = h.Interrupt(h.Context(), h.ID, 1)
+	}
+	if err != nil {
+		h.Fatal(err)
+	}
+	select {
+	case <-child.Done():
+	case <-time.After(6 * time.Second):
+		h.Fatal("native child survived cancellation")
+	}
+	if !stop {
+		h.Wait(func(th bus.Thread) bool { return th.Held && th.State == ledger.Idle && len(th.Requests) == 0 })
+	}
+}
+
 func (h *Thread) Say(text string) {
 	h.Helper()
 	if _, err := h.Send(bus.User, bus.Send{To: h.ID, Message: text}, ""); err != nil {

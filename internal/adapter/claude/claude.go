@@ -104,9 +104,6 @@ func command(spec core.SessionSpec, id string) (*exec.Cmd, error) {
 	if spec.Instructions != "" {
 		args = append(args, "--append-system-prompt", spec.Instructions)
 	}
-	if !spec.Instance.KeepNativeSubagents {
-		args = append(args, "--disallowedTools", "Agent", "Workflow")
-	}
 	if allowsBypass(env) {
 		args = append(args, "--allow-dangerously-skip-permissions")
 	}
@@ -357,10 +354,11 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 
 func (s *session) Interrupt(ctx context.Context) error {
 	return s.do(ctx, func() error {
-		if s.turn == "" && len(s.pending) == 0 {
+		active := s.turn != "" || len(s.pending) != 0
+		if !active && !s.Busy() {
 			return nil
 		}
-		s.interrupted = true
+		s.interrupted = active
 		var r struct{ Cancelled []string }
 		err := s.control(ctx, object{"subtype": "interrupt", "cancel_queued": true}, &r)
 		for _, id := range r.Cancelled {

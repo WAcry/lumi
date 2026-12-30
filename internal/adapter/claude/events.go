@@ -21,6 +21,7 @@ type packet struct {
 		Subtype string
 		Tool    string `json:"tool_name"`
 		ToolID  string `json:"tool_use_id"`
+		AgentID string `json:"agent_id"`
 		Input   json.RawMessage
 	}
 	Response struct {
@@ -103,6 +104,9 @@ func (s *session) unread(id string) {
 }
 
 func (s *session) handle(m packet) {
+	if m.Parent != "" && (m.Type == "user" || m.Type == "assistant" || m.Type == "stream_event") {
+		return
+	}
 	switch m.Type {
 	case "rate_limit_event":
 		if m.Rate.Utilization != nil {
@@ -167,9 +171,6 @@ func (s *session) handle(m packet) {
 			}
 		}
 	case "stream_event":
-		if m.Parent != "" {
-			return
-		}
 		if m.Event.Type == "message_start" {
 			s.streamID = m.Event.Message.ID
 			s.offset = 0
@@ -184,9 +185,6 @@ func (s *session) handle(m packet) {
 			s.offset += len(text)
 		}
 	case "assistant":
-		if m.Parent != "" {
-			return
-		}
 		s.begin(m.UUID, core.OriginSelf)
 		var msg message
 		json.Unmarshal(m.Message, &msg)
@@ -222,8 +220,11 @@ func (s *session) handle(m packet) {
 			return
 		}
 		s.begin(m.UUID, core.OriginSelf)
-		for id := range s.requests {
-			s.resolved(id, nil)
+		// A background agent may still be waiting for the user.
+		for id, a := range s.requests {
+			if a.agentID == "" || s.interrupted {
+				s.resolved(id, nil)
+			}
 		}
 		e := core.Event{Kind: core.EvTurnCompleted, TurnID: s.turn, Outcome: core.OutcomeDone, Text: cmp.Or(m.Result, s.last)}
 		if s.interrupted {

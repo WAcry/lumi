@@ -42,7 +42,7 @@ hooks = {e:http for e in ["UserPromptSubmit","MessageDisplay","PreToolUse","Post
 hooks["SessionStart"] = [{"hooks":[{"type":"command","command":"curl","args":["-s","-X","POST","-H","Content-Type: application/json","--data-binary","@-",base+"/hook"]}]}]
 def mf(o):
     f = os.path.join(outdir, f"mcp{which}.json"); json.dump(o, open(f,"w")); return f
-argv = [r"C:\Users\david\.local\bin\claude.exe","--session-id",sid,"--model","haiku","--setting-sources","project","--strict-mcp-config","--disallowedTools","Agent,Workflow"]
+argv = [r"C:\Users\david\.local\bin\claude.exe","--session-id",sid,"--model","haiku","--setting-sources","project","--strict-mcp-config"]
 if which == "A":
     argv += ["--mcp-config", mf({"mcpServers":{"mimimo":{"type":"http","url":base+"/mcp"}}})]
 else:
