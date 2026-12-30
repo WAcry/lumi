@@ -89,9 +89,11 @@ type Event struct {
 	Markers []MessageID `json:"markers,omitempty"`
 	Tool    *ToolCall   `json:"tool,omitempty"`
 	Request *Request    `json:"request,omitempty"`
-	Outcome Outcome     `json:"outcome,omitempty"`
-	Usage   *Usage      `json:"usage,omitempty"`
-	Error   string      `json:"error,omitempty"`
+	// Resolution is present on EvRequestResolved only for known decisions.
+	Resolution *Resolution `json:"resolution,omitempty"`
+	Outcome    Outcome     `json:"outcome,omitempty"`
+	Usage      *Usage      `json:"usage,omitempty"`
+	Error      string      `json:"error,omitempty"`
 	// Settings: on EvReady, EvSettings and EvTurnStarted, the settings in effect, with
 	// fields Lumi left empty filled in from the harness where known.
 	Settings *Settings `json:"settings,omitempty"`

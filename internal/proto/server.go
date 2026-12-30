@@ -161,7 +161,7 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 					defer stopSearch()
 					p.command(search, m)
 				}()
-			case "thread.interrupt", "request.resolve", "term.resize", "caps.list", "thread.page", "thread.around":
+			case "thread.interrupt", "request.resolve", "term.resize", "caps.list", "thread.page", "thread.around", "search":
 				go p.command(ctx, m)
 			default:
 				p.command(ctx, m)
@@ -264,6 +264,8 @@ type Status struct {
 type CommandArgs struct {
 	Thread     core.ThreadID         `json:"thread"`
 	Before     int64                 `json:"before,omitempty"`
+	Seq        int64                 `json:"seq,omitempty"`
+	Cursor     int64                 `json:"cursor,omitempty,string"`
 	Message    core.MessageID        `json:"message,omitempty"`
 	Limit      int                   `json:"limit,omitempty"`
 	Settings   *bus.SettingsPatch    `json:"settings,omitempty"`
@@ -315,7 +317,7 @@ func (p *peer) command(ctx context.Context, m Packet) {
 		return
 	}
 	switch m.Op {
-	case "thread.page", "thread.around", "caps.list", "fs.search", "prefs.get", "draft.get", "term.open", "term.close", "term.resize":
+	case "thread.page", "thread.around", "search", "caps.list", "fs.search", "prefs.get", "draft.get", "term.open", "term.close", "term.resize":
 		r, _ := p.execute(ctx, m)
 		reply(r)
 		if m.Op == "term.open" && r.Error == nil {
@@ -412,6 +414,8 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	switch m.Op {
 	case "thread.page", "thread.around":
 		return result(s.history(m.Op, a))
+	case "search":
+		return result(s.DB.Search(ctx, a.Query, a.Thread, a.Cursor, a.Limit))
 	case "thread.configure":
 		if a.Settings == nil {
 			return result(nil, errors.New("settings required"))

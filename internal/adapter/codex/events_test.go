@@ -207,9 +207,24 @@ func TestRequests(t *testing.T) {
 		}
 		feed(s, "serverRequest/resolved", `"requestId":"req"`)
 		feed(s, "serverRequest/resolved", `"requestId":"req"`)
-		if done := next(t, s, core.EvRequestResolved); done.Request.ID != e.Request.ID || len(s.events) != 0 {
+		if done := next(t, s, core.EvRequestResolved); done.Request.ID != e.Request.ID || done.Resolution != nil || len(s.events) != 0 {
 			t.Fatal(done)
 		}
+	}
+}
+
+func TestResolvedDecision(t *testing.T) {
+	s := testSession()
+	s.instance.ops = make(chan func())
+	s.instance.proc = &process{writeJSON: func(any) error { return nil }}
+	s.requests["1"] = &request{id: "approval", method: commandApproval}
+	go func() { (<-s.instance.ops)() }()
+	if err := s.Resolve(t.Context(), "approval", core.Resolution{Message: "declined"}); err != nil {
+		t.Fatal(err)
+	}
+	e := next(t, s, core.EvRequestResolved)
+	if e.Resolution == nil || e.Resolution.Allow || e.Resolution.Message != "declined" {
+		t.Fatal(e)
 	}
 }
 

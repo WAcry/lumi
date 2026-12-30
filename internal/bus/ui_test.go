@@ -195,6 +195,61 @@ func TestArchiveTree(t *testing.T) {
 	})
 }
 
+func TestResolutionHistory(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User, "")
+		qs := []core.Request{
+			{ID: "allow", Kind: core.RequestPermission},
+			{ID: "deny", Kind: core.RequestPermission},
+			{ID: "ask", Kind: core.RequestQuestion, Questions: []core.Question{{ID: "where"}, {ID: "when"}}},
+			{ID: "native", Kind: core.RequestPermission},
+		}
+		want := []*core.Resolution{
+			{Allow: true},
+			{Message: "do not overwrite"},
+			{Answers: map[string]string{"where": "here", "when": "now"}},
+			nil,
+		}
+		for i, q := range qs {
+			s.Emit(core.Event{Kind: core.EvRequest, Request: &q})
+			synctest.Wait()
+			if want[i] == nil {
+				s.Emit(core.Event{Kind: core.EvRequestResolved, Request: &q})
+			} else {
+				answer := *want[i]
+				var ordered []string
+				if q.Kind == core.RequestQuestion {
+					answer.Answers = nil
+					ordered = []string{"here", "now"}
+				}
+				check(r.T, r.Resolve(r.Context(), string(id)+"/"+q.ID, answer, ordered))
+				if sent := <-s.Resolved; !reflect.DeepEqual(&sent, want[i]) {
+					r.Fatal(sent)
+				}
+			}
+			synctest.Wait()
+		}
+		done(s, "")
+		r.restart()
+		records, err := r.db.After("thread/"+string(id), 0, 100)
+		check(r.T, err)
+		var got []*core.Resolution
+		for _, record := range records {
+			var e core.Event
+			check(r.T, json.Unmarshal(record.Data, &e))
+			if e.Kind == core.EvRequestResolved {
+				if e.Request.ID != qs[len(got)].ID {
+					r.Fatal(e.Request)
+				}
+				got = append(got, e.Resolution)
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			r.Fatalf("resolutions %s", ledger.JSON(got))
+		}
+	})
+}
+
 type delayedTrust struct{ *fake.Session }
 
 func (s delayedTrust) Resolve(context.Context, string, core.Resolution) error { return nil }

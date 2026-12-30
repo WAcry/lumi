@@ -142,6 +142,9 @@ func Open(path string) (*DB, error) {
 	if err == nil {
 		err = db.QueryRow("SELECT id FROM machine").Scan(&d.Machine)
 	}
+	if err == nil {
+		err = d.initSearch()
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -254,6 +257,9 @@ func (d *DB) Commit(old, next State, changed []Thread, events []Record, cmd stri
 	for i, e := range events {
 		err = tx.QueryRow(`INSERT INTO events SELECT ?,coalesce(max(seq),0)+1,? FROM events WHERE topic=? RETURNING seq`, e.Topic, string(e.Data), e.Topic).Scan(&events[i].Seq)
 		if err != nil {
+			return err
+		}
+		if err = indexEvent(tx, events[i], nil); err != nil {
 			return err
 		}
 		for _, id := range e.Markers {
