@@ -150,6 +150,13 @@ For both topics, concatenate consecutive pages while `more:true`. Continue
 from the final seq. An event too large for one frame has shortened fields and
 `truncated:true` on the wire only.
 
+To tell subscriptions apart, choose a fresh integer `gen` for each `sub`,
+including retries and reconnects, e.g. `{"t":"sub","topic":"index","gen":3}`.
+The server echoes it on every snapshot page, `ev`, `delta`, `reset` and topic
+error. Discard frames with a different generation before joining pages or
+handling errors. Frames from the old subscription may still be in flight.
+Clients may omit `gen`. Untagged frames retain the original topic-only behavior.
+
 ### Index
 
 Index data contains `threads` and `inbox` arrays. Join the two arrays

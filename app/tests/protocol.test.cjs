@@ -71,7 +71,7 @@ function harness(t) {
 test('welcome, heartbeat, 30s frame deadline and exponential reconnect', t => {
   const { updates, sent, receive, welcome, attempts } = harness(t)
   welcome()
-  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 1 })
   const { timers } = t.mock
   timers.tick(29000)
   receive({ t: 'ping' })
@@ -108,12 +108,12 @@ test('retry same command and cursor after disconnect, discard incomplete pages',
   await assert.rejects(terminal, /断开/)
   t.mock.timers.tick(250)
   welcome()
-  assert.deepEqual(sent.slice(-2), [{ t: 'sub', topic: 'index', since: 8 }, cmd])
+  assert.deepEqual(sent.slice(-2), [{ t: 'sub', topic: 'index', since: 8, gen: 2 }, cmd])
   receive({ t: 'res', id: cmd.id, ok: true, result: true })
   assert.equal(await result, true)
   receive({ t: 'ev', topic: 'index', seq: 10, ev: { id: 'a' } })
   assert.equal(updates.at(-1).t, 'reset')
-  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 3 })
   const failed = client.command('thread.archive', {})
   receive({ t: 'res', id: sent.at(-1).id, ok: false, error: { message: 'denied' } })
   await assert.rejects(failed, /denied/)
@@ -122,7 +122,39 @@ test('retry same command and cursor after disconnect, discard incomplete pages',
   t.mock.timers.tick(250)
   welcome('different')
   await assert.rejects(stale, /变化/)
-  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 4 })
+})
+
+test('resubscribe ignores old pages and live frames even when the seq ranges overlap', t => {
+  const { client, updates, sent, receive, welcome } = harness(t)
+  welcome()
+  const topic = 'thread/a'
+  client.subscribe(topic, 500)
+  const old = sent.at(-1).gen
+  client.unsubscribe(topic)
+  client.subscribe(topic, 500)
+  const { gen } = sent.at(-1)
+  assert.ok(gen > old)
+  const events = Array.from({ length: 500 }, (_, i) => ({ kind: 'message', item: String(501 + i) }))
+  const first = { t: 'snapshot', topic, first: 501, seq: 750, more: true, data: events.slice(0, 250) }
+  const last = { t: 'snapshot', topic, first: 751, seq: 1000, data: events.slice(250) }
+  const start = updates.length
+  receive({ ...first, gen: old })
+  receive({ ...first, gen })
+  receive({ ...last, gen })
+  receive({ ...last, gen: old })
+  receive({ t: 'ev', topic, gen: old, seq: 1001, ev: { kind: 'notice' } })
+  receive({ t: 'delta', topic, gen: old, item: 'a', off: 0, text: 'old' })
+  receive({ t: 'reset', topic, gen: old })
+  receive({ t: 'error', topic, gen: old, error: { message: 'stale' } })
+  assert.equal(updates.length, start + 1)
+  const snapshot = updates[start]
+  assert.equal(snapshot.t, 'snapshot')
+  assert.equal(snapshot.first, 501)
+  assert.equal(snapshot.seq, 1000)
+  assert.deepEqual(snapshot.data, events)
+  receive({ t: 'ev', topic, gen, seq: 1001, ev: { kind: 'input' } })
+  assert.equal(updates.at(-1).ev.kind, 'input')
 })
 
 test('thread pages, UTF-8 byte offsets, duplicates, final message, gaps and server reset', t => {
@@ -144,9 +176,9 @@ test('thread pages, UTF-8 byte offsets, duplicates, final message, gaps and serv
   assert.equal(updates.at(-1).t, 'delta')
   receive({ ...delta, off: 8 })
   assert.deepEqual(updates.at(-1), { t: 'reset', topic })
-  assert.deepEqual(sent.at(-1), { t: 'sub', topic })
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic, gen: 3 })
   receive({ t: 'reset', topic: 'index' })
-  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 4 })
 })
 
 test('connection-local binary channels, coalesced reply then paint and local errors', async t => {
@@ -187,7 +219,7 @@ test('a connection with active terminals waits for a fresh index before reportin
   drop()
   t.mock.timers.tick(250)
   welcome()
-  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index' })
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 2 })
   receive({ ...snapshot, more: true })
   assert.equal(updates.at(-1).state, 'reconnecting')
   receive(snapshot)

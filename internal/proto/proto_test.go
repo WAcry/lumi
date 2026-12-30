@@ -169,18 +169,27 @@ func TestSlowSubscriberReset(t *testing.T) {
 	s := setup(t)
 	conn := pipe(t, s)
 	hello(t, conn)
-	must(t, WriteFrame(conn, control(Packet{T: "sub", Topic: "index"})))
-	if _, err := ReadFrame(conn); err != nil {
-		t.Fatal(err)
+	gen := int64(7)
+	must(t, WriteFrame(conn, control(Packet{T: "sub", Topic: "index", Gen: &gen})))
+	read := func() Packet {
+		f, err := ReadFrame(conn)
+		must(t, err)
+		var p Packet
+		must(t, json.Unmarshal(f.Data, &p))
+		if p.Gen == nil || *p.Gen != gen {
+			t.Fatal("wrong generation", p.T, p.Gen)
+		}
+		return p
+	}
+	if p := read(); p.T != "snapshot" {
+		t.Fatal(p.T)
 	}
 	for i := range 200 {
 		s.Publish(ledger.Record{Topic: "index", Seq: int64(i + 1), Data: ledger.JSON(i)})
 	}
-	for {
-		f, err := ReadFrame(conn)
-		must(t, err)
-		if strings.Contains(string(f.Data), `"reset"`) {
-			break
+	for p := read(); p.T != "reset"; p = read() {
+		if p.T != "ev" {
+			t.Fatal(p.T)
 		}
 	}
 	s.mu.Lock()
@@ -195,7 +204,7 @@ func TestDelta(t *testing.T) {
 	id, err := s.Bus.Create(bus.User, bus.Spawn{Task: "one"}, "")
 	must(t, err)
 	must(t, c.Subscribe("thread/"+string(id), nil))
-	if next(t, c).T != "snapshot" {
+	if p := next(t, c); p.T != "snapshot" || p.Gen != nil {
 		t.Fatal("missing thread snapshot")
 	}
 	s.Delta(id, core.Event{ItemID: "item", Text: "三"})
@@ -208,19 +217,20 @@ func TestDelta(t *testing.T) {
 	if n != 0 {
 		t.Fatal("delta persisted")
 	}
-	must(t, c.Subscribe("thread/"+string(id), nil))
-	if next(t, c).T != "snapshot" {
+	gen := int64(9)
+	must(t, c.send(control(Packet{T: "sub", Topic: "thread/" + string(id), Gen: &gen})))
+	if p := next(t, c); p.T != "snapshot" || p.Gen == nil || *p.Gen != gen {
 		t.Fatal("missing snapshot on resubscribe")
 	}
-	if p := next(t, c); p.T != "delta" || p.Off != 0 || p.Text != "三!" {
+	if p := next(t, c); p.T != "delta" || p.Off != 0 || p.Text != "三!" || p.Gen == nil || *p.Gen != gen {
 		t.Fatal(p)
 	}
 	s.Delta(id, core.Event{ItemID: "item", Offset: 4, Text: "more"})
 	s.Publish(ledger.Record{Topic: "thread/" + string(id), Seq: 1, Data: ledger.JSON(core.Event{Kind: core.EvMessage, ItemID: "item", Text: "三!more"})})
-	if p := next(t, c); p.Off != 4 || p.Text != "more" {
+	if p := next(t, c); p.Off != 4 || p.Text != "more" || p.Gen == nil || *p.Gen != gen {
 		t.Fatal(p)
 	}
-	if p := next(t, c); p.T != "ev" {
+	if p := next(t, c); p.T != "ev" || p.Gen == nil || *p.Gen != gen {
 		t.Fatal(p)
 	}
 }

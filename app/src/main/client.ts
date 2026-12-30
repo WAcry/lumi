@@ -5,11 +5,11 @@ import { control, Decoder, frame } from './frames'
 import type { Transport } from './transport'
 
 type Packet =
-  | Exclude<Update, { t: 'connection' }>
+  | (Exclude<Update, { t: 'connection' }> & { gen?: number })
   | { t: 'welcome', protocol: number, machine: Machine }
   | { t: 'ping' }
   | { t: 'res', id: string, ok: boolean, result?: unknown, error?: { message: string } }
-  | { t: 'error', error: { message: string }, channel?: number }
+  | { t: 'error', error: { message: string }, channel?: number, topic?: string, gen?: number }
 
 interface Pending {
   frames: Buffer[]
@@ -18,6 +18,7 @@ interface Pending {
 }
 
 interface Topic {
+  gen?: number
   tail?: number
   seq?: number
   first?: number
@@ -40,6 +41,7 @@ function merge(first: Topic['pages'], page: Snapshot['data']) {
 
 export class Client {
   private topics = new Map<string, Topic>()
+  private generation = 0
   private pending = new Map<string, Pending>()
   private machine?: Machine
   private transport?: Transport
@@ -78,8 +80,15 @@ export class Client {
   // reconnect resumes from the cursor; tail only matters for fresh snapshots.
   subscribe(topic: string, tail?: number) {
     if (this.topics.has(topic)) return
-    this.topics.set(topic, { tail, offsets: new Map() })
-    if (this.online) this.transport!.output.write(control({ t: 'sub', topic, tail }))
+    const sub: Topic = { tail, offsets: new Map() }
+    this.topics.set(topic, sub)
+    this.sendSubscription(topic, sub)
+  }
+
+  private sendSubscription(topic: string, sub: Topic) {
+    if (!this.online) return
+    sub.gen = ++this.generation
+    this.transport!.output.write(control({ t: 'sub', topic, gen: sub.gen, since: sub.seq, tail: sub.tail }))
   }
 
   unsubscribe(topic: string) {
@@ -199,6 +208,9 @@ export class Client {
 
   private receive(m: Packet) {
     const out = this.transport!.output
+    const sub = 'topic' in m && m.topic !== undefined ? this.topics.get(m.topic) : undefined
+    // Pages and errors from a previous subscription can still be in flight.
+    if ('gen' in m && m.gen !== sub?.gen) return
     if (m.t === 'error') {
       if (!m.channel) throw new Error(m.error.message)
       this.channels.delete(m.channel)
@@ -216,7 +228,7 @@ export class Client {
       this.online = true
       this.delay = 250
       if (!this.refreshing) this.emit({ t: 'connection', state: 'online', machine: m.machine })
-      for (const [topic, sub] of this.topics) out.write(control({ t: 'sub', topic, since: sub.seq, tail: sub.tail }))
+      for (const [topic, sub] of this.topics) this.sendSubscription(topic, sub)
       for (const command of this.pending.values()) {
         for (const bytes of command.frames) out.write(bytes)
       }
@@ -230,8 +242,6 @@ export class Client {
       this.pending.get(m.id)?.finish(m.ok ? undefined : new Error(m.error?.message ?? '命令失败'), m.result)
       return
     }
-    if (!('topic' in m)) return
-    const sub = this.topics.get(m.topic)
     if (!sub) return
     switch (m.t) {
       case 'snapshot':
@@ -248,7 +258,6 @@ export class Client {
         }
         break
       case 'ev':
-        // Frames from a replaced subscription can still be in flight.
         if (sub.seq === undefined) return
         if (m.seq > sub.seq + 1) return this.reset(m.topic)
         if (m.seq <= sub.seq) return
@@ -274,9 +283,9 @@ export class Client {
   }
 
   private reset(topic: string) {
-    const tail = this.topics.get(topic)?.tail
-    this.topics.set(topic, { tail, offsets: new Map() })
+    const sub: Topic = { tail: this.topics.get(topic)?.tail, offsets: new Map() }
+    this.topics.set(topic, sub)
     this.emit({ t: 'reset', topic })
-    if (this.online) this.transport!.output.write(control({ t: 'sub', topic, tail }))
+    this.sendSubscription(topic, sub)
   }
 }

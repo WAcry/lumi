@@ -10,25 +10,19 @@ import (
 
 type subscription struct {
 	topic string
+	gen   *int64
 	queue chan Packet
 	stop  chan struct{}
-	reset chan struct{}
-	done  chan struct{}
+	reset bool
 }
 
-// Caller holds s.mu. Keep the producer in p.subs until it exits so a new
-// subscription can wait for it even after an explicit unsubscribe.
-func (s *Server) unsubscribe(sub *subscription) <-chan struct{} {
-	if sub == nil {
-		return nil
-	}
-	delete(s.subscribers, sub)
-	select {
-	case <-sub.stop:
-	default:
+func (s *Server) unsubscribe(sub *subscription) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.subscribers[sub] {
+		delete(s.subscribers, sub)
 		close(sub.stop)
 	}
-	return sub.done
 }
 func (s *Server) broadcast(m Packet) {
 	for sub := range s.subscribers {
@@ -39,7 +33,8 @@ func (s *Server) broadcast(m Packet) {
 		case sub.queue <- m:
 		default:
 			delete(s.subscribers, sub)
-			close(sub.reset)
+			sub.reset = true
+			close(sub.stop)
 		}
 	}
 }
@@ -126,15 +121,17 @@ func (s *Server) Publish(e ledger.Record) {
 
 func (p *peer) subscribe(m Packet) {
 	s := p.server
+	fail := func(message string) {
+		p.send(control(Packet{T: "error", Topic: m.Topic, Gen: m.Gen, Error: &Error{"topic", message, "lumid"}}))
+	}
 	if m.Tail < 0 || m.Tail != 0 && m.Topic == "index" {
-		p.send(control(Packet{T: "error", Topic: m.Topic, Error: &Error{"topic", "tail requires a thread and a positive count", "lumid"}}))
+		fail("tail requires a thread and a positive count")
 		return
 	}
-	s.mu.Lock()
-	previous := s.unsubscribe(p.subs[m.Topic])
-	s.mu.Unlock()
-	sub := &subscription{topic: m.Topic, queue: make(chan Packet, 64),
-		stop: make(chan struct{}), reset: make(chan struct{}), done: make(chan struct{})}
+	if old := p.subs[m.Topic]; old != nil {
+		s.unsubscribe(old)
+	}
+	sub := &subscription{topic: m.Topic, gen: m.Gen, queue: make(chan Packet, 64), stop: make(chan struct{})}
 	var partial []Packet
 	seq, snapshot, data, turn, err := s.Bus.Subscribe(m.Topic, m.Since, func() {
 		s.mu.Lock()
@@ -151,42 +148,37 @@ func (p *peer) subscribe(m Packet) {
 			partial = append(partial, Packet{T: "delta", Topic: m.Topic, Item: k.item, Text: string(text)})
 		}
 		s.subscribers[sub] = true
-		p.subs[m.Topic] = sub
 		s.mu.Unlock()
 	})
 	if err != nil {
-		p.send(control(Packet{T: "error", Topic: m.Topic, Error: &Error{"topic", err.Error(), "lumid"}}))
+		fail(err.Error())
 		return
 	}
+	p.subs[m.Topic] = sub
 	go func() {
-		defer func() {
-			s.mu.Lock()
-			delete(s.subscribers, sub)
-			if p.subs[m.Topic] == sub {
-				delete(p.subs, m.Topic)
-			}
-			close(sub.done)
-			s.mu.Unlock()
-		}()
-		if previous != nil {
-			// Even a canceled replacement must wait so the next one cannot skip ahead.
-			<-previous
-		}
+		defer s.unsubscribe(sub)
 		defer func() {
 			select {
-			case <-sub.reset:
-				p.enqueue(control(Packet{T: "reset", Topic: m.Topic}), sub.stop, nil)
+			case <-sub.stop:
+				if sub.reset {
+					p.send(control(Packet{T: "reset", Topic: m.Topic, Gen: sub.gen}))
+				}
 			default:
 			}
 		}()
-		select {
-		case <-sub.stop:
-			return
-		case <-sub.reset:
-			return
-		default:
+		enqueue := func(m Packet) bool {
+			// Broadcast packets are shared. Tag only this subscriber's wire copy.
+			m.Gen = sub.gen
+			f := control(m)
+			select {
+			case <-p.done:
+				return false
+			case <-sub.stop:
+				return false
+			case p.high <- f:
+				return true
+			}
 		}
-		enqueue := func(m Packet) bool { return p.enqueue(control(m), sub.stop, sub.reset) }
 		send := func(m Packet) bool {
 			if m.T == "delta" {
 				return sendDelta(m, enqueue)
@@ -248,8 +240,6 @@ func (p *peer) subscribe(m Packet) {
 			case <-p.done:
 				return
 			case <-sub.stop:
-				return
-			case <-sub.reset:
 				return
 			case m := <-sub.queue:
 				if !send(m) {
