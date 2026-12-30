@@ -268,4 +268,36 @@ func TestNativeSteerDuringLumiTurn(t *testing.T) {
 	if len(s.seen) != 0 {
 		t.Fatal("seen survives the turn")
 	}
+	// Late completions must not turn an old steer into new user input.
+	feed(s, "item/completed", steer)
+	feed(s, "turn/started", `"turn":{"id":"new","items":[{"type":"reasoning"}]}`)
+	next(t, s, core.EvTurnStarted)
+	feed(s, "item/completed", steer)
+	if len(s.events) != 0 {
+		t.Fatal("recorded a steer outside its turn")
+	}
+}
+
+func TestNativeReview(t *testing.T) {
+	s := testSession()
+	entry := `"item":{"type":"enteredReviewMode","id":"entry"}`
+	feed(s, "item/started", entry)
+	feed(s, "item/completed", entry)
+	feed(s, "turn/started", `"turn":{"id":"delegate"}`)
+	prompt := `"item":{"type":"userMessage","id":"prompt","content":[{"type":"text","text":"custom review"}]}`
+	feed(s, "item/started", prompt)
+	feed(s, "item/completed", prompt)
+	feed(s, "item/completed", `"item":{"type":"exitedReviewMode","id":"exit"}`)
+	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed"}`)
+	if e := next(t, s, core.EvTurnStarted); e.TurnID != "t" || e.Origin != core.OriginSelf {
+		t.Fatal(e)
+	}
+	if e := next(t, s, core.EvTurnCompleted); e.TurnID != "t" {
+		t.Fatal(e)
+	}
+	feed(s, "turn/started", `"turn":{"id":"new","items":[{"type":"userMessage","id":"real","content":[{"type":"text","text":"hello"}]}]}`)
+	next(t, s, core.EvTurnStarted)
+	if e := next(t, s, core.EvInput); e.ItemID != "real" {
+		t.Fatal(e)
+	}
 }

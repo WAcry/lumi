@@ -143,7 +143,9 @@ func (s *session) notify(method string, n notification) {
 		s.updateSettings(n.ThreadSettings.settings())
 		return
 	case "turn/started":
-		if s.review { // the delegate has its own id
+		if s.reviewID != "" {
+			// app-server now expects the delegate's ID for turn/interrupt.
+			s.reviewID = n.Turn.ID
 			return
 		}
 		s.turn = n.Turn.ID
@@ -189,12 +191,11 @@ func (s *session) notify(method string, n notification) {
 		s.offsets[n.ItemID] += len(n.Delta)
 	case "item/started", "item/completed":
 		it := n.Item
-		// 0.180 starts the outer review with this item. turn/started
-		// belongs to its delegate, while all items and completion carry
-		// the outer id, which is also the id needed for interruption.
-		if it.Type == "enteredReviewMode" && method == "item/started" && len(s.inputs) > 0 && s.inputs[0].command && s.inputs[0].turn == n.TurnID {
-			s.notify("turn/started", notification{Turn: turn{ID: n.TurnID}})
-			s.review = true
+		// 0.180 starts the outer review with this item, even for a TUI
+		// review. Keep its ID for the ledger through turn/completed.
+		if it.Type == "enteredReviewMode" && method == "item/started" {
+			s.notify("turn/started", notification{Turn: turn{ID: n.TurnID, Items: []item{it}}})
+			s.reviewID = n.TurnID
 			return
 		}
 		e.ItemID = it.ID
@@ -342,7 +343,10 @@ func (s *session) confirm(e core.Event, it item) {
 		return
 	}
 	// Not Lumi's: a steer typed in the TUI while the turn was running.
-	if it.Type == "userMessage" && !s.review && !slices.ContainsFunc(s.inputs, func(sub *submission) bool {
+	if it.Type != "userMessage" || s.reviewID != "" || s.turn == "" || e.TurnID != s.turn {
+		return
+	}
+	if !slices.ContainsFunc(s.inputs, func(sub *submission) bool {
 		return sub.clientID != "" && sub.clientID == it.ClientID
 	}) {
 		s.native(it)
@@ -361,7 +365,7 @@ func (s *session) reset(turnID string, cause error) {
 		s.resolved(id)
 	}
 	s.turn, s.last, s.active = "", "", false
-	s.review = false
+	s.reviewID = ""
 	clear(s.offsets)
 	clear(s.seen)
 }

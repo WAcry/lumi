@@ -25,6 +25,16 @@ type configuration struct {
 	Servers  map[string]struct{ Enabled *bool } `json:"mcp_servers"`
 }
 
+func (p *process) config(ctx context.Context, cwd string) (configuration, error) {
+	params := object{"includeLayers": false, "excludeOrigins": true}
+	if cwd != "" {
+		params["cwd"] = cwd
+	}
+	var r struct{ Config configuration }
+	err := p.call(ctx, "config/read", params, &r)
+	return r.Config, err
+}
+
 func (c configuration) permission() core.Permission {
 	sandbox := cmp.Or(c.Profile, c.Sandbox)
 	if sandbox == "workspace-write" {
@@ -82,17 +92,14 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 			}
 			i.proc = p
 		}
-		var r struct{ Config configuration }
+		var cfg configuration
 		if config {
-			params := object{"includeLayers": false, "excludeOrigins": true}
-			if q.Cwd != "" {
-				params["cwd"] = q.Cwd
-			}
-			if err := i.proc.call(ctx, "config/read", params, &r); err != nil {
+			var err error
+			cfg, err = i.proc.config(ctx, q.Cwd)
+			if err != nil {
 				return err
 			}
 		}
-		cfg := r.Config
 		if want(core.CapPermission) {
 			for _, p := range presets {
 				out.Items = append(out.Items, core.Capability{Kind: core.CapPermission, Name: string(p.name), Default: p.name == cfg.permission()})

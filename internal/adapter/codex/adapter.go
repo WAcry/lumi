@@ -2,6 +2,7 @@
 package codex
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -126,7 +127,7 @@ type session struct {
 	term         tui
 	pendingStart bool
 	turn         string
-	review       bool
+	reviewID     string // interrupt target: outer review until the delegate starts
 	active       bool
 	commands     map[string]bool // running commandExecution items, across turn boundaries
 	background   atomic.Bool
@@ -188,9 +189,10 @@ func (s *session) open(ctx context.Context) error {
 		config["agents.enabled"] = false
 	}
 	if spec.MCPURL != "" {
-		// Codex exposes MCP instructions as the tool namespace description.
-		// A developerInstructions override would replace the user's own.
 		config["mcp_servers.lumi.url"] = spec.MCPURL
+		// Deferred namespaces show only the first line of instructions.
+		// Keep Lumi's full guidance in both exec and direct tool declarations.
+		config["mcp_servers.lumi.omit_tools_from"] = []string{"deferred"}
 		// Unannotated MCP tools need approval, and approval_policy=never
 		// rejects them outright unless the sandbox is full access.
 		config["mcp_servers.lumi.default_tools_approval_mode"] = "approve"
@@ -199,7 +201,7 @@ func (s *session) open(ctx context.Context) error {
 	if spec.Cwd != "" {
 		params["cwd"] = spec.Cwd
 	}
-	if _, err := overrides(params, core.Settings{}, spec.Settings); err != nil {
+	if _, err := s.overrides(ctx, params, spec.Settings, true); err != nil {
 		return err
 	}
 	if effort, ok := params["effort"]; ok {
@@ -299,9 +301,9 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 			return core.ErrBusy
 		}
 		params := object{}
-		next := s.spec.Settings
+		next := s.effective
 		if !in.Steer {
-			next, err = overrides(params, next, in.Settings)
+			next, err = s.overrides(ctx, params, in.Settings, false)
 			if err != nil {
 				return err
 			}
@@ -335,7 +337,9 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 			return errors.New("codex turn/start: missing turn id")
 		}
 		sub.turn = result.Turn.ID
-		s.changed(next)
+		if !in.Steer {
+			s.spec.Settings, s.effective = in.Settings, next
+		}
 		s.inputs = append(s.inputs, sub)
 		return nil
 	})
@@ -359,7 +363,7 @@ func (s *session) Interrupt(ctx context.Context) error {
 }
 
 func (s *session) interrupt(ctx context.Context, p *process) error {
-	id := s.turn
+	id := cmp.Or(s.reviewID, s.turn)
 	if id == "" && len(s.inputs) > 0 {
 		id = s.inputs[0].turn // turn/start returned before turn/started
 	}

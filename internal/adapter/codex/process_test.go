@@ -22,6 +22,7 @@ import (
 func TestCloseAndResumeOnBusyInstance(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := testSession()
+		s.spec.Settings = core.Settings{Model: "luna", Permission: core.PermissionAsk}
 		i := s.instance
 		i.sessions["other"] = &session{}
 		i.ops = make(chan func())
@@ -66,11 +67,14 @@ func TestOpenSettings(t *testing.T) {
 		s.spec.MCPURL = "http://localhost/test"
 		s.spec.Instructions = "Already on the MCP server"
 		config := object{"thread_unload_delay_secs": float64(0), "mcp_servers.lumi.url": s.spec.MCPURL, "mcp_servers.lumi.default_tools_approval_mode": "approve"}
+		config["mcp_servers.lumi.omit_tools_from"] = []any{"deferred"}
 		want := object{"config": config}
 		method := "thread/start"
 		if resume {
 			s.instance.cfg.KeepNativeSubagents = true
+			s.spec.Settings = core.Settings{Model: "luna", Permission: core.PermissionAsk}
 			method = "thread/resume"
+			want["model"], want["permissions"], want["approvalPolicy"], want["approvalsReviewer"] = "luna", ":read-only", "on-request", "user"
 			want["threadId"], want["excludeTurns"] = "s", true
 		} else {
 			s.spec.NativeID = ""

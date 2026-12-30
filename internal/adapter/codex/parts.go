@@ -82,7 +82,7 @@ func (s *session) runCommand(ctx context.Context, p *process, sub *submission, m
 		if err := p.call(ctx, "thread/settings/update", changes, nil); err != nil {
 			return err
 		}
-		s.changed(next)
+		s.spec.Settings, s.effective = sub.Settings, next
 	}
 	for _, id := range sub.Markers {
 		if err := os.WriteFile(s.receipt(id), []byte("pending"), 0600); err != nil {

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -55,58 +56,133 @@ func (n nativeSettings) settings() core.Settings {
 		Permission: permission(cmp.Or(n.Sandbox.Type, n.SandboxPolicy.Type), n.ApprovalPolicy, n.ApprovalsReviewer)}
 }
 
-// Empty fields preserve both the harness defaults and earlier sticky overrides.
-func overrides(params object, prev, next core.Settings) (core.Settings, error) {
-	if next.Model != "" && next.Model != prev.Model {
-		params["model"] = next.Model
-		prev.Model = next.Model
+// Omission preserves sticky turn overrides. Resume also restores permissions
+// and, unless either model or effort is supplied, the saved model and effort.
+func (s *session) overrides(ctx context.Context, params object, next core.Settings, opening bool) (core.Settings, error) {
+	prev, actual := s.spec.Settings, s.effective
+	if opening {
+		prev = core.Settings{}
 	}
-	if next.Effort != "" && next.Effort != prev.Effort {
-		params["effort"] = next.Effort
-		prev.Effort = next.Effort
+	resume := opening && s.NativeID() != ""
+	resetModel := next.Model == "" && (prev.Model != "" || resume && next.Effort == "")
+	resetEffort := next.Effort == "" && (prev.Effort != "" || !opening && prev.Model != next.Model && actual.Effort != "")
+	resetPermission := next.Permission == "" && (prev.Permission != "" || resume)
+	var cfg configuration
+	if resetModel || resetEffort || resetPermission {
+		p := s.instance.proc
+		var err error
+		cfg, err = p.config(ctx, s.spec.Cwd)
+		if err != nil {
+			return actual, err
+		}
+		if resetModel && cfg.Model == "" || resetEffort && cfg.Effort == "" {
+			// Unconfigured reasoning effort is a property of the target model.
+			if !resetModel {
+				cfg.Model = cmp.Or(next.Model, actual.Model)
+			}
+			var list core.Listing
+			if err := p.models(ctx, cfg, &list); err != nil {
+				return actual, err
+			}
+			for _, m := range list.Items {
+				if m.Default {
+					cfg.Model, cfg.Effort = m.Name, m.DefaultEffort
+					break
+				}
+			}
+		}
 	}
-	if next.Permission != "" && next.Permission != prev.Permission {
+	if resetModel || next.Model != prev.Model {
+		actual.Model = cmp.Or(next.Model, cfg.Model)
+		if actual.Model == "" {
+			return actual, fmt.Errorf("codex: no default model")
+		}
+		params["model"] = actual.Model
+	}
+	if resetEffort || next.Effort != prev.Effort {
+		actual.Effort = cmp.Or(next.Effort, cfg.Effort)
+		if actual.Effort == "" {
+			return actual, fmt.Errorf("codex: no default reasoning effort for %q", actual.Model)
+		}
+		params["effort"] = actual.Effort
+	}
+	if resetPermission {
+		var err error
+		actual.Permission, err = s.defaultPermission(ctx, params, cfg, resume)
+		return actual, err
+	}
+	if next.Permission != prev.Permission {
 		for _, p := range presets {
 			if p.name == next.Permission {
 				params["approvalPolicy"] = p.policy
 				params["approvalsReviewer"] = p.reviewer
 				params["permissions"] = p.profile
-				prev.Permission = p.name
-				return prev, nil
+				actual.Permission = p.name
+				return actual, nil
 			}
 		}
-		return prev, fmt.Errorf("codex: unknown permission preset %q", next.Permission)
+		return actual, fmt.Errorf("codex: unknown permission preset %q", next.Permission)
 	}
-	return prev, nil
+	return actual, nil
 }
 
-func (s *session) changed(next core.Settings) {
-	prev := s.spec.Settings
-	if next.Model != prev.Model {
-		s.effective.Model = next.Model
+func (s *session) defaultPermission(ctx context.Context, params object, cfg configuration, resume bool) (core.Permission, error) {
+	if cfg.Reviewer != "" && len(cfg.Approval) > 0 && string(cfg.Approval) != "null" &&
+		(cfg.Profile != "" || cfg.Sandbox == "read-only" || cfg.Sandbox == "danger-full-access") {
+		params["approvalPolicy"] = cfg.Approval
+		params["approvalsReviewer"] = cfg.Reviewer
+		params["permissions"] = cmp.Or(cfg.Profile, ":"+cfg.Sandbox)
+		return cfg.permission(), nil
 	}
-	if next.Effort != prev.Effort {
-		s.effective.Effort = next.Effort
+	// config/read omits implicit choices (project trust, platform and
+	// reviewer). Ask Codex to resolve them without loading any MCP servers,
+	// starting a turn or saving a rollout.
+	probe := object{"ephemeral": true, "environments": []string{}, "isolatedDynamicTools": true,
+		"baseInstructions": "", "developerInstructions": "", "config": object{"thread_unload_delay_secs": 0}}
+	if s.spec.Cwd != "" {
+		probe["cwd"] = s.spec.Cwd
 	}
-	if next.Permission != prev.Permission {
-		s.effective.Permission = next.Permission
+	var r struct {
+		Thread, ActivePermissionProfile struct{ ID string }
+		ApprovalPolicy, Sandbox         json.RawMessage
+		ApprovalsReviewer               string
 	}
-	s.spec.Settings = next
+	p := s.instance.proc
+	if err := p.call(ctx, "thread/start", probe, &r); err != nil {
+		return "", err
+	}
+	if err := p.call(ctx, "thread/unsubscribe", object{"threadId": r.Thread.ID}, nil); err != nil {
+		return "", err
+	}
+	params["approvalPolicy"], params["approvalsReviewer"] = r.ApprovalPolicy, r.ApprovalsReviewer
+	var sandbox struct{ Type string }
+	if err := json.Unmarshal(r.Sandbox, &sandbox); err != nil {
+		return "", err
+	}
+	if r.ActivePermissionProfile.ID != "" {
+		params["permissions"] = r.ActivePermissionProfile.ID
+	} else if resume {
+		params["sandbox"] = cfg.Sandbox
+	} else {
+		params["sandboxPolicy"] = r.Sandbox
+	}
+	return permission(sandbox.Type, r.ApprovalPolicy, r.ApprovalsReviewer), nil
 }
 
-// Do not turn unrelated native updates (such as service tier) into overrides.
+// Match the bus's EvSettings handling. A native change to an unselected
+// field must not turn the next delivery's empty value into a reset.
 func (s *session) updateSettings(next core.Settings) {
 	prev := s.effective
 	if prev == next {
 		return
 	}
-	if next.Model != prev.Model {
+	if s.spec.Settings.Model == prev.Model {
 		s.spec.Settings.Model = next.Model
 	}
-	if next.Permission != prev.Permission {
+	if s.spec.Settings.Permission == prev.Permission {
 		s.spec.Settings.Permission = next.Permission
 	}
-	if next.Effort != prev.Effort {
+	if s.spec.Settings.Effort == prev.Effort {
 		s.spec.Settings.Effort = next.Effort
 	}
 	s.effective = next
