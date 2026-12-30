@@ -215,7 +215,9 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 	return batch, due
 }
 
-const replyHint = "Messages marked needs-reply expect an answer. Your final message becomes that answer automatically when you end a turn with nothing pending: everything you asked or handed out has been answered, and no new message is waiting for you. Make it a complete report. Ending a turn while you wait sends nothing. If you find something that changes a task's premise, tell its sender right away with thread_send, without reply_to. To ask the sender something, use thread_send with needs_reply and end your turn; the answer will wake you. After you have answered a task, the final message of each later turn also reaches the thread that gave it to you, as an update."
+const replyHint = "Messages marked needs-reply expect an answer. Your final message becomes that answer automatically when you end a turn with nothing pending: everything you asked or handed out has been answered, and no new message is waiting for you. Make it a complete report. While you wait, ending a turn sends nothing. If you find something that changes a task's premise, tell its sender right away with thread_send, without reply_to. To ask the sender something, use thread_send with needs_reply and end your turn; the answer will wake you. Once you have answered a task, the final message of each later turn also goes to the thread that gave it to you, as an update, so you don't need to send a separate report."
+
+const updateHint = "A message with kind=\"update\" is a later final message from a thread that has already answered your task; reply-to names that task. Use it if it changes your work. It needs no answer."
 
 const replyReminder = "You still owe an answer to %s. Your final message will be sent as that answer once nothing is pending, so make it the complete report, not only a response to the messages above."
 
@@ -244,7 +246,7 @@ func (c *change) input(t Thread, batch []int) core.Input {
 			batch = append(batch, len(c.Pending)-1)
 		}
 	}
-	needsReply := false
+	needsReply, update := false, false
 	for _, i := range batch {
 		m := &c.Pending[i]
 		m.State = ledger.Delivering
@@ -270,7 +272,11 @@ func (c *change) input(t Thread, batch []int) core.Input {
 			attrs += ` needs-reply="true"`
 			needsReply = true
 		}
+		update = update || m.Kind == "update"
 		parts = append(parts, "<lumi-message "+attrs+">\n"+m.Text+"\n</lumi-message>")
+	}
+	if update {
+		parts = append(parts, updateHint)
 	}
 	if needsReply {
 		parts = append(parts, replyHint)
