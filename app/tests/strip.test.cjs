@@ -331,6 +331,55 @@ test('a single scroll to a history window end loads forward without following th
   assert.deepEqual(errors, [])
 })
 
+test('density shrink keeps the top record live and when restoring a saved layout', async t => {
+  const { app, page, launch, cli, dir, seeded, errors } = await fixture(t, 5)
+  const client = await connect(t, dir)
+  const thread = seeded[0].id
+  await history(cli, thread, 40)
+  await row(page, thread).click()
+  const box = pane(page, thread).locator('.transcript')
+  await box.getByText(/第 40 批验证完成/).waitFor()
+  await box.press('Home')
+  await pane(page, thread).locator('.latest').waitFor()
+  await box.evaluate(el => { el.scrollTop = el.scrollHeight / 2 })
+  await settle(page)
+  await page.locator('aside [aria-label=设置]').click()
+  await page.getByRole('button', { name: '宽松' }).click()
+  await page.locator('html[data-density=comfortable]').waitFor()
+  await settle(page)
+  const position = await box.evaluate(el => {
+    const top = el.getBoundingClientRect().top
+    const message = [...el.querySelectorAll('[data-record=user]')].find(r => r.getBoundingClientRect().top >= top)
+    const offset = message.offsetHeight - 6
+    el.scrollTop += message.getBoundingClientRect().top - top + offset
+    return { id: message.dataset.id, offset }
+  })
+  await settle(page)
+  assert.deepEqual(await anchor(box), position)
+  const comfortable = await saved(client, value => value.panes[0].anchor?.id === position.id &&
+    value.panes[0].anchor.offset === position.offset)
+
+  await page.getByRole('button', { name: '紧凑' }).click()
+  await page.locator('html[data-density=compact]').waitFor()
+  await settle(page)
+  const height = await box.locator('[data-id="' + position.id + '"]').evaluate(el => el.offsetHeight)
+  assert.ok(position.offset > height)
+  const expected = { id: position.id, offset: height - 1 }
+  assert.deepEqual(await anchor(box), expected)
+
+  // Restore the same comfortable layout while the app starts in compact mode.
+  await app.close()
+  await client.command('prefs.put', { key: 'layout', value: comfortable })
+  const restarted = await launch()
+  await restarted.locator('html[data-density=compact]').waitFor()
+  const restored = pane(restarted, thread).locator('.transcript')
+  await restored.locator('[data-id="' + position.id + '"]').waitFor()
+  const stored = await saved(client, value => value.panes[0].anchor?.offset !== position.offset)
+  assert.deepEqual(await anchor(restored), expected)
+  assert.deepEqual(stored.panes[0].anchor, { ...comfortable.panes[0].anchor, offset: expected.offset })
+  assert.deepEqual(errors, [])
+})
+
 test('viewport resize while pinned, older record and layout survive an Electron restart', async t => {
   const f = await fixture(t, 8)
   const { page, launch, cli, errors, dir, seeded } = f
