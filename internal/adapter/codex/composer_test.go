@@ -104,21 +104,9 @@ func TestCatalogPages(t *testing.T) {
 	}
 }
 
-func TestTerminalCommands(t *testing.T) {
-	list, err := New(t.TempDir()).(core.Lister).List(t.Context(), core.ListQuery{Kinds: []core.CapabilityKind{core.CapCommand}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := map[string]bool{}
-	for _, c := range list.Items {
-		if seen[c.Name] || c.Kind != core.CapCommand || c.Description == "" || c.Terminal != (c.Name != "review" && c.Name != "compact") {
-			t.Fatal(c)
-		}
-		seen[c.Name] = true
-	}
-	for _, name := range []string{"model", "permissions", "status", "mcp", "exit", "new", "compact", "review", "pwd", "rc", "stop"} {
-		if !seen[name] {
-			t.Fatal("missing", name)
-		}
+func TestCommands(t *testing.T) {
+	list, err := New().(core.Lister).List(t.Context(), core.ListQuery{Kinds: []core.CapabilityKind{core.CapCommand}})
+	if err != nil || len(list.Items) != 2 || list.Items[0].Name != "review" || list.Items[1].Name != "compact" {
+		t.Fatal(list, err)
 	}
 }

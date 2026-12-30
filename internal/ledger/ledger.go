@@ -34,6 +34,7 @@ type Thread struct {
 	ID            core.ThreadID  `json:"id"`
 	Machine       core.MachineID `json:"machine"`
 	Parent        core.ThreadID  `json:"parent,omitempty"`
+	AnsweredTask  core.MessageID `json:"answered_task,omitempty"`
 	Root          core.ThreadID  `json:"root"`
 	Depth         int            `json:"depth"`
 	Name          string         `json:"name"`
@@ -48,11 +49,8 @@ type Thread struct {
 	Cwd           string         `json:"cwd"`
 	State         string         `json:"state"`
 	Loaded        bool           `json:"loaded"`
-	RetryHeld     bool           `json:"retry_held,omitempty"`
-	LoadRequested bool           `json:"load_requested,omitempty"`
 	Problem       string         `json:"problem,omitempty"`
 	Requests      []core.Request `json:"requests,omitempty"`
-	Blocked       bool           `json:"blocked,omitempty"`
 	Held          bool           `json:"held,omitempty"`
 	Wakes         int            `json:"wakes,omitempty"`
 	Paused        bool           `json:"paused,omitempty"`
@@ -70,6 +68,7 @@ type Message struct {
 	ContextSeq   int64          `json:"context_seq,omitempty"`
 	Kind         string         `json:"kind"`
 	NeedsReply   bool           `json:"needs_reply"`
+	BlankNoted   bool           `json:"blank_noted,omitempty"`
 	Urgent       bool           `json:"urgent"`
 	ReplyTo      core.MessageID `json:"reply_to"`
 	WakeGroup    string         `json:"wake_group"`

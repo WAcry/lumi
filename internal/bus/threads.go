@@ -128,7 +128,7 @@ func (b *Bus) AutoArchive() error {
 		keep := map[ID]bool{}
 		for _, t := range c.Threads {
 			idle := t.State == ledger.Idle || t.Parent != "" && t.State == ledger.Stopped
-			attention := t.Blocked || t.Paused || len(t.Requests) > 0 || t.Problem != ""
+			attention := t.Paused || len(t.Requests) > 0 || t.Problem != ""
 			if t.Pinned || !idle || attention || !t.Activity.Before(cutoff) {
 				keep[t.Root] = true
 			}

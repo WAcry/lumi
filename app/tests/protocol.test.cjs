@@ -6,19 +6,19 @@ const { Client } = require('../dist/main/client')
 const { frame, control, Decoder } = require('../dist/main/frames')
 const { hosts, sshArgs, pipeName, attach } = require('../dist/main/transport')
 
-test('arbitrary splits, coalesced frames, binary channels and length limit', () => {
-  const binary = frame(0xdecafbad, Buffer.from([0, 0xff]))
-  assert.equal(binary.toString('hex'), '00000006decafbad00ff')
-  const bytes = Buffer.concat([control({ title: '完成' }), frame(5, Buffer.alloc(0)), binary])
+test('arbitrary splits, coalesced frames, blob channel and length limit', () => {
+  const binary = frame(0xffffffff, Buffer.from([0, 0xff]))
+  assert.equal(binary.toString('hex'), '00000006ffffffff00ff')
+  const bytes = Buffer.concat([control({ title: '完成' }), frame(0xffffffff, Buffer.alloc(0)), binary])
   for (let chunk = 1; chunk <= bytes.length; chunk++) {
     const decoder = new Decoder(), frames = []
     for (let i = 0; i < bytes.length; i += chunk) {
       decoder.push(bytes.subarray(i, i + chunk), (ch, data) => frames.push([ch, data]))
     }
-    assert.deepEqual(frames, [[0, Buffer.from('{"title":"完成"}')], [5, Buffer.alloc(0)], [0xdecafbad, Buffer.from([0, 255])]])
+    assert.deepEqual(frames, [[0, Buffer.from('{"title":"完成"}')], [0xffffffff, Buffer.alloc(0)], [0xffffffff, Buffer.from([0, 255])]])
   }
   assert.equal(frame(0, Buffer.alloc(1048572)).length, 1048580)
-  assert.throws(() => frame(1, Buffer.alloc(1048573)), /1 MiB/)
+  assert.throws(() => frame(0xffffffff, Buffer.alloc(1048573)), /1 MiB/)
   for (const n of [0, 3, 1048577]) {
     const bad = Buffer.alloc(4)
     bad.writeUInt32BE(n)
@@ -27,10 +27,10 @@ test('arbitrary splits, coalesced frames, binary channels and length limit', () 
 })
 
 test('pipe suffix, host list, SSH flags and exact Go release selection', () => {
-  const name = String.raw`\\.\pipe\lumid-David`
-  const path = String.raw`C:\Users\David\.lumi`
-  assert.equal(pipeName(path.toUpperCase(), 'DOMAIN\\David', path), name)
-  assert.equal(pipeName('D:\\Work', 'David', path),
+  const name = String.raw`\\.\pipe\lumid-Alice`
+  const path = String.raw`C:\Users\Alice\.lumi`
+  assert.equal(pipeName(path.toUpperCase(), 'DOMAIN\\Alice', path), name)
+  assert.equal(pipeName('D:\\Work', 'Alice', path),
     name + '-' + require('node:crypto').createHash('sha256').update('d:\\work').digest('hex').slice(0, 16))
   assert.deepEqual(hosts(['', 'box', 'ssh://lumi@127.0.0.1:2222', 'box', '-bad']), ['', 'box', 'ssh://lumi@127.0.0.1:2222'])
   assert.throws(() => sshArgs('-bad'))
@@ -47,7 +47,7 @@ test('pipe suffix, host list, SSH flags and exact Go release selection', () => {
 
 function harness(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const updates = [], sent = [], terminal = []
+  const updates = [], sent = []
   let input, attempts = 0
   const client = new Client(() => {
     attempts++
@@ -56,7 +56,7 @@ function harness(t) {
     const decoder = new Decoder()
     output.on('data', bytes => decoder.push(bytes, (ch, data) => sent.push(ch ? [ch, data] : JSON.parse(data))))
     return { input, output, close() { input.destroy(); output.destroy() } }
-  }, m => updates.push(m), f => terminal.push(f))
+  }, m => updates.push(m))
   t.after(() => client.close())
   const receive = packet => input.write(control(packet))
   const welcome = (id = 'm1') => receive({ t: 'welcome', machine: { id }, protocol: 1 })
@@ -65,7 +65,7 @@ function harness(t) {
   client.start()
   assert.deepEqual(sent[0].protocol, [1, 1])
   assert.equal(sent[0].t, 'hello')
-  return { client, sent, updates, receive, welcome, drop, terminal, bytes: data => input.write(data), attempts: () => attempts }
+  return { client, sent, updates, receive, welcome, drop, attempts: () => attempts }
 }
 
 test('welcome, heartbeat, 30s frame deadline and exponential reconnect', t => {
@@ -103,9 +103,7 @@ test('retry same command and cursor after disconnect, discard incomplete pages',
   const cmd = sent.at(-1)
   assert.equal(cmd.t, 'cmd')
   assert.ok(cmd.id)
-  const terminal = client.command('term.open', { thread: 'a' })
   drop()
-  await assert.rejects(terminal, /断开/)
   t.mock.timers.tick(250)
   welcome()
   assert.deepEqual(sent.slice(-2), [{ t: 'sub', topic: 'index', since: 8, gen: 2 }, cmd])
@@ -184,48 +182,21 @@ test('thread pages, UTF-8 byte offsets, duplicates, final message, gaps and serv
   assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 4 })
 })
 
-test('connection-local binary channels, coalesced reply then paint and local errors', async t => {
-  const { client, sent, terminal, welcome, bytes, receive, drop } = harness(t)
+test('blob uploads replay the same command and binary chunks after reconnect', async t => {
+  const { client, sent, receive, welcome, drop } = harness(t)
   welcome()
-  const data = Buffer.from([0, 255, 27, 91])
-  const open = client.command('term.open', { thread: 'a' }).then(channel => terminal.push({ open: channel }))
-  const id = sent.at(-1).id
-  bytes(Buffer.concat([control({ t: 'res', id, ok: true, result: 3 }), frame(3, data), frame(5, data)]))
-  await open
-  assert.deepEqual(terminal, [{ open: 3 }, { channel: 3, bytes: new Uint8Array(data) }, { channel: 5, bytes: new Uint8Array(data) }])
-  client.input(3, data)
-  assert.deepEqual(sent.at(-1), [3, data])
-  receive({ t: 'error', channel: 3, error: { message: 'overflow' } })
-  await Promise.resolve()
-  assert.deepEqual(terminal.at(-1), { channel: 3, error: 'overflow' })
-  client.input(0, data)
-  client.input(0xffffffff, data)
-  drop()
-  client.input(5, data)
-  t.mock.timers.tick(250)
-  welcome()
-  const reopen = client.command('term.open', { thread: 'a' })
-  assert.notEqual(sent.at(-1).id, id)
-  assert.equal(sent.filter(Array.isArray).length, 1)
-  receive({ t: 'res', id: sent.at(-1).id, ok: true, result: 1 })
-  assert.equal(await reopen, 1)
-})
-
-test('a connection with active terminals waits for a fresh index before reporting online', async t => {
-  const { client, updates, sent, receive, welcome, drop } = harness(t)
-  const snapshot = { t: 'snapshot', topic: 'index', gen: 1, seq: 7, data: { threads: [], inbox: [] } }
-  welcome()
-  receive(snapshot)
-  const open = client.command('term.open', { thread: 'a' })
-  receive({ t: 'res', id: sent.at(-1).id, ok: true, result: 1 })
-  await open
+  const data = new Uint8Array(1 << 20)
+  data.set([0, 255, 1, 2], data.length - 4)
+  const upload = client.upload('image.png', data.buffer)
+  const frames = sent.slice(-3)
+  const [cmd, first, last] = frames
+  assert.equal(cmd.op, 'blob.put')
+  assert.deepEqual(first, [0xffffffff, Buffer.from(data.subarray(0, -4))])
+  assert.deepEqual(last, [0xffffffff, Buffer.from(data.subarray(-4))])
   drop()
   t.mock.timers.tick(250)
   welcome()
-  assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 2 })
-  receive({ ...snapshot, gen: 2, more: true })
-  assert.equal(updates.at(-1).state, 'reconnecting')
-  receive({ ...snapshot, gen: 2 })
-  assert.equal(updates.at(-2).t, 'snapshot')
-  assert.equal(updates.at(-1).state, 'online')
+  assert.deepEqual(sent.slice(-3), frames)
+  receive({ t: 'res', id: cmd.id, ok: true, result: { id: 'blob_1' } })
+  assert.deepEqual(await upload, { id: 'blob_1' })
 })

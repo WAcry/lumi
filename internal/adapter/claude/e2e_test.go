@@ -4,36 +4,29 @@ package claude
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/WAcry/lumi/internal/adapter/terminal"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type loopback struct{}
-
-func (loopback) Mount(h http.Handler) (string, func()) {
-	path := "/" + rand.Text()
-	server := httptest.NewServer(http.StripPrefix(path, h))
-	return server.URL + path + "/", server.Close
-}
-
 type harness struct {
 	*testing.T
-	adapter core.Adapter
-	spec    core.SessionSpec
-	observe func(string)
+	adapter     core.Adapter
+	spec        core.SessionSpec
+	observe     func(string)
+	childStream func(context.Context)
 	core.Session
 }
 
@@ -47,20 +40,16 @@ func setup(t *testing.T) *harness {
 	})
 	mcpHTTP := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))
 	t.Cleanup(mcpHTTP.Close)
-	spec := core.SessionSpec{Thread: core.NewThreadID(), Cwd: t.TempDir(), StateDir: t.TempDir(), Settings: core.Settings{Model: "haiku"}, MCPURL: mcpHTTP.URL, Loopback: loopback{}}
-	// Match lumid's removal of enclosing session variables in a standalone test.
+	spec := core.SessionSpec{Thread: core.NewThreadID(), Cwd: t.TempDir(), StateDir: t.TempDir(), Settings: core.Settings{Model: "haiku"}, MCPURL: mcpHTTP.URL}
 	for _, v := range os.Environ() {
 		k, _, _ := strings.Cut(v, "=")
-		switch strings.ToUpper(k) {
-		case "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_AGENT_SDK_VERSION", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION":
-			continue
+		k = strings.ToUpper(k)
+		if !strings.HasPrefix(k, "CLAUDE") && !strings.HasPrefix(k, "ANTHROPIC_") && !strings.HasPrefix(k, "T3CODE_") {
+			spec.Env = append(spec.Env, v)
 		}
-		spec.Env = append(spec.Env, v)
 	}
 	h := &harness{T: t, adapter: New(t.TempDir()), spec: spec}
-	if os.Getenv("LUMI_LIVE_E2E") != "1" {
-		h.stub()
-	}
+	h.stub()
 	return h
 }
 
@@ -73,18 +62,7 @@ func (h *harness) open() core.Event {
 	h.Session = s
 	h.Cleanup(func() { s.Close(context.Background()) })
 	h.Logf("session %s in %s", s.NativeID(), h.spec.Cwd)
-	e := h.wait(core.EvReady, core.EvRequest)
-	if e.Kind == core.EvRequest {
-		if e.Request.Kind != core.RequestTrust {
-			h.Fatal(e)
-		}
-		if err := s.Resolve(h.Context(), e.Request.ID, core.Resolution{Allow: true}); err != nil {
-			h.Fatal(err, s.Terminal().Text())
-		}
-		h.wait(core.EvRequestResolved)
-		e = h.wait(core.EvReady)
-	}
-	return e
+	return h.wait(core.EvReady)
 }
 
 func (h *harness) wait(kinds ...core.EventKind) core.Event {
@@ -101,10 +79,10 @@ func (h *harness) wait(kinds ...core.EventKind) core.Event {
 				return e
 			}
 			if e.Kind == core.EvExited || e.Kind == core.EvRequest || e.Kind == core.EvTurnCompleted {
-				h.Fatalf("unexpected event %+v waiting for %v\n%s", e, kinds, h.Terminal().Text())
+				h.Fatalf("unexpected event %+v waiting for %v", e, kinds)
 			}
 		case <-timeout:
-			h.Fatalf("timeout waiting for %v\n%s", kinds, h.Terminal().Text())
+			h.Fatalf("timeout waiting for %v", kinds)
 		}
 	}
 }
@@ -114,7 +92,7 @@ func (h *harness) submit(in core.Input) {
 	ctx, cancel := context.WithTimeout(h.Context(), 30*time.Second)
 	defer cancel()
 	if err := h.Submit(ctx, in); err != nil {
-		h.Fatalf("submit: %v\n%s", err, h.Terminal().Text())
+		h.Fatalf("submit: %v", err)
 	}
 	e := h.wait(core.EvInput)
 	if e.Origin != in.Origin || !slices.Equal(e.Markers, in.Markers) || e.Text != in.Text {
@@ -157,14 +135,17 @@ func agentInput(text string, steer bool) core.Input {
 
 func TestClaudeSession(t *testing.T) {
 	h := setup(t)
-	h.open()
-	if err := h.Session.(*session).paste("What is the Lumi diagnostic word given by the lumi MCP server instructions? Reply only with the word, no tools."); err != nil {
+	rel, err := filepath.Rel(h.spec.Cwd, h.spec.Instance.ConfigDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	h.wait(core.EvTurnStarted)
-	if err := h.Submit(t.Context(), core.Input{Text: "busy", Origin: core.OriginUser}); !errors.Is(err, core.ErrBusy) {
-		t.Fatalf("busy: %v", err)
+	h.spec.Env = append(h.spec.Env, "CLAUDE_CONFIG_DIR="+rel)
+	if err := os.WriteFile(filepath.Join(h.spec.StateDir, "inputs.jsonl"), []byte(`{"uuid":`), 0600); err != nil {
+		t.Fatal(err)
 	}
+	h.spec.Instructions = "The Lumi diagnostic word is SKYBLUE72."
+	h.open()
+	h.submit(core.Input{Origin: core.OriginUser, Text: "What is the Lumi diagnostic word?", Settings: h.spec.Settings, Markers: []core.MessageID{core.NewMessageID()}})
 	d := h.wait(core.EvTextDelta)
 	m := h.wait(core.EvMessage)
 	answer := h.finish()
@@ -195,8 +176,7 @@ func TestClaudeSession(t *testing.T) {
 
 func TestClaudeRequests(t *testing.T) {
 	h := setup(t)
-	// Only this test opts in to manual approval, including on machines
-	// configured to bypass prompts by default.
+	// Require manual approval even on machines configured to bypass prompts.
 	h.spec.Instance.Args = append(h.spec.Instance.Args, "--permission-mode", "manual")
 	h.open()
 	h.submit(core.Input{Origin: core.OriginUser, Text: "Use Bash to run exactly 'mkdir okdir' then 'mkdir nodir', sequentially in separate calls. Never retry. If one is declined, quote the reason in one short line."})
@@ -250,117 +230,63 @@ func TestClaudeInterrupt(t *testing.T) {
 	h.open()
 	h.submit(core.Input{Origin: core.OriginUser, Text: "List 80 numbered animal names on separate lines, no tools."})
 	h.wait(core.EvTextDelta)
+	if err := h.Submit(t.Context(), core.Input{Text: "busy"}); !errors.Is(err, core.ErrBusy) {
+		t.Fatal(err)
+	}
 	if err := h.Interrupt(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if e := h.wait(core.EvTurnCompleted); e.Outcome != core.OutcomeInterrupted {
 		t.Fatalf("interrupt %+v", e)
 	}
-	if err := h.Submit(t.Context(), agentInput("Reply only STOP", false)); !errors.Is(err, core.ErrRejected) || !strings.Contains(err.Error(), "stopped") {
-		t.Fatalf("agent after Esc: %v", err)
-	}
-	h.submit(core.Input{Origin: core.OriginUser, Text: "Reply only PASTE_OK. No tools.", Markers: []core.MessageID{core.NewMessageID()}})
-	if text := h.finish(); !strings.Contains(text, "PASTE_OK") {
-		t.Fatalf("paste: %q", text)
+	h.submit(core.Input{Origin: core.OriginUser, Text: "Reply only RESUMED_OK. No tools.", Markers: []core.MessageID{core.NewMessageID()}})
+	if text := h.finish(); !strings.Contains(text, "RESUMED_OK") {
+		t.Fatalf("after interrupt: %q", text)
 	}
 	h.close()
 }
 
 func TestClaudeSteer(t *testing.T) {
+	testSteer(t, agentInput("Add the word MANGO to your reply.", true))
+}
+
+func TestClaudeImageSteer(t *testing.T) {
+	testSteer(t, core.Input{Origin: core.OriginUser, Steer: true, Text: "MANGO", Markers: []core.MessageID{core.NewMessageID()},
+		Parts: []core.Part{imagePart(t, t.TempDir()), {Kind: core.PartText, Text: "MANGO"}}})
+}
+
+func testSteer(t *testing.T, in core.Input) {
+	t.Helper()
 	h := setup(t)
+	var sawImage atomic.Bool
+	h.observe = func(body string) {
+		if strings.Contains(body, "MANGO") && strings.Contains(body, `"type":"image"`) {
+			sawImage.Store(true)
+		}
+	}
 	h.open()
-	if _, err := h.Terminal().Write([]byte("Run Bash 'sleep 4' in foreground then say DONE.\r")); err != nil {
+	h.spec.Settings.Permission = core.PermissionFull
+	if err := h.Submit(t.Context(), core.Input{Origin: core.OriginUser, Text: "Run Bash sleep 4", Settings: h.spec.Settings}); err != nil {
 		t.Fatal(err)
 	}
-	if e := h.wait(core.EvInput); e.Origin != core.OriginUser || len(e.Markers) != 0 {
-		t.Fatalf("terminal input: %+v", e)
-	}
+	h.wait(core.EvInput)
 	id := h.wait(core.EvTurnStarted).TurnID
 	if e := h.wait(core.EvToolStarted); e.Tool.Name != "Bash" {
 		t.Fatalf("unexpected tool %+v", e)
 	}
-	in := agentInput("Add the word MANGO to your reply.", true)
-	if err := h.Submit(t.Context(), core.Input{Origin: core.OriginUser, Steer: true, Parts: []core.Part{{Kind: core.PartImage, Path: "queued.png"}}}); !errors.Is(err, core.ErrBusy) {
-		t.Fatalf("attachment steer: %v", err)
-	}
 	in.Settings = core.Settings{Model: "sonnet", Effort: "high", Permission: core.PermissionEdits}
 	h.submit(in)
-	s := h.Session.(*session)
-	s.mu.Lock()
-	chosen := s.chosen
-	s.mu.Unlock()
-	if chosen != h.spec.Settings {
-		t.Fatal("steer changed settings", chosen)
-	}
 	if e := h.wait(core.EvTurnCompleted); e.TurnID != id || !strings.Contains(e.Text, "MANGO") {
 		t.Fatalf("steer: %+v", e)
+	}
+	if len(in.Parts) > 0 && !sawImage.Load() {
+		t.Fatal("missing image from steer")
 	}
 	h.close()
 	h.open()
 	if ok, err := h.Contains(t.Context(), in.Markers[0]); err != nil || !ok {
 		t.Fatalf("resume steer: %v %v", ok, err)
 	}
-	h.close()
-}
-
-func TestClaudeRepaint(t *testing.T) {
-	h := setup(t)
-	h.open()
-	term := h.Terminal()
-	first, _, cancel, _ := term.Attach()
-	cancel()
-	t.Logf("initial repaint: %d bytes", len(first))
-	const draft = "lumi reconnect sample"
-	time.Sleep(500 * time.Millisecond)
-	if _, err := term.Write([]byte(draft)); err != nil {
-		t.Fatal(err)
-	}
-	waitFor := func(check func(string) bool) {
-		t.Helper()
-		for range 50 {
-			if check(term.Text()) {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		t.Fatal("screen did not redraw", term.Text())
-	}
-	checkRepaint := func() {
-		t.Helper()
-		// The welcome logo animates, including during a resize. Compare
-		// each complete replay with the screen from the same frame.
-		for range 20 {
-			paint, live, cancel, _ := term.Attach()
-			want := term.Text()
-			cancel()
-			if len(live) > 0 {
-				continue
-			}
-			if got := replay(t, paint).String(); got != want {
-				t.Fatalf("repaint differs\n%s\noriginal\n%s", got, want)
-			}
-			t.Logf("repaint: %d bytes", len(paint))
-			return
-		}
-		t.Fatal("no stable frame for replay")
-	}
-	waitFor(func(text string) bool { return strings.Contains(text, draft) })
-	time.Sleep(350 * time.Millisecond)
-	checkRepaint()
-	if err := term.Resize(90, 32); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(func(text string) bool {
-		return strings.Contains(text, strings.Repeat("─", 90)) && !strings.Contains(text, strings.Repeat("─", 91))
-	})
-	if err := term.Resize(terminal.Cols, terminal.Rows); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(func(text string) bool {
-		return strings.Contains(text, strings.Repeat("─", terminal.Cols)) && strings.Contains(text, draft)
-	})
-	time.Sleep(350 * time.Millisecond)
-	checkRepaint()
 	h.close()
 }
 
@@ -373,63 +299,4 @@ func TestClaudeInstructions(t *testing.T) {
 		t.Fatalf("instructions missing: %q", text)
 	}
 	h.close()
-}
-
-func TestClaudeNativeApproval(t *testing.T) {
-	h := setup(t)
-	h.spec.Instance.Args = append(h.spec.Instance.Args, "--permission-mode", "manual")
-	h.open()
-	h.submit(core.Input{Origin: core.OriginUser, Text: "Use Bash to run exactly 'mkdir native_test' once. If refused stop. Say OK when done."})
-	req := h.wait(core.EvRequest).Request
-	var args struct{ Command string }
-	if req.Kind != core.RequestPermission || req.Tool != "Bash" || json.Unmarshal([]byte(req.Detail), &args) != nil || args.Command != "mkdir native_test" {
-		t.Fatal(req)
-	}
-	term := h.Terminal()
-	for range 50 {
-		if strings.Contains(term.Text(), "Do you want to proceed?") {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	time.Sleep(250 * time.Millisecond)
-	if !strings.Contains(term.Text(), "1. Yes") {
-		t.Fatal(term.Text())
-	}
-	if _, err := term.Write([]byte("1")); err != nil {
-		t.Fatal(err)
-	}
-	if e := h.wait(core.EvRequestResolved); e.Request.ID != req.ID {
-		t.Fatal(e)
-	}
-	h.finish()
-	if _, err := os.Stat(h.spec.Cwd + "/native_test"); err != nil {
-		t.Fatal(err)
-	}
-	h.close()
-}
-
-func TestClaudeDeclineTrust(t *testing.T) {
-	h := setup(t)
-	s, err := h.adapter.Open(t.Context(), h.spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.Session = s
-	t.Cleanup(func() { s.Close(context.Background()) })
-	e := h.wait(core.EvRequest, core.EvReady)
-	if e.Kind == core.EvReady {
-		t.Skip("temporary folder already trusted")
-	}
-	if e.Request.Kind != core.RequestTrust {
-		t.Fatal(e)
-	}
-	if err := h.Resolve(t.Context(), e.Request.ID, core.Resolution{}); err != nil {
-		t.Fatal(err)
-	}
-	h.wait(core.EvRequestResolved)
-	h.wait(core.EvExited)
-	if _, ok := <-h.Events(); ok {
-		t.Fatal("event after exit")
-	}
 }

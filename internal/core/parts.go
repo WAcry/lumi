@@ -74,8 +74,6 @@ type Capability struct {
 	DefaultEffort string `json:"defaultEffort,omitempty"`
 	// Default: the model, effort or permission in effect when Lumi sets none.
 	Default bool `json:"default,omitempty"`
-	// Terminal: a command that only works in the native terminal.
-	Terminal bool `json:"terminal,omitempty"`
 }
 
 type CapabilityKind string
@@ -91,8 +89,7 @@ const (
 
 // Lister is implemented by adapters that can list capabilities. Without a
 // session it lists what is known before a thread starts. With a live session
-// it may add what only a running harness knows, such as MCP tools. A listing
-// never starts a second copy of a user's MCP servers.
+// it may add what only a running harness knows, such as MCP tools.
 type Lister interface {
 	List(ctx context.Context, q ListQuery) (Listing, error)
 }

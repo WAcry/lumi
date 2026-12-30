@@ -3,8 +3,7 @@
 Both directions use the same byte stream. A frame begins with a big-endian
 uint32 length (4 to 1048576 inclusive, excluding itself), then a big-endian
 uint32 channel and the payload. Channel 0 carries UTF-8 JSON, one object per
-frame. Channel 4294967295 carries image uploads. Other nonzero channels carry
-terminal bytes. Ignore unknown fields.
+frame. Channel 4294967295 carries image uploads. All other channels are reserved. Ignore unknown fields.
 
 Send `{"t":"hello","protocol":[1,1],"client":"lumid-cli/0.1.0","device":"name"}`.
 The range is inclusive. Expect `{"t":"welcome","protocol":1,"server":"0.1.0","machine":{"id":"…","name":"…","os":"…","arch":"…"}}`
@@ -18,8 +17,7 @@ a frame. Show unknown status until reconnected.
 Send `{"t":"cmd","id":"unique","op":"thread.send","args":{"to":"thr_…","message":"hello"}}`.
 Receive `{"t":"res","id":"unique","ok":true,"result":"msg_…"}` or `ok:false` and an
 `error` object as above. Responses may arrive out of order. Match them by id.
-Retry mutations with the same id and arguments within 24 hours. Terminal
-commands, subscriptions, `thread.page`, `thread.around`, `search`, `caps.list`, `fs.search`,
+Retry mutations with the same id and arguments within 24 hours. Subscriptions, `thread.page`, `thread.around`, `search`, `caps.list`, `fs.search`,
 `draft.get`, `prefs.get` and `config.get` bypass the command cache.
 
 | op | args | result |
@@ -38,7 +36,6 @@ commands, subscriptions, `thread.page`, `thread.around`, `search`, `caps.list`, 
 | search | query, optional thread, cursor, limit | hits, cursor? |
 | thread.interrupt | thread, turn (the number observed in the snapshot or summary) | true |
 | budget.reset | thread | true |
-| thread.load | thread | true (accepted by scheduler) |
 | thread.stop | thread, optional reason | true |
 | request.resolve | request (full inbox id), resolution {allow, message?, answers?} | true |
 | caps.list | instance and cwd, or thread, optional kinds and server | items, partial? |
@@ -48,15 +45,10 @@ commands, subscriptions, `thread.page`, `thread.around`, `search`, `caps.list`, 
 | draft.put | thread, parts | true |
 | prefs.get | key | JSON value, initially null |
 | prefs.put | key, value | true |
-| term.open | thread | channel number |
-| term.resize | channel, cols, rows | true |
-| term.close | channel | true |
 
 Each question has a required `id`. `resolution.answers` maps it to the answer.
 Codex keeps native ids. Claude uses the zero-based index as a string.
 The CLI can also supply top-level `answers` as an ordered string array.
-A successful trust decision immediately removes the inbox entry. Session
-readiness still comes from the adapter.
 
 On the thread topic, `request.resolved` identifies the original request by
 `request.id`. Its optional `resolution` object contains `allow` (including
@@ -92,11 +84,9 @@ advance the ledger cursor. Obtain current status on every connection.
 ### Composer and settings
 
 `status.instances` lists the available harness instances in id order, including
-built-ins, as `{id, harness, name?, color?, terminal}`. `status.default` is the default
+built-ins, as `{id, harness, name?, color?}`. `status.default` is the default
 instance id. Launch arguments, environment and other private configuration
-are never included. `terminal` is a boolean. Claude and Codex always provide a native
-terminal. Fake instances opt into an echo-only terminal with `fakeTerminal:true`
-when running the test daemon with `LUMI_FAKE=1`.
+are never included.
 
 People can supply a `parts` array in place of a task or message. Each element
 has a `kind` and the fields below. The rendered text concatenates parts exactly
@@ -118,16 +108,17 @@ The rendered message and the stored parts array each have a 256 KiB limit.
 For user submissions, the `input` event carries the original parts with resolved
 paths, plain `text` and message ids in `markers`. Agent and Lumi inputs carry
 each message in `delivered`. Agent tools accept text only. `urgent:true`
-requests steering during a running turn. Claude input containing files or
-images waits for the idle prompt.
+requests steering during a running turn, including messages with images.
+Claude sends image bytes as base64 content blocks, paths as text, skills and
+commands as `/name args` and MCP tools as `mcp__server__tool`.
 
 `thread.configure` patches the selected `settings`, for example
 `{"thread":"thr_…","settings":{"model":"echo-plus","effort":"high","permission":"edits"}}`.
 Omitted fields retain their values. Set a string to `""` to use the harness
 default. Permission presets are `ask`, `edits`, `auto` and `full`. Changes apply
 on the next turn. `ready` and `turn.started` events may carry the actual
-`settings` reported by the adapter. A `settings` event carries changes
-reported by another Codex client. The index reflects these updates and
+`settings` reported by the adapter. The adapter reports native settings
+changes in a `settings` event. The index reflects these updates and
 preserves any pending selection for the next delivery.
 
 ### Discovery and storage
@@ -137,14 +128,15 @@ and current session if loaded. Listing never loads a thread. `kinds` filters
 by `model`, `permission`, `skill`, `command`, `server` or `tool`. Omit it to ask
 for all kinds. `server` restricts tools to one MCP server. Items have `kind`,
 `name` and optional `server`, `path`, `description`, `scope`, `efforts`,
-`defaultEffort`, `default` and `terminal`. `partial:true` means some data is
+`defaultEffort` and `default`. `partial:true` means some data is
 unavailable. An adapter without a lister returns `items:[]` and `partial:true`.
-Results are cached per daemon, instance, cwd,
-session and filters for 30 seconds. Changes to the daemon, user or project
-configuration files invalidate cached listings. A command with `terminal:true`
-opens the terminal and pre-fills `/name` without Enter. Codex `compact` and
-`review` use dedicated RPCs. The TUI decides which other commands are
-available for the current platform, account and features.
+Claude reads the loaded session's `initialize` reply and asks `mcp_status` for
+live servers and tools. A cold lookup starts a short-lived CLI for `initialize`
+only. Concurrent queries share that reply for 30 seconds per instance and cwd.
+Claude filters commands using the last exclusions reported by that CLI version.
+Codex exposes `compact` and `review` through dedicated RPCs. Its listings are
+cached for 30 seconds per instance, cwd, session and filter. Relevant
+configuration changes invalidate this cache.
 
 `fs.search` matches a case-insensitive subsequence of each relative path.
 Paths use forward slashes and `type` is `file` or `directory`. The default
@@ -211,15 +203,14 @@ unselected setting show the corresponding effective value.
 
 `loaded` reports whether lumid has a native session for the thread. It can
 be true before startup finishes. An idle thread with `loaded:false` still
-has its full history. Sending input or requesting `thread.load` resumes the
+has its full history. Sending input resumes the
 saved native ID, waiting for any previous shutdown to finish. Reading,
 subscribing and pinning in the sidebar do not keep sessions loaded.
 
 After 120 eligible idle seconds by default, the scheduler publishes an
 `unloaded` thread event and updates the index. This event needs no display,
 does not advance `activity` and leaves archived threads archived. Pending
-requests, blocked input, queued or active work, deliverable messages, open
-terminal channels and background work defer the countdown. After four hours
+requests, queued or active work, deliverable messages and background work defer the countdown. After four hours
 without session events, background work alone stops deferring it.
 
 `thread.archive` affects the selected subtree. New messages and durable
@@ -234,7 +225,7 @@ messages and requests keep the tree visible.
 `search` covers all threads on this machine, including archived and stopped
 threads. Supply `thread` to search just that conversation. Each hit is
 `{thread, seq, message?, role, sender?, at, snippet}`. The sequence identifies
-the event in the receiving thread. Roles are `user` (including native input),
+the event in the receiving thread. Roles are `user`,
 `assistant` (each completed message, including interim messages) and `agent`
 (one hit per delivered message from another thread). An agent hit carries
 the sending thread in `sender` and the Lumi message id in `message`. User
@@ -283,39 +274,3 @@ At the start of history the result is `{"first":0,"seq":0,"events":[]}`.
 UTF-8 text, coalesced for about 25 ms. Append at the matching byte length, ignore
 earlier offsets. The final message event replaces the partial text. On a gap or
 `{"t":"reset","topic":"…","gen":4}` discard local state and subscribe without a cursor.
-
-## Terminals
-
-For an unloaded session send `thread.load {thread}`. It queues startup under
-the same per-tree concurrency limit as delivery. It never supplies input,
-increments a turn or spends the wake budget. Repeat calls are harmless. A
-successful response means accepted. Follow the index through queued and
-starting to loaded and idle (or running if other work arrived). Startup
-requests may need approval first. Stopped threads stay stopped. Loading
-a failed session does not authorize a retry of pending input. Such delivery
-still waits for explicit user input.
-
-`term.open {thread}` returns a connection-local channel. If it races an
-unload and returns `session not loaded`, request `thread.load`, wait for
-startup and open again. Each channel keeps the session loaded until closed
-or disconnected. Idle timing starts anew when the last channel across all
-connections closes and the session is otherwise eligible. Use
-`term.resize {channel,cols,rows}` after fitting and `term.close {channel}` to
-release it. Terminal output starts with a full repaint. Send raw keystrokes on the same
-channel. Over 256 KiB of backlog triggers a repaint. Terminal operations are
-scoped to the connection and never deduplicated. Open a new channel with a
-new command id after reconnecting. A full input queue closes only that channel
-and sends a control frame with `t:"error"`, `channel` and an `error` object.
-
-The first viewer of a Codex session starts a native TUI connected to the
-same private app-server and thread as the conversation. Viewers share the
-PTY. Closing the last channel stops the TUI. The session can then idle out.
-An independent TUI exit ends each channel with
-`{"t":"error","channel":1,"error":{"code":"terminal","message":"terminal exited","layer":"adapter"}}`.
-Open a fresh channel to start another TUI. A launch error fails `term.open`.
-A repaint restores the visible screen, not the entire scrollback.
-
-Claude's PTY stays alive until the session ends. Native session changes produce
-a notice and update the persisted resume ID. A clean idle exit unloads the
-session. Send new input or use `thread.load` to resume. The fake terminal
-accepts `/exit` followed by Enter to simulate a TUI exit without unloading.

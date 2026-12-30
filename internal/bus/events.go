@@ -51,13 +51,6 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			t.NativeID = l.session.NativeID()
 			p.ready = true
 			p.nativeBusy = false
-			if t.LoadRequested {
-				t.LoadRequested = false
-				if t.State == ledger.Starting {
-					t.State = ledger.Idle
-				}
-			}
-			t.Blocked = false
 		case core.EvSettings:
 			// Preserve explicit choices queued for the next delivery.
 			if next := e.Settings; next != nil {
@@ -74,13 +67,12 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 				t.Effective = *next
 			}
 		case core.EvState:
-			t.Blocked = e.State == core.StateBlocked
 			p.nativeBusy = e.State == core.StateBusy
 		case core.EvTurnStarted:
-			t.LoadRequested = false
 			t.State = ledger.Running
 			t.Turn++
 			p.active = true
+			p.repliedToParent = false
 		case core.EvRequest:
 			if e.Request != nil {
 				t.Requests = append(slices.Clone(t.Requests), *e.Request)
@@ -96,25 +88,11 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 					c.ack(i, &e)
 				}
 			}
-			if len(e.Delivered) > 0 {
-				if t.ID == t.Root {
-					t.Wakes++
-				} else {
-					root := c.Threads[t.Root]
-					root.Wakes++
-					c.Threads[t.Root] = root
-				}
-			}
 			if e.Origin == core.OriginUser {
 				t.Held = false
-				if len(e.Markers) == 0 {
-					c.grant(User, id, e.Text)
-					c.userInput(&t)
-				}
 			}
 		case core.EvTurnCompleted:
 			t.State = ledger.Idle
-			t.Blocked = false
 			p.active = false
 			p.nativeBusy = false
 			switch e.Outcome {
@@ -129,10 +107,15 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			}
 			unread, _ := c.batch(t)
 			p.flush = len(unread) > 0 && (c.Pending[unread[0]].From == User || c.Threads[t.Root].Wakes < b.cfg.Budget)
-			c.complete(id, e, p.flush)
 		}
 		c.record(id, e)
 		c.Threads[id] = t
+		if e.Kind == core.EvInput && len(e.Delivered) > 0 {
+			c.chargeWake(t.Root)
+		}
+		if e.Kind == core.EvTurnCompleted {
+			c.complete(t, e, p)
+		}
 	})
 }
 
@@ -146,33 +129,6 @@ func (b *Bus) Interrupt(ctx context.Context, id ID, turn int) error {
 	s := l.session
 	b.mu.Unlock()
 	return s.Interrupt(ctx)
-}
-
-// Terminal reserves the current session before Attach can race an unload.
-// Each channel releases its own reservation, including on a failed Attach.
-func (b *Bus) Terminal(id ID) (core.Terminal, func(), error) {
-	b.mu.Lock()
-	l := b.live[id]
-	if b.ctx.Err() != nil || l == nil || l.session == nil {
-		b.mu.Unlock()
-		return nil, nil, errors.New("session not loaded")
-	}
-	l.terminals++
-	l.idleSince = time.Time{}
-	b.mu.Unlock()
-	release := func() {
-		b.apply(func(c *change) {
-			if b.live[id] == l {
-				l.terminals--
-			}
-		})
-	}
-	term := l.session.Terminal()
-	if term == nil {
-		release()
-		return nil, nil, errors.New("session has no terminal")
-	}
-	return term, release, nil
 }
 
 // Native request ids are only unique within their own session.
@@ -208,17 +164,6 @@ func (b *Bus) Resolve(ctx context.Context, key string, r core.Resolution, answer
 		b.mu.Lock()
 		delete(l.resolving, qid)
 		b.mu.Unlock()
-	} else if q.Kind == core.RequestTrust {
-		// Approval dismisses the startup dialog. Native readiness (and its
-		// request.resolved event) can arrive much later.
-		return b.update(func(c *change) error {
-			if b.live[id] == l && l.resolving[qid] {
-				t := c.Threads[id]
-				t.Requests = slices.DeleteFunc(slices.Clone(t.Requests), func(q core.Request) bool { return q.ID == qid })
-				c.Threads[id] = t
-			}
-			return nil
-		})
 	}
 	return err
 }

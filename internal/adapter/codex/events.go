@@ -16,21 +16,28 @@ import (
 type wireError struct{ Message string }
 
 type turn struct {
-	ID, Status string
-	Items      []item
-	Error      wireError
+	ID, Status, RootTurnID string
+	Items                  []item
+	Error                  wireError
 }
 
 // A subset of the v2 ThreadItem union. Content, Output and Result have
 // different shapes depending on the item type.
 type item struct {
 	Type, ID, Status, Text    string
+	Phase                     string
 	ClientID, Namespace, Kind string
+	AgentThreadID, AgentPath  string
+	ReceiverThreadIDs         []string
 	Content, Output, Result   json.RawMessage
 	Command, AggregatedOutput string
 	Changes                   []struct{ Path string }
 	Server, Tool, Query, Path string
 	Error                     wireError
+}
+
+func (it item) finalAnswer() bool {
+	return it.Type == "agentMessage" && (it.Phase == "" || it.Phase == "final_answer") && strings.TrimSpace(it.Text) != ""
 }
 
 func (it item) delegation() (string, bool) {
@@ -114,28 +121,144 @@ func (i *instance) dispatch(msg packet) {
 			s.usage.Limits = limits(n.RateLimits.Primary, n.RateLimits.Secondary)
 			s.usageEvent("", true)
 		}
-	} else if s := i.sessions[n.ThreadID]; s != nil {
-		s.notify(msg.Method, n)
+	} else if s := i.owner(n.ThreadID, n.Turn.RootTurnID); s != nil {
+		if msg.Method == "item/started" || msg.Method == "item/completed" {
+			s.observeChild(n.Item, msg.Method == "item/completed")
+		}
+		if s.NativeID() == n.ThreadID {
+			s.notify(msg.Method, n)
+		} else {
+			s.childEvent(msg.Method, n)
+		}
 	}
+}
+
+// Preserve wire order for this session. The instance loop still owns
+// sibling traffic and the parent's thread/closed (which would call exit).
+func (s *session) drain(p *process) {
+	p.queue = slices.DeleteFunc(p.queue, func(msg packet) bool {
+		var n struct {
+			ThreadID string
+			Turn     struct{ RootTurnID string }
+		}
+		if json.Unmarshal(msg.Params, &n) != nil || n.ThreadID == "" ||
+			msg.Method == "thread/closed" && n.ThreadID == s.NativeID() ||
+			s.instance.owner(n.ThreadID, n.Turn.RootTurnID) != s {
+			return false
+		}
+		s.instance.dispatch(msg)
+		return true
+	})
+}
+
+// App-server attaches us to every native thread. Follow-up and nested turns
+// carry the root turn ID, while approval requests carry only the child ID.
+func (i *instance) owner(thread, rootTurn string) *session {
+	if s := i.sessions[thread]; s != nil {
+		return s
+	}
+	for _, s := range i.sessions {
+		if _, ok := s.children[thread]; ok || rootTurn != "" && s.latestTurn == rootTurn {
+			return s
+		}
+	}
+	return nil
+}
+
+type childTurn struct {
+	id     string // empty until turn/started, retained after completion
+	active bool
+}
+
+// A spawn can arrive before the first turn, or even after it finished.
+// Only a new native thread needs a startup placeholder.
+func (s *session) observeChild(it item, done bool) {
+	register := func(id string, spawning bool) {
+		if _, known := s.children[id]; id != "" && !known && id != s.NativeID() {
+			s.children[id] = childTurn{active: spawning}
+			s.childChanged()
+		}
+	}
+	switch it.Type {
+	case "subAgentActivity":
+		if it.Kind == "interacted" || it.Kind == "started" && !done {
+			register(it.AgentThreadID, it.Kind == "started")
+		}
+	case "collabAgentToolCall":
+		if done && (it.Tool == "spawnAgent" || it.Tool == "resumeAgent") {
+			for _, id := range it.ReceiverThreadIDs {
+				register(id, it.Tool == "spawnAgent")
+			}
+		}
+	}
+}
+
+func (s *session) childEvent(method string, n notification) {
+	switch method {
+	case "turn/started":
+		s.children[n.ThreadID] = childTurn{id: n.Turn.ID, active: true}
+		s.childChanged()
+	case "serverRequest/resolved":
+		s.resolved(string(n.RequestID), nil)
+	case "turn/completed":
+		s.endChild(n.ThreadID, n.Turn.ID)
+	case "thread/closed", "thread/status/changed":
+		if method == "thread/closed" || n.Status.Type == "notLoaded" {
+			s.clearRequests(n.ThreadID)
+			delete(s.children, n.ThreadID)
+			s.childChanged()
+		} else if n.Status.Type == "systemError" {
+			s.endChild(n.ThreadID, "")
+		}
+	}
+}
+
+func (s *session) endChild(thread, turn string) {
+	child := s.children[thread]
+	if turn == "" {
+		s.clearRequests(thread)
+	} else {
+		s.clearRequests(thread, turn)
+		if child.id != "" && child.id != turn {
+			return
+		}
+		child.id = turn
+	}
+	child.active = false
+	s.children[thread] = child
+	s.childChanged()
+}
+
+func (s *session) childChanged() {
+	// Child turns have no corresponding tool event to recheck idle unload.
+	if s.updateBusy() && s.currentTurn() == "" {
+		s.emit(core.Event{Kind: core.EvBackground})
+	}
+}
+
+func (s *session) updateBusy() bool {
+	busy := len(s.commands) != 0
+	for _, child := range s.children {
+		if child.active {
+			busy = true
+			break
+		}
+	}
+	return s.background.Swap(busy) != busy
+}
+
+func (s *session) currentTurn() string {
+	if _, open := s.finals[s.latestTurn]; open {
+		return s.latestTurn
+	}
+	return ""
 }
 
 func (s *session) notify(method string, n notification) {
 	e := core.Event{TurnID: n.TurnID, ItemID: n.ItemID}
-	// turn/started has an empty items array. For an unclaimed turn the
-	// first item distinguishes a TUI message from an autonomous goal.
-	if s.pendingStart {
-		switch method {
-		case "item/started", "item/completed":
-			if n.TurnID == s.turn {
-				s.beginTurn(n.Item)
-			}
-		case "item/agentMessage/delta", "turn/completed", "error":
-			s.beginTurn(item{})
-		}
-	}
 	switch method {
 	case "item/commandExecution/outputDelta", "item/commandExecution/terminalInteraction":
-		if s.turn == "" && s.commands[n.ItemID] {
+		if s.currentTurn() == "" && s.commands[n.ItemID] {
 			s.emit(core.Event{Kind: core.EvBackground})
 		}
 		return
@@ -148,13 +271,20 @@ func (s *session) notify(method string, n notification) {
 			s.reviewID = n.Turn.ID
 			return
 		}
-		s.turn = n.Turn.ID
-		s.pendingStart = true
+		id := n.Turn.ID
+		s.latestTurn, s.finals[id] = id, ""
+		origin := core.OriginSelf
+		for _, sub := range s.inputs {
+			if sub.turn == id || (sub.command && sub.turn == "") {
+				origin = sub.Origin
+				break
+			}
+		}
+		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: id, Origin: origin})
 		for k, sub := range s.inputs {
-			if !sub.command || (sub.turn != "" && sub.turn != s.turn) {
+			if !sub.command || (sub.turn != "" && sub.turn != id) {
 				continue
 			}
-			s.beginTurn(item{})
 			s.inputs = slices.Delete(s.inputs, k, k+1)
 			for _, id := range sub.Markers {
 				if err := os.WriteFile(s.receipt(id), []byte("confirmed"), 0600); err != nil {
@@ -162,18 +292,27 @@ func (s *session) notify(method string, n notification) {
 					return
 				}
 			}
-			s.emit(core.Event{Kind: core.EvInput, Origin: sub.Origin, Text: sub.Text, Markers: sub.Markers, TurnID: s.turn})
+			s.emit(core.Event{Kind: core.EvInput, Origin: sub.Origin, Text: sub.Text, Markers: sub.Markers, TurnID: id})
 			sub.ack <- nil
 			return
 		}
-		if len(n.Turn.Items) > 0 {
-			s.beginTurn(n.Turn.Items[0])
-		}
 		return
 	case "turn/completed":
-		e.Kind, e.TurnID, e.Text, e.Error = core.EvTurnCompleted, n.Turn.ID, s.last, n.Turn.Error.Message
+		id := n.Turn.ID
+		if id == "" {
+			return
+		}
+		text, open := s.finals[id]
+		delete(s.finals, id)
+		s.failInputs(id, errors.New("codex turn ended before input was confirmed"))
+		// A terminal event can trail even the next turn's completion.
+		if !open || id != s.latestTurn {
+			s.clearRequests(s.NativeID(), id)
+			return
+		}
+		e.Kind, e.TurnID, e.Text, e.Error = core.EvTurnCompleted, id, text, n.Turn.Error.Message
 		for _, it := range n.Turn.Items {
-			if it.Type == "agentMessage" {
+			if it.finalAnswer() {
 				e.Text = it.Text
 			}
 		}
@@ -185,14 +324,17 @@ func (s *session) notify(method string, n notification) {
 		default:
 			e.Outcome = core.OutcomeFailed
 		}
-		s.reset(e.TurnID, errors.New("codex turn ended before input was confirmed"))
+		s.clearRequests(s.NativeID(), id, s.reviewID)
+		s.reset()
+		s.emit(e)
+		return
 	case "item/agentMessage/delta":
 		e.Kind, e.Text, e.Offset = core.EvTextDelta, n.Delta, s.offsets[n.ItemID]
 		s.offsets[n.ItemID] += len(n.Delta)
 	case "item/started", "item/completed":
 		it := n.Item
-		// 0.180 starts the outer review with this item, even for a TUI
-		// review. Keep its ID for the ledger through turn/completed.
+		// 0.180 starts the outer review with this item. Keep its ID
+		// for the ledger through turn/completed.
 		if it.Type == "enteredReviewMode" && method == "item/started" {
 			s.notify("turn/started", notification{Turn: turn{ID: n.TurnID, Items: []item{it}}})
 			s.reviewID = n.TurnID
@@ -200,7 +342,7 @@ func (s *session) notify(method string, n notification) {
 		}
 		e.ItemID = it.ID
 		done := method == "item/completed"
-		// Unified exec can complete a PTY long after its turn ended. Match
+		// Unified exec can finish a command long after its turn ended. Match
 		// by call ID, even if another turn has since started.
 		if it.Type == "commandExecution" && it.ID != "" {
 			if done {
@@ -211,7 +353,7 @@ func (s *session) notify(method string, n notification) {
 				}
 				s.commands[it.ID] = true
 			}
-			s.background.Store(len(s.commands) != 0)
+			s.updateBusy()
 		}
 		switch {
 		case done && (it.Type == "userMessage" || it.Type == "functionCallOutput"):
@@ -219,7 +361,10 @@ func (s *session) notify(method string, n notification) {
 			return
 		case done && it.Type == "agentMessage":
 			delete(s.offsets, it.ID)
-			e.Kind, e.Text, s.last = core.EvMessage, it.Text, it.Text
+			e.Kind, e.Text = core.EvMessage, it.Text
+			if _, open := s.finals[n.TurnID]; open && it.finalAnswer() {
+				s.finals[n.TurnID] = it.Text
+			}
 		case done && it.Type == "contextCompaction":
 			e.Kind = core.EvCompacted
 		default:
@@ -267,61 +412,6 @@ func (s *session) notify(method string, n notification) {
 	s.emit(e)
 }
 
-func (s *session) beginTurn(it item) {
-	if !s.pendingStart {
-		return
-	}
-	s.pendingStart = false
-	// A concurrent Lumi steer can share the TUI turn id. Only the
-	// client message id establishes ownership of a userMessage.
-	for _, sub := range s.inputs {
-		if sub.turn != s.turn && !(sub.command && sub.turn == "") {
-			continue
-		}
-		if it.Type == "userMessage" && (sub.Origin != core.OriginUser || sub.clientID != it.ClientID) {
-			continue
-		}
-		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: sub.Origin})
-		return // item/completed confirms Lumi deliveries.
-	}
-	if it.Type != "userMessage" {
-		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: core.OriginSelf})
-		return
-	}
-	s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: s.turn, Origin: core.OriginUser})
-	s.native(it)
-}
-
-// native records a person's message typed in another client, such as the
-// Codex TUI, once per item id. It may open a turn or steer a running one.
-func (s *session) native(it item) {
-	if it.ID == "" || s.seen[it.ID] {
-		return
-	}
-	var parts []struct{ Type, Text string }
-	if json.Unmarshal(it.Content, &parts) != nil {
-		return
-	}
-	var text []string
-	for _, part := range parts {
-		if part.Type == "text" {
-			text = append(text, part.Text)
-		}
-	}
-	s.mark(it.ID)
-	s.emit(core.Event{Kind: core.EvInput, TurnID: s.turn, ItemID: it.ID, Origin: core.OriginUser, Text: strings.Join(text, "\n")})
-}
-
-func (s *session) mark(id string) {
-	if id == "" {
-		return
-	}
-	if s.seen == nil {
-		s.seen = make(map[string]bool)
-	}
-	s.seen[id] = true
-}
-
 func (s *session) confirm(e core.Event, it item) {
 	text, delegation := it.delegation()
 	for k, sub := range s.inputs {
@@ -336,24 +426,24 @@ func (s *session) confirm(e core.Event, it item) {
 			continue
 		}
 		s.inputs = slices.Delete(s.inputs, k, k+1)
-		s.mark(it.ID)
 		e.Kind, e.Origin, e.Markers, e.Text = core.EvInput, sub.Origin, sub.Markers, sub.Text
 		s.emit(e)
 		sub.ack <- nil
 		return
 	}
-	// Not Lumi's: a steer typed in the TUI while the turn was running.
-	if it.Type != "userMessage" || s.reviewID != "" || s.turn == "" || e.TurnID != s.turn {
-		return
-	}
-	if !slices.ContainsFunc(s.inputs, func(sub *submission) bool {
-		return sub.clientID != "" && sub.clientID == it.ClientID
-	}) {
-		s.native(it)
+
+}
+
+// An interrupt can end a turn without withdrawing its approval.
+func (s *session) clearRequests(thread string, turns ...string) {
+	for id, r := range s.requests {
+		if r.ThreadID == thread && (len(turns) == 0 || slices.Contains(turns, r.TurnID)) {
+			s.resolved(id, nil)
+		}
 	}
 }
 
-func (s *session) reset(turnID string, cause error) {
+func (s *session) failInputs(turnID string, cause error) {
 	s.inputs = slices.DeleteFunc(s.inputs, func(sub *submission) bool {
 		if turnID != "" && sub.turn != turnID {
 			return false
@@ -361,19 +451,25 @@ func (s *session) reset(turnID string, cause error) {
 		sub.ack <- cause
 		return true
 	})
-	for id := range s.requests {
-		s.resolved(id, nil)
-	}
-	s.turn, s.last, s.active = "", "", false
-	s.reviewID = ""
+}
+
+func (s *session) reset() {
+	s.reviewID, s.active = "", false
 	clear(s.offsets)
-	clear(s.seen)
 }
 
 func (s *session) interrupted(cause error) {
-	s.beginTurn(item{})
-	e := core.Event{Kind: core.EvTurnCompleted, TurnID: s.turn, Outcome: core.OutcomeInterrupted, Text: s.last}
-	s.reset("", cause)
+	id := s.currentTurn()
+	e := core.Event{Kind: core.EvTurnCompleted, TurnID: id, Outcome: core.OutcomeInterrupted, Text: s.finals[id]}
+	s.latestTurn = ""
+	clear(s.finals)
+	clear(s.children)
+	s.background.Store(false)
+	s.failInputs("", cause)
+	s.reset()
+	for id := range s.requests {
+		s.resolved(id, nil)
+	}
 	if e.TurnID != "" {
 		s.emit(e)
 	}
@@ -405,7 +501,21 @@ func (it item) toolCall(done bool) *core.ToolCall {
 			}
 			c.Output = strings.Join(lines, "\n")
 		}
-	case "dynamicToolCall", "collabAgentToolCall":
+	case "subAgentActivity":
+		if it.Kind != "started" {
+			return nil
+		}
+		c.Title = "Agent: " + it.AgentPath
+	case "collabAgentToolCall":
+		c.Title = map[string]string{
+			"spawnAgent": "Spawn agent", "wait": "Wait for agents", "sendInput": "Send input",
+			"resumeAgent": "Resume agent", "closeAgent": "Close agent", "sendMessage": "Send message",
+			"followupTask": "Follow up with agent", "interruptAgent": "Interrupt agent", "listAgents": "List agents",
+		}[it.Tool]
+		if c.Title == "" {
+			c.Title = it.Tool
+		}
+	case "dynamicToolCall":
 		c.Title = strings.TrimPrefix(it.Namespace+"."+it.Tool, ".")
 	case "webSearch":
 		c.Title = "Search: " + it.Query

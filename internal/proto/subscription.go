@@ -179,7 +179,7 @@ func (p *peer) subscribe(m Packet) {
 				return false
 			case <-sub.stop:
 				return false
-			case p.high <- f:
+			case p.out <- f:
 				return true
 			}
 		}

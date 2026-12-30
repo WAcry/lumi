@@ -96,6 +96,29 @@ func (h *Thread) ResumeAfterIdle(first core.Session, text string) core.Session {
 	return second
 }
 
+// CancelChild verifies that stopping the thread or interrupting its turn
+// also closes the native child's in-flight model request.
+func (h *Thread) CancelChild(stop bool, child context.Context) {
+	h.Helper()
+	var err error
+	if stop {
+		err = h.Stop(bus.User, h.ID, "", "")
+	} else {
+		err = h.Interrupt(h.Context(), h.ID, 1)
+	}
+	if err != nil {
+		h.Fatal(err)
+	}
+	select {
+	case <-child.Done():
+	case <-time.After(6 * time.Second):
+		h.Fatal("native child survived cancellation")
+	}
+	if !stop {
+		h.Wait(func(th bus.Thread) bool { return th.Held && th.State == ledger.Idle && len(th.Requests) == 0 })
+	}
+}
+
 func (h *Thread) Say(text string) {
 	h.Helper()
 	if _, err := h.Send(bus.User, bus.Send{To: h.ID, Message: text}, ""); err != nil {
@@ -115,16 +138,7 @@ func (h *Thread) Wait(check func(bus.Thread) bool) (bus.Thread, core.Session) {
 			return state, s
 		}
 		if state.Problem != "" || time.Now().After(deadline) {
-			var screen string
-			if s != nil {
-				screen = s.Terminal().Text()
-			}
-			h.Fatalf("unexpected state %+v\n%s", state, screen)
-		}
-		if len(state.Requests) > 0 && state.Requests[0].Kind == core.RequestTrust {
-			if err := h.Resolve(h.Context(), string(h.ID)+"/"+state.Requests[0].ID, core.Resolution{Allow: true}, nil); err != nil {
-				h.Fatal(err)
-			}
+			h.Fatalf("unexpected state %+v", state)
 		}
 		time.Sleep(40 * time.Millisecond)
 	}

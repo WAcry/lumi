@@ -13,8 +13,8 @@ import (
 
 func testSession() *session {
 	i := &instance{sessions: make(map[string]*session)}
-	s := &session{instance: i, spec: core.SessionSpec{NativeID: "s"}, events: make(chan core.Event, 32),
-		offsets: make(map[string]int), requests: make(map[string]*request)}
+	s := &session{instance: i, spec: core.SessionSpec{NativeID: "s"}, events: make(chan core.Event, 32), finals: make(map[string]string),
+		children: make(map[string]childTurn), offsets: make(map[string]int), requests: make(map[string]*request)}
 	i.sessions["s"] = s
 	return s
 }
@@ -34,7 +34,11 @@ func next(t *testing.T, s *session, kind core.EventKind) core.Event {
 }
 
 func feed(s *session, method, fields string) {
-	s.instance.dispatch(packet{Method: method, Params: json.RawMessage(`{"threadId":"s","turnId":"t",` + fields + `}`)})
+	feedThread(s, "s", method, fields)
+}
+
+func feedThread(s *session, thread, method, fields string) {
+	s.instance.dispatch(packet{Method: method, Params: json.RawMessage(fmt.Sprintf(`{"threadId":%q,"turnId":"t",%s}`, thread, fields))})
 }
 
 func TestSelfTurnAndStream(t *testing.T) {
@@ -61,7 +65,7 @@ func TestSelfTurnAndStream(t *testing.T) {
 		t.Fatal(e)
 	}
 	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed","items":[]}`)
-	if e := next(t, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || e.Text != "x" || s.turn != "" {
+	if e := next(t, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || e.Text != "x" || s.currentTurn() != "" {
 		t.Fatal(e)
 	}
 	feed(s, "turn/started", `"turn":{"id":"u","items":[{"type":"reasoning"}]}`)
@@ -73,6 +77,66 @@ func TestSelfTurnAndStream(t *testing.T) {
 	feed(s, "turn/completed", `"turn":{"id":"u","status":"failed","error":{"message":"quota"}}`)
 	if e := next(t, s, core.EvTurnCompleted); e.Text != "" || e.Outcome != core.OutcomeFailed || e.Error != "quota" {
 		t.Fatal(e)
+	}
+}
+
+func TestPlainThreadLateCompletion(t *testing.T) {
+	for _, order := range []string{"ab", "ba"} {
+		t.Run(order, func(t *testing.T) {
+			s := testSession()
+			feed(s, "turn/started", `"turn":{"id":"a"}`)
+			next(t, s, core.EvTurnStarted)
+			late := &submission{turn: "a", ack: make(chan error, 1)}
+			s.inputs = []*submission{late}
+			s.requests["q"] = &request{id: "q", ThreadID: "s", TurnID: "a"}
+			s.notify("item/completed", notification{TurnID: "a", Item: item{Type: "agentMessage", Text: "a's answer"}})
+			next(t, s, core.EvMessage)
+			feed(s, "turn/started", `"turn":{"id":"b"}`)
+			next(t, s, core.EvTurnStarted)
+			for _, id := range order {
+				feed(s, "turn/completed", fmt.Sprintf(`"turn":{"id":"%c","status":"completed"}`, id))
+				if id == 'a' {
+					next(t, s, core.EvRequestResolved)
+					if len(late.ack) != 1 || <-late.ack == nil || len(s.inputs) != 0 {
+						t.Fatal("unconfirmed input survived its turn")
+					}
+				} else if e := next(t, s, core.EvTurnCompleted); e.TurnID != "b" || e.Text != "" {
+					t.Fatal(e)
+				}
+				if len(s.events) != 0 {
+					t.Fatal("unexpected event", <-s.events)
+				}
+			}
+			if len(s.finals) != 0 || s.currentTurn() != "" || s.latestTurn != "b" {
+				t.Fatal("wrong turn state after both completions")
+			}
+		})
+	}
+}
+
+func TestFinalAnswerPhase(t *testing.T) {
+	s := testSession()
+	for _, want := range []string{"", "answer"} {
+		feed(s, "turn/started", `"turn":{"id":"t"}`)
+		next(t, s, core.EvTurnStarted)
+		message := func(phase, text string) {
+			t.Helper()
+			feed(s, "item/completed", fmt.Sprintf(`"item":{"type":"agentMessage","phase":%q,"text":%q}`, phase, text))
+			if e := next(t, s, core.EvMessage); e.Text != text {
+				t.Fatal(e)
+			}
+		}
+		message("commentary", "working")
+		if want != "" {
+			message("final_answer", want)
+			message("final_answer", " ")
+			message("partial_answer", "partial")
+			message("commentary", "more progress")
+		}
+		feed(s, "turn/completed", `"turn":{"id":"t","status":"completed","items":[{"type":"agentMessage","phase":"commentary","text":"progress"}]}`)
+		if e := next(t, s, core.EvTurnCompleted); e.Text != want {
+			t.Fatal(e)
+		}
 	}
 }
 
@@ -147,8 +211,95 @@ func TestToolEvents(t *testing.T) {
 	}
 }
 
+func TestChildStillRunningAtParentCompletion(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"t"}`)
+	next(t, s, core.EvTurnStarted)
+	feed(s, "item/started", `"item":{"type":"subAgentActivity","kind":"started","agentThreadId":"child"}`)
+	next(t, s, core.EvToolStarted)
+	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed"}`)
+	next(t, s, core.EvTurnCompleted)
+	if !s.Busy() || s.currentTurn() != "" {
+		t.Fatal("expected an idle parent and a running child")
+	}
+	feedThread(s, "child", "turn/completed", `"turn":{"id":"first"}`)
+	next(t, s, core.EvBackground)
+	if s.Busy() || s.instance.owner("child", "") != s {
+		t.Fatal("lost ownership or missed completion during startup")
+	}
+}
+
+func TestLateTurnCompletion(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"new"}`)
+	next(t, s, core.EvTurnStarted)
+	feedThread(s, "child", "turn/started", `"turn":{"id":"new","rootTurnId":"new"}`)
+	s.finals["new"], s.active = "current", true
+	for _, thread := range []string{"s", "child"} {
+		for _, turn := range []string{"old", "new"} {
+			key := thread + turn
+			s.requests[key] = &request{id: key, ThreadID: thread, TurnID: turn}
+		}
+	}
+	for _, thread := range []string{"s", "child"} {
+		feedThread(s, thread, "turn/completed", `"turn":{"id":"old","status":"completed"}`)
+		if e := next(t, s, core.EvRequestResolved); e.Request.ID != thread+"old" {
+			t.Fatal(e)
+		}
+	}
+	if len(s.events) != 0 || !s.active || s.currentTurn() != "new" || s.finals["new"] != "current" || !s.Busy() ||
+		s.requests["snew"] == nil || s.requests["childnew"] == nil {
+		t.Fatal("stale completion disturbed the current turns")
+	}
+	feed(s, "turn/completed", `"turn":{"id":"new","status":"completed"}`)
+	next(t, s, core.EvRequestResolved)
+	if e := next(t, s, core.EvTurnCompleted); e.Text != "current" || len(s.requests) != 1 || s.requests["childnew"] == nil {
+		t.Fatal(e, s.requests)
+	}
+	s.instance.dispatch(packet{Method: "thread/closed", Params: json.RawMessage(`{"threadId":"child"}`)})
+	next(t, s, core.EvRequestResolved)
+	if s.Busy() || len(s.requests) != 0 || s.instance.owner("child", "") != nil {
+		t.Fatal("closed child still tracked")
+	}
+}
+
+func TestChildOwnership(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"t"}`)
+	feed(s, "item/completed", `"item":{"type":"subAgentActivity","kind":"interacted","agentThreadId":"child"}`)
+	if s.instance.owner("child", "") != s || s.Busy() {
+		t.Fatal("an interaction should only establish ownership")
+	}
+	feedThread(s, "child", "turn/started", `"turn":{"id":"first"}`)
+	feedThread(s, "child", "turn/completed", `"turn":{"id":"first"}`)
+	feed(s, "item/started", `"item":{"type":"subAgentActivity","kind":"started","agentThreadId":"child"}`)
+	if s.Busy() {
+		t.Fatal("late V2 spawn revived a finished child")
+	}
+	spawn := `"item":{"type":"collabAgentToolCall","tool":"spawnAgent","receiverThreadIds":["nested"]}`
+	feedThread(s, "child", "item/completed", spawn)
+	if !s.Busy() || s.instance.owner("nested", "") != s {
+		t.Fatal("missed nested V1 spawn")
+	}
+	feedThread(s, "nested", "thread/status/changed", `"status":{"type":"systemError"}`)
+	feedThread(s, "child", "item/completed", spawn)
+	if s.Busy() || s.instance.owner("nested", "") != s {
+		t.Fatal("lost ownership or revived a failed child")
+	}
+	feedThread(s, "nested", "turn/started", `"turn":{"id":"next"}`)
+	if !s.Busy() {
+		t.Fatal("lost follow-up")
+	}
+	feedThread(s, "nested", "thread/status/changed", `"status":{"type":"notLoaded"}`)
+	if s.Busy() || s.instance.owner("nested", "") != nil {
+		t.Fatal("unloaded child still tracked")
+	}
+}
+
 func TestBackgroundCommands(t *testing.T) {
 	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"t"}`)
+	next(t, s, core.EvTurnStarted)
 	a := `"item":{"type":"commandExecution","id":"a"}`
 	b := `"item":{"type":"commandExecution","id":"b"}`
 	feed(s, "item/started", a)
@@ -163,156 +314,5 @@ func TestBackgroundCommands(t *testing.T) {
 	next(t, s, core.EvBackground)
 	if !s.Busy() {
 		t.Fatal("lost second background command")
-	}
-	feed(s, "turn/started", `"turn":{"id":"new"}`)
-	feed(s, "item/completed", b)
-	if s.Busy() {
-		t.Fatal("late command completion was ignored")
-	}
-}
-
-func TestUsage(t *testing.T) {
-	s := testSession()
-	feed(s, "thread/tokenUsage/updated", `"tokenUsage":{"total":{"totalTokens":1000},"last":{"totalTokens":90},"modelContextWindow":4000}`)
-	first := next(t, s, core.EvUsage).Usage
-	feed(s, "account/rateLimits/updated", `"rateLimits":{"primary":{"usedPercent":33.5,"windowDurationMins":300,"resetsAt":42},"secondary":{"windowDurationMins":10080}}`)
-	quota := next(t, s, core.EvUsage)
-	if !quota.InstanceWide {
-		t.Fatal("quota refresh is unrelated to thread activity")
-	}
-	u := quota.Usage
-	if first.ContextTokens != 90 || first.ContextWindow != 4000 || first.Limits != nil || u.ContextTokens != 90 ||
-		len(u.Limits) != 2 || u.Limits[0].Name != "5h" || u.Limits[1].Name != "7d" ||
-		u.Limits[0].UsedPct != 33.5 || u.Limits[0].ResetsAt.Unix() != 42 {
-		t.Fatal(first, u)
-	}
-}
-
-func TestRequests(t *testing.T) {
-	s := testSession()
-	for _, tc := range []struct{ method, fields, reply string }{
-		{commandApproval, `"command":"echo test"`, `{"decision":"accept"}`},
-		{fileApproval, `"grantRoot":"dir"`, `{"decision":"accept"}`},
-		{permissions, `"permissions":{"network":{"enabled":true}}`, `{"permissions":{"network":{"enabled":true}},"scope":"turn"}`},
-		{userInput, `"questions":[{"id":"a","question":"Proceed?"},{"id":"b","question":"Proceed?"}]`, `{"answers":{"a":{"answers":["Yes"]},"b":{"answers":["No"]}}}`},
-	} {
-		p := packet{Method: tc.method, ID: json.RawMessage(`"req"`),
-			Params: json.RawMessage(`{"threadId":"s","turnId":"t","itemId":"cmd",` + tc.fields + `}`)}
-		s.instance.dispatch(p)
-		e := next(t, s, core.EvRequest)
-		r := s.requests[string(p.ID)]
-		got, err := json.Marshal(r.reply(core.Resolution{Allow: true, Answers: map[string]string{"a": "Yes", "b": "No"}}))
-		if err != nil || string(got) != tc.reply || e.Request.ID != r.id || e.ItemID != "cmd" {
-			t.Fatalf("%s: got %s, %v", tc.method, got, err)
-		}
-		feed(s, "serverRequest/resolved", `"requestId":"req"`)
-		feed(s, "serverRequest/resolved", `"requestId":"req"`)
-		if done := next(t, s, core.EvRequestResolved); done.Request.ID != e.Request.ID || done.Resolution != nil || len(s.events) != 0 {
-			t.Fatal(done)
-		}
-	}
-}
-
-func TestResolvedDecision(t *testing.T) {
-	s := testSession()
-	s.instance.ops = make(chan func())
-	s.instance.proc = &process{writeJSON: func(any) error { return nil }}
-	s.requests["1"] = &request{id: "approval", method: commandApproval}
-	go func() { (<-s.instance.ops)() }()
-	if err := s.Resolve(t.Context(), "approval", core.Resolution{Message: "declined"}); err != nil {
-		t.Fatal(err)
-	}
-	e := next(t, s, core.EvRequestResolved)
-	if e.Resolution == nil || e.Resolution.Allow || e.Resolution.Message != "declined" {
-		t.Fatal(e)
-	}
-}
-
-func TestNativeMessageAndConcurrentSteer(t *testing.T) {
-	s := testSession()
-	sub := &submission{Input: core.Input{Text: "from Lumi", Origin: core.OriginUser, Steer: true}, clientID: "mine", turn: "t", ack: make(chan error, 1)}
-	s.inputs = []*submission{sub}
-	feed(s, "turn/started", `"turn":{"id":"t"}`)
-	input := `"item":{"id":"native","type":"userMessage","clientId":"other","content":[{"type":"text","text":"本机"},{"type":"text","text":"second"}]}`
-	feed(s, "item/started", input)
-	feed(s, "item/completed", input)
-	feed(s, "item/completed", input)
-	if e := next(t, s, core.EvTurnStarted); e.Origin != core.OriginUser {
-		t.Fatal(e)
-	}
-	if e := next(t, s, core.EvInput); e.Origin != core.OriginUser || e.Text != "本机\nsecond" || len(e.Markers) != 0 || len(s.events) != 0 || len(sub.ack) != 0 {
-		t.Fatal(e)
-	}
-	feed(s, "item/completed", `"item":{"id":"lumi","type":"userMessage","clientId":"mine"}`)
-	if e := next(t, s, core.EvInput); e.Text != sub.Text || len(sub.ack) != 1 {
-		t.Fatal(e)
-	}
-}
-
-func TestNativeSteerDuringLumiTurn(t *testing.T) {
-	s := testSession()
-	sub := &submission{Input: core.Input{Text: "from Lumi", Origin: core.OriginUser}, clientID: "mine", turn: "t", ack: make(chan error, 1)}
-	s.inputs = []*submission{sub}
-	feed(s, "turn/started", `"turn":{"id":"t"}`)
-	feed(s, "item/started", `"item":{"id":"lumi","type":"userMessage","clientId":"mine"}`)
-	feed(s, "item/completed", `"item":{"id":"lumi","type":"userMessage","clientId":"mine"}`)
-	if e := next(t, s, core.EvTurnStarted); e.Origin != core.OriginUser {
-		t.Fatal(e)
-	}
-	if e := next(t, s, core.EvInput); e.Text != sub.Text || len(sub.ack) != 1 {
-		t.Fatal(e)
-	}
-	// A repeated completion of Lumi's own item is not a native message.
-	feed(s, "item/completed", `"item":{"id":"lumi","type":"userMessage","clientId":"mine"}`)
-	if len(s.events) != 0 {
-		t.Fatal("Lumi's item recorded twice")
-	}
-	// The person steers from the TUI while the turn runs.
-	steer := `"item":{"id":"tui","type":"userMessage","clientId":"tui-1","content":[{"type":"text","text":"also check tests"}]}`
-	feed(s, "item/started", steer)
-	feed(s, "item/completed", steer)
-	feed(s, "item/completed", steer)
-	if e := next(t, s, core.EvInput); e.Origin != core.OriginUser || e.Text != "also check tests" || e.ItemID != "tui" || len(e.Markers) != 0 {
-		t.Fatal(e)
-	}
-	if len(s.events) != 0 {
-		t.Fatalf("duplicate native input: %d events", len(s.events))
-	}
-	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed"}`)
-	next(t, s, core.EvTurnCompleted)
-	if len(s.seen) != 0 {
-		t.Fatal("seen survives the turn")
-	}
-	// Late completions must not turn an old steer into new user input.
-	feed(s, "item/completed", steer)
-	feed(s, "turn/started", `"turn":{"id":"new","items":[{"type":"reasoning"}]}`)
-	next(t, s, core.EvTurnStarted)
-	feed(s, "item/completed", steer)
-	if len(s.events) != 0 {
-		t.Fatal("recorded a steer outside its turn")
-	}
-}
-
-func TestNativeReview(t *testing.T) {
-	s := testSession()
-	entry := `"item":{"type":"enteredReviewMode","id":"entry"}`
-	feed(s, "item/started", entry)
-	feed(s, "item/completed", entry)
-	feed(s, "turn/started", `"turn":{"id":"delegate"}`)
-	prompt := `"item":{"type":"userMessage","id":"prompt","content":[{"type":"text","text":"custom review"}]}`
-	feed(s, "item/started", prompt)
-	feed(s, "item/completed", prompt)
-	feed(s, "item/completed", `"item":{"type":"exitedReviewMode","id":"exit"}`)
-	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed"}`)
-	if e := next(t, s, core.EvTurnStarted); e.TurnID != "t" || e.Origin != core.OriginSelf {
-		t.Fatal(e)
-	}
-	if e := next(t, s, core.EvTurnCompleted); e.TurnID != "t" {
-		t.Fatal(e)
-	}
-	feed(s, "turn/started", `"turn":{"id":"new","items":[{"type":"userMessage","id":"real","content":[{"type":"text","text":"hello"}]}]}`)
-	next(t, s, core.EvTurnStarted)
-	if e := next(t, s, core.EvInput); e.ItemID != "real" {
-		t.Fatal(e)
 	}
 }

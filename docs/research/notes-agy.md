@@ -1,12 +1,12 @@
 # Antigravity CLI (`agy`) - research notes for Lumi (2026-12-28)
 
 Confidence tags: [H] official doc / own probe / source code read; [M] one good source or inference; [L] weak or unverified.
-Raw material: `C:\Users\david\AppData\Local\Temp\claude\s\144760598101\scratchpad\agy\` (`changelog.txt`, `docs\*.md`, `strings.txt`, `acp-probe.log`, `bench\`).
+Raw material, kept in a local scratch directory and not committed: `changelog.txt`, `docs\*.md`, `strings.txt`, `acp-probe.log`, `bench\`.
 No model turn was run. Everything about runtime behaviour comes from docs, changelog, or orca/t3code source, unless marked "probe".
 
 ## 0. Side effect to disclose
 - My first `agy --version/help/models/changelog` calls triggered agy's background self-updater: **1.5.19 -> 1.6.4** (2026-12-28 10:19).
-  Old binary kept: `C:\Users\david\AppData\Local\agy\bin\agy.exe.1798481987203072000.old`. Not rolled back.
+  Old binary kept: `%LOCALAPPDATA%\agy\bin\agy.exe.<timestamp>.old`. Not rolled back.
 - agy itself also wrote to `~/.gemini/antigravity-cli`: logs, `last_check.timestamp`, `updater/update_status.json`, refreshed `builtin/` skills, `media_cas/`, `conversation_summaries.db` schema. No hand edits. No agy process left running.
 - Prevention: `AGY_CLI_DISABLE_AUTO_UPDATE=true` on every spawn (before 1.6.2 only the exact value `true` works). [H]
 

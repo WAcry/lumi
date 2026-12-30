@@ -27,7 +27,7 @@ import (
 func adapters(home string) map[core.Harness]core.Adapter {
 	registry := map[core.Harness]core.Adapter{
 		core.HarnessClaude: claude.New(home),
-		core.HarnessCodex:  codex.New(home),
+		core.HarnessCodex:  codex.New(),
 	}
 	if os.Getenv("LUMI_FAKE") == "1" {
 		registry[fake.Harness] = &fake.Adapter{Echo: true}
@@ -101,7 +101,7 @@ func Serve(ctx context.Context, home string) (err error) {
 		url, remove := loop.Mount(mcp.Handler(server.Bus, t.ID))
 		s, err := registry[inst.Harness].Open(ctx, core.SessionSpec{
 			Thread: t.ID, Instance: inst, Cwd: t.Cwd, Settings: t.Settings, NativeID: t.NativeID,
-			Env: env, MCPURL: url, Instructions: mcp.Instructions, Loopback: loop, StateDir: dir,
+			Env: env, MCPURL: url, Instructions: mcp.Instructions, StateDir: dir,
 		})
 		return s, remove, err
 	}

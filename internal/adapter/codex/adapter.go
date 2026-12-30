@@ -1,4 +1,4 @@
-// Package codex drives a private Codex app-server over a Unix socket.
+// Package codex drives a private Codex app-server over stdio.
 package codex
 
 import (
@@ -19,21 +19,19 @@ import (
 )
 
 type adapter struct {
-	home      string
 	mu        sync.Mutex
 	instances map[string]*instance
 }
 
-func New(home string) core.Adapter {
-	return &adapter{home: home, instances: make(map[string]*instance)}
+func New() core.Adapter {
+	return &adapter{instances: make(map[string]*instance)}
 }
 
 func (*adapter) Harness() core.Harness { return core.HarnessCodex }
 
 // One loop owns the process, its RPCs and all mutable session state. Model
-// turns run concurrently in Codex. No RPC waits for a turn to finish.
+// turns run concurrently in Codex.
 type instance struct {
-	home     string
 	cfg      core.Instance
 	env      []string
 	ops      chan func()
@@ -50,13 +48,12 @@ func (a *adapter) instance(spec core.SessionSpec) *instance {
 	if i := a.instances[id]; i != nil {
 		old, next := i.cfg, spec.Instance
 		if old.ConfigDir == next.ConfigDir && old.Binary == next.Binary &&
-			slices.Equal(old.Args, next.Args) && maps.Equal(old.Env, next.Env) &&
-			old.KeepNativeSubagents == next.KeepNativeSubagents {
+			slices.Equal(old.Args, next.Args) && maps.Equal(old.Env, next.Env) {
 			return i
 		}
 	}
 	i := &instance{
-		home: a.home, cfg: spec.Instance, env: slices.Clone(spec.Env),
+		cfg: spec.Instance, env: slices.Clone(spec.Env),
 		ops: make(chan func()), sessions: make(map[string]*session),
 	}
 	a.instances[id] = i
@@ -107,11 +104,8 @@ func (i *instance) run() {
 
 func (i *instance) restart() {
 	cause := i.proc.err
-	i.proc.server.kill()
-	<-i.proc.server.done
 	i.proc.close()
 	for _, s := range i.sessions {
-		s.term.close()
 		s.interrupted(cause)
 		s.emit(core.Event{Kind: core.EvNotice, Text: cause.Error() + ". Restarting Codex."})
 	}
@@ -132,27 +126,25 @@ type session struct {
 	spec     core.SessionSpec
 	events   chan core.Event
 
-	term         tui
-	pendingStart bool
-	turn         string
-	reviewID     string // interrupt target: outer review until the delegate starts
-	active       bool
-	commands     map[string]bool // running commandExecution items, across turn boundaries
-	background   atomic.Bool
-	last         string
-	offsets      map[string]int
-	seen         map[string]bool // native user items already recorded this turn
-	inputs       []*submission
-	requests     map[string]*request
-	usage        core.Usage
-	effective    core.Settings
-	servers      map[string]string
+	latestTurn string            // retained even after completion
+	finals     map[string]string // unfinished turns, including those with no answer yet
+	reviewID   string            // interrupt target: outer review until the delegate starts
+	active     bool
+	children   map[string]childTurn // owned until closed or unloaded, including idle children
+	commands   map[string]bool      // running commandExecution items, across turn boundaries
+	background atomic.Bool
+	offsets    map[string]int
+	inputs     []*submission
+	requests   map[string]*request
+	usage      core.Usage
+	effective  core.Settings
+	servers    map[string]string
 }
 
 func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
 	i := a.instance(spec)
-	s := &session{instance: i, spec: spec, events: make(chan core.Event, 128),
-		offsets: make(map[string]int), requests: make(map[string]*request)}
+	s := &session{instance: i, spec: spec, events: make(chan core.Event, 128), finals: make(map[string]string),
+		children: make(map[string]childTurn), offsets: make(map[string]int), requests: make(map[string]*request)}
 	open := func() error {
 		if i.sessions[spec.NativeID] != nil {
 			return fmt.Errorf("codex thread %s already open", spec.NativeID)
@@ -169,7 +161,7 @@ func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session
 	// Unsubscribe is acknowledged before Codex finishes evicting a thread
 	// from a shared server. Retry only its explicit resume rejection, outside
 	// the instance loop so other threads can continue to use the server.
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()
 	for {
 		err := i.do(ctx, open)
@@ -192,10 +184,6 @@ func (s *session) open(ctx context.Context) error {
 	// Lumi already waited for idleness. Drop the native runtime when its
 	// last client unsubscribes, even if sibling sessions keep Codex alive.
 	config := object{"thread_unload_delay_secs": 0}
-	if !s.instance.cfg.KeepNativeSubagents {
-		config["features.multi_agent_v2"] = false
-		config["agents.enabled"] = false
-	}
 	if spec.MCPURL != "" {
 		config["mcp_servers.lumi.url"] = spec.MCPURL
 		// Unannotated MCP tools need approval, and approval_policy=never
@@ -252,10 +240,8 @@ func (s *session) open(ctx context.Context) error {
 		s.spec.NativeID = id
 	}
 	s.instance.sessions[id] = s
-	// A replacement app-server cannot own the old process's terminals.
 	clear(s.commands)
 	s.background.Store(false)
-	s.term.bind(s.instance, s.instance.proc.socket, id, spec.Cwd)
 	s.servers = make(map[string]string)
 	s.effective = result.settings()
 	s.emit(core.Event{Kind: core.EvReady})
@@ -265,7 +251,6 @@ func (s *session) open(ctx context.Context) error {
 func (s *session) NativeID() string          { return s.spec.NativeID }
 func (s *session) Busy() bool                { return s.background.Load() }
 func (s *session) Events() <-chan core.Event { return s.events }
-func (s *session) Terminal() core.Terminal   { return &s.term }
 
 func (s *session) emit(e core.Event) {
 	if e.Kind == core.EvReady || e.Kind == core.EvTurnStarted {
@@ -302,7 +287,7 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 		if err != nil {
 			return err
 		}
-		if (!in.Steer || method != "") && (s.active || s.turn != "" || len(s.inputs) > 0) {
+		if (!in.Steer || method != "") && (s.active || s.currentTurn() != "" || len(s.inputs) > 0) {
 			return core.ErrBusy
 		}
 		params := object{}
@@ -367,19 +352,97 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 
 func (s *session) Interrupt(ctx context.Context) error {
 	return s.do(ctx, func(p *process) error {
-		return s.interrupt(ctx, p)
+		return s.stop(ctx, p, false)
 	})
 }
 
-func (s *session) interrupt(ctx context.Context, p *process) error {
-	id := cmp.Or(s.reviewID, s.turn)
+func (s *session) stop(ctx context.Context, p *process, closing bool) error {
+	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
+	id := cmp.Or(s.reviewID, s.currentTurn())
 	if id == "" && len(s.inputs) > 0 {
 		id = s.inputs[0].turn // turn/start returned before turn/started
 	}
-	if id == "" {
-		return nil
+	var calls []rpc
+	if id != "" {
+		calls = append(calls, rpc{params: object{"threadId": s.NativeID(), "turnId": id}})
 	}
-	return p.call(ctx, "turn/interrupt", object{"threadId": s.NativeID(), "turnId": id}, nil)
+	sent := make(map[string]string)
+	unsubscribed := make(map[string]bool)
+	var unsub context.Context
+	var err error
+	// Each batch can reveal more child turns. Keep the original deadline.
+	for {
+		if ctx.Err() == nil {
+			for child, turn := range s.children {
+				if id, ok := sent[child]; turn.active && (!ok || id != turn.id) {
+					sent[child] = turn.id
+					calls = append(calls, rpc{params: object{"threadId": child, "turnId": turn.id}})
+				}
+			}
+		}
+		if len(calls) > 0 {
+			err = errors.Join(err, s.interruptBatch(ctx, p, calls))
+			calls = nil
+			continue
+		}
+		if !closing {
+			break
+		}
+		if unsub == nil {
+			var cancel context.CancelFunc
+			unsub, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			calls = append(calls, rpc{params: object{"threadId": s.NativeID()}})
+		}
+		// V1 children retain their own subscriptions on a shared server.
+		for child := range s.children {
+			if !unsubscribed[child] {
+				calls = append(calls, rpc{params: object{"threadId": child}})
+				unsubscribed[child] = true
+			}
+		}
+		if len(calls) == 0 {
+			break
+		}
+		p.batch(unsub, "thread/unsubscribe", calls)
+		for _, call := range calls {
+			err = errors.Join(err, call.err)
+		}
+		calls = nil
+		s.drain(p)
+	}
+	for child, turn := range s.children {
+		// A startup interrupt (empty turn ID) only confirms submission.
+		if turn.active && (turn.id == "" || sent[child] != turn.id) {
+			err = errors.Join(err, fmt.Errorf("could not confirm stop of Codex thread %s", child))
+		}
+	}
+	return err
+}
+
+func (s *session) interruptBatch(ctx context.Context, p *process, calls []rpc) error {
+	// Write every interrupt before waiting, even if the parent is in wait_agent.
+	p.batch(ctx, "turn/interrupt", calls)
+	s.drain(p)
+	var err error
+	for _, call := range calls {
+		if call.err == nil {
+			continue
+		}
+		thread := call.params["threadId"].(string)
+		if thread != s.NativeID() {
+			if turn := s.children[thread]; !turn.active || turn.id != call.params["turnId"] {
+				continue // already ended or replaced during the RPC
+			}
+			if strings.Contains(call.err.Error(), "no active turn to interrupt") {
+				s.endChild(thread, "")
+				continue
+			}
+		}
+		err = errors.Join(err, fmt.Errorf("could not confirm stop of Codex thread %s: %w", thread, call.err))
+	}
+	return err
 }
 
 func (s *session) Contains(ctx context.Context, marker core.MessageID) (bool, error) {
@@ -419,14 +482,12 @@ func (s *session) Close(ctx context.Context) error {
 	// A sibling's RPC may occupy the loop longer than the shutdown grace
 	// period. Never abandon our slot in sessions: a queued resume needs it.
 	err := s.do(context.WithoutCancel(ctx), func(p *process) error {
-		s.term.close()
 		if ctx.Err() != nil {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 		}
-		_ = s.interrupt(ctx, p)
-		err := p.call(ctx, "thread/unsubscribe", object{"threadId": s.NativeID()}, nil)
+		err := s.stop(ctx, p, true)
 		if len(s.instance.sessions) == 1 {
 			// Finish graceful shutdown before the bus can stop lumid.
 			p.close()
@@ -442,7 +503,6 @@ func (s *session) Close(ctx context.Context) error {
 }
 
 func (s *session) exit(err error) {
-	s.term.close()
 	delete(s.instance.sessions, s.NativeID())
 	s.interrupted(errClosed)
 	e := core.Event{Kind: core.EvExited}

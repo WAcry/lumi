@@ -7,10 +7,10 @@ type EventKind string
 
 const (
 	// EvReady: the session accepts Submit. Sent once after Open succeeds,
-	// and again after anything that blocked input (a trust dialog) clears.
+	// and again when the native session ID changes.
 	EvReady EventKind = "ready"
 
-	// EvSettings: another native client changed this thread's settings.
+	// EvSettings: the harness changed this thread's settings.
 	EvSettings EventKind = "settings"
 
 	// EvState: the harness reported a state change (State).
@@ -28,8 +28,7 @@ const (
 	EvTurnStarted EventKind = "turn.started"
 
 	// EvInput: input reached the model's context. Markers lists the Lumi
-	// message ids it carried. Input the user typed straight into a native
-	// terminal arrives here too, with OriginUser and no markers.
+	// message ids it carried.
 	EvInput EventKind = "input"
 
 	// EvTextDelta: streamed assistant text. Transient: never persisted.
@@ -47,8 +46,7 @@ const (
 	// until Resolve is called or the request is resolved natively.
 	EvRequest EventKind = "request"
 
-	// EvRequestResolved: a request ended (Request.ID), by Resolve, natively
-	// in the terminal, or because the harness withdrew it.
+	// EvRequestResolved: a request ended (Request.ID), by Resolve or because the harness withdrew it.
 	EvRequestResolved EventKind = "request.resolved"
 
 	// EvTurnCompleted: the turn ended (Outcome). Text is the last assistant
@@ -118,16 +116,13 @@ type State string
 const (
 	StateIdle State = "idle"
 	StateBusy State = "busy"
-	// StateBlocked: the native UI waits for something only a person at the
-	// terminal can do (login, a dialog Lumi does not understand).
-	StateBlocked State = "blocked"
 )
 
 // Origin says who a piece of input, or a turn, came from.
 type Origin string
 
 const (
-	OriginUser  Origin = "user"  // a person, through Lumi or the native terminal
+	OriginUser  Origin = "user"  // a person, through Lumi
 	OriginAgent Origin = "agent" // another thread; the text carries Lumi's source label
 	OriginLumi  Origin = "lumi"  // Lumi itself: restart notes, deadlock nudges
 	OriginSelf  Origin = "self"  // the harness started a turn on its own
@@ -157,7 +152,6 @@ type RequestKind string
 const (
 	RequestPermission RequestKind = "permission" // allow or deny a tool call
 	RequestQuestion   RequestKind = "question"   // the model asked the user (AskUserQuestion, request_user_input)
-	RequestTrust      RequestKind = "trust"      // the harness asks whether to trust a folder
 )
 
 // Request is something only a person can decide. ID is unique within the
@@ -184,7 +178,7 @@ type Option struct {
 	Description string `json:"description,omitempty"`
 }
 
-// Resolution answers a Request. For permission and trust, Allow decides and
+// Resolution answers a Request. For permissions, Allow decides and
 // Message gives a reason only where the harness supports it. For questions,
 // Answers maps Question.ID to the chosen label or free text.
 type Resolution struct {
@@ -196,10 +190,9 @@ type Resolution struct {
 // Usage is what the harness reports about context and quota. Zero values
 // mean "not reported".
 type Usage struct {
-	ContextTokens  int64       `json:"contextTokens,omitempty"`
-	ContextWindow  int64       `json:"contextWindow,omitempty"`
-	CacheExpiresAt *time.Time  `json:"cacheExpiresAt,omitempty"`
-	Limits         []RateLimit `json:"limits,omitempty"`
+	ContextTokens int64       `json:"contextTokens,omitempty"`
+	ContextWindow int64       `json:"contextWindow,omitempty"`
+	Limits        []RateLimit `json:"limits,omitempty"`
 }
 
 type RateLimit struct {

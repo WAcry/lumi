@@ -43,6 +43,11 @@ func capabilityLister(home string, lookup func(string) (core.Instance, bool), ad
 			return core.Listing{}, err
 		}
 		q.Instance, q.Env = inst, env
+		// Claude caches its handshake across kinds and learns command exclusions
+		// at turn boundaries. Live status must not be hidden by a listing cache.
+		if inst.Harness == core.HarnessClaude {
+			return lister.List(ctx, q)
+		}
 		key := listKey{instance: inst.ID, cwd: q.Cwd, kinds: fmt.Sprint(q.Kinds), server: q.Server}
 		if q.Session != nil {
 			key.session = q.Session.NativeID()
@@ -79,14 +84,11 @@ type configStamp struct {
 // Check the configuration files on lookup. No watcher or child process.
 func configFiles(home string, q core.ListQuery) []configStamp {
 	user, _ := os.UserHomeDir()
-	codex, claude := filepath.Join(user, ".codex"), filepath.Join(user, ".claude")
+	codex := filepath.Join(user, ".codex")
 	for _, entry := range q.Env {
 		name, value, _ := strings.Cut(entry, "=")
-		switch name {
-		case "CODEX_HOME":
+		if name == "CODEX_HOME" {
 			codex = value
-		case "CLAUDE_CONFIG_DIR":
-			claude = value
 		}
 	}
 	var files []configStamp
@@ -100,10 +102,8 @@ func configFiles(home string, q core.ListQuery) []configStamp {
 	}
 	check(home, "config.json")
 	check(codex, "config.toml")
-	check(claude, "settings.json", ".claude.json", "plugins/installed_plugins.json")
-	check(user, ".claude.json")
 	for dir := filepath.Clean(q.Cwd); ; dir = filepath.Dir(dir) {
-		check(dir, ".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".codex/config.toml")
+		check(dir, ".codex/config.toml")
 		if filepath.Dir(dir) == dir {
 			break
 		}

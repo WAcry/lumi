@@ -1,6 +1,6 @@
 # 阶段 0 实施计划：内核
 
-2026-12-29。总体设计见 [harness-design.md](harness-design.md)，本文只写阶段 0 怎么做。两份冲突时以本文为准，并回头改总体设计。
+2026-12-29。本文是阶段 0 的历史实施计划，已由 [harness-design.md](harness-design.md) 取代。
 
 原则：**能不做就不做，做就做简单。** 参考产品（T3 Code、Kettu、Alma、Orca）只在具体细节上翻看，不照搬它们的结构。
 
@@ -171,7 +171,7 @@ MCP `instructions`（两个 harness 共用，英文，短）要写清：`<lumi-m
 
 ### 7.1 Claude
 
-- 启动：`claude --session-id <uuid>`（新建）或 `--resume <uuid>`，加 `--plugin-dir <mod>`、`--settings <本线程的 hooks>`、`--mcp-config <lumi 服务>`，默认加 `--disallowedTools Agent Workflow`（实例可以保留原生子代理）。阶段 0 只按需加 `--model`，沿用用户的权限模式。现在明确选择模型、推理强度或权限时才分别加 `--model`、`--effort` 或 `--permission-mode`。不用 `--setting-sources`、`--strict-mcp-config`，保留用户的设置和 MCP。
+- 启动：`claude --session-id <uuid>`（新建）或 `--resume <uuid>`，加 `--plugin-dir <mod>`、`--settings <本线程的 hooks>`、`--mcp-config <lumi 服务>`。阶段 0 只按需加 `--model`，沿用用户的权限模式。现在明确选择模型、推理强度或权限时才分别加 `--model`、`--effort` 或 `--permission-mode`。不用 `--setting-sources`、`--strict-mcp-config`，保留用户的设置和 MCP。
 - PTY：Windows 用 ConPTY，Unix 用 openpty。PTY 输出喂给 Go 写的终端模拟器，用来生成重绘、识别对话框；同时原样转发给终端订阅者。
 - Claude mod（JS，嵌在程序里，启动时释放到 `~/.lumi/mod/<版本>/`）：用 `$.http.fetch` 长轮询 lumid 拿命令，把 `turn.start`、`turn.step` 的文本块、`turn.complete`、`session.state`、工具调用和用量发回来。用 `session.append` 确认输入已写入会话。普通提交也接受 `prompt.submit` 的成功返回。
 - 投递：用户的话用 `$.prompt.submit({text, asUser:true})`；代理和 Lumi 的话不带 `asUser`；`Steer` 用 `wait:false`。用户按 Esc 后 mod 的提交会被拒绝，这时用户的话改走 PTY 粘贴。
@@ -183,7 +183,7 @@ MCP `instructions`（两个 harness 共用，英文，短）要写清：`<lumi-m
 ### 7.2 Codex
 
 - 同一实例的线程共用一个私有的 `codex app-server`，进程退出就重启并恢复线程。阶段 0 走 stdio，现在通过私有 Unix 套接字上的 WebSocket 交换 JSON-RPC。
-- `thread/start` 和 `thread/resume` 设 `thread_unload_delay_secs=0`，由总线统一计时。默认设 `features.multi_agent_v2=false` 和 `agents.enabled=false`（实例保留原生子代理时都不设）。接入 Lumi MCP 时追加 `mcp_servers.lumi.url=<本线程 URL>` 和 `mcp_servers.lumi.default_tools_approval_mode="approve"`，保留用户已有的 MCP 服务。指定推理强度时设 `model_reasoning_effort`。线程不要用 `ephemeral`，否则不能恢复。
+- `thread/start` 和 `thread/resume` 设 `thread_unload_delay_secs=0`，由总线统一计时。接入 Lumi MCP 时追加 `mcp_servers.lumi.url=<本线程 URL>` 和 `mcp_servers.lumi.default_tools_approval_mode="approve"`，保留用户已有的 MCP 服务。指定推理强度时设 `model_reasoning_effort`。线程不要用 `ephemeral`，否则不能恢复。
 - 投递：用户的话是 `turn/start` 的普通 `input`；代理和 Lumi 的话是 `input:[]` 加 `toolOutput{namespace:"lumi", kind:"delegation", output}`；`Steer` 就是在回合进行中调 `turn/start`。
 - 批准和提问是服务端发来的请求，转成 `EvRequest`，`Resolve` 时回复。
 - `Contains` 先查命令回执，普通输入用 `thread/read` 读出条目后找消息 id。

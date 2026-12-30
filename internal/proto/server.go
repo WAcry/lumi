@@ -49,15 +49,11 @@ func NewServer(db *ledger.DB) *Server {
 
 type peer struct {
 	*stream
-	server  *Server
-	device  string
-	upload  *upload
-	high    chan Frame
-	low     chan *terminal
-	subs    map[string]*subscription
-	termsMu sync.Mutex
-	channel uint32
-	terms   map[uint32]*terminal
+	server *Server
+	device string
+	upload *upload
+	out    chan Frame
+	subs   map[string]*subscription
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -85,7 +81,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
-	p := &peer{stream: newStream(rw, s.timeout), server: s, high: make(chan Frame, 16), low: make(chan *terminal, 16), subs: make(map[string]*subscription), terms: make(map[uint32]*terminal)}
+	p := &peer{stream: newStream(rw, s.timeout), server: s, out: make(chan Frame, 16), subs: make(map[string]*subscription)}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { p.Close() })
@@ -117,12 +113,6 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 		for _, sub := range p.subs {
 			s.unsubscribe(sub)
 		}
-		p.termsMu.Lock()
-		for id, term := range p.terms {
-			delete(p.terms, id)
-			term.close()
-		}
-		p.termsMu.Unlock()
 	}()
 	for {
 		f, err := p.read()
@@ -134,13 +124,6 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 			continue
 		}
 		if f.Channel != 0 {
-			if term := p.terminal(f.Channel); term != nil {
-				select {
-				case term.input <- f.Data:
-				default:
-					p.closeTerminal(f.Channel, errors.New("terminal input queue full"))
-				}
-			}
 			continue
 		}
 		var m Packet
@@ -163,7 +146,7 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 					defer stopSearch()
 					p.command(search, m)
 				}()
-			case "thread.interrupt", "request.resolve", "term.resize", "caps.list", "thread.page", "thread.around", "search":
+			case "thread.interrupt", "request.resolve", "caps.list", "thread.page", "thread.around", "search":
 				go p.command(ctx, m)
 			default:
 				p.command(ctx, m)
@@ -185,39 +168,20 @@ func (p *peer) send(f Frame) bool {
 	select {
 	case <-p.done:
 		return false
-	case p.high <- f:
+	case p.out <- f:
 		return true
 	}
 }
 func (p *peer) writer() {
 	defer p.Close()
-	var pending *terminal
 	for {
 		select {
 		case <-p.done:
 			return
-		case f := <-p.high:
+		case f := <-p.out:
 			if WriteFrame(p, f) != nil {
 				return
 			}
-			continue
-		default:
-		}
-		if pending != nil {
-			if f := pending.pop(); len(f.Data) > 0 && WriteFrame(p, f) != nil {
-				return
-			}
-			pending = nil
-			continue
-		}
-		select {
-		case <-p.done:
-			return
-		case f := <-p.high:
-			if WriteFrame(p, f) != nil {
-				return
-			}
-		case pending = <-p.low:
 		}
 	}
 }
@@ -236,11 +200,10 @@ func (p *peer) heartbeat() {
 
 // InstanceInfo is an allowlist. Never marshal the adapter's launch configuration.
 type InstanceInfo struct {
-	ID       string       `json:"id"`
-	Harness  core.Harness `json:"harness"`
-	Name     string       `json:"name,omitempty"`
-	Color    string       `json:"color,omitempty"`
-	Terminal bool         `json:"terminal"`
+	ID      string       `json:"id"`
+	Harness core.Harness `json:"harness"`
+	Name    string       `json:"name,omitempty"`
+	Color   string       `json:"color,omitempty"`
 }
 
 func (s *Server) SetInstances(instances map[string]core.Instance, defaultID string) {
@@ -252,7 +215,6 @@ func (s *Server) SetInstances(instances map[string]core.Instance, defaultID stri
 		i := instances[id]
 		s.instances = append(s.instances, InstanceInfo{
 			ID: id, Harness: i.Harness, Name: i.Name, Color: i.Color,
-			Terminal: i.Harness == core.HarnessClaude || i.Harness == core.HarnessCodex || i.Harness == "fake" && i.FakeTerminal,
 		})
 	}
 	s.broadcast(Packet{T: "status", Topic: "index", Data: ledger.JSON(map[string]any{
@@ -293,9 +255,6 @@ type CommandArgs struct {
 	Reason     string                `json:"reason"`
 	Resolution core.Resolution       `json:"resolution"`
 	Answers    []string              `json:"answers,omitempty"`
-	Channel    uint32                `json:"channel"`
-	Cols       int                   `json:"cols"`
-	Rows       int                   `json:"rows"`
 }
 
 type response struct {
@@ -324,14 +283,10 @@ func (p *peer) command(ctx context.Context, m Packet) {
 		return
 	}
 	switch m.Op {
-	case "config.get", "thread.page", "thread.around", "search", "caps.list", "fs.search", "prefs.get", "draft.get", "term.open", "term.close", "term.resize":
+	case "config.get", "thread.page", "thread.around", "search", "caps.list", "fs.search", "prefs.get", "draft.get":
 		r, _ := p.execute(ctx, m)
 		reply(r)
-		if m.Op == "term.open" && r.Error == nil {
-			t := p.terminal(p.channel)
-			go t.pump(p)
-			go t.writeInput(p)
-		}
+
 		return
 	}
 	if m.Op == "prefs.put" {
@@ -475,8 +430,6 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		return committed(true, b.Persist(func(db *ledger.DB) error {
 			return db.PutPref(m.ID, p.device, a.Key, a.Value)
 		}))
-	case "thread.load":
-		return committed(true, b.Load(a.Thread, m.ID))
 	case "thread.stop":
 		return committed(true, b.Stop(bus.User, a.Thread, a.Reason, m.ID))
 	case "budget.reset":
@@ -490,24 +443,6 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	case "request.resolve":
 		layer = "adapter"
 		return result(true, b.Resolve(ctx, a.Request, a.Resolution, a.Answers))
-	case "term.open":
-		p.channel++
-		return result(p.channel, p.attach(a.Thread, p.channel))
-	case "term.close":
-		if !p.closeTerminal(a.Channel, nil) {
-			return result(nil, errors.New("unknown terminal channel"))
-		}
-		return result(true, nil)
-	case "term.resize":
-		t := p.terminal(a.Channel)
-		if t == nil {
-			return result(nil, errors.New("unknown terminal channel"))
-		}
-		if a.Cols <= 0 || a.Rows <= 0 {
-			return result(nil, errors.New("invalid terminal size"))
-		}
-		layer = "adapter"
-		return result(true, t.term.Resize(a.Cols, a.Rows))
 	default:
 		return result(nil, fmt.Errorf("unknown command %q", m.Op))
 	}

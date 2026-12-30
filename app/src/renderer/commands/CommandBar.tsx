@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, MessageSquare, PanelLeft, Pencil, Pin,
-  PinOff, Plus, Search, Settings, Square, SquareTerminal, X, type LucideIcon } from 'lucide-react'
+import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, PanelLeft, Pencil, Pin,
+  PinOff, Plus, Search, Settings, Square, X, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
-import { color, harnessName, hasTerminal, status, type MachineIndex } from '../../shared/sidebar'
+import { color, harnessName, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import type { Destination } from '../composer/Composer'
 import { close, focus, open, type Layout } from '../strip/layout'
@@ -61,8 +61,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (!moveFocus.current) return
     moveFocus.current = false
     const pane = document.querySelector<HTMLElement>('.pane[data-focused=true]')
-    const input = pane?.querySelector<HTMLElement>('.xterm-helper-textarea, .cm-content')
-    const target = input ?? pane
+    const target = pane?.querySelector<HTMLElement>('.cm-content') ?? pane
     target?.focus({ preventScroll: true })
   }, [layout])
   const mode = panel?.mode, split = mode === 'split'
@@ -117,15 +116,6 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     })
     if (online && t.state !== 'stopped') actions.push({
       name: '停止线程', icon: Square, run: () => store.send({ host, thread, op: 'thread.stop' }),
-    })
-    if (hasTerminal(t, machine.status) && (t.state !== 'stopped' || selected.view === 'terminal')) actions.push({
-      name: selected.view === 'terminal' ? '切换到对话视图' : '切换到终端视图',
-      icon: selected.view === 'terminal' ? MessageSquare : SquareTerminal,
-      run() {
-        const view = selected.view === 'terminal' ? 'chat' : 'terminal'
-        window.dispatchEvent(new CustomEvent('lumi-open', { detail: { host, thread, view } }))
-        focusPane()
-      },
     })
     if (online) actions.push(
       { name: '改名', icon: Pencil, run: () => window.dispatchEvent(new Event('lumi-rename')) },
@@ -225,7 +215,6 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (document.querySelector('dialog[open]')) return
     if (cycle) { stop(); show('recent', e.shiftKey); return }
     if (e.shiftKey) return
-    const terminal = (e.target as Element)?.closest?.('.xterm')
     const k = e.key.toUpperCase()
     if (primary && !e.altKey && /^[1-9]$/.test(k)) {
       stop()
@@ -234,9 +223,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     }
     if (primary && !e.altKey && k === 'K') { stop(); if (!e.repeat) show('all'); return }
     const shortcut = commandKey(e, mac)
-    if (!shortcut) return
-    if (k === 'F' && (!t || terminal || selected.view === 'terminal')) return
-    if (terminal && !mac && (k === 'W' || k === 'S')) return
+    if (!shortcut || k === 'F' && !t) return
     stop()
     if (!e.repeat || e.altKey) actions.find(a => commandKeys[a.name as keyof typeof commandKeys] === shortcut)?.run()
   })

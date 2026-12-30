@@ -1,320 +1,409 @@
-// Package claude drives an interactive Claude Code terminal.
+// Package claude speaks Claude Code's stream-json protocol over stdio.
 package claude
 
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/WAcry/lumi/internal/adapter/terminal"
+	"github.com/WAcry/lumi/internal/adapter/child"
 	"github.com/WAcry/lumi/internal/core"
+	"github.com/google/uuid"
 )
 
-//go:embed mod/.claude-plugin/plugin.json mod/hooks/*
-var plugin embed.FS
+type object = map[string]any
 
-type adapter struct {
-	mod func() (string, error)
+func envName(k string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(k)
+	}
+	return k
 }
 
-func New(home string) core.Adapter {
-	return &adapter{mod: sync.OnceValues(func() (string, error) {
-		dir := filepath.Join(home, "mod", "0.1.0")
-		for _, path := range []string{".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.js"} {
-			data, err := plugin.ReadFile("mod/" + path)
-			if err != nil {
-				return "", err
-			}
-			dest := filepath.Join(dir, path)
-			if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
-				return "", err
-			}
-			if err := os.WriteFile(dest, data, 0600); err != nil {
-				return "", err
-			}
+func environment(spec core.SessionSpec) ([]string, string) {
+	var env []string
+	var label, artifact, explicit bool
+	dir := spec.Instance.ConfigDir
+	for k := range spec.Instance.Env {
+		if envName(k) == "CLAUDE_CODE_ENTRYPOINT" {
+			explicit = true
 		}
-		return dir, nil
-	})}
+	}
+	for _, kv := range spec.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		switch envName(k) {
+		case "NODE_OPTIONS", "DEBUG", "CLAUDE_AGENT_SDK_VERSION":
+			continue
+		case "CLAUDE_CONFIG_DIR":
+			dir = v
+			continue
+		case "CLAUDE_CODE_ENTRYPOINT":
+			v = strings.TrimSpace(v)
+			if !explicit && (v == "" || v == "cli" || v == "mcp" || v == "local-agent" || strings.HasPrefix(v, "sdk") || strings.HasPrefix(v, "claude-")) {
+				continue
+			}
+			label = true
+		case "CLAUDE_CODE_ARTIFACT", "CLAUDE_CODE_DISABLE_ARTIFACT":
+			artifact = true
+		}
+		env = append(env, kv)
+	}
+	if !label {
+		env = append(env, "CLAUDE_CODE_ENTRYPOINT=lumi")
+	}
+	if !artifact {
+		env = append(env, "CLAUDE_CODE_ARTIFACT=0")
+	}
+	// Flush the first input before a mid-turn crash can strand --resume.
+	if getenv(env, "CLAUDE_CODE_EAGER_FLUSH") == "" {
+		env = append(env, "CLAUDE_CODE_EAGER_FLUSH=1")
+	}
+	return env, dir
 }
 
-func (*adapter) Harness() core.Harness { return core.HarnessClaude }
-
-func sessionID() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+func getenv(env []string, key string) string {
+	for i := len(env) - 1; i >= 0; i-- {
+		k, v, _ := strings.Cut(env[i], "=")
+		if envName(k) == key {
+			return v
+		}
+	}
+	return ""
 }
 
-func command(spec core.SessionSpec, id, mod, url string) (*exec.Cmd, error) {
-	if err := os.MkdirAll(spec.StateDir, 0700); err != nil {
+func allowsBypass(env []string) bool { return os.Geteuid() != 0 || getenv(env, "IS_SANDBOX") == "1" }
+
+func command(spec core.SessionSpec, id string) (*exec.Cmd, error) {
+	env, dir := environment(spec)
+	if dir == "" {
+		home := cmp.Or(getenv(env, "HOME"), getenv(env, "USERPROFILE"))
+		if home == "" {
+			return nil, errors.New("claude: missing config and home directories in child environment")
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(spec.Cwd, dir)
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
 		return nil, err
 	}
-	settings := filepath.Join(spec.StateDir, "claude-settings.json")
-	mcp := filepath.Join(spec.StateDir, "claude-mcp.json")
-	if err := os.WriteFile(settings, hookSettings(url+"hook"), 0600); err != nil {
-		return nil, err
-	}
-	data, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"lumi": map[string]string{"type": "http", "url": spec.MCPURL}}})
-	if err := os.WriteFile(mcp, data, 0600); err != nil {
-		return nil, err
-	}
-	flag := "--session-id"
+	env = append(env, "CLAUDE_CONFIG_DIR="+dir)
+	args := []string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--include-partial-messages", "--replay-user-messages"}
 	if spec.NativeID != "" {
-		flag = "--resume"
+		args = append(args, "--resume", spec.NativeID)
+	} else {
+		args = append(args, "--session-id", id)
 	}
-	// Lumi's own tools never ask: under the default permission mode every
-	// thread_send would otherwise wait for the user.
-	args := []string{flag, id, "--plugin-dir", mod, "--settings", settings, "--mcp-config", mcp, "--allowedTools", "mcp__lumi"}
-	if !spec.Instance.KeepNativeSubagents {
-		args = append(args, "--disallowedTools", "Agent", "Workflow")
-	}
-	if p := spec.Settings.Permission; p != "" {
-		mode, ok := modes[p]
-		if !ok {
-			return nil, fmt.Errorf("unknown Claude Code permission %q", p)
+	if spec.MCPURL != "" {
+		cfg, _ := json.Marshal(object{"mcpServers": object{"lumi": object{"type": "http", "url": spec.MCPURL}}})
+		// Keep the per-thread secret out of process listings.
+		path := filepath.Join(spec.StateDir, "claude-mcp.json")
+		if err := os.WriteFile(path, cfg, 0600); err != nil {
+			return nil, err
 		}
-		args = append(args, "--permission-mode", mode)
+		args = append(args, "--mcp-config", path, "--allowedTools", "mcp__lumi")
 	}
-	// 2.1.358 only injects mcp_instructions_delta on native input or after
-	// a tool call. Even asUser submits otherwise miss it on the first step.
 	if spec.Instructions != "" {
 		args = append(args, "--append-system-prompt", spec.Instructions)
 	}
-	// A thread choice takes precedence over the corresponding instance
-	// default, without passing duplicate flags to the CLI.
-	for i := 0; i < len(spec.Instance.Args); i++ {
-		arg := spec.Instance.Args[i]
-		flag, _, inline := strings.Cut(arg, "=")
-		if flag == "--permission-mode" && spec.Settings.Permission != "" {
-			if !inline {
-				i++
-			}
-			continue
-		}
-		if flag == "--dangerously-skip-permissions" && spec.Settings.Permission != "" {
-			continue
-		}
-		args = append(args, arg)
+	if allowsBypass(env) {
+		args = append(args, "--allow-dangerously-skip-permissions")
 	}
-	cmd := exec.Command(cmp.Or(spec.Instance.Binary, "claude"), args...)
-	cmd.Dir = spec.Cwd
-	// CLI model and effort flags would become sticky defaults after a reset.
-	overrides, _ := json.Marshal(core.Settings{Model: spec.Settings.Model, Effort: spec.Settings.Effort})
-	cmd.Env = append(spec.Env[:len(spec.Env):len(spec.Env)], "LUMI_BRIDGE="+url, "LUMI_STEP_SETTINGS="+string(overrides), "CLAUDE_CODE_DISABLE_AGENT_VIEW=1")
-	if spec.Instance.ConfigDir != "" {
-		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+spec.Instance.ConfigDir)
-	}
-	return cmd, cmd.Err
+	cmd := exec.Command(cmp.Or(spec.Instance.Binary, "claude"), append(args, spec.Instance.Args...)...)
+	cmd.Dir, cmd.Env = spec.Cwd, env
+	return cmd, nil
 }
 
+type submission struct {
+	core.Input
+	ack chan error
+}
+
+// A single loop owns the wire, pending inputs, requests and turn state.
+// Submit waits for the echo outside that loop so tools can still be approved.
 type session struct {
-	spec              core.SessionSpec
-	mod, url          string
-	submitMu          sync.Mutex
-	effective, chosen core.Settings
-	defaults          core.Settings
-	hasHistory        bool
-	restarted         chan struct{}
-	restartCmd        *exec.Cmd
-	fullDeclined      bool
-	processDone       chan struct{}
-	idMu              sync.RWMutex // NativeID must stay readable while the event queue is full.
-	id                string
-	cwd               string
-	term              *terminal.Terminal
-	proc              *os.Process
-	events            chan core.Event
-	done              chan struct{}
-	commands          chan *call
+	adapter    *adapter
+	spec       core.SessionSpec
+	proc       *child.Process
+	projects   string
+	id         atomic.Value
+	background atomic.Bool
+	events     chan core.Event
+	wire       chan packet
+	ops        chan func()
+	stop, done chan struct{}
+	stopOnce   sync.Once
+	readErr    error // published by closing wire
 
-	mu                     sync.Mutex // serializes mod, hook, terminal and process events
-	ready, closing, exited bool
-	turn                   string
-	nextOrigin             core.Origin
-	awaitingCommand        bool
-	state                  core.State
-	offset                 int
-	failure                string
-	interrupted            bool
-	background             atomic.Bool
-	calls                  map[string]*call
-	requests               map[string]*request
+	init                        inventory
+	defaults, chosen, effective core.Settings
+	pending                     map[string]*submission
+	requests                    map[string]*approval
+	tools                       map[string]core.ToolCall
+	turn, last, streamID        string
+	offset                      int
+	model                       string
+	usage                       core.Usage
+	inputTokens                 int64
+	interrupted                 bool
 }
 
-func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	mod, err := a.mod()
+func (a *adapter) start(ctx context.Context, spec core.SessionSpec) (*session, error) {
+	id := cmp.Or(spec.NativeID, uuid.NewString())
+	cmd, err := command(spec, id)
 	if err != nil {
 		return nil, err
 	}
-	s := &session{
-		spec: spec, mod: mod, chosen: spec.Settings, effective: spec.Settings, hasHistory: spec.NativeID != "", processDone: make(chan struct{}),
-		id: spec.NativeID, cwd: spec.Cwd,
-		events: make(chan core.Event, 64), done: make(chan struct{}),
-		commands: make(chan *call), calls: make(map[string]*call),
-		requests: make(map[string]*request),
-	}
-	if s.id == "" {
-		s.id = sessionID()
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /event", s.event)
-	mux.HandleFunc("GET /poll", s.poll)
-	mux.HandleFunc("POST /hook", s.hook)
-	url, unmount := spec.Loopback.Mount(mux)
-	s.url = url
-	cmd, err := command(spec, s.id, mod, url)
+	p, err := child.Start(cmd)
 	if err != nil {
-		unmount()
 		return nil, err
 	}
-	p, proc, err := terminal.Launch(cmd)
-	if err != nil {
-		unmount()
+	s := &session{adapter: a, spec: spec, proc: p, projects: filepath.Join(getenv(cmd.Env, "CLAUDE_CONFIG_DIR"), "projects"),
+		events: make(chan core.Event, 128), wire: make(chan packet), ops: make(chan func()), stop: make(chan struct{}), done: make(chan struct{}),
+		pending: make(map[string]*submission), requests: make(map[string]*approval), tools: make(map[string]core.ToolCall)}
+	s.id.Store(id)
+	go s.read()
+	if err := s.control(ctx, object{"subtype": "initialize"}, &s.init); err != nil {
+		s.shutdown()
 		return nil, err
 	}
-	s.proc = proc
-	s.term = terminal.New(p)
-	go s.term.ReadLoop()
-	go s.watchStartup(s.processDone)
-	go s.wait(unmount)
 	return s, nil
 }
 
-func (s *session) NativeID() string {
-	s.idMu.RLock()
-	defer s.idMu.RUnlock()
-	return s.id
+func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
+	if err := trimReceipts(spec.StateDir); err != nil {
+		return nil, err
+	}
+	s, err := a.start(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.settings(ctx); err != nil {
+		s.shutdown()
+		return nil, err
+	}
+	s.emit(core.Event{Kind: core.EvReady})
+	go s.run()
+	return s, nil
 }
+
+func (s *session) NativeID() string          { return s.id.Load().(string) }
 func (s *session) Events() <-chan core.Event { return s.events }
 func (s *session) Busy() bool                { return s.background.Load() }
-func (s *session) Terminal() core.Terminal   { return s.term }
 
-// Caller holds mu.
 func (s *session) emit(e core.Event) {
-	if s.exited {
-		return
-	}
 	e.At = time.Now()
 	if e.Kind == core.EvReady || e.Kind == core.EvTurnStarted {
-		settings := s.effective
-		e.Settings = &settings
+		v := s.effective
+		e.Settings = &v
 	}
 	s.events <- e
 }
 
-func (s *session) wait(unmount func()) {
-	state, err := s.proc.Wait()
-	s.mu.Lock()
-	close(s.processDone)
-	// "No, exit" ends Claude with status 1, including when answered natively.
-	// Keep the original submit waiting for the previous mode to be ready.
-	if !s.closing && s.restarted != nil && s.restartCmd == nil && err == nil && state.ExitCode() == 1 {
-		for id, q := range s.requests {
-			if q.bypass {
-				s.resolve(id)
-				s.fullDeclined = true
-				s.restartCmd, err = s.resumeCommand(s.effective.Permission)
-				break
-			}
+func (s *session) read() {
+	defer close(s.wire)
+	decoder := json.NewDecoder(s.proc.Stdout)
+	for {
+		var msg packet
+		if err := decoder.Decode(&msg); err != nil {
+			s.readErr = fmt.Errorf("claude: %w %s", err, s.proc.Stderr())
+			return
 		}
-	}
-	if cmd := s.restartCmd; cmd != nil && !s.closing {
-		s.restartCmd = nil
-		var p terminal.Device
-		var proc *os.Process
-		p, proc, err = terminal.Launch(cmd)
-		if err == nil {
-			s.proc = proc
-			s.background.Store(false)
-			s.processDone = make(chan struct{})
-			s.state, s.ready = "", false
-			s.term.Replace(p)
-			s.mu.Unlock()
-			go s.watchStartup(s.processDone)
-			go s.wait(unmount)
+		select {
+		case s.wire <- msg:
+		case <-s.stop:
 			return
 		}
 	}
-	close(s.done)
-	for id := range s.requests {
-		s.resolve(id)
-	}
-	exit := core.Event{Kind: core.EvExited}
-	if !s.closing && (err != nil || !state.Success() || !s.ready || s.turn != "" || s.state != core.StateIdle) {
-		exit.Error = "Claude Code exited unexpectedly"
-		if err != nil {
-			exit.Error += ": " + err.Error()
-		} else {
-			exit.Error += ": " + state.String()
-		}
-	}
-	s.emit(exit)
-	s.exited = true
-	close(s.events)
-	s.mu.Unlock()
-	unmount()
-	s.term.Close()
 }
 
-func (s *session) Interrupt(ctx context.Context) error {
+func (s *session) run() {
+	var cause error
+	defer func() {
+		s.shutdown()
+		for _, sub := range s.pending {
+			sub.ack <- cmp.Or(cause, errClosed)
+		}
+		for id := range s.requests {
+			s.resolved(id, nil)
+		}
+		e := core.Event{Kind: core.EvExited}
+		if cause != nil {
+			e.Error = cause.Error()
+		}
+		s.emit(e)
+		close(s.events)
+		close(s.done)
+	}()
+	for {
+		select {
+		case op := <-s.ops:
+			op()
+		case msg, ok := <-s.wire:
+			if !ok {
+				select {
+				case <-s.stop:
+					return
+				default:
+				}
+				cause = s.readErr
+				return
+			}
+			s.handle(msg)
+		case <-s.stop:
+			return
+		}
+	}
+}
+
+var errClosed = errors.New("claude session closed")
+
+func (s *session) do(ctx context.Context, op func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err := s.term.Write([]byte{27})
-	return err
-}
-
-func (s *session) Close(ctx context.Context) error {
-	s.mu.Lock()
-	if !s.closing && !s.exited {
-		s.closing = true
-		go s.shutdown(s.proc, s.processDone)
-	}
-	s.mu.Unlock()
+	result := make(chan error, 1)
 	select {
+	case s.ops <- func() { result <- op() }:
+		return <-result
 	case <-s.done:
-		return nil
+		return errClosed
 	case <-ctx.Done():
-		s.mu.Lock()
-		s.proc.Kill()
-		s.mu.Unlock()
 		return ctx.Err()
 	}
 }
 
-func (s *session) shutdown(proc *os.Process, done <-chan struct{}) {
-	// Ctrl+C twice exits even when there is a draft or an open dialog.
-	go func() {
-		s.term.Write([]byte{3})
+func (s *session) control(ctx context.Context, req object, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	id := uuid.NewString()
+	if err := s.proc.WriteJSON(object{"type": "control_request", "request_id": id, "request": req}); err != nil {
+		return err
+	}
+	for {
 		select {
-		case <-done:
-			return
-		case <-time.After(250 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.stop:
+			return errClosed
+		case msg, ok := <-s.wire:
+			if !ok {
+				return s.readErr
+			}
+			if msg.Type != "control_response" {
+				s.handle(msg)
+				continue
+			}
+			r := msg.Response
+			if r.ID != id {
+				continue
+			}
+			if r.Subtype == "error" {
+				return fmt.Errorf("%w: claude %s: %s", core.ErrRejected, req["subtype"], r.Error)
+			}
+			if out != nil && len(r.Response) > 0 {
+				return json.Unmarshal(r.Response, out)
+			}
+			return nil
 		}
-		s.term.Write([]byte{3})
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		proc.Kill()
 	}
 }
 
-var errClosed = errors.New("Claude Code session closed")
+func (s *session) Submit(ctx context.Context, in core.Input) error {
+	sub := &submission{Input: in, ack: make(chan error, 1)}
+	err := s.do(ctx, func() error {
+		if !in.Steer && (s.turn != "" || len(s.pending) != 0) {
+			return core.ErrBusy
+		}
+		content, err := s.content(in)
+		if err != nil {
+			return fmt.Errorf("%w: %v", core.ErrRejected, err)
+		}
+		if !in.Steer {
+			if err := s.configure(ctx, in.Settings); err != nil {
+				return err
+			}
+			// An autonomous turn can start during a control round-trip.
+			if s.turn != "" {
+				return core.ErrBusy
+			}
+		}
+		id := uuid.NewString()
+		if err := s.record(id, in.Markers); err != nil {
+			return err
+		}
+		msg := object{"type": "user", "uuid": id, "session_id": s.NativeID(), "parent_tool_use_id": nil,
+			"message": object{"role": "user", "content": content}}
+		if in.Origin != core.OriginUser {
+			msg["origin"] = object{"kind": "channel", "server": "lumi"}
+		}
+		if in.Steer {
+			msg["priority"] = "next"
+		}
+		if err := s.proc.WriteJSON(msg); err != nil {
+			return err
+		}
+		s.pending[id] = sub
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	select {
+	case err := <-sub.ack:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *session) Interrupt(ctx context.Context) error {
+	return s.do(ctx, func() error {
+		active := s.turn != "" || len(s.pending) != 0
+		if !active && !s.Busy() {
+			return nil
+		}
+		s.interrupted = active
+		var r struct{ Cancelled []string }
+		err := s.control(ctx, object{"subtype": "interrupt", "cancel_queued": true}, &r)
+		for _, id := range r.Cancelled {
+			s.unread(id)
+		}
+		if err != nil {
+			s.interrupted = false
+		}
+		return err
+	})
+}
+
+func (s *session) signalStop() {
+	s.stopOnce.Do(func() { close(s.stop) })
+}
+
+func (s *session) shutdown() {
+	s.signalStop()
+	s.proc.Close()
+}
+
+func (s *session) Close(ctx context.Context) error {
+	s.signalStop()
+	select {
+	case <-s.done:
+		return nil
+	case <-ctx.Done():
+		s.proc.Kill()
+		return ctx.Err()
+	}
+}

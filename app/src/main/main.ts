@@ -18,8 +18,7 @@ const overlay = () => ({
 // Only allowlisted operations can cross the renderer boundary.
 const OPS = new Set([
   'status', 'config.get', 'config.set', 'thread.create', 'thread.send', 'thread.configure', 'thread.rename', 'thread.pin',
-  'thread.archive', 'thread.page', 'thread.around', 'thread.interrupt', 'thread.stop', 'thread.load', 'budget.reset',
-  'term.open', 'term.resize', 'term.close',
+  'thread.archive', 'thread.page', 'thread.around', 'thread.interrupt', 'thread.stop', 'budget.reset',
   'request.resolve', 'search', 'caps.list', 'fs.search', 'draft.get', 'draft.put', 'prefs.get', 'prefs.put',
 ])
 const TOPIC = /^(index|thread\/thr_[0-9A-HJKMNP-TV-Z]{26})$/
@@ -49,8 +48,7 @@ function connect(win: BrowserWindow) {
     }
     for (const host of machines) {
       if (clients.has(host)) continue
-      const client = new Client(dial(host, binary), update => send({ t: 'update', host, update }),
-        frame => send({ t: 'terminal', host, frame }))
+      const client = new Client(dial(host, binary), update => send({ t: 'update', host, update }))
       clients.set(host, client)
       client.start()
     }
@@ -93,9 +91,7 @@ function connect(win: BrowserWindow) {
       return
     }
     const client = clients.get(data?.host)
-    if (data?.t === 'terminal') {
-      client?.input(data.channel, data.bytes)
-    } else if (data?.t === 'cmd' || data?.t === 'upload') {
+    if (data?.t === 'cmd' || data?.t === 'upload') {
       const fail = (error: string) => send({ t: 'res', id: data.id, ok: false, error })
       if (!client) return fail('未知机器')
       if (data.t === 'cmd' && (!OPS.has(data.op) || typeof data.args !== 'object' || !data.args)) return fail('不支持的操作')

@@ -47,10 +47,9 @@ test('every listed binding has a command or a matching contextual key handler', 
       if (!keys.length) {
         const key = commandKeys[name]
         assert.ok(key && bar.includes("'" + name + "'") && actionKey(name, mac), name)
-        const ctrl = key.startsWith('Ctrl+')
         const k = key.split('+').at(-1)
-        assert.equal(commandKey({ key: names[k] ?? k.toLowerCase(), code: '', ctrlKey: !mac || ctrl,
-          metaKey: mac && !ctrl, altKey: key.includes('Alt+') }, mac), key, name)
+        assert.equal(commandKey({ key: names[k] ?? k.toLowerCase(), ctrlKey: !mac,
+          metaKey: mac, altKey: key.includes('Alt+') }, mac), key, name)
       }
       for (const key of keys) {
         const k = key.split('+').at(-1)

@@ -296,6 +296,13 @@ func (r *rig) delivered(id ID, marker core.MessageID) []core.Delivered {
 	return e.Delivered
 }
 
+func (r *rig) wakes(id ID) int {
+	r.Helper()
+	thread, _, err := r.Lookup(id)
+	check(r.T, err)
+	return thread.Wakes
+}
+
 func TestDeliveredOnRecovery(t *testing.T) {
 	run(t, func(r *rig) {
 		p, root, user := r.begin(User, "")
@@ -313,6 +320,9 @@ func TestDeliveredOnRecovery(t *testing.T) {
 		got := r.delivered(child, m)
 		if len(got) != 1 || got[0] != (core.Delivered{ID: m, From: p, Kind: "task", Text: "hello"}) {
 			r.Fatal(got)
+		}
+		if r.wakes(p) != 1 || r.wakes(child) != 0 {
+			r.Fatal("recovered task must charge the root")
 		}
 	})
 }
@@ -471,6 +481,9 @@ func TestRecovery(t *testing.T) {
 				machine := r.db.Machine
 				r.restart()
 				resumed := r.ready(id)
+				if r.wakes(id) != 0 {
+					t.Fatal("charged for user input on recovery")
+				}
 				if <-checked != m || resumed.Spec.NativeID != s.NativeID() || machine != r.db.Machine {
 					t.Fatal("wrong resume")
 				}
@@ -585,8 +598,14 @@ func TestPeerCycleUsesOldestRequest(t *testing.T) {
 	run(t, func(r *rig) {
 		a, sa, _ := r.begin(User, "")
 		b, sb, _ := r.begin(User, "")
-		sa.Emit(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: string(b)})
-		sb.Emit(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: string(a)})
+		for _, ref := range []struct {
+			from, to ID
+			session  *fake.Session
+		}{{a, b, sa}, {b, a, sb}} {
+			_, err := r.Send(User, Send{To: ref.from, Message: string(ref.to), Urgent: true}, "")
+			check(r.T, err)
+			ack(ref.session, r.input(ref.session))
+		}
 		synctest.Wait()
 		_, err := r.Send(a, Send{To: b, Message: "one", NeedsReply: true}, "")
 		check(r.T, err)

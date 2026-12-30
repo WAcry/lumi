@@ -1,6 +1,7 @@
+import shutil
 import subprocess, json, threading, time, os, sys, uuid
 ws=sys.argv[1]; env={k:v for k,v in os.environ.items() if not k.upper().startswith("CLAUDE")}
-p=subprocess.Popen([r"C:\Users\david\.local\bin\claude.exe","-p","--model","haiku","--input-format","stream-json","--output-format","stream-json","--include-partial-messages","--verbose","--replay-user-messages","--setting-sources","project","--strict-mcp-config","--allowedTools","Bash(sleep *)"],cwd=ws,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+p=subprocess.Popen([shutil.which("claude"),"-p","--model","haiku","--input-format","stream-json","--output-format","stream-json","--include-partial-messages","--verbose","--replay-user-messages","--setting-sources","project","--strict-mcp-config","--allowedTools","Bash(sleep *)"],cwd=ws,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 T=time.time(); ev=[]; c=threading.Condition()
 def rd():
     for l in p.stdout:

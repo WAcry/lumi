@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { ChevronRight, Server } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
 import { fuzzy } from '../fuzzy'
-import { color, hasTerminal, instanceName } from '../../shared/sidebar'
+import { color, instanceName } from '../../shared/sidebar'
 import { flags, icons as chipIcons, label, list, replace, type Chip, type Target } from './parts'
 
 function query(view: EditorView) {
@@ -24,7 +24,6 @@ type Item = {
   detail?: string
   color?: string
   chip?: Chip
-  terminal?: boolean
 }
 
 function references(t: Target, q: string): Item[] {
@@ -58,13 +57,6 @@ async function capabilities(t: Target, active: NonNullable<ReturnType<typeof que
     const { kind, name, description } = item
     if (kind === 'server' && partial && fuzzy(name, q)) {
       rows.push({ kind, name, detail: 'MCP 服务器' })
-      continue
-    }
-    if (kind === 'command' && item.terminal) {
-      if (t.thread && t.thread.state !== 'stopped' && hasTerminal(t.thread, t.status) &&
-        /^[\w:-]+$/.test(name) && fuzzy(name, q)) {
-        rows.push({ kind, name: '/' + name, terminal: true, detail: '在终端打开' })
-      }
       continue
     }
     let chip: Chip
@@ -114,15 +106,6 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
   function choose(i: number) {
     if (!active || !rows[i] || blocked()) return
     const { from, to } = active, { chip, name } = rows[i]
-    if (rows[i].terminal) {
-      const { host, thread } = target()
-      close()
-      replace(view, target, from, to, [])
-      window.dispatchEvent(new CustomEvent('lumi-open', {
-        detail: { host, thread: thread!.id, view: 'terminal', command: { text: name } },
-      }))
-      return
-    }
     if (!chip) return void update(name)
     close()
     replace(view, target, from, to, [chip])

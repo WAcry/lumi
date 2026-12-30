@@ -29,9 +29,6 @@ type Instance struct {
 	Name    string  `json:"name"`
 	Color   string  `json:"color,omitempty"`
 
-	// FakeTerminal enables the echo-only terminal on test instances.
-	FakeTerminal bool `json:"fakeTerminal,omitempty"`
-
 	// Env is added to the inherited environment. Values of the form
 	// "secret:<name>" are resolved by lumid on the machine it runs on and
 	// are never sent to a client.
@@ -47,8 +44,4 @@ type Instance struct {
 	// Args are appended to the harness command line (Claude) or passed as
 	// config overrides (Codex, "key=value").
 	Args []string `json:"args,omitempty"`
-
-	// KeepNativeSubagents leaves the harness's own subagents enabled. By
-	// default Lumi turns them off so delegation goes through Lumi threads.
-	KeepNativeSubagents bool `json:"keepNativeSubagents,omitempty"`
 }

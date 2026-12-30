@@ -4,20 +4,156 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net"
-	"net/http"
-	"os"
-	"path/filepath"
+	"errors"
+	"fmt"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/WAcry/lumi/internal/core"
-	"github.com/gorilla/websocket"
 )
+
+func TestCloseInterruptBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testSession()
+		feed(s, "turn/started", `"turn":{"id":"parent"}`)
+		s.children["slow"] = childTurn{id: "a", active: true}
+		s.children["done"] = childTurn{id: "b", active: true}
+		s.children["idle"] = childTurn{id: "c"}
+		i := s.instance
+		i.sessions["other"] = &session{}
+		i.ops = make(chan func())
+		p := &process{wire: make(chan packet, 4)}
+		i.proc = p
+		unsubscribed := map[string]bool{}
+		requests := map[string]packet{}
+		p.writeJSON = func(msg any) error {
+			m := msg.(object)
+			reply := packet{ID: json.RawMessage(fmt.Sprint(m["id"])), Result: json.RawMessage(`{}`)}
+			id := m["params"].(object)["threadId"].(string)
+			if m["method"] == "thread/unsubscribe" {
+				unsubscribed[id] = true
+				p.wire <- reply
+				return nil
+			}
+			requests[id] = reply
+			if len(requests) == 3 {
+				// No reply until all interrupts have reached the server.
+				// Respond out of order and leave one child unconfirmed.
+				done := requests["done"]
+				done.Error = new(struct {
+					Code    int
+					Message string
+				})
+				done.Error.Message = "no active turn to interrupt"
+				p.wire <- done
+				p.wire <- requests["s"]
+			}
+			return nil
+		}
+		go func() { (<-i.ops)() }()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		err := s.Close(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "slow") ||
+			strings.Contains(err.Error(), "done") || len(requests) != 3 || requests["idle"].ID != nil ||
+			!reflect.DeepEqual(unsubscribed, map[string]bool{"s": true, "slow": true, "done": true, "idle": true}) {
+			t.Fatal(err, unsubscribed, requests)
+		}
+	})
+}
+
+func TestStopDuringFollowup(t *testing.T) {
+	for _, when := range []string{"interrupt", "unsubscribe", "timeout"} {
+		t.Run(when, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := testSession()
+				feed(s, "turn/started", `"turn":{"id":"parent"}`)
+				feedThread(s, "child", "turn/started", `"turn":{"id":"first","rootTurnId":"parent"}`)
+				feedThread(s, "child", "turn/completed", `"turn":{"id":"first"}`)
+				feed(s, "item/started", `"item":{"type":"collabAgentToolCall","tool":"followupTask","receiverThreadIds":["child"]}`)
+				i := s.instance
+				i.sessions["other"] = &session{}
+				i.ops = make(chan func())
+				p := &process{wire: make(chan packet, 8)}
+				i.proc = p
+				var interrupts []string
+				p.writeJSON = func(msg any) error {
+					m := msg.(object)
+					params := m["params"].(object)
+					if m["method"] == "turn/interrupt" {
+						interrupts = append(interrupts, params["threadId"].(string)+"/"+params["turnId"].(string))
+						if when == "timeout" && params["threadId"] == "child" {
+							return nil
+						}
+					}
+					if params["threadId"] == "s" && (m["method"] == "thread/unsubscribe") == (when == "unsubscribe") {
+						p.wire <- packet{Method: "turn/started", Params: json.RawMessage(`{"threadId":"other","turn":{"id":"sibling"}}`)}
+						p.wire <- packet{Method: "turn/started", Params: json.RawMessage(`{"threadId":"child","turn":{"id":"next","rootTurnId":"parent"}}`)}
+					}
+					p.wire <- packet{ID: json.RawMessage(fmt.Sprint(m["id"])), Result: json.RawMessage(`{}`)}
+					return nil
+				}
+				go func() { (<-i.ops)() }()
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				err := s.Close(ctx)
+				if when == "timeout" {
+					if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "child") {
+						t.Fatal(err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Join(interrupts, ",") != "s/parent,child/next" || len(p.queue) != 1 ||
+					!strings.Contains(string(p.queue[0].Params), "sibling") || i.sessions["other"] == nil {
+					t.Fatal(interrupts, p.queue, i.sessions)
+				}
+			})
+		})
+	}
+}
+
+func TestInterruptDuringSecondBatch(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"parent"}`)
+	p := &process{wire: make(chan packet, 2)}
+	var interrupts []string
+	p.writeJSON = func(msg any) error {
+		m := msg.(object)
+		params := m["params"].(object)
+		id := params["threadId"].(string)
+		interrupts = append(interrupts, id+"/"+params["turnId"].(string))
+		switch id {
+		case "s":
+			p.wire <- packet{Method: "turn/started", Params: json.RawMessage(`{"threadId":"child","turn":{"id":"first","rootTurnId":"parent"}}`)}
+		case "child":
+			p.wire <- packet{Method: "turn/started", Params: json.RawMessage(`{"threadId":"nested","turn":{"id":"second","rootTurnId":"parent"}}`)}
+		}
+		p.wire <- packet{ID: json.RawMessage(fmt.Sprint(m["id"])), Result: json.RawMessage(`{}`)}
+		return nil
+	}
+	if err := s.stop(t.Context(), p, false); err != nil || strings.Join(interrupts, ",") != "s/parent,child/first,nested/second" {
+		t.Fatal(err, interrupts)
+	}
+}
+
+func TestInterruptIdleChild(t *testing.T) {
+	s := testSession()
+	s.children["child"] = childTurn{id: "a", active: true}
+	s.updateBusy()
+	p := &process{wire: make(chan packet, 1), writeJSON: func(any) error { return nil }}
+	var reply packet
+	if err := json.Unmarshal([]byte(`{"id":1,"error":{"message":"no active turn to interrupt"}}`), &reply); err != nil {
+		t.Fatal(err)
+	}
+	p.wire <- reply
+	if err := s.stop(t.Context(), p, false); err != nil || s.Busy() || s.instance.owner("child", "") != s {
+		t.Fatal(err, s.children)
+	}
+}
 
 func TestCloseAndResumeOnBusyInstance(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -70,7 +206,6 @@ func TestOpenSettings(t *testing.T) {
 		want := object{"config": config}
 		method := "thread/start"
 		if resume {
-			s.instance.cfg.KeepNativeSubagents = true
 			s.spec.Settings = core.Settings{Model: "luna", Effort: "low", Permission: core.PermissionAsk}
 			config["model_reasoning_effort"] = "low"
 			method = "thread/resume"
@@ -80,7 +215,6 @@ func TestOpenSettings(t *testing.T) {
 			s.spec.NativeID = ""
 			s.spec.Settings.Model, s.spec.Cwd = "luna", "/work"
 			want["model"], want["cwd"] = s.spec.Settings.Model, s.spec.Cwd
-			config["features.multi_agent_v2"], config["agents.enabled"] = false, false
 		}
 		in := &bytes.Buffer{}
 		p := &process{writeJSON: json.NewEncoder(in).Encode, wire: make(chan packet, 2)}
@@ -128,77 +262,5 @@ func TestContainsOnlyInputs(t *testing.T) {
 		if got := tc.item.contains(id); got != tc.want {
 			t.Fatalf("%s: got %v", tc.item.Type, got)
 		}
-	}
-}
-
-func TestPrivateSocket(t *testing.T) {
-	home := t.TempDir()
-	path, err := socketPath(home)
-	if err != nil || filepath.Dir(path) != filepath.Join(home, "run") || !strings.HasSuffix(path, ".sock") {
-		t.Fatal(path, err)
-	}
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(filepath.Dir(path))
-		if err != nil || info.Mode().Perm() != 0700 {
-			t.Fatal(info, err)
-		}
-	}
-	if _, err := socketPath(""); err == nil {
-		t.Fatal("missing home accepted")
-	}
-	if _, err := socketPath(filepath.Join(home, strings.Repeat("长", 36))); err == nil || !strings.Contains(err.Error(), "socket path too long") {
-		t.Fatal(err)
-	}
-}
-
-func TestFragmentedRPC(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ws")
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	payload := strings.Repeat("世", 10000)
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Sec-WebSocket-Extensions") != "" || r.Header.Get("x-codex-websocket-compression") != "" {
-			t.Error("compression negotiated")
-		}
-		u := websocket.Upgrader{WriteBufferSize: 256}
-		ws, err := u.Upgrade(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		defer ws.Close()
-		writer, err := ws.NextWriter(websocket.TextMessage)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		data, _ := json.Marshal(object{"method": payload})
-		for len(data) > 0 {
-			n := min(100, len(data))
-			if _, err := writer.Write(data[:n]); err != nil {
-				t.Error(err)
-				return
-			}
-			data = data[n:]
-		}
-		if err := writer.Close(); err != nil {
-			t.Error(err)
-		}
-	})}
-	go server.Serve(ln)
-	defer server.Close()
-	conn, err := dial(t.Context(), path, "/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	p := &process{conn: conn, wire: make(chan packet, 1)}
-	p.read()
-	if msg := <-p.wire; msg.Method != payload {
-		t.Fatal("fragmented message lost", p.err)
 	}
 }

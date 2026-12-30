@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowUpRight, MessageSquare, SquareTerminal, X } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, X } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
-import { color, hasTerminal, requestLabels, status, type MachineIndex } from '../../shared/sidebar'
+import { color, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadStore, type Anchor, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
 import { useDensityAnchor, useSizes } from '../density'
@@ -13,12 +13,9 @@ import { RequestCard } from './RequestCard'
 import { highlightMessage } from './search'
 import { Composer } from '../composer/Composer'
 import { ChipContent, ImageChip, type Part } from '../composer/parts'
-import { TerminalView } from './TerminalView'
 import './pane.css'
 
 interface Props {
-  terminal: boolean
-  command?: { text: string }
   host: string
   threadId: string
   store: IndexStore
@@ -33,8 +30,7 @@ function fail(error: Error) {
   window.dispatchEvent(new CustomEvent('lumi-error', { detail: error.message }))
 }
 
-export function Header({ thread, usage, store, index, close, terminal = false }: {
-  terminal?: boolean
+export function Header({ thread, usage, store, index, close }: {
   thread: Thread, usage?: Usage, store: IndexStore, index: MachineIndex, close(): void
 }) {
   const [editing, setEditing] = useState(false)
@@ -74,14 +70,6 @@ export function Header({ thread, usage, store, index, close, terminal = false }:
     <div className="usage" title={label} aria-label={label}>
       <div style={{ width: (max ? Math.min(100, used / max * 100) : 0) + '%' }} />
     </div>
-    {hasTerminal(thread, index.status) && <div className="view-switch">
-      {([['对话', MessageSquare], ['终端', SquareTerminal]] as const).map(([label, Icon], i) =>
-        <button key={label} title={label} aria-label={label} aria-pressed={terminal === !!i}
-          disabled={!!i && thread.state === 'stopped'}
-          onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
-            detail: { host, thread: thread.id, view: i ? 'terminal' : 'chat' },
-          }))}><Icon size={14} /></button>)}
-    </div>}
     <button title="关闭" aria-label="关闭窗格" onClick={close}><X size={15} /></button>
   </div>
 }
@@ -143,11 +131,10 @@ const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, p
       if (row.resolved || outcome || !pending && index.connection.state === 'online') {
         const { prompt, resolution } = row
         const answers = resolution?.answers
-        const labels = requestLabels(prompt)
         const result = !resolution ? outcome || '已处理' : prompt.kind === 'question' ? '已回答'
-          : !resolution.allow ? '已拒绝' : prompt.kind === 'trust' ? labels.done : '已允许'
+          : resolution.allow ? '已允许' : '已拒绝'
         return <div className="notice decision-result">
-          {result} · {labels.text}
+          {result} · {prompt.title}
           {prompt.kind === 'permission' && !resolution?.allow && resolution?.message &&
             <div>理由：{resolution.message}</div>}
           {prompt.kind === 'question' && answers && prompt.questions?.map(q =>
@@ -196,39 +183,43 @@ function Conversation({ history, data, ctx, remember, terms }: {
     left.current = value
     setAway(value)
   }
+  function rememberTop(el: HTMLElement) {
+    top.current = el.scrollTop
+    const item = left.current && v.getVirtualItemForOffset(el.scrollTop)
+    if (!item) return remember()
+    const { id, seq } = history.getSnapshot().rows[item.index]
+    remember({ id, seq, offset: el.scrollTop - item.start })
+  }
   const last = useRef<typeof position>(undefined)
-  const positioning = useRef(false)
   useLayoutEffect(() => {
     if (!rows.length || last.current === position) return
     last.current = position
+    const el = box.current!
     const index = rows.findIndex(row => row.id === position.id)
     if (index < 0 || index === rows.length - 1 && position.offset === undefined && !position.terms) {
       setReading(historical)
-      positioning.current = false
+      el.ariaBusy = 'false'
       v.scrollToEnd()
       return
     }
     setReading(true)
-    positioning.current = true
+    el.ariaBusy = 'true'
     v.scrollToIndex(index, {
       align: position.offset === undefined ? 'center' : 'start',
       onSettled(reached) {
-        if (last.current !== position) return
-        positioning.current = false
-        const el = box.current
-        // Clamping to the start of the list can leave scrollTop unchanged,
-        // so there is no scroll event to save the corrected offset.
-        if (reached && position.offset !== undefined && index === 0 && el?.scrollTop === 0) {
-          remember({ id: rows[0].id, seq: rows[0].seq, offset: 0 })
-        }
-        if (!historical && el && el.scrollHeight - el.clientHeight - el.scrollTop < 1) setReading(false)
+        if (last.current !== position || box.current !== el) return
+        el.ariaBusy = 'false'
+        if (!historical && el.scrollHeight - el.clientHeight - el.scrollTop < 1) setReading(false)
+        // A single user scroll can cancel the command before this callback
+        // runs. Its offset differs from the last write in scrollToFn.
+        if (reached || el.scrollTop !== top.current) rememberTop(el)
       },
     })
   }, [v, position, rows, historical])
   useLayoutEffect(() => {
     // TanStack refreshes options each render and rechecks the scrollToIndex
     // target as rows mount. Skip pixels only once we know the actual height.
-    if (!positioning.current || !position.id || position.offset === undefined) return
+    if (box.current?.ariaBusy !== 'true' || !position.id || position.offset === undefined) return
     const size = v.itemSizeCache.get(position.id)
     if (size !== undefined) v.options.scrollPaddingStart = -Math.max(0, Math.min(position.offset, size - 1))
   })
@@ -298,14 +289,10 @@ function Conversation({ history, data, ctx, remember, terms }: {
       data-first={data.first} onScroll={e => {
         const el = e.currentTarget
         const gap = el.scrollHeight - el.clientHeight - el.scrollTop
-        if (gap < 1 && !historical && !positioning.current) setReading(false)
+        const positioning = el.ariaBusy === 'true'
+        if (gap < 1 && !historical && !positioning) setReading(false)
         else if (el.scrollTop < top.current) setReading(true)
-        top.current = el.scrollTop
-        const item = left.current && v.getVirtualItemForOffset(el.scrollTop)
-        if (item) {
-          const { id, seq } = rows[item.index]
-          remember({ id, seq, offset: el.scrollTop - item.start })
-        } else remember()
+        if (!positioning) rememberTop(el)
         if (el.scrollTop < 240) history.older()
         if (historical && gap < 240) history.newer()
       }}
@@ -346,7 +333,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
   </div>
 }
 
-export function Pane({ terminal, command, host, threadId, store, target, close, anchor, remember }: Props) {
+export function Pane({ host, threadId, store, target, close, anchor, remember }: Props) {
   const index = useSyncExternalStore(store.subscribe, () => store.getSnapshot().find(m => m.host === host)!)
   const thread = index.threads.get(threadId)
   const saved = useRef(anchor)
@@ -367,14 +354,12 @@ export function Pane({ terminal, command, host, threadId, store, target, close, 
   }, [target, data.ready, data.restoring, history])
   if (!thread) return null
   return <>
-    <Header {...ctx} close={close} usage={data.usage} terminal={terminal} />
-    {terminal ? <TerminalView store={store} host={host} thread={threadId} command={command} /> : <>
-      {data.restoring ? <div className="conversation" /> :
-        <Conversation key={data.epoch} data={data} history={history} ctx={ctx} terms={target?.terms} remember={value => {
-          saved.current = value
-          remember(value)
-        }} />}
-      <Composer store={store} host={host} thread={thread} />
-    </>}
+    <Header {...ctx} close={close} usage={data.usage} />
+    {data.restoring ? <div className="conversation" /> :
+      <Conversation key={data.epoch} data={data} history={history} ctx={ctx} terms={target?.terms} remember={value => {
+        saved.current = value
+        remember(value)
+      }} />}
+    <Composer store={store} host={host} thread={thread} />
   </>
 }

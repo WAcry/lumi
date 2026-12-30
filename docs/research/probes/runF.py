@@ -38,7 +38,7 @@ def call(m,pr,to=15):
     print(now(),m,"ERR "+json.dumps(d["error"])[:300] if "error" in d else "ok"); return d.get("result") or {}
 try:
     call("initialize",{"clientInfo":{"name":"mimimo_probe","version":"0"},"capabilities":{"experimentalApi":True}}); p.stdin.write(b'{"method":"initialized"}\n'); p.stdin.flush()
-    th=call("thread/start",{"model":"gpt-6-luna","cwd":ws,"ephemeral":True,"approvalPolicy":"never","sandbox":"read-only","config":{"features.multi_agent_v2":False,"agents.enabled":False,"memories.use_memories":False,"memories.generate_memories":False,"mcp_servers":{"mimimo":{"url":f"http://127.0.0.1:{srv.server_port}/mcp/thread-F"}}}},20)
+    th=call("thread/start",{"model":"gpt-6-luna","cwd":ws,"ephemeral":True,"approvalPolicy":"never","sandbox":"read-only","config":{"memories.use_memories":False,"memories.generate_memories":False,"mcp_servers":{"mimimo":{"url":f"http://127.0.0.1:{srv.server_port}/mcp/thread-F"}}}},20)
     tid=th["thread"]["id"]; done=lambda d:d.get("method")=="turn/completed"
     def show(n):
         for t,d in ev[n:]:

@@ -4,7 +4,7 @@
 
 项目原名 Mimimo，2026-12-29 改名 Lumi，后台进程相应叫 lumid。项目已从 `C:\git\mimimo` 复制到 `C:\git\lumi`；`research/probes` 里的实测脚本仍是旧名（如 `MIMIMO_BASE`），因为它们记录的是当时实际跑过的东西。
 
-2026-12-29 按讨论修订：Claude 定用 PTY；不做等待工具、观察关系、白板、记忆和 worktree；来源标记不再附带授权规则；环境变量原样继承。界面从 MyGo 改为 Electron，lumid 仍用 Go；从第一版起支持远程机器（3.2 节）；界面设计参考 Arc、ArcMD、T3 Code、Kettu 和 Alma（第 11 节）；更正了 SDK 计费一条（第 2 节）。
+2026-12-30 修订。Claude Code 和 Codex 都通过标准输入输出接入。用户在 Lumi 里发送消息、审批和回答问题。Electron 负责界面，Go 编写的 lumid 管理本机及 SSH 远端的会话。
 
 标注约定：**[实测]** 表示我在这台 Windows 机器上跑过；**[文档]** 表示来自官方文档或条款；**[源码]** 表示读代码得出、没有运行；**[判断]** 是我的设计取舍，可以推翻。
 
@@ -40,8 +40,8 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 
 调研推翻或修正了设想中的几条：
 
-1. **“SDK 额外耗额度”基本成立，只是官方没有写明。** 官方页说 “Claude Agent SDK, `claude -p`, and third-party app usage still draw from your subscription limits” **[文档]**，只说从同一个额度里扣，没说按什么比例扣。原定 2026-06-15 的改收费也只是 “paused”、“for now”。Kettu 实测到了差别：Claude Code 按入口标签计量 5 小时窗口，SDK 默认的 `sdk-ts` 标签消耗更快。同一个 Max 账号、Opus 5.5、token 量相近的 A/B 对比里，`sdk-ts` 用掉 6.8 个百分点，换成自有标签后是 4.6，约 1.47 倍（Kettu #5560，是他们的数据，我没有复现）。这只是一次 A/B，但说明交互式 PTY 很可能今天就省额度，不只是对冲未来。Lumi 不伪造标签：交互式启动的 `claude` 本来就是官方的 `cli` 入口，阶段 0 要从会话记录的 `entrypoint` 字段确认这一点。
-2. **不需要靠 MessageDisplay 拼流式输出。** 它按“完成的行”分批触发。Claude Code 现在有进程内插件机制（官方叫 mod），能拿到更细的文本块，还能提交消息、触发压缩、读取用量 **[实测]**。
+1. **入口标签和传输协议可以分开选择。** [Kettu 的订阅测试](https://github.com/KettuAI/Kettu/issues/5560#issuecomment-7794404755)观察到不同入口标签的五小时额度消耗有差异。第 4.1 节说明 Lumi 采用的标签及其依据。
+2. **Claude Code 提供流式事件。** 开启 `--include-partial-messages` 后，可以直接从 `stream_event` 读取文本增量 **[实测]**。
 3. **Codex 的 Multi-Agent V3 真实存在，但没有任何内置模型启用它。** 现在跑的是 V2。共享白板是另一个功能 `agent_message_board`，默认关闭，实质是“频道 + 只能追加的帖子”，不是可编辑的白板 **[源码]**。
 4. **“Gemini 擅长性能优化”没有证据支持。** 支持它的只有 Google 自己的案例。独立的性能优化榜单（GSO、Accelerate Bench）上领先的是 Claude 系模型，GSO 还没有 Gemini 4 的成绩。Gemini 证据较强的是超长上下文和全仓库找 bug。
 5. **“GPT 审 Claude”不一定有收益，关键在怎么审。** 见第 7 节。
@@ -62,27 +62,27 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 │  账本 SQLite │ 投递器 │ 等待图 │ 调度器 │ MCP 服务        │
 ├──────────────┬──────────────────┬───────────────────────┤
 │ Claude 适配器 │ Codex 适配器      │ Antigravity 适配器     │
-│ PTY+mod+hooks│ app-server UDS   │ agy acp（可选）         │
+│ stream-json  │ app-server stdio │ agy acp（可选）         │
 └──────┬───────┴────────┬─────────┴──────────┬────────────┘
    claude           codex                agy      ← 用户在每台机器上自己安装、自己登录
 ```
 
 - **界面和后台进程必须分开。** 关窗口不能杀掉正在干活的代理。Alma、Orca 和 herdr 都走到了这一步。Kettu 没有分开，用户现在反过来要求分开：应用一更新，正在跑的会话就全断了（Kettu #11287）**[源码]**。
-- **界面用 Electron + React + TypeScript。** 原计划的 MyGo 1.0 缺几样 Lumi 必需的东西：Windows 上只支持旧的 IMM32 输入法接口、没有停靠布局、流式 Markdown 不能只追加增量、Windows 通知不能带按钮、终端不能在浏览器里用 **[源码]**。Electron 上这些都是现成的。另外两个理由：Lumi 多半由 Claude 和 Codex 来写，React 是它们最熟的技术栈；参考产品（T3 Code、Kettu、Orca、Alma 的 Electron 版）都是 Web 技术栈，模式可以直接借。代价是内存和安装包更大，性能纪律一条都不能少（第 11 节）。
+- **界面用 Electron + React + TypeScript。** 原计划的 MyGo 1.0 缺几样 Lumi 必需的东西：Windows 上只支持旧的 IMM32 输入法接口、没有停靠布局、流式 Markdown 不能只追加增量、Windows 通知不能带按钮 **[源码]**。Electron 上这些都是现成的。另外两个理由：Lumi 多半由 Claude 和 Codex 来写，React 是它们最熟的技术栈；参考产品（T3 Code、Kettu、Orca、Alma 的 Electron 版）都是 Web 技术栈，模式可以直接借。代价是内存和安装包更大，性能纪律一条都不能少（第 11 节）。
 - **lumid 用 Go（已定）。** 理由按重要性排 **[判断]**：
-  1. **远程安装。** 一台机器就能交叉编译出 Linux、macOS、Windows × amd64、arm64 的静态二进制，远程只要上传一个文件。用 TypeScript 或 Python，远程要装运行时，或者打包出几十 MB 的单文件，`node-pty` 这类原生模块还会让交叉编译更麻烦。用 Rust 也能做到静态二进制，但跨平台交叉编译更费事。
-  2. **工作负载是大量并发 I/O。** 多个 PTY、Codex 的 WebSocket、hooks 和 MCP 的 HTTP、本机 socket、SSH 上的多路复用，goroutine 正好适合。lumid 不做计算，Rust 的性能优势用不上。
+  1. **远程安装。** 一台机器就能交叉编译出 Linux、macOS、Windows × amd64、arm64 的静态二进制，远程只要上传一个文件。用 TypeScript 或 Python，远程要装运行时，或者打包出几十 MB 的单文件。用 Rust 也能做到静态二进制，但跨平台交叉编译更费事。
+  2. **工作负载是大量并发 I/O。** goroutine 适合并发处理子进程管道、本机 MCP 服务、客户端连接和 SSH 流。
   3. **编译快。** 代理改完代码就能马上编译、跑测试，迭代快。
-  4. **库齐全：** 纯 Go 的 SQLite（`modernc.org/sqlite`，不需要 CGO）、官方 MCP Go SDK、`creack/pty`（Unix）。多路复用用自己的分帧（4 字节长度 + 4 字节通道号），比 yamux 简单，见 `internal/proto/README.md`。Windows 的 ConPTY 可以参考 MyGo 里 MIT 许可的 `internal/pty` 实现。
+  4. **依赖精简。** SQLite 使用纯 Go 的 `modernc.org/sqlite`，MCP 使用官方 Go SDK。客户端协议按长度和通道分帧，见 [协议说明](../internal/proto/README.md)。
   - TypeScript 唯一明显的好处是能和界面共享类型，这一点用从 Go 生成 TypeScript 类型来弥补（例如 `tygo`）。不要引入 T3 Code 基于 Effect 的客户端运行时。Alma 也是“Go 服务端 + Electron 界面”。
 - **Electron 的安全配置要做对。** 开启 `contextIsolation` 和沙箱，渲染进程不碰 Node。主进程只负责连 lumid（本机 socket，或启动系统的 `ssh`），再通过 `MessagePort` 把连接交给渲染进程，所以渲染进程的代码和传输方式无关。
 - **以后要从浏览器或手机访问时**，由 lumid 把同一套界面当网页提供出去，载体换成 WebSocket（3.2 节的鉴权要求）。
-- **第一版不做“PTY 保活进程”。** 后台进程崩溃时，用 `--resume` 恢复会话就够了。
+- **子进程随 lumid 退出。** 两个适配器共用进程树保护。Windows 在创建进程时绑定关闭即终止的 Job。Linux 和 macOS 用独立管道监视宿主存活，宿主退出时看门狗清理后代和进程组。Linux 还用 subreaper 接管孤儿进程。
 - **环境准备：** 本机有 Node 25，还要装 Go（最新稳定版）。
 
 ### 3.1 账本是唯一事实来源
 
-不要解析厂商的会话文件。Claude 官方明说 JSONL 格式“任何版本都可能变”。Lumi 自己记录收到的事件，厂商会话只用来恢复。最少五张表：
+界面历史以 Lumi 自己记录的事件为准。原生会话负责恢复上下文。只有重启后核对投递时，Claude 适配器需要读取原生 JSONL 中的输入 UUID。账本至少包含五张表。
 
 - `threads`：所在机器、harness 实例、原生会话 id、目录、模型、权限、父线程、关系、状态。
 - `messages`：发送方、接收方、正文、回复哪条、幂等键、状态、各状态时间。
@@ -94,7 +94,7 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 
 ### 3.2 远程机器
 
-**每台机器、每个用户跑一个 lumid，harness 和它在同一台机器上。** Claude 的 PTY、Claude mod、hooks、MCP，以及 Codex 的私有 app-server，都假定和 lumid 在同一台机器上。参考产品全是这么做的：Claude Desktop 的 SSH 会话、VS Code、Zed、Orca、T3 Code、Kettu **[文档/源码]**。不要拆成“代理循环在这边、工具在那边”。
+**每台机器、每个用户跑一个 lumid。** Claude Code、Codex app-server、MCP 和它们使用的工作目录都在这台机器上。
 
 - **每个线程只属于一台机器。** 界面同时连多个 lumid，合并显示它们的线程树，并标出每台机器是否在线。断网或关界面都不影响远程线程继续跑，远程的定时任务也照常触发。
 - **Lumi 不做组网，只走用户现有的 SSH。** 界面通过 SSH 在远程 `LUMI_HOME`（默认 `~/.lumi`）的 `bin/` 下查找可执行的 `lumid`，按 `主.次.补丁` 数字排序，运行最新版的 `lumid attach`。`attach` 在远程启动 lumid（如果还没跑），再把 stdio 接到它的本机 socket 上。这是 Docker 和 Zed 用的模式，远程不用开端口，也不要求允许端口转发。用系统自带的 `ssh`，所以用户的 `~/.ssh/config`、密钥、跳板机和主机密钥策略都直接生效。
@@ -102,10 +102,10 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
   - **Cloudflare Tunnel：** 用户在 ssh 配置里写 `ProxyCommand cloudflared access ssh`。
   - 两者都写进文档，不做专门集成。
 - **鉴权：** 本机靠 socket 的文件权限（只有当前用户能连），远程靠 SSH。第一版不做配对、端到端加密和中继 **[判断]**。以后要从浏览器或手机直接连时，再加 WebSocket 入口，那时必须同时有前置认证（Cloudflare Access 的 JWT 或 Tailscale 身份）、每台设备单独的令牌、拒绝带 `Origin` 的请求，并且没有这两样就拒绝监听非本机地址（Codex 就是这么做的）。
-- **连上 lumid 就等于能以该用户身份执行代码。** 所以：默认不开 TCP 监听；Claude mod、hooks 和 MCP 的本机地址只绑 `127.0.0.1`，每个线程的地址里带 128 位随机密钥，因为共享服务器上其他用户也能连本机端口；Lumi 自己的 SSH 连接关掉代理转发和端口转发。
-- **安装和升级：** 发布不依赖 CGO 的静态 Go 二进制（SQLite 用纯 Go 驱动），覆盖 Linux、macOS、Windows 的 amd64 和 arm64。远程安装只支持 Linux 和 macOS。从本机经 SSH 上传，校验 SHA-256，放进远程数据目录的 `bin/<版本>/`，不降级。重启 lumid 会杀掉它的 PTY 子进程，所以只在没有回合运行时提示升级，之后用 `--resume` 和 `thread/resume` 恢复会话。
-- **版本协商。** 界面发协议版本范围，lumid 选定版本并回报自身版本和机器信息。没有共同版本就断开。Claude mod 内嵌在 lumid 里，释放到 `mod/<版本>/` 后用 `--plugin-dir` 加载。
-- **harness 的登录由用户在远程完成。** Lumi 不搬运任何凭据：用户在 Lumi 里打开远程终端，执行 `claude` 登录（复制链接、粘贴验证码），Codex 用 `codex login --device-auth`。harness 实例里的密钥引用在 lumid 所在的机器上解析，不把本机的 API key 同步到远程。界面显示登录到期时间，因为无人值守的远程线程会在到期时停下。
+- **连上 lumid 就等于能以该用户身份执行代码。** 所以：默认不开 TCP 监听；MCP 的本机地址只绑 `127.0.0.1`，每个线程的地址里带 128 位随机密钥，因为共享服务器上其他用户也能连本机端口；Lumi 自己的 SSH 连接关掉代理转发和端口转发。
+- **安装和升级：** 发布不依赖 CGO 的静态 Go 二进制（SQLite 用纯 Go 驱动），覆盖 Linux、macOS、Windows 的 amd64 和 arm64。远程安装只支持 Linux 和 macOS。从本机经 SSH 上传，校验 SHA-256，放进远程数据目录的 `bin/<版本>/`，不降级。重启 lumid 会杀掉它的 子进程，所以只在没有回合运行时提示升级，之后用 `--resume` 和 `thread/resume` 恢复会话。
+- **版本协商。** 界面发协议版本范围，lumid 选定版本并回报自身版本和机器信息。没有共同版本就断开。
+- **harness 的登录由用户在远程完成。** Lumi 不搬运任何凭据：用户通过 SSH 登录远程机器，执行 `claude` 登录（复制链接、粘贴验证码），Codex 用 `codex login --device-auth`。harness 实例里的密钥引用在 lumid 所在的机器上解析，不把本机的 API key 同步到远程。界面显示登录到期时间，因为无人值守的远程线程会在到期时停下。
 - **路径一律按所在机器解释。** 界面不拼接、不规范化、也不在本地打开远程路径。读文件、看 diff 都经过 lumid；贴图时先把图片上传到 lumid，校验 SHA-256 后用随机文件名保存，保留扩展名，再交给 harness。
 - **跨机器的线程互发消息，第一版不做。** 最常见的情况是“仓库在那台机器上”，编排者和执行者本来就在同一台机器上。线程 id 已经全局唯一，以后要做时，再让 lumid 之间用同一套协议互连。
 - **远程进程的寿命。** Linux 上 `KillUserProcesses=yes` 会在注销时杀掉 lumid。
@@ -114,76 +114,61 @@ Alma 是反面例子：Swarm、Lead、Legion、Board 四套编排系统并存，
 
 同一套协议跑在三种载体上：本机 socket（Windows 上用只允许当前用户的命名管道）、SSH 的 stdio，以后再加 WebSocket。本机只是延迟为零的特例 **[判断]**。
 
-- **多路复用。** 控制消息、图片上传和各个终端共用一条连接。lumid 优先发送控制帧，终端输出积压超过 256 KiB 就改发重绘，各路没有独立的流量窗口。
+- **分帧。** 每帧包含 4 字节长度、4 字节通道号和载荷。通道 0 传 JSON，通道 `0xffffffff` 传上传的二进制图片。
 - **订阅加序号。** 界面订阅两类话题：`index`（所有线程的摘要和“等你处理”列表）和 `thread/<id>`（某个线程的内容）。每个话题有自己的序号。订阅时带上次的序号，lumid 从账本补发；太旧就先发快照。发现缺号就重新订阅。
 - **流式文本不进持久事件。** 增量带字节偏移：偏移等于已有长度就追加，小于就忽略，大于就重新订阅。lumid 把增量合并 16–33 ms 再发。消息写完后再落盘成完整事件。
 - **慢客户端不拖慢 lumid。** 每个订阅有有界队列，满了就断开这个订阅并让界面重新拉快照。适配器永远不等界面。
-- **命令幂等。** 界面为每条命令生成 id，lumid 按 id 缓存结果 24 小时，断线后可以用原 id 重试。终端命令和部分查询（历史分页与定位、能力列表、文件搜索、读取草稿和偏好）不走缓存。批准请求的 id 绑定界面上显示的那条具体命令；多个界面同时连着时，第一个答复生效，其他界面看到结果。
+- **命令幂等。** 界面为每条命令生成 id，lumid 按 id 缓存结果 24 小时，断线后可以用原 id 重试。部分查询（历史分页与定位、能力列表、文件搜索、读取草稿和偏好）不走缓存。批准请求的 id 绑定界面上显示的那条具体命令；多个界面同时连着时，第一个答复生效，其他界面看到结果。
 - **“等你处理”由 lumid 计算。** 索引里的线程摘要不含未读标记。
 - **报错要说清是哪一段出的问题：** 连接、lumid、适配器还是 harness。
 - **心跳在应用层做。** lumid 每 10–15 秒发一次，约 30 秒没收到就判定断开，同时设 SSH 的 `ServerAliveInterval`。不要相信载体自己的 ping：半开的隧道不会自己关，ping 只能证明最近一跳是通的（Orca 的教训）。断开期间线程状态显示“未知”，不要显示“已退出”。
 
 ### 3.4 会话生命周期
 
-调度器只在投递消息或收到 `thread.load` 时启动会话。线程和历史留在账本里，原生会话按需加载。查看对话、订阅、置顶和切换窗格都不影响进程寿命。
+调度器只在投递消息或核对未确认的投递时启动会话。线程和历史留在账本里，原生会话按需加载。查看对话、订阅、置顶和切换窗格都不影响进程寿命。
 
-只有已就绪的空闲会话才开始计时。排队、启动、运行、等待审批或终端操作、投递或等候投递的消息、任意连接上仍打开的终端通道，都会让会话保持加载。调度器把合并消息的短暂等待算作待投递。用户打断后扣住的消息和已用完自动唤醒预算的消息可以留在账本里等。
+只有已就绪的空闲会话才开始计时。排队、启动、运行、等待审批或提问、投递或等候投递的消息，都会让会话保持加载。调度器把合并消息的短暂等待算作待投递。用户打断后扣住的消息和已用完自动唤醒预算的消息可以留在账本里等。
 
-适配器还会报告后台工作。Claude Code 的主会话 `Stop` 提供 `background_tasks` 和 `session_crons`，覆盖后台命令、子代理、Monitor 和定时唤醒。打断和 API 错误可能跳过 `Stop`，mod 也会记下成功启动的任务。Codex 按调用 ID 跟踪 `commandExecution` 的开始和结束，命令可以跨过回合边界。连续 4 小时收不到该会话的事件后，调度器停止为后台工作保留会话，其他条件仍照常检查。
+适配器还会报告后台工作。Claude Code 的 `background_tasks_changed` 提供当前任务全集，`task_*` 事件刷新活动时间。Codex 按调用 ID 跟踪 `commandExecution` 的开始和结束，命令可以跨回合。连续 4 小时收不到该会话的事件后，调度器停止为后台工作保留会话，其他条件仍照常检查。
 
-每次重新满足条件都从头计时。默认 120 秒，`config.json` 中的 `idleUnloadSeconds` 可调整，0 关闭，负数非法。到期时调度器先检查投递，再将 `loaded` 改为 `false`，在线程账本记录 `unloaded`，保持 `idle`、原生 ID、最后活动时间和归档状态。关闭期间收到的消息和加载请求照常入账，等旧会话关闭后再用 `--resume` 或 `thread/resume` 恢复。
+每次重新满足条件都从头计时。默认 120 秒，`config.json` 中的 `idleUnloadSeconds` 可调整，0 关闭，负数非法。到期时调度器先检查投递，再将 `loaded` 改为 `false`，在线程账本记录 `unloaded`，保持 `idle`、原生 ID、最后活动时间和归档状态。关闭期间收到的消息照常入账，等旧会话关闭后再用 `--resume` 或 `thread/resume` 恢复。
 
 ## 4. 三个适配器
 
-### 4.1 Claude Code：交互式 PTY + mod + HTTP hooks（已定）
+### 4.1 Claude Code 的 stream-json 控制协议
 
-三条通道各管一件事：
+每个加载的线程拥有一个长驻的 `claude` 子进程。Go 适配器直接实现官方 Claude Agent SDK 使用的子进程协议。lumid 保持单个静态二进制，无需 Node 或 SDK 运行时。实例的 `binary`、`args` 和 `env` 继续生效。
 
-| 通道 | 负责 | 状态 |
-|---|---|---|
-| PTY | 承载进程；需要时让用户直接接管原生终端 | **[实测]** |
-| mod（`--plugin-dir` 按次加载） | 提交消息、流式文本、回合开始和结束、压缩、用量、读历史 | **[实测]** |
-| HTTP hooks（`--settings` 按次传入） | 批准权限、回答提问、打断事件、后台任务快照 | **[实测]** |
+**启动与配置**
 
-实测结果：
+- 使用 `--output-format stream-json --verbose --input-format stream-json --permission-prompt-tool stdio --include-partial-messages --replay-user-messages`。新会话用 `--session-id <uuid>`，恢复用 `--resume <id>`。
+- 用 `--mcp-config` 加入当前线程的 `lumi` HTTP 服务，`--allowedTools mcp__lumi` 放行 Lumi 工具，`--append-system-prompt` 追加常驻说明。保留用户自己的 CLAUDE.md、设置、MCP 服务、插件、技能和 hooks。保留 Agent 和 Workflow，让 Claude 用训练中学到的方式处理内部子任务。
+- 允许切换完全访问时传入 `--allow-dangerously-skip-permissions`。root 只有在环境已经声明 `IS_SANDBOX=1` 时才能使用。`initialize` 是第一条控制请求。`get_settings` 读取启动时的实际模型和推理强度。用户更改选择时，下一回合前发送 `set_model`、`apply_flag_settings`（`effortLevel`）和 `set_permission_mode`。清空选择恢复启动值。四档权限依次映射到 `default`、`acceptEdits`、`auto` 和 `bypassPermissions`。这些控制请求不改写用户的 `settings.json` **[实测]**。
+- `caps.list` 从 `initialize` 获取命令和模型。没有加载会话时只启动短时进程做握手，同实例、同目录共享 30 秒缓存。首次运行该版本前只列出已知能用的内置命令和用户扩展。之后按版本保存每回合 `system/init` 返回的 `terminal_slash_commands` 排除名单。实时工具用 `mcp_status` 查询。
 
-| 能力 | 结果 |
-|---|---|
-| 空闲时提交消息 | 约 50 ms 后开始新回合 |
-| 工具运行中插入消息 | 当前工具结束后进入同一回合，回答里体现了新要求 |
-| 流式文本 | mod 给出逐块文本；MessageDisplay 按行，约 100 ms 一批 |
-| 远程批准或拒绝权限 | 都生效，拒绝理由能传给模型 |
-| 回答 AskUserQuestion | 生效，不碰屏幕 |
-| Esc 打断 | 约 60 ms 收到 `Interrupt` 事件 |
-| 会话还开着时 fork | 成功，能指定新会话 id，父会话不受影响 |
-| `/compact` | 约 6 秒，返回摘要全文 |
-| 用量 | 上下文 token、百分比、7 天额度、缓存过期时间都有 |
+**入口与上下文成本**
 
-**已定用 PTY，不做 `-p stream-json`。** 后者我也测了，流式和回合中插话都正常，代码也更少。选 PTY + mod 的理由是计费（第 2 节：SDK 标签很可能消耗更快，计费规则也可能再变），以及保留原生终端；代价是依赖一个较新的 API。**不要两条都做**，Orca 就为同一个 agent 维护了两套投递和恢复逻辑。将来如果 mod 被限制，再整体切到 `-p`，适配器接口不用变。
+[Kettu #5560 的对照实验](https://github.com/KettuAI/Kettu/issues/5560#issuecomment-7794404755)使用同一 Max 账号和 Opus 5.5。缓存写入和读取量接近时，`sdk-ts` 消耗五小时窗口的 6.8 个百分点，`kettu` 消耗 4.6 个百分点，每 token 相差约 1.47 倍。周窗口读数精度不足以判断差异。[Kettu PR #6645](https://github.com/KettuAI/Kettu/pull/6645)说明切换入口和禁用 Artifact 的处理。他们测到启用 Artifact 工具会增加约 1.3 万个起始 token。这是 Kettu 的测量，不能据此保证其他版本或账号的计费结果。Lumi 的回环测试只比较请求内容。
 
-必须处理的细节：
+Lumi 用自己的 `CLAUDE_CODE_ENTRYPOINT=lumi`，所有提供商一致。继承的 `cli`、`mcp`、`local-agent`、`sdk*` 和 `claude-*` 属于父客户端，其他自定义标签保留。实例 `env` 中的显式设置优先。只有用户没设置 `CLAUDE_CODE_ARTIFACT` 和 `CLAUDE_CODE_DISABLE_ARTIFACT` 时才设 `CLAUDE_CODE_ARTIFACT=0`。移除 `NODE_OPTIONS`、`DEBUG` 和父进程 SDK 版本。保留提供商、用户配置目录和上下文窗口设置。
 
-- **信任对话框默认选中 “No, exit”，刚渲染时的按键会被丢掉** **[实测]**。把这个问题交给用户决定，按键后要对照屏幕确认。
-- **环境变量默认原样继承用户的配置**，包括 `ANTHROPIC_API_KEY`：用户设了它，就是想走 API 计费。只清掉一类变量：lumid 如果是从另一个 Claude 会话里启动的，要清掉继承来的会话变量（如 `CLAUDECODE` 和 `CLAUDE_CODE_ENTRYPOINT`），否则新会话可能不落盘 **[文档]**，还会继承父进程的入口标签。
-- **需要不同配置时，做成 harness 实例。** 参考 T3 Code 的 provider instance：每个实例 = harness + 显示名 + 颜色 + 一组额外环境变量，敏感值存成密钥引用 **[源码]**。这样“Claude 订阅”和“Claude API”可以并排存在，新建线程时选一个。要并排用两个 Claude 账号，实例还要能指定自己的配置目录（`CLAUDE_CONFIG_DIR`、`CODEX_HOME`），Kettu 就是这么做的。
-- 用户按 Esc 后，mod 会被禁止开新回合，直到用户再次输入 **[文档]**。这正是想要的行为：用户叫停后，代理消息应当排队。
-- `Stop` 在被打断和 API 出错时不触发，要同时处理 `Interrupt` 和 `StopFailure`。
-- 自己启动时指定 `--session-id`。Alma 的大量事故来自“猜”会话 id。
-- 一个会话同时只能有一个进程写入。Lumi 给 Claude 子进程设置 `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`，避免会话转入后台。
-- Claude Code 2.1.358 的 `/clear` 可能只改变原生 ID。mod 在回到空闲时核对 `$.session.id()`，变化时再次报告就绪。总线持久化新 ID，后续 `--resume` 沿用它。空闲时以退出码 0 结束只卸载会话，运行中或异常退出仍记为失败。
+**投递与恢复**
 
-### 4.2 Codex：私有的 app-server
+- 一次投递对应一条带 UUID 的 `user` 消息。文件和目录按路径写入文本，图片从 blob 读取后编码为 base64 `image` 块。技能和命令使用 `/name args`，MCP 工具使用 `mcp__server__tool`。紧急消息用 `priority: "next"`，在下一步读入，不取消正在运行的工具。
+- 写入 stdin 前，将 `{uuid, markers}` 同步写入线程目录的 `inputs.jsonl`。收到 `isReplay` 和对应 UUID 后确认输入。重启时按 UUID 核对 `CLAUDE_CONFIG_DIR/projects/*/<session-id>.jsonl`。普通输入、技能、`/compact` 和 `/clear` 使用 `user.uuid`，中途读入的消息用 `attachment.type=queued_command` 的 `source_uuid`。入队记录本身不代表已读。启用 `CLAUDE_CODE_EAGER_FLUSH=1`，避免首次输入尚在写入缓冲区时进程崩溃导致无法恢复 **[实测]**。
+- `/clear` 发出 `conversation_reset`，随后的 `system/init` 带新 `session_id`。适配器再次发出就绪事件，总线记下新 ID。`interrupt` 携带 `cancel_queued:true`，未读的投递和进程退出时悬挂的投递都以错误结束。
+- `can_use_tool` 产生审批或提问。拒绝时返回用户的说明。回答 `AskUserQuestion` 时保留原始问题，在 `updatedInput.answers` 中以问题全文为键写入答案。
+- `stream_event` 提供文本增量，`assistant` 给出完成的文本和工具调用，`tool_result` 包含结果。`result` 结束回合，`compact_boundary` 标记压缩。按最后一次调用的用量和 `modelUsage` 的窗口报告上下文，避免重复累加工具步骤。后台命令结束后，若 CLI 自行开始回合，来源为 `self`。
 
-lumid 按实例启动 `codex app-server --listen unix://<LUMI_HOME>/run/<短名>.sock`，保留实例的 `-c` 覆盖。同一实例的线程共享这个进程。路径必须显式指定，空的 `unix://` 会指到用户自己的控制套接字。Unix 目录权限为 0700，Windows 由 Codex 创建仅当前用户可访问的目录。套接字路径按字节检查长度，过长时请缩短 `LUMI_HOME`。
+### 4.2 Codex 的 app-server
 
-- lumid 通过 Unix 套接字上的 WebSocket 交换 JSON-RPC，使用 `gorilla/websocket v1.5.3`（BSD-2-Clause），按完整消息读取分片，不协商压缩。连接丢失后结束旧进程并恢复实例的所有线程。
-- 卸载时发送 `thread/unsubscribe`。Lumi 已在总线等过空闲期，给原生线程设置 `thread_unload_delay_secs=0`，避免在共享进程里再等一遍。实例还有会话时保留 app-server，最后一个会话关闭时立即关掉它。下次投递或显式加载时按需启动。
-- 首次查看时在 PTY 内运行 `codex resume <threadId> --remote unix://<path> --cd <cwd>`。TUI 使用同一实例环境和 `CODEX_HOME`，作为独立客户端加入已加载的线程。Codex 0.180 默认自动选择屏幕模式，Lumi 指定 `tui.alternate_screen=always`，便于 cvt 重绘。最后一名查看者离开时结束 TUI。TUI 自行退出不卸载 Lumi 会话。
-- `turn/started` 的 items 可能为空。首个 item 为 `userMessage` 时用 `clientId` 区分 Lumi 投递与原生输入。原生终端里的普通文本输入按 item id 去重，来源为用户。`thread/settings/updated` 同步设置，`serverRequest/resolved` 清除已在另一端答复的请求。
-- 套接字模式下关闭 stdin 不会终止服务。正常关闭先请求退出（Unix 用 SIGTERM，Windows 用私有套接字的 `/daemon/shutdown` 握手），超时强杀。Windows 在创建进程时绑定关闭即终止的 Job。Linux 和 macOS 由 lumid 重新执行自身作为看门狗，用独立管道检测宿主退出，清理子孙进程和服务进程组。Linux 还用 subreaper 接管并回收孤儿。
+每个实例启动一个 `codex app-server`，通过 stdio 交换 JSON-RPC，保留实例的 `-c` 覆盖。同实例线程共享进程。进程退出时重启并恢复各个线程。
+
+- 每次 `turn/start` 通过 `additionalContext` 提供 Lumi 常驻说明。`userMessage.clientId` 用于用户消息去重。`review` 和 `compact` 分别运行专用 RPC，命令回执无法确认时会报错，避免重复执行。
+- 卸载时发送 `thread/unsubscribe`。配置 `thread_unload_delay_secs=0`，最后一个会话结束时关闭 stdin，等待进程退出，超时后清理进程树。下一次投递时按需启动。
 
 - **代理消息走专用通道** **[实测]**：`turn/start` 带 `toolOutput {namespace:"lumi", kind:"delegation"}`。线程空闲时开始新回合，忙时进入当前回合。模型看到的是工具输出，不是用户在说话。
-- **关闭原生子代理要同时设两个开关** **[实测]**：`features.multi_agent_v2=false` 和 `agents.enabled=false`。本机配置下只设后者无效。
+- 沿用用户的 Codex 多代理配置，让模型用熟悉的原生工具分派子任务。
 - **批准交给用户时**要显式设 `approvalsReviewer:"user"`，否则符合条件的会话默认走自动审查。
 - 回退用 `thread/revert`，fork 用 `thread/fork` 加 `lastTurnId`。旧的 `thread/rollback` 已删除。
 - 有激活的 goal 时，Codex 会自己开始新回合，状态机要允许“不是我发起的回合”。
@@ -210,7 +195,7 @@ T3 Code 有约 100 个 MCP 工具，每个上下文都要为此付费。五个�
 
 ### 5.2 不做等待工具：结束回合，等着被叫醒
 
-派完活就结束回合，有结果时 Lumi 把它叫醒。空闲唤醒在 Claude（mod、收件箱）和 Codex（`turn/start`）上都实测可用 **[实测]**。所以等待不需要单独的工具，它只是线程的一种状态。
+派完活就结束回合，有结果时 Lumi 把它叫醒。空闲唤醒在 Claude（`user`）和 Codex（`turn/start`）上都实测可用 **[实测]**。所以等待不需要单独的工具，它只是线程的一种状态。
 
 不做 `thread_wait` 的理由：
 
@@ -232,9 +217,10 @@ T3 Code 有约 100 个 MCP 工具，每个上下文都要为此付费。五个�
 
 一条消息的状态：**已存储 → 投递中 → 已进入上下文 → 已了结**。两个 harness 都能报告输入进入上下文的时刻 **[实测]**。
 
-- **先落盘再投递。** 重启后按消息 id 核对投递中的消息。Claude 的普通用户输入不带 Lumi 消息 id。若 lumid 在 Claude 接受输入后、账本提交确认前崩溃，重启后可能再投一次。命令和经 PTY 投递的输入用本地回执核对，无法确认时就报错，不自动重投。
+- **先落盘再投递。** 重启后按消息 id 核对投递中的消息。Claude 用写前记录中的 UUID 查原生会话，Codex 用 `thread/read` 和命令回执。去重信息无需插入用户正文。
 - **默认等对方空闲再投。** 只有标记“紧急”的消息才在下一个工具边界插入，避免打断编排者的思路。
 - **需要答复的请求。** 子线程正常结束回合时，若尚未显式回复，也没有可投递的未读消息或自己发出的未了结请求，就把最后一句话自动回传。回合出错或被打断时，请求保持 `in_context`，等用户重试或停止线程。
+- **子线程的后续更新。** 子线程答复父线程后，无论谁发起后续回合，每次正常结束时都会把非空的最终文本作为 `update` 发给父线程，`reply-to` 指向原任务。若本回合已答复父线程、还有父线程的请求待答复，或父线程已停止，就不发送更新。更新等父线程空闲后投递，计入自动唤醒预算，不加入 `wake=all` 分组。
 - **不要确认收到，不要汇报进度。** 想知道进度就用 `thread_read`，不花子线程的 token，也不打扰它。
 
 ### 5.4 两个必须在代码里做的保护
@@ -289,9 +275,9 @@ T3 Code 有约 100 个 MCP 工具，每个上下文都要为此付费。五个�
 
 Oh My Pi 的方向变化最有参考价值：它先鼓励代理互相通知，几个月后反过来严格限制。
 
-**层级和并发 [判断]：** 默认允许两层（编排者 → 执行者 → 执行者自己的审查或调研线程），总线为每棵树同时调度最多 6 个回合。原生终端发起的回合和 harness 自主回合可以突破上限，但会占用后续调度的名额。
+**层级和并发 [判断]：** 默认允许两层（编排者 → 执行者 → 执行者自己的审查或调研线程），总线为每棵树同时调度最多 6 个回合。harness 自主回合可以突破上限，但会占用后续调度的名额。
 
-**关闭原生子代理：同意你的想法，有一个代价。** 每开一个线程都有固定开销，实测一个新的 Claude 线程首次请求约 2.8 万 token（其中约三分之二命中缓存）。所以要在提示词里写明：几次工具调用能查清的事自己查，不要派线程。T3 Code 和 Orca 都选择保留原生子代理，代价是要在界面、空闲判断和停止逻辑里处处照顾它们。
+**原生子代理和 Lumi 线程各有分工。** 模型最熟悉训练中用过的子代理和工作流，可以用它们完成只需自己查看结果的调研和子任务。需要把工作交给其他代理或模型，或者让用户能单独跟进和指挥时，用 `thread_spawn` 创建 Lumi 线程。
 
 ## 7. 观察线程和审查
 
@@ -365,7 +351,7 @@ Oh My Pi 的方向变化最有参考价值：它先鼓励代理互相通知，�
 要做到的只有一点：启动参数不能绕过用户配置。
 
 - Claude：不要用 `--setting-sources` 排除用户设置，也不要设 `CLAUDE_CODE_DISABLE_AUTO_MEMORY`。
-- Codex：私有 app-server 覆盖子代理开关、MCP 配置和取消订阅后的卸载延迟，保留用户的 `memories` 设置。
+- Codex：私有 app-server 覆盖 MCP 配置和取消订阅后的卸载延迟，保留用户的 `memories` 设置。
 
 开启后，Lumi 的子线程、侧聊和定时线程也会写记忆，多个 Claude 线程可能同时写同一个记忆目录。Codex 只在临时线程和自己的原生子代理里跳过记忆生成，而 Lumi 的线程对它来说都是普通线程 **[源码]**。
 
@@ -386,7 +372,7 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 - **三层：** “等你处理”永远置顶（批准、提问、死锁、预算用尽），然后是置顶的线程，然后是活动线程树。不做 Favorites、Spaces 和文件夹。
 - **每行用文字写状态**，比如“在等 Codex 审查”“等你批准”，不要笼统显示“运行中”。图标按优先级只显示一个：等你处理 > 出错 > 运行中 > 被打断 > 有后台任务 > 启动中 > 缓存快过期 > 未读（取自 Kettu）。
 - **折叠的父线程**仍然显示需要你处理的子线程。
-- 进程卸载后，线程仍留在列表里。点开可直接阅读历史，发送消息或打开终端时恢复原生会话。只在机器断线重连时调暗名称。
+- 进程卸载后，线程仍留在列表里。点开可直接阅读历史，发送消息时恢复原生会话。只在机器断线重连时调暗名称。
 - **空闲线程自动归档：** 可撤销、可关闭、从不删除，默认时长要宽。Arc 的 12 小时归档不能关，帮助页还得专门教用户怎么适应；Dia 后来改成默认关闭 **[文档]**。
 - **不做 Spaces。** 它就是换了名字的 Project。线程跨了多个目录时，才出现一个目录筛选。
 - **多台机器**按机器分组，标出是否在线。
@@ -399,12 +385,11 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 - **侧聊**像 Little Arc：是一个面板，默认不进列表，可以提升为普通线程，归档得更早。
 - **“离开期间”页面**（Kettu 0.2.0 的 Overview）：汇总你离开后发生的事，包括等你处理的、已完成的、出错的。适合回来查看编排线程的进展。
 - **代理之间的消息在两边都可见**，点一下就能跳到对方线程的对应位置。
-- Claude 和 Codex 线程都能切到原生终端。
 
 ### 11.4 窗格
 
 - **窗格是一条可横向滚动的条带，不做嵌套分割**（阶段 1 改定，见 [phase1.md](phase1.md) §5）。 一个线程最多出现在一个窗格里，再次打开就聚焦到那个窗格（T3 Code 和 Arc 都这样）。
-- **线程的终端和 diff 是同一线程的另一种视图**，关掉聊天视图后仍保留（T3 Code）。
+- **线程的 diff 是同一线程的另一种视图**，关掉聊天视图后仍保留（T3 Code）。
 - **视图以 id 为身份，移动窗格时不重建**（T3 Code）。
 - **只保留必要的视图：** 可见的、聚焦的、有运行中回合或待批准的，再加最近约 8 个。其余离开 1.5 秒后卸载（T3 Code 的数字）。
 - **没有全局的“当前线程”**，每个窗格自己持有状态。Alma 让各窗格轮流切换一个全局的当前线程，出了一串问题 **[源码]**。
@@ -418,7 +403,6 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 - **连续的工具调用折叠成一行**，展开时才渲染内容；输出只保留尾部。diff 先显示文件和增删行数，展开再渲染。
 - **批准卡片**同时出现在对应的工具调用上和“等你处理”里。T3 曾把它挪进输入框，后来又挪了回去 **[源码]**。
 - **订阅要细：** 一个线程在流式输出时，别的线程不能跟着重渲染。解码和合并放在渲染循环之外，每帧最多提交一次状态。
-- **终端用 xterm.js + WebGL**。lumid 用共享的 cvt 模拟器跟踪当前屏幕，重连时先发送整屏重绘，再恢复实时字节流。
 
 可以直接用的库（T3 Code 在用，许可证来自 npm 登记信息）：
 
@@ -427,7 +411,6 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 | 长列表 | `@legendapp/list` | MIT |
 | diff | `@pierre/diffs` | Apache-2.0，保留 NOTICE |
 | Markdown | unified + remark 系列 | MIT |
-| 终端 | `@xterm/xterm` + WebGL、fit 插件 | MIT |
 | 输入框（需要 `@` 提及时） | Tiptap | MIT |
 | 基础组件和样式 | `@base-ui/react`、Tailwind | MIT |
 | 界面本地状态 | zustand | MIT |
@@ -438,7 +421,7 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 | 阶段 | 内容 | 过关标准 |
 |---|---|---|
 | **0 内核** | lumid、账本、Claude 和 Codex 适配器、五个工具、界面协议（本机 socket 和 SSH 两种载体、握手、补发和快照、多路复用）、`lumid attach` 和远程上传安装，只有命令行 | Claude 派 Codex 审查一次真实改动并收到结果；Codex 派活后结束回合，不自己轮询；中途杀掉 lumid 重启后，线程间的消息不丢不重（用户输入的限制见 5.3 节）；同样的流程在一台 SSH 远程机器上跑通 |
-| **1 可用** | Electron 界面（侧边栏、对话、输入框、批准与提问、“等你处理”）、多机器、fork、侧聊、`@` 引用线程、命令栏、2–4 个窗格、终端 | 你能用它完成一天的正常工作 |
+| **1 可用** | Electron 界面（侧边栏、对话、输入框、批准与提问、“等你处理”）、多机器、fork、侧聊、`@` 引用线程、命令栏、2–4 个窗格 | 你能用它完成一天的正常工作 |
 | **2 长任务** | 定时任务、按需压缩、死锁和预算界面、换 harness 继续、“离开期间”页面 | 一个编排线程连续跑数小时，不需要人工修复状态 |
 | **3 扩展** | Antigravity、WebSocket 入口（浏览器和手机）、跨机器的线程互发消息 | 按实际需要取舍 |
 
@@ -446,26 +429,20 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 
 ## 13. 还没验证的事
 
-阶段 0 已经实测的（2026-12-29，Claude Code 2.1.358、Codex 0.180.0，过关测试在 `scripts/gate0`）：
+2026-12-29 的阶段 0 历史测试使用 Claude Code 2.1.358 和 Codex 0.180.0，脚本在 `scripts/gate0`。当前适配器的端到端测试使用本机 CLI 和回环模型桩，不验证真实订阅扣量。
 
 - 四条过关标准全部通过，包括在 Docker 模拟的 Linux 远程机器上。
 - **GPT 派完活会结束回合。** 便宜模型和默认模型都只调一次 `thread_spawn` 就结束，没有 `sleep` 或轮询。
-- **入口标签：** PTY 启动的 Claude 会话记录为 `entrypoint: cli`。
 - **权限请求挂起：** 至少 190 秒后答复仍然生效。
-- **`asUser` 和打断：** `asUser` 正常时以裸文本进入上下文。Esc 之后 mod 的两种提交都被拒绝，用户输入改走 PTY 粘贴。
-- **终端重绘：** 断线重连和改尺寸后能完整重绘。xterm.js 里的显示还没看，留到阶段 1。
-- **mod 提交图片：** 不支持。插件提交不展开图片，阶段 1 的图片输入要走 PTY 粘贴。
 - **MCP instructions** Lumi 的 MCP 服务将 `instructions` 留空。Claude Code 通过 `--append-system-prompt` 接收常驻说明。Lumi 每次调用 Codex 的 `turn/start` 都通过 `additionalContext` 发送同一段说明。这段常驻说明只讲 Lumi 是什么、`<lumi-message>` 来自谁、该找哪些工具，不写具体 harness 的名字。Codex 将它作为独立的开发者消息保留一份，不占用延迟加载的命名空间列表的字数预算。Codex 的 `/review` 在新子会话中运行，不继承 `additionalContext`，由于审查者不会收到 Lumi 消息，我们接受这一例外。工具定义按各自的原生机制延迟加载，使用规则随工具说明提供。需要回复的代理消息带 `needs-reply="true"`，每批只在末尾附一次回复提示。
 
 仍未验证：
 
-- Claude 关闭原生子代理后，在大任务上的表现。只确认了参数可用。
 - `--resume` 之后第一次请求是否命中缓存。Kettu 发现部分 Claude Code 版本恢复会话后会丢缓存。
 - Windows 作为远程主机：命名管道加 `lumid attach` 在 OpenSSH 下是否可用，断开后进程能否存活。
 - Codex 订阅缓存的真实时长。
 - macOS 真机，以及 Linux 真机（不是容器）。
 - 编排者提醒机制（第 6 节）是否真能提高转发质量。没有现成研究，要用你自己的任务对比。
-- Anthropic 是否把“PTY 包装官方程序”视为第三方工具，条款没有说明。自用风险低；如果要公开分发，建议先书面询问。
 
 ## 14. 资料
 
@@ -478,5 +455,4 @@ Arc 停止开发时，公司自己的总结是它“太不一样，要学的新�
 - 计费：<https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan>
 - Claude 登录与第三方工具：<https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account>
 - Claude Code 条款说明：<https://code.claude.com/docs/en/legal-and-compliance>
-- mod：<https://code.claude.com/docs/en/plugins/mods/api>
 - Antigravity 条款：<https://antigravity.google/terms>

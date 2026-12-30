@@ -44,7 +44,7 @@ func (i *instance) handleRequest(msg packet) {
 	if r.ThreadID == "" {
 		r.ThreadID, r.ItemID = r.ConversationID, r.CallID
 	}
-	s := i.sessions[r.ThreadID]
+	s := i.owner(r.ThreadID, "")
 	q := r.prompt()
 	if s == nil || q == nil {
 		_ = i.proc.send(object{"id": msg.ID, "error": object{"code": -32601, "message": "unsupported request: " + msg.Method}})
@@ -54,7 +54,6 @@ func (i *instance) handleRequest(msg packet) {
 	// from a client must never approve a different action.
 	r.id = "codex-" + rand.Text()
 	q.ID = r.id
-	s.beginTurn(item{})
 	s.requests[string(msg.ID)] = r
 	s.emit(core.Event{Kind: core.EvRequest, TurnID: r.TurnID, ItemID: r.ItemID, Request: q})
 }

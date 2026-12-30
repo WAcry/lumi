@@ -24,7 +24,6 @@ type live struct {
 	cancel    context.CancelFunc
 	session   core.Session
 	resolving map[string]bool
-	terminals int
 	progress
 }
 
@@ -33,6 +32,7 @@ type live struct {
 type progress struct {
 	ready, checking, submitting bool
 	flush, active, nativeBusy   bool
+	repliedToParent             bool
 	recover                     []core.MessageID
 	lastEvent, idleSince        time.Time
 }
@@ -58,9 +58,7 @@ func (c *change) edit(l *live) *progress {
 
 func clearSession(t *Thread) {
 	t.Loaded = false
-	t.LoadRequested = false
 	t.Requests = nil
-	t.Blocked = false
 }
 
 func (b *Bus) scheduleUnload(c *change, t *Thread) {
@@ -80,38 +78,6 @@ func (b *Bus) unload(id ID) {
 	}
 }
 
-// Load requests a process, without creating a message or resetting wake or
-// interrupt policies. The normal planner owns the slot until EvReady.
-func (b *Bus) Load(id ID, cmd string) error {
-	return b.update(func(c *change) error {
-		t, ok := c.Threads[id]
-		if !ok {
-			return errors.New("unknown thread")
-		}
-		if t.State == ledger.Stopped {
-			return errors.New("thread stopped")
-		}
-		if l := b.live[id]; t.Loaded && l != nil {
-			// Give an explicit load a full interval to open its terminal
-			// even if the previous deadline is due in this transaction.
-			c.edit(l).idleSince = time.Time{}
-		}
-		if !t.Loaded && b.live[id] == nil && t.State != ledger.Queued {
-			if t.State == ledger.Failed {
-				// Retrying uncertain delivery requires explicit user input.
-				t.RetryHeld = slices.ContainsFunc(c.Pending, func(m Message) bool {
-					return m.To == id && (m.State == ledger.Stored || m.State == ledger.Delivering)
-				})
-				t.State, t.Problem = ledger.Idle, ""
-			}
-			t.LoadRequested = true
-			c.Threads[id] = t
-		}
-		c.cmd, c.result = cmd, true
-		return nil
-	})
-}
-
 // plan reserves slots and writes delivering markers in the same transaction as
 // the change that made the work runnable. Running counts turns, not processes.
 func (b *Bus) plan(c *change) time.Time {
@@ -125,8 +91,7 @@ func (b *Bus) plan(c *change) time.Time {
 	for _, t := range ordered(c.State) {
 		id := t.ID
 		l := b.live[id]
-		if t.State == ledger.Stopped || t.State == ledger.Failed || t.Blocked || len(t.Requests) > 0 ||
-			t.RetryHeld && !t.LoadRequested {
+		if t.State == ledger.Stopped || t.State == ledger.Failed || len(t.Requests) > 0 {
 			continue
 		}
 		// A clean exit can unblock pending input. Plan against the new
@@ -158,12 +123,12 @@ func (b *Bus) plan(c *change) time.Time {
 			continue // A live submit waits for EvInput.
 		}
 		batch, due := c.batch(t)
-		if !t.LoadRequested && len(batch) == 0 && len(uncertain) == 0 {
+		if len(batch) == 0 && len(uncertain) == 0 {
 			continue
 		}
 		auto := len(batch) > 0 && c.Pending[batch[0]].From != User
 		root := c.Threads[t.Root]
-		if !t.LoadRequested && auto && len(uncertain) == 0 && root.Wakes >= b.cfg.Budget {
+		if auto && len(uncertain) == 0 && root.Wakes >= b.cfg.Budget {
 			root.Paused = true
 			c.Threads[root.ID] = root
 			if t.State == ledger.Starting || t.State == ledger.Queued {
@@ -218,11 +183,7 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 			continue
 		}
 		if m.From == User {
-			// Claude expands attachments only at the idle prompt.
-			attachments := t.Harness == core.HarnessClaude && slices.ContainsFunc(m.Parts, func(p core.Part) bool {
-				return p.Kind == core.PartFile || p.Kind == core.PartDirectory || p.Kind == core.PartImage
-			})
-			if !busy || m.Urgent && !attachments {
+			if !busy || m.Urgent {
 				return []int{i}, time.Time{}
 			}
 			continue
@@ -254,7 +215,9 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 	return batch, due
 }
 
-const replyHint = "Messages marked needs-reply expect an answer. Your final message becomes that answer automatically when you end a turn with nothing pending: everything you asked or handed out has been answered, and no new message is waiting for you. Make it a complete report. Ending a turn while you wait sends nothing. If you find something that changes a task's premise, tell its sender right away with thread_send, without reply_to. To ask the sender something, use thread_send with needs_reply and end your turn; the answer will wake you."
+const replyHint = "Messages marked needs-reply expect an answer. Your final message becomes that answer automatically when you end a turn with nothing pending: everything you asked or handed out with the lumi tools has been answered, and no new message is waiting for you. Make it a complete report. While you wait, ending a turn does not send your answer. If you find something that changes a task's premise, tell its sender right away with thread_send, without reply_to. To ask the sender something, use thread_send with needs_reply and end your turn; the answer will wake you. Once you have answered a task, the final message of each later turn also goes to the thread that gave it to you as an update, unless that thread is waiting for another answer from you; you don't need to send a separate report."
+
+const updateHint = "A message with kind=\"update\" is a later final message from a thread that has already answered your task; reply-to names that task. It is newer than that thread's earlier reply, even when a wake=all group delivers the reply after it. Use it if it changes your work. It needs no answer."
 
 const replyReminder = "You still owe an answer to %s. Your final message will be sent as that answer once nothing is pending, so make it the complete report, not only a response to the messages above."
 
@@ -283,7 +246,7 @@ func (c *change) input(t Thread, batch []int) core.Input {
 			batch = append(batch, len(c.Pending)-1)
 		}
 	}
-	needsReply := false
+	needsReply, update := false, false
 	for _, i := range batch {
 		m := &c.Pending[i]
 		m.State = ledger.Delivering
@@ -309,7 +272,11 @@ func (c *change) input(t Thread, batch []int) core.Input {
 			attrs += ` needs-reply="true"`
 			needsReply = true
 		}
+		update = update || m.Kind == "update"
 		parts = append(parts, "<lumi-message "+attrs+">\n"+m.Text+"\n</lumi-message>")
+	}
+	if update {
+		parts = append(parts, updateHint)
 	}
 	if needsReply {
 		parts = append(parts, replyHint)
@@ -317,7 +284,7 @@ func (c *change) input(t Thread, batch []int) core.Input {
 		var owed []string
 		for _, m := range c.Pending {
 			if m.To == t.ID && m.NeedsReply && m.State == ledger.InContext {
-				owed = append(owed, fmt.Sprintf("%s from %s", m.ID, label(c.Threads[m.From])))
+				owed = append(owed, c.requestLabel(m))
 			}
 		}
 		if len(owed) > 0 {
@@ -332,7 +299,7 @@ func (b *Bus) start(t Thread, markers []core.MessageID) {
 	ctx, cancel := context.WithCancel(b.ctx)
 	l := &live{ctx: ctx, cancel: cancel, resolving: make(map[string]bool), progress: progress{recover: markers}}
 	b.live[t.ID] = l
-	// The ledger can accept a load or delivery as soon as unload commits.
+	// The ledger can accept a delivery as soon as unload commits.
 	// Wait outside the bus lock before reopening the same native ID.
 	previous := b.finishing[t.ID]
 	finished := make(chan struct{})
@@ -374,7 +341,7 @@ func (b *Bus) start(t Thread, markers []core.MessageID) {
 		for {
 			select {
 			case <-ctx.Done():
-				b.closeSession(s)
+				b.closeSession(t.ID, s)
 				return
 			case e, ok := <-s.Events():
 				if !ok {
@@ -392,15 +359,22 @@ func (b *Bus) start(t Thread, markers []core.MessageID) {
 
 // Keep draining until Close returns, even if Events closes before cleanup
 // finishes. A daemon shutdown still has a five-second grace period.
-func (b *Bus) closeSession(s core.Session) {
+func (b *Bus) closeSession(id ID, s core.Session) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	closed := make(chan struct{})
-	go func() { defer close(closed); s.Close(ctx) }()
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close(ctx) }()
 	events, timeout := s.Events(), ctx.Done()
 	for {
 		select {
-		case <-closed:
+		case err := <-closed:
+			if err != nil {
+				b.apply(func(c *change) {
+					if c.Threads[id].State == ledger.Stopped {
+						c.record(id, core.Event{Kind: core.EvNotice, Error: err.Error()})
+					}
+				})
+			}
 			return
 		case <-timeout:
 			if b.ctx.Err() != nil {
@@ -435,6 +409,12 @@ func (b *Bus) exited(id ID, l *live, e core.Event) {
 	})
 }
 
+func (c *change) chargeWake(root ID) {
+	t := c.Threads[root]
+	t.Wakes++
+	c.Threads[root] = t
+}
+
 func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 	found := map[core.MessageID]bool{}
 	var err error
@@ -459,6 +439,8 @@ func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 			c.Threads[id] = t
 			return
 		}
+		// Only one batch can be delivering to this thread at a time.
+		automatic := false
 		for i, m := range c.Pending {
 			if accepted, checked := found[m.ID]; checked && m.State == ledger.Delivering {
 				if accepted {
@@ -470,11 +452,15 @@ func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 					}
 					e := core.Event{Kind: core.EvInput, Origin: origin, Markers: []core.MessageID{m.ID}, Text: m.Text}
 					c.ack(i, &e)
+					automatic = automatic || len(e.Delivered) > 0
 					c.record(id, e)
 				} else {
 					c.Pending[i].State = ledger.Stored
 				}
 			}
+		}
+		if automatic {
+			c.chargeWake(c.Threads[id].Root)
 		}
 		if c.Threads[id].State == ledger.Starting {
 			c.status(id, ledger.Idle)
@@ -498,6 +484,9 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 			for i, m := range c.Pending {
 				if m.State == ledger.Delivering && slices.Contains(in.Markers, m.ID) {
 					c.Pending[i].State = ledger.Stored
+					if in.Steer {
+						c.Pending[i].Urgent = false
+					}
 				}
 			}
 			return

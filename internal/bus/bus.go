@@ -74,10 +74,6 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 	b := &Bus{db: db, cfg: cfg, ctx: ctx, cancel: cancel, state: s, live: make(map[ID]*live), finishing: make(map[ID]chan struct{})}
 	err = b.update(func(c *change) error {
 		for id, t := range c.Threads {
-			// A load reserves a startup slot but has no interrupted turn.
-			if t.LoadRequested && t.State != ledger.Running {
-				t.State = ledger.Idle
-			}
 			clearSession(&t)
 			switch t.State {
 			case ledger.Running, ledger.Starting:
@@ -271,7 +267,7 @@ func (c *change) touch(id ID, at time.Time) {
 
 type Spawn struct {
 	Task    string `json:"task" jsonschema:"Everything the new thread needs to work on its own: the goal, relevant context and constraints, and what to report back."`
-	Harness string `json:"harness,omitempty" jsonschema:"Which agent runs the thread: a harness such as claude or codex, or a configured instance id. Defaults to the same as yours."`
+	Harness string `json:"harness,omitempty" jsonschema:"Which agent runs the thread: the id of a configured agent instance. Defaults to your own instance."`
 	Model   string `json:"model,omitempty" jsonschema:"Model to use. Defaults to the harness's default model."`
 	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, such as low or high, where the model supports it. Defaults to the harness's configured effort."`
 	Cwd     string `json:"cwd,omitempty" jsonschema:"Working directory for the thread. Defaults to yours."`
@@ -337,7 +333,8 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 		}
 		inst, ok := b.cfg.Instances[t.Instance]
 		if !ok {
-			return fmt.Errorf("unknown instance %q", t.Instance)
+			ids := slices.Sorted(maps.Keys(b.cfg.Instances))
+			return fmt.Errorf("No agent instance has the id %q. Available instances: %s.", t.Instance, strings.Join(ids, ", "))
 		}
 		t.Harness = inst.Harness
 		if t.Name == "" {
@@ -405,7 +402,10 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 			}
 			m.Kind = "reply"
 			m.WakeGroup = c.Pending[i].WakeGroup
-			c.settle(i, "replied")
+			c.replied(i)
+			if l := b.live[from]; l != nil && a.To == c.Threads[from].Parent {
+				c.edit(l).repliedToParent = true
+			}
 		}
 		id = c.store(m)
 		c.cmd = cmd
@@ -431,10 +431,26 @@ func (c *change) settle(i int, outcome string) {
 	m.Outcome = outcome
 	m.SettledAt = c.now
 }
+
+func (c *change) replied(i int) {
+	c.settle(i, "replied")
+	m := c.Pending[i]
+	t := c.Threads[m.To]
+	if t.Problem == noReplyProblem {
+		t.Problem = ""
+	}
+	// Settled messages leave Pending. Keep the task ID for later updates.
+	if m.Kind == "task" {
+		t.AnsweredTask = m.ID
+	}
+	c.Threads[m.To] = t
+}
+
 func (c *change) userInput(t *Thread) {
 	t.Held = false
-	t.RetryHeld = false
-	t.Problem = ""
+	if t.Problem != noReplyProblem {
+		t.Problem = ""
+	}
 	if t.State == ledger.Failed {
 		t.State = ledger.Idle
 	}
@@ -545,10 +561,29 @@ func (c *change) ack(i int, e *core.Event) {
 		}
 	}
 }
-func (c *change) complete(id ID, e core.Event, unread bool) {
-	waiting := unread || slices.ContainsFunc(c.Pending, func(m Message) bool { return m.From == id && open(m) })
+
+const noReplyProblem = "没有产生答复"
+
+func (c *change) requestLabel(m Message) string {
+	return fmt.Sprintf("%s from %s", m.ID, label(c.Threads[m.From]))
+}
+
+func (c *change) complete(t Thread, e core.Event, p *progress) {
+	waiting := p.flush || slices.ContainsFunc(c.Pending, func(m Message) bool { return m.From == t.ID && open(m) })
+	blank := strings.TrimSpace(e.Text) == ""
+	update := t.AnsweredTask != "" && c.Threads[t.Parent].State != ledger.Stopped && !p.repliedToParent &&
+		e.Outcome == core.OutcomeDone && !blank
+	var owed []string
 	for i, m := range c.Pending {
-		if m.To != id || m.State != ledger.InContext {
+		if m.To != t.ID {
+			continue
+		}
+		// An open request from the parent will get its own reply, either
+		// below or in a later turn. This includes messages still in transit.
+		if m.From == t.Parent && open(m) {
+			update = false
+		}
+		if m.State != ledger.InContext {
 			continue
 		}
 		if !m.NeedsReply {
@@ -558,10 +593,26 @@ func (c *change) complete(id ID, e core.Event, unread bool) {
 		if waiting || e.Outcome != core.OutcomeDone {
 			continue
 		}
-		c.settle(i, "replied")
-		if c.Threads[m.From].State != ledger.Stopped {
-			c.store(Message{From: id, To: m.From, Text: e.Text, Kind: "reply", ReplyTo: m.ID, WakeGroup: m.WakeGroup})
+		if blank {
+			if m.BlankNoted {
+				t.Problem = noReplyProblem
+				c.Threads[t.ID] = t
+			} else {
+				c.Pending[i].BlankNoted = true
+				owed = append(owed, c.requestLabel(m))
+			}
+			continue
 		}
+		c.replied(i)
+		if c.Threads[m.From].State != ledger.Stopped {
+			c.store(Message{From: t.ID, To: m.From, Text: e.Text, Kind: "reply", ReplyTo: m.ID, WakeGroup: m.WakeGroup})
+		}
+	}
+	if len(owed) > 0 {
+		c.note(t.ID, fmt.Sprintf("A turn ended without a final message, so nothing was sent to %s.", strings.Join(owed, "; ")), "")
+	}
+	if update {
+		c.store(Message{From: t.ID, To: t.Parent, Text: e.Text, Kind: "update", ReplyTo: t.AnsweredTask})
 	}
 }
 func open(m Message) bool { return m.NeedsReply && m.State != ledger.Settled }

@@ -1,137 +1,176 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/WAcry/lumi/internal/core"
 )
 
-func TestDelivery(t *testing.T) {
-	parts := []core.Part{{Kind: core.PartSkill, Name: "plugin:test"}, {Kind: core.PartText, Text: "Check "}, {Kind: core.PartThread, ID: "thr_example"}, {Kind: core.PartTool, Server: "srv", Name: "tool"}}
-	in := core.Input{Origin: core.OriginUser, Text: "readable", Steer: true, Parts: parts}
-	c, err := delivery(in)
-	if err != nil || c.pasting || c.input.Steer || c.Command != "plugin:test" || c.Args["text"] != "Check thr_example mcp__srv__tool" {
-		t.Fatalf("%+v %v", c, err)
-	}
-	in.Parts = append(parts, core.Part{Kind: core.PartFile, Path: "C:/a b"},
-		core.Part{Kind: core.PartDirectory, Path: "C:/src"}, core.Part{Kind: core.PartImage, Path: "C:/pic.png"})
-	c, err = delivery(in)
-	if err != nil || !c.pasting || c.Args["text"] != `/plugin:test Check thr_example mcp__srv__tool @"C:/a b" @C:/src @C:/pic.png` {
-		t.Fatalf("%+v %v", c, err)
-	}
-	s := testSession()
-	s.turn = "active"
-	if err := s.Submit(t.Context(), in); !errors.Is(err, core.ErrBusy) {
-		t.Fatal(err)
-	}
-	in.Origin = core.OriginAgent
-	c, err = delivery(in)
-	if err != nil || c.pasting || !c.input.Steer || c.Command != "" || c.Args["text"] != in.Text {
-		t.Fatalf("%+v %v", c, err)
-	}
-}
-
-func TestRejectedInput(t *testing.T) {
-	s := testSession()
-	for _, p := range []core.Part{
-		{Kind: core.PartCommand, Name: "help"},
-		{Kind: core.PartSkill, Name: "bad command"},
-		{Kind: core.PartFile, Path: "bad\npath"},
+func TestEnvironment(t *testing.T) {
+	const key = "CLAUDE_CODE_ENTRYPOINT"
+	for _, test := range []struct {
+		label, want string
+		explicit    bool
+	}{
+		{"", "lumi", false}, {"cli", "lumi", false}, {"claude-desktop", "lumi", false}, {"mcp", "lumi", false}, {"local-agent", "lumi", false},
+		{"sdk-ts", "lumi", false}, {"sdk-cli", "lumi", false}, {"custom", "custom", false}, {"sdk-ts", "sdk-ts", true},
 	} {
-		if err := s.Submit(t.Context(), core.Input{Origin: core.OriginUser, Parts: []core.Part{p}}); !errors.Is(err, core.ErrRejected) {
-			t.Errorf("%+v: %v", p, err)
+		spec := core.SessionSpec{Env: []string{key + "=" + test.label, "DEBUG=1", "NODE_OPTIONS=test", "CLAUDE_AGENT_SDK_VERSION=test", "ANTHROPIC_BASE_URL=http://127.0.0.1:1"}}
+		if test.explicit {
+			spec.Instance.Env = map[string]string{key: test.label}
+		}
+		env, _ := environment(spec)
+		if getenv(env, key) != test.want || !slices.Contains(env, "CLAUDE_CODE_ARTIFACT=0") || getenv(env, "NODE_OPTIONS") != "" || getenv(env, "DEBUG") != "" || getenv(env, "CLAUDE_AGENT_SDK_VERSION") != "" || getenv(env, "ANTHROPIC_BASE_URL") == "" {
+			t.Fatal(test)
+		}
+	}
+	for _, setting := range []string{"CLAUDE_CODE_DISABLE_ARTIFACT=0", "CLAUDE_CODE_ARTIFACT=1"} {
+		env, _ := environment(core.SessionSpec{Env: []string{setting}})
+		if !slices.Contains(env, setting) || slices.Contains(env, "CLAUDE_CODE_ARTIFACT=0") {
+			t.Fatal(setting)
 		}
 	}
 }
 
-func TestCommandConfirmation(t *testing.T) {
-	s := testSession()
-	s.spec.StateDir = t.TempDir()
+func TestConfigDir(t *testing.T) {
+	cwd := t.TempDir()
+	for _, tc := range []struct {
+		env  []string
+		want string
+	}{
+		{[]string{"CLAUDE_CONFIG_DIR=old", "CLAUDE_CONFIG_DIR=custom", "HOME=other"}, "custom"},
+		{[]string{"HOME=home"}, filepath.Join("home", ".claude")},
+		{[]string{"USERPROFILE=profile"}, filepath.Join("profile", ".claude")},
+	} {
+		cmd, err := command(core.SessionSpec{Env: tc.env, Cwd: cwd}, "id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := getenv(cmd.Environ(), "CLAUDE_CONFIG_DIR"); got != filepath.Join(cwd, tc.want) {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestInputBlocks(t *testing.T) {
+	s := &session{}
+	v, err := s.content(core.Input{Parts: []core.Part{
+		{Kind: core.PartText, Text: "See "}, {Kind: core.PartFile, Path: "/two words"}, {Kind: core.PartDirectory, Path: "/dir"},
+		{Kind: core.PartThread, ID: "thr_x"}, {Kind: core.PartTool, Server: "a.b", Name: "search"},
+	}})
+	if err != nil || v != `See "/two words" /dir thr_x mcp__a_b__search` {
+		t.Fatal(v, err)
+	}
+	if _, err := s.content(core.Input{Parts: []core.Part{{Kind: core.PartImage, Path: "missing.png"}}}); err == nil {
+		t.Fatal("missing image accepted")
+	}
+}
+
+func TestReceipts(t *testing.T) {
+	s := &session{spec: core.SessionSpec{StateDir: t.TempDir()}, projects: t.TempDir()}
+	s.id.Store("id")
+	dir := filepath.Join(s.projects, "work")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	id := core.NewMessageID()
-	in := core.Input{Origin: core.OriginUser, Markers: []core.MessageID{id}, Text: "$probe args", Parts: []core.Part{{Kind: core.PartSkill, Name: "probe"}, {Kind: core.PartText, Text: " args"}}}
-	c, err := delivery(in)
-	if err != nil {
+	second := core.NewMessageID()
+	if err := s.record("sent", []core.MessageID{id, second}); err != nil {
 		t.Fatal(err)
 	}
-	c.ID = "call"
-	c.result = make(chan modEvent, 1)
-	s.calls[c.ID] = c
-	if err := s.remember(c, "pending"); err != nil {
-		t.Fatal(err)
-	}
-	if found, err := s.Contains(t.Context(), id); found || err == nil {
-		t.Fatal("ambiguous command can replay")
-	}
-	s.handle(modEvent{Kind: "result", ID: c.ID})
-	s.handle(modEvent{Kind: "input", Door: "command", Source: "plugin", Plugin: "lumi", Text: "<command-name>/probe</command-name><command-args>wrong</command-args>"})
-	if len(s.events) != 0 || len(c.result) != 0 {
-		t.Fatal("premature confirmation")
-	}
-	s.handle(modEvent{Kind: "input", Door: "command", Source: "plugin", Plugin: "lumi", Text: "<command-name>/probe</command-name><command-args>args</command-args>"})
-	s.handle(modEvent{Kind: "input", Door: "prompt", Source: "composer", Meta: true, Text: "expanded prompt"})
-	if len(s.events) != 1 || len(c.result) != 1 {
-		t.Fatal("wrong number of acknowledgements")
-	}
-	if e := <-s.events; e.Kind != core.EvInput || e.Text != in.Text || !slices.Equal(e.Markers, in.Markers) {
-		t.Fatal(e)
-	}
-	if ok, err := s.Contains(t.Context(), id); !ok || err != nil {
-		t.Fatal(ok, err)
+	path := filepath.Join(dir, "id.jsonl")
+	for _, tc := range []struct {
+		data string
+		want bool
+	}{
+		{`{"type":"queue-operation","commandUuid":"sent","operation":"enqueue"}`, false},
+		{`{"type":"assistant","uuid":"sent"}`, false},
+		{`{"type":"user","uuid":"sent"}`, true},
+		{`{"type":"attachment","attachment":{"type":"queued_command","source_uuid":"sent"}}`, true},
+	} {
+		if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, marker := range []core.MessageID{id, second} {
+			if got, err := s.Contains(context.Background(), marker); err != nil || got != tc.want {
+				t.Fatal(tc, got, err)
+			}
+		}
 	}
 }
 
-func TestColdList(t *testing.T) {
-	dir, project, plug := t.TempDir(), t.TempDir(), t.TempDir()
-	put := func(root, path, text string) {
-		dest := filepath.Join(root, path)
-		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+func TestPartialReceipt(t *testing.T) {
+	s := &session{spec: core.SessionSpec{StateDir: t.TempDir()}, projects: t.TempDir()}
+	s.id.Store("id")
+	dir := filepath.Join(s.projects, "work")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "id.jsonl"), []byte(`{"type":"user","uuid":"two"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.spec.StateDir, "inputs.jsonl")
+	good := `{"uuid":"one","markers":["a"]}` + "\n"
+	for _, tail := range []string{`{"uuid":"two","markers":["b"]}`, strings.Repeat("x", 5000)} {
+		if err := os.WriteFile(path, []byte(good+tail), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(dest, []byte(text), 0600); err != nil {
+		if found, err := s.Contains(t.Context(), "b"); err != nil || found {
+			t.Fatal(found, err)
+		}
+		if err := trimReceipts(s.spec.StateDir); err != nil {
 			t.Fatal(err)
 		}
-	}
-	put(dir, "settings.json", `{"model":"sonnet","effortLevel":"medium","permissions":{"defaultMode":"acceptEdits"},"enabledPlugins":{"test@local":true}}`)
-	put(dir, "skills/example/SKILL.md", "---\nname: demo\ndescription: Example\n---")
-	put(dir, "skills/hidden/SKILL.md", "---\nuser-invocable: false\n---")
-	put(dir, ".claude.json", `{"mcpServers":{"configured":{"command":"should-never-run"}}}`)
-	put(project, ".git", "")
-	put(project, ".claude/commands/sub/hello.md", "hello")
-	put(project, ".claude/skills/test/SKILL.md", "---\ndisable-model-invocation: true\n---")
-	put(plug, ".claude-plugin/plugin.json", `{"name":"test","skills":["./more"],"commands":"./extras"}`)
-	put(plug, "more/plugin-skill/SKILL.md", "test")
-	put(plug, "extras/check.md", "test")
-	data, _ := json.Marshal(map[string]any{"plugins": map[string]any{"test@local": []map[string]string{{"installPath": plug}}}})
-	put(dir, "plugins/installed_plugins.json", string(data))
-	q := core.ListQuery{Instance: core.Instance{ConfigDir: dir}, Cwd: filepath.Join(project, "sub")}
-	a := New(t.TempDir()).(core.Lister)
-	l, err := a.List(t.Context(), q)
-	if err != nil || !l.Partial {
-		t.Fatal(err, l)
-	}
-	want := map[string]core.CapabilityKind{"demo": core.CapSkill, "test": core.CapSkill, "sub:hello": core.CapCommand, "test:plugin-skill": core.CapSkill, "test:check": core.CapCommand, "configured": core.CapServer, "help": core.CapCommand, "sonnet": core.CapModel, "edits": core.CapPermission}
-	for _, it := range l.Items {
-		if it.Name == "hidden" || it.Kind == core.CapTool {
-			t.Fatal(it)
+		if err := s.record("three", []core.MessageID{"c"}); err != nil {
+			t.Fatal(err)
 		}
-		if it.Kind == want[it.Name] {
-			if (it.Name == "help" && !it.Terminal) || (it.Name == "sonnet" && (!it.Default || it.DefaultEffort != "medium")) || (it.Name == "edits" && !it.Default) {
-				t.Fatal(it)
-			}
-			delete(want, it.Name)
+		if data, err := os.ReadFile(path); err != nil || string(data) != good+`{"uuid":"three","markers":["c"]}`+"\n" {
+			t.Fatal(string(data), err)
 		}
 	}
-	if len(want) != 0 {
-		t.Fatalf("missing %v in %+v", want, l)
+	if err := os.WriteFile(path, []byte("bad\n"+good), 0600); err != nil {
+		t.Fatal(err)
 	}
-	q.Kinds = []core.CapabilityKind{core.CapPermission}
-	l, err = a.List(t.Context(), q)
-	if err != nil || l.Partial || len(l.Items) != 4 {
-		t.Fatal(l, err)
+	if _, err := s.Contains(t.Context(), "a"); err == nil {
+		t.Fatal("ignored a corrupt complete record")
+	}
+}
+
+func TestStreamAndTools(t *testing.T) {
+	s := &session{events: make(chan core.Event, 10), tools: map[string]core.ToolCall{}}
+	feed := func(line string) {
+		var msg packet
+		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			t.Fatal(err)
+		}
+		s.handle(msg)
+	}
+	feed(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m"}}}`)
+	for _, text := range []string{"好", "!"} {
+		feed(`{"type":"stream_event","uuid":"e","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"` + text + `"}}}`)
+	}
+	if start := <-s.events; start.Origin != core.OriginSelf {
+		t.Fatal(start)
+	}
+	if a, b := <-s.events, <-s.events; a.Offset != 0 || b.Offset != 3 || a.ItemID != "m" || b.ItemID != "m" {
+		t.Fatal(a, b)
+	}
+	feed(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"echo\nok"}}]}}`)
+	feed(`{"type":"user","parent_tool_use_id":"agent","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":"child"}]}}`)
+	feed(`{"type":"stream_event","parent_tool_use_id":"agent","event":{"delta":{"type":"text_delta","text":"child"}}}`)
+	feed(`{"type":"assistant","parent_tool_use_id":"agent","message":{"content":[{"type":"text","text":"child"}]}}`)
+	if len(s.events) != 1 || s.last != "" {
+		t.Fatal("child changed the main stream")
+	}
+	feed(`{"type":"system","subtype":"permission_denied","message":"declined"}`)
+	feed(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":"` + strings.Repeat("好", 1500) + `"}]}}`)
+	if a, b := <-s.events, <-s.events; a.Tool.Title != "Bash: echo ok" || a.Tool.Status != "" || b.Tool.Status != "ok" || len(b.Tool.Output) != 4095 {
+		t.Fatal(a, b)
 	}
 }

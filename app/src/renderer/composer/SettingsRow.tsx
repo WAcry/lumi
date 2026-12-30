@@ -10,7 +10,7 @@ function permissionPresets(harness?: string) {
     ['ask', '询问', codex ? '只读，编辑文件、运行命令前询问' : '编辑文件、运行命令前都会询问'],
     ['edits', '自动接受编辑', codex ? '可在工作区内编辑文件、运行命令，越出工作区前询问' : '自动批准编辑，其他操作前询问'],
     ['auto', '自动审查', codex ? '越出工作区的操作交给自动审查代理批准' : '由 Claude 的自动模式判断，有风险的操作前询问'],
-    ['full', '完全访问', codex ? '不询问，也不受沙箱限制' : '不询问，也不受沙箱限制。切换时会重启 Claude Code'],
+    ['full', '完全访问', '不询问，也不受沙箱限制'],
   ]
 }
 const names = { model: '模型', effort: '推理强度', permission: '权限' }
