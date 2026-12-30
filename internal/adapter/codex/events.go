@@ -185,9 +185,9 @@ func (s *session) observeChild(it item, done bool) {
 			register(it.AgentThreadID, it.Kind == "started")
 		}
 	case "collabAgentToolCall":
-		if it.Tool == "spawnAgent" && done {
+		if done && (it.Tool == "spawnAgent" || it.Tool == "resumeAgent") {
 			for _, id := range it.ReceiverThreadIDs {
-				register(id, true)
+				register(id, it.Tool == "spawnAgent")
 			}
 		}
 	}

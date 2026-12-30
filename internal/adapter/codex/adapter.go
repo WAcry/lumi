@@ -371,10 +371,9 @@ func (s *session) stop(ctx context.Context, p *process, closing bool) error {
 	unsubscribed := make(map[string]bool)
 	var unsub context.Context
 	var err error
-	// A followup_task can start an idle child while the parent interrupt
-	// is pending. Give new turns one more pass on the original deadline.
-	for rounds := 0; ; {
-		if rounds < 2 {
+	// Each batch can reveal more child turns. Keep the original deadline.
+	for {
+		if ctx.Err() == nil {
 			for child, turn := range s.children {
 				if id, ok := sent[child]; turn.active && (!ok || id != turn.id) {
 					sent[child] = turn.id
@@ -384,7 +383,6 @@ func (s *session) stop(ctx context.Context, p *process, closing bool) error {
 		}
 		if len(calls) > 0 {
 			err = errors.Join(err, s.interruptBatch(ctx, p, calls))
-			rounds++
 			calls = nil
 			continue
 		}

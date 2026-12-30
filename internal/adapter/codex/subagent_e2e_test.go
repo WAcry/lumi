@@ -18,9 +18,11 @@ import (
 )
 
 func TestCLISubagent(t *testing.T) {
-	for _, action := range []string{"finish", "interrupt", "stop", "wait", "v1", "cancelApproval", "followup"} {
+	for _, action := range []string{"finish", "interrupt", "stop", "wait", "v1", "v1Resume", "cancelApproval", "followup"} {
 		t.Run(action, func(t *testing.T) {
 			wait := action == "wait" || action == "interrupt" || action == "cancelApproval"
+			v1 := action == "v1" || action == "v1Resume"
+			nextCall := make(chan object)
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			running := make(chan context.Context, 1)
@@ -39,13 +41,24 @@ func TestCLISubagent(t *testing.T) {
 					return nil
 				}
 				last := req.Input[len(req.Input)-1]
+				// The child's final message can follow the close_agent output.
+				if action == "v1Resume" && len(req.Input) > 1 && strings.Contains(string(last.Content), "<subagent_notification>") {
+					last = req.Input[len(req.Input)-2]
+				}
 				text := "PARENT_TEXT"
 				switch {
 				case n == 1:
-					if action == "v1" {
+					if v1 {
 						return object{"type": "function_call", "call_id": "spawn", "namespace": "multi_agent_v1", "name": "spawn_agent", "arguments": `{"fork_context":false,"message":"LUMI_CHILD"}`}
 					}
 					return object{"type": "function_call", "call_id": "spawn", "namespace": "agents", "name": "spawn_agent", "arguments": `{"fork_turns":"none","task_name":"worker","message":"LUMI_CHILD"}`}
+				case action == "v1Resume" && (last.CallID == "spawn" || last.CallID == "close_agent"):
+					select {
+					case call := <-nextCall:
+						return call
+					case <-ctx.Done():
+						return nil
+					}
 				case last.CallID == "spawn":
 					if action == "followup" {
 						select {
@@ -84,7 +97,7 @@ func TestCLISubagent(t *testing.T) {
 				}
 				return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": text}}}
 			})
-			if action == "v1" {
+			if v1 {
 				spec.Settings.Model = "gpt-5.6-luna"
 			} else {
 				spec.Instance.Args = append(spec.Instance.Args, "features.multi_agent_v2.enabled=true", `features.multi_agent_v2.tool_namespace="agents"`, "features.multi_agent_v2.max_concurrent_threads_per_session=33")
@@ -95,7 +108,7 @@ func TestCLISubagent(t *testing.T) {
 			const idle = 300 * time.Millisecond
 			r := adaptertest.StartWithIdleUnload(t, a, spec, "SPAWN", idle)
 			wantState := ledger.Idle
-			if wait || action == "followup" {
+			if wait || action == "followup" || action == "v1Resume" {
 				wantState = ledger.Running
 			}
 			thread, s := r.Wait(func(th bus.Thread) bool { return len(th.Requests) == 1 && th.State == wantState })
@@ -166,6 +179,9 @@ func TestCLISubagent(t *testing.T) {
 				}
 			} else {
 				close(release)
+				if action == "v1Resume" {
+					resumeIdleChild(t, ctx, r, s.(*session), nextCall)
+				}
 				_, live := r.Wait(func(th bus.Thread) bool {
 					return th.Turn == 1 && th.State == ledger.Idle && !s.(core.BackgroundWork).Busy()
 				})
@@ -184,8 +200,11 @@ func TestCLISubagent(t *testing.T) {
 					}
 				}
 				want := []string{"Agent: /root/worker"}
-				if action == "v1" {
+				if v1 {
 					want = []string{"Spawn agent"}
+					if action == "v1Resume" {
+						want = append(want, "Close agent", "Resume agent")
+					}
 				}
 				if action == "wait" {
 					want = append(want, "Wait for agents")
@@ -225,6 +244,41 @@ func TestCLISubagent(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func resumeIdleChild(t *testing.T, ctx context.Context, r *adaptertest.Thread, s *session, calls chan<- object) {
+	t.Helper()
+	r.Wait(func(bus.Thread) bool { return !s.Busy() })
+	owned := func() string {
+		var id string
+		if err := s.do(ctx, func(*process) error {
+			for child := range s.children {
+				id = child
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	id := owned()
+	if id == "" {
+		t.Fatal("missing finished V1 child")
+	}
+	call := func(name, field string) {
+		select {
+		case calls <- object{"type": "function_call", "call_id": name, "namespace": "multi_agent_v1", "name": name, "arguments": fmt.Sprintf(`{%q:%q}`, field, id)}:
+		case <-ctx.Done():
+			t.Fatal(name, ctx.Err())
+		}
+	}
+	call("close_agent", "target")
+	r.Wait(func(bus.Thread) bool { return owned() == "" }) // notLoaded
+	call("resume_agent", "id")
+	r.Wait(func(th bus.Thread) bool { return th.State == ledger.Idle })
+	if owned() != id || s.Busy() {
+		t.Fatal("resume did not restore idle ownership", id)
 	}
 }
 

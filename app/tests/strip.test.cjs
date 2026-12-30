@@ -421,7 +421,7 @@ test('viewport resize while pinned, older record and layout survive an Electron 
   const restored = pane(restarted, a)
   await restored.locator('[data-id="' + position.id + '"]').waitFor()
   await restored.locator('.cm-content').getByText('四').waitFor()
-  await settle(restarted)
+  await restored.locator('.transcript[aria-busy=false]').waitFor()
   assert.deepEqual(await anchor(restored.locator('.transcript')), position)
   assert.deepEqual(errors, [])
 })

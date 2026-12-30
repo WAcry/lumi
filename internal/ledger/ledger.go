@@ -68,6 +68,7 @@ type Message struct {
 	ContextSeq   int64          `json:"context_seq,omitempty"`
 	Kind         string         `json:"kind"`
 	NeedsReply   bool           `json:"needs_reply"`
+	BlankNoted   bool           `json:"blank_noted,omitempty"`
 	Urgent       bool           `json:"urgent"`
 	ReplyTo      core.MessageID `json:"reply_to"`
 	WakeGroup    string         `json:"wake_group"`

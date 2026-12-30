@@ -157,6 +157,94 @@ func TestNoChildUpdate(t *testing.T) {
 	}
 }
 
+func TestBlankTurnRetriesOwedReplies(t *testing.T) {
+	run(t, func(r *rig) {
+		p, root, _ := r.begin(User, "")
+		a, child, task := r.begin(p, "")
+		q, err := r.Send(p, Send{To: a, Message: "question", NeedsReply: true, Urgent: true}, "")
+		check(r.T, err)
+		ack(child, r.input(child))
+		done(root, "")
+		wakes := r.wakes(p)
+		done(child, " \n\t")
+		time.Sleep(debounce)
+		r.quiet(root)
+		if th := r.state.Threads[a]; th.AnsweredTask != "" || th.Problem != "" ||
+			r.field(task.Markers[0], "state") != ledger.InContext || r.field(q, "state") != ledger.InContext {
+			r.Fatal(th, r.state.Pending)
+		}
+		in := r.input(child)
+		if in.Origin != core.OriginLumi || len(in.Markers) != 1 {
+			r.Fatal(in)
+		}
+		ack(child, in)
+		text := fmt.Sprintf("Your last turn ended without a final message, so nothing was sent to %s from %s (worker); %s from %s (worker). End your next turn with a complete final message; it will be sent as your answer.", task.Markers[0], p, q, p)
+		want := core.Delivered{ID: in.Markers[0], From: lumi, Kind: "note", Text: text}
+		if got := r.delivered(a, want.ID); !slices.Equal(got, []core.Delivered{want}) || r.wakes(p) != wakes+1 {
+			r.Fatal(got, r.wakes(p))
+		}
+		done(child, "answer")
+		time.Sleep(debounce)
+		in = r.input(root)
+		if len(in.Markers) != 2 || r.state.Threads[a].AnsweredTask != task.Markers[0] {
+			r.Fatal(in, r.state.Threads[a])
+		}
+		for i, id := range []core.MessageID{task.Markers[0], q} {
+			if r.field(id, "outcome") != "replied" || r.field(in.Markers[i], "reply_to") != string(id) || r.field(in.Markers[i], "body") != "answer" {
+				r.Fatal(id, in)
+			}
+		}
+	})
+}
+
+func TestRepeatedBlankTurnNeedsUser(t *testing.T) {
+	run(t, func(r *rig) {
+		p, root, _ := r.begin(User, "")
+		a, child, task := r.begin(p, "")
+		done(root, "")
+		done(child, "")
+		r.restart() // The note and its per-request guard must survive together.
+		child = r.ready(a)
+		time.Sleep(debounce)
+		ack(child, r.input(child))
+		done(child, "")
+		time.Sleep(maxDelay)
+		r.quiet(child)
+		if th := r.state.Threads[a]; th.State != ledger.Idle || th.AnsweredTask != "" || th.Problem != "没有产生答复" ||
+			r.field(task.Markers[0], "state") != ledger.InContext || !slices.Equal(r.Index().Inbox, []Attention{{Thread: a, Title: th.Problem}}) {
+			r.Fatal(r.Index(), r.state.Pending)
+		}
+		r.send(User, a, "continue")
+		ack(child, r.input(child))
+		if r.state.Threads[a].Problem == "" {
+			r.Fatal("problem cleared before reply")
+		}
+		done(child, "answer")
+		if len(r.Index().Inbox) != 0 || r.field(task.Markers[0], "outcome") != "replied" {
+			r.Fatal(r.Index())
+		}
+	})
+}
+
+func TestBlankTurnHoldsWakeAll(t *testing.T) {
+	run(t, func(r *rig) {
+		p, root, _ := r.begin(User, "")
+		_, first, _ := r.begin(p, "all")
+		_, second, _ := r.begin(p, "all")
+		done(root, "")
+		done(first, "one")
+		done(second, "")
+		time.Sleep(maxDelay)
+		r.quiet(root)
+		ack(second, r.input(second))
+		done(second, "two")
+		time.Sleep(debounce)
+		if in := r.input(root); len(in.Markers) != 2 || !strings.Contains(in.Text, "one") || !strings.Contains(in.Text, "two") {
+			r.Fatal(in)
+		}
+	})
+}
+
 func TestUnreadReplyDelaysCompletion(t *testing.T) {
 	run(t, func(r *rig) {
 		p, root, _ := r.begin(User, "")

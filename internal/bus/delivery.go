@@ -284,7 +284,7 @@ func (c *change) input(t Thread, batch []int) core.Input {
 		var owed []string
 		for _, m := range c.Pending {
 			if m.To == t.ID && m.NeedsReply && m.State == ledger.InContext {
-				owed = append(owed, fmt.Sprintf("%s from %s", m.ID, label(c.Threads[m.From])))
+				owed = append(owed, c.requestLabel(m))
 			}
 		}
 		if len(owed) > 0 {
