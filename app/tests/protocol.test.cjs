@@ -27,10 +27,10 @@ test('arbitrary splits, coalesced frames, blob channel and length limit', () => 
 })
 
 test('pipe suffix, host list, SSH flags and exact Go release selection', () => {
-  const name = String.raw`\\.\pipe\lumid-David`
-  const path = String.raw`C:\Users\David\.lumi`
-  assert.equal(pipeName(path.toUpperCase(), 'DOMAIN\\David', path), name)
-  assert.equal(pipeName('D:\\Work', 'David', path),
+  const name = String.raw`\\.\pipe\lumid-Alice`
+  const path = String.raw`C:\Users\Alice\.lumi`
+  assert.equal(pipeName(path.toUpperCase(), 'DOMAIN\\Alice', path), name)
+  assert.equal(pipeName('D:\\Work', 'Alice', path),
     name + '-' + require('node:crypto').createHash('sha256').update('d:\\work').digest('hex').slice(0, 16))
   assert.deepEqual(hosts(['', 'box', 'ssh://lumi@127.0.0.1:2222', 'box', '-bad']), ['', 'box', 'ssh://lumi@127.0.0.1:2222'])
   assert.throws(() => sshArgs('-bad'))
