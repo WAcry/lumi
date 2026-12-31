@@ -33,14 +33,21 @@ func (b *Bus) SetViews(previous, current []ID) {
 				continue
 			}
 			b.views[id]++
-			t := c.thread(id)
-			if b.views[id] == 1 && b.live[id] == nil && t.State == ledger.Idle &&
-				!t.NativeAgent && t.NativeID != "" && !b.hasDelivery(c, t) {
-				// Resume the native session without sending input or consuming a turn.
-				c.after = append(c.after, func() { b.start(t, nil, true) })
+			if b.views[id] == 1 {
+				b.warmView(c, c.thread(id))
 			}
 		}
 	})
+}
+
+// Browsing the archive only needs the ledger. Warm an idle session when
+// opening an active thread, or when restoring a thread already in view.
+// Actual input always goes through delivery planning, even in the archive.
+func (b *Bus) warmView(c *change, t Thread) {
+	if !t.Archived && !t.NativeAgent && t.NativeID != "" && t.State == ledger.Idle &&
+		b.live[t.ID] == nil && !b.hasDelivery(c, t) {
+		c.after = append(c.after, func() { b.start(t, nil, true) })
+	}
 }
 
 // Run after delivery planning, under the same lock and in the same commit.

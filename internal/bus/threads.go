@@ -129,10 +129,14 @@ func (b *Bus) editThread(id ID, cmd string, edit func(*Thread) error) error {
 		if !ok {
 			return errors.New("unknown thread")
 		}
+		archived := t.Archived
 		if err := edit(&t); err != nil {
 			return err
 		}
 		c.put(t)
+		if archived && !t.Archived && b.views[id] != 0 {
+			b.warmView(c, t)
+		}
 		c.cmd, c.result = cmd, true
 		return nil
 	})

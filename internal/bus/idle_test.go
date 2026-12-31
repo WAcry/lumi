@@ -262,10 +262,11 @@ func TestViewsKeepIdleSessionsAndReopenWithoutATurn(t *testing.T) {
 		r.SetViews(panes, nil)
 		r.after(idleDelay-time.Second, id, true)
 		r.after(time.Second, id, false)
-		check(t, r.Archive(id, true, nil, ""))
 		r.SetViews(nil, panes)
 		r.SetViews(panes, panes)
 		second := r.ready(id)
+		// Archiving a warm view leaves its existing session alone.
+		check(t, r.Archive(id, true, nil, ""))
 		if second.Spec.NativeID != first.NativeID() {
 			r.Fatal("did not resume original session")
 		}
@@ -286,6 +287,48 @@ func TestViewsKeepIdleSessionsAndReopenWithoutATurn(t *testing.T) {
 		r.quiet(second)
 		r.deliveredOnce(second, r.send(User, id, "continue"))
 	})
+}
+
+func TestArchivedViewsReadHistoryWithoutOpeningTheProvider(t *testing.T) {
+	for _, action := range []string{"restore", "pin", "send"} {
+		t.Run(action, func(t *testing.T) {
+			run(t, func(r *rig) {
+				id, first, _ := r.begin(User)
+				done(first, "first")
+				r.restart()
+				check(t, r.Archive(id, true, nil, ""))
+				r.SetViews(nil, []ID{id})
+				r.SetViews(nil, []ID{id})
+				r.SetViews([]ID{id}, nil)
+				before := r.after(time.Hour, id, false)
+				if !before.Archived || before.Turn != 1 || r.live[id] != nil {
+					r.Fatalf("opening history changed the session: %+v", before)
+				}
+				switch action {
+				case "restore":
+					check(t, r.Archive(id, false, nil, ""))
+				case "pin":
+					check(t, r.Pin(id, true, 1, nil, ""))
+				}
+				var second *fake.Session
+				if action != "send" {
+					second = r.ready(id)
+					r.quiet(second)
+					if th := r.after(0, id, true); th.Archived || th.Turn != 1 || th.Activity != before.Activity {
+						r.Fatal(th)
+					}
+				}
+				marker := r.send(User, id, "continue")
+				if second == nil {
+					second = r.ready(id)
+				}
+				if second.Spec.NativeID != first.NativeID() || r.summary(id).Archived {
+					r.Fatal("did not resume the archived session")
+				}
+				r.deliveredOnce(second, marker)
+			})
+		})
+	}
 }
 
 func TestViewsWarmFailureLeavesHistoryReadable(t *testing.T) {
