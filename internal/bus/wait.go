@@ -46,6 +46,8 @@ type Summary struct {
 	Loaded      bool          `json:"loaded"`
 	Status      string        `json:"status"`
 	Inbox       []Attention   `json:"inbox,omitempty"`
+	// Expired reminders stay visible until the user dismisses them.
+	SnoozedUntil string `json:"snoozedUntil,omitempty"`
 }
 type Attention struct {
 	Truncated bool          `json:"truncated,omitempty"`
@@ -128,7 +130,8 @@ func describe(s ledger.State, t Thread) Summary {
 
 func summary(t Thread, work threadWork, get func(ID) Thread) Summary {
 	a := Summary{ID: t.ID, Parent: t.Parent, SideOf: t.SideOf, NativeAgent: t.NativeAgent,
-		CanFork: t.CanFork, CanRevise: canRevise(t, work), Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
+		SnoozedUntil: t.SnoozedUntil,
+		CanFork:      t.CanFork, CanRevise: canRevise(t, work), Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
 		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived}
 	if m := work.first; m != nil {
 		a.Queue = &QueuePreview{ID: m.ID, Count: work.queued, Text: shorten(strings.TrimSpace(m.Text), 100),

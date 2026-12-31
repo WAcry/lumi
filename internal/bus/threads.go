@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -101,6 +102,7 @@ func (b *Bus) Fork(source ID, seq int64, mode, cmd string) (ID, error) {
 				t.Name, t.AutoName = src.Name, src.AutoName
 			}
 			src.Pinned, src.Archived = false, true
+			src.SnoozedUntil = ""
 			c.put(src)
 		}
 		c.put(t)
@@ -192,7 +194,45 @@ func (b *Bus) Pin(id ID, pinned bool, order int, cmd string) error {
 		t.Pinned, t.Order = pinned, order
 		if pinned {
 			t.Archived = false
+			t.SnoozedUntil = ""
 		}
+		return nil
+	})
+}
+
+// time.Parse also accepts single-digit hours, comma fractions and offsets
+// such as +24:00. Keep the wire format readable by the desktop's Date parser.
+var snoozeTime = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
+
+// Snooze only changes the desktop reminder. A pane acknowledging a due
+// reminder echoes its original value so it cannot clear a newer one.
+func (b *Bus) Snooze(id ID, until, expected, cmd string) error {
+	return b.editThread(id, cmd, func(t *Thread) error {
+		if until == "" {
+			if expected == "" || t.SnoozedUntil == expected {
+				t.SnoozedUntil = ""
+			}
+			return nil
+		}
+		if expected != "" {
+			return errors.New("expected only applies when clearing a reminder")
+		}
+		if t.Archived {
+			return errors.New("cannot snooze an archived thread")
+		}
+		for _, q := range t.Requests {
+			if q.Kind != core.RequestQuestion {
+				return errors.New("cannot snooze a pending approval")
+			}
+		}
+		if until != "forever" {
+			at, err := time.Parse(time.RFC3339Nano, until)
+			if err != nil || !snoozeTime.MatchString(until) || !at.After(time.Now()) || at.UTC().Year() > 9999 {
+				return errors.New("until must be a future RFC3339 timestamp, forever or an empty string")
+			}
+			until = at.UTC().Format(time.RFC3339Nano)
+		}
+		t.SnoozedUntil = until
 		return nil
 	})
 }
@@ -205,6 +245,9 @@ func (b *Bus) Archive(id ID, archived bool, cmd string) error {
 		for key, t := range c.Threads {
 			if key == id || descendant(c.State, key, id) {
 				t.Archived = archived
+				if archived {
+					t.SnoozedUntil = ""
+				}
 				c.put(t)
 			}
 		}
@@ -238,7 +281,7 @@ func (b *Bus) AutoArchive() error {
 		keep := map[ID]bool{}
 		for _, t := range c.Threads {
 			idle := t.State == ledger.Idle || t.Parent != "" && t.State == ledger.Stopped
-			attention := t.Paused || len(t.Requests) > 0 || t.Problem != ""
+			attention := t.Paused || len(t.Requests) > 0 || t.Problem != "" || t.SnoozedUntil != ""
 			if b.views[t.ID] > 0 || t.Pinned || !idle || attention || !t.Activity.Before(cutoff) {
 				keep[t.Root] = true
 			}

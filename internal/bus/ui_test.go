@@ -30,6 +30,7 @@ func TestPartsAndSettingsSurviveRedelivery(t *testing.T) {
 		}
 		text := " \n$review check \"" + file + "\" via demo/lookup" + string(other)
 		initial := core.Settings{Model: "first", Effort: "high", Permission: core.PermissionEdits}
+		sent := time.Now()
 		id, err := r.CreateUser(UserSpawn{Spawn: Spawn{Model: initial.Model, Effort: initial.Effort}, Permission: initial.Permission, Parts: parts}, "")
 		check(r.T, err)
 		s := r.ready(id)
@@ -49,6 +50,7 @@ func TestPartsAndSettingsSurviveRedelivery(t *testing.T) {
 		if resumed.Spec.Settings != next || !reflect.DeepEqual(in, again) {
 			r.Fatal("wrong redelivery", again)
 		}
+		time.Sleep(18 * time.Second)
 		ack(resumed, again)
 		if !slices.Contains(r.state.Threads[id].Contacts, other) {
 			r.Fatal("missing thread chip contact")
@@ -61,6 +63,9 @@ func TestPartsAndSettingsSurviveRedelivery(t *testing.T) {
 		check(r.T, json.Unmarshal(raw, &e))
 		if e.Kind != core.EvInput || !slices.Equal(e.Parts, parts) || e.Text != text {
 			r.Fatal(e)
+		}
+		if !e.SentAt.Equal(sent) || !e.At.After(e.SentAt) {
+			r.Fatalf("sent at %v, delivered at %v, want original time %v", e.SentAt, e.At, sent)
 		}
 		done(resumed, "ok")
 		if r.field(again.Markers[0], "body") != text {

@@ -73,6 +73,7 @@ func TestConcurrentUserAndAgentAnswers(t *testing.T) {
 				r.Fatal("active parent should see a question promptly")
 			}
 			ack(parent, in)
+			r.snooze(id, "forever")
 			results := make(chan error, 2)
 			go func() { results <- r.Answer(r.Context(), p, key, []string{"a", "b"}) }()
 			go func() { results <- r.Resolve(r.Context(), key, core.Resolution{By: "forged"}, []string{"u", "v"}) }()
@@ -81,8 +82,10 @@ func TestConcurrentUserAndAgentAnswers(t *testing.T) {
 				r.Fatal(a, b)
 			}
 			synctest.Wait()
+			var answeredByAgent bool
 			if async {
 				in = r.input(child)
+				answeredByAgent = in.Origin == core.OriginAgent
 				if !in.Steer || len(in.Markers) != 1 {
 					r.Fatal(in)
 				}
@@ -96,6 +99,13 @@ func TestConcurrentUserAndAgentAnswers(t *testing.T) {
 				ack(child, in)
 			} else if len(child.Resolved) != 1 {
 				r.Fatal("expected one native answer")
+			} else {
+				answeredByAgent = (<-child.Resolved).By == p
+			}
+			if answeredByAgent {
+				r.wantSnooze(id, "forever")
+			} else {
+				r.wantSnooze(id, "")
 			}
 			if len(r.Index().Inbox) != 0 || strings.Contains(r.page(Read{Thread: id}), "forged") {
 				r.Fatal(r.Index())

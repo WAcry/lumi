@@ -220,6 +220,14 @@ func (c *change) changes(old ledger.State) []Thread {
 	renamed := map[ID]bool{}
 	for id, t := range c.writes {
 		before := old.Threads[id]
+		// Compare committed states. Planning may reassert an existing
+		// pause or rebuild the same cycle warning on an unrelated edit.
+		if t.SnoozedUntil != "" && (t.Paused && !before.Paused ||
+			t.Problem != "" && t.Problem != before.Problem ||
+			t.State == ledger.Failed && before.State != ledger.Failed) {
+			t.SnoozedUntil = ""
+			c.put(t)
+		}
 		if !reflect.DeepEqual(before, t) {
 			changed = append(changed, t)
 			check[id] = true
@@ -325,6 +333,16 @@ func (b *Bus) apply(fn func(*change)) {
 }
 
 func (c *change) record(id ID, e core.Event) {
+	// Only a fresh request, a confirmed user decision or an error notice
+	// ends a reminder here. A withdrawal or an agent's answer doesn't.
+	if e.Kind == core.EvRequest && e.Request != nil ||
+		e.Kind == core.EvRequestResolved && e.Resolution != nil && e.Resolution.By == "" ||
+		e.Kind == core.EvNotice && e.Error != "" {
+		if t := c.thread(id); t.SnoozedUntil != "" {
+			t.SnoozedUntil = ""
+			c.put(t)
+		}
+	}
 	at := c.appendEvent(id, e)
 	if e.Kind != core.EvUnloaded && !e.InstanceWide {
 		c.touch(id, at)
@@ -540,6 +558,7 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 				}
 				t.PendingIntro = &intro
 			}
+			t.SnoozedUntil = ""
 			c.userInput(&t)
 			c.put(t)
 		}
@@ -704,7 +723,7 @@ func (c *change) remember(t *Thread, id ID) {
 func (c *change) ack(i int, e *core.Event, t *Thread) {
 	m := &c.Pending[i]
 	if m.From == User {
-		e.Text, e.Parts, e.Steer = m.Text, m.Parts, m.Steer
+		e.Text, e.Parts, e.Steer, e.SentAt = m.Text, m.Parts, m.Steer, m.StoredAt
 		if sideQuestion(t, m) {
 			m.SideContext, t.PendingIntro = *t.PendingIntro, nil
 		}

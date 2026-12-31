@@ -450,12 +450,16 @@ func TestDeadlock(t *testing.T) {
 			t.Fatal(n, r.Index())
 		}
 		ack(root, n)
+		r.snooze(p, "forever")
 		done(root, "waiting")
 		time.Sleep(5 * time.Second)
 		r.quiet(root)
+		r.wantSnooze(p, "")
 		if len(r.Index().Inbox) != 1 {
 			t.Fatal(r.Index())
 		}
+		r.snooze(p, "forever")
+		r.wantSnooze(p, "forever")
 	})
 }
 func TestRequestAndBudget(t *testing.T) {
@@ -472,10 +476,12 @@ func TestRequestAndBudget(t *testing.T) {
 			t.Fatal("resolution")
 		}
 		done(root, "")
+		r.snooze(p, "forever")
 		r.reply(a, p, task, "result")
 		done(child, "result")
 		time.Sleep(debounce)
 		r.quiet(root)
+		r.wantSnooze(p, "")
 		if len(r.Index().Inbox) != 1 || !strings.Contains(r.Index().Inbox[0].Title, "budget used up") {
 			t.Fatal(r.Index())
 		}

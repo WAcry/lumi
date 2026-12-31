@@ -64,6 +64,7 @@ type Thread struct {
 	Pinned        bool           `json:"pinned"`
 	Order         int            `json:"order"`
 	Archived      bool           `json:"archived"`
+	SnoozedUntil  string         `json:"snoozed_until,omitempty"`
 	Cwd           string         `json:"cwd"`
 	State         string         `json:"state"`
 	Loaded        bool           `json:"loaded"`

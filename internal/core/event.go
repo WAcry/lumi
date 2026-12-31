@@ -108,6 +108,7 @@ type Event struct {
 	State    State       `json:"state,omitempty"`
 	To       ThreadID    `json:"to,omitempty"`
 	AnswerTo string      `json:"answerTo,omitempty"`
+	SentAt   time.Time   `json:"sentAt,omitzero"` // original user send time, including time spent in the queue
 	Steer    bool        `json:"steer,omitempty"` // input added to an already running turn
 	Origin   Origin      `json:"origin,omitempty"`
 	Text     string      `json:"text,omitempty"`

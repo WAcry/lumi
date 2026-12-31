@@ -258,6 +258,8 @@ type CommandArgs struct {
 	Pinned     bool                  `json:"pinned"`
 	Order      int                   `json:"order,omitempty"`
 	Archived   bool                  `json:"archived"`
+	Until      *string               `json:"until,omitempty"`
+	Expected   string                `json:"expected,omitempty"`
 	Instance   string                `json:"instance,omitempty"`
 	Cwd        string                `json:"cwd,omitempty"`
 	Kinds      []core.CapabilityKind `json:"kinds,omitempty"`
@@ -423,6 +425,11 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		return committed(true, b.Pin(a.Thread, a.Pinned, a.Order, m.ID))
 	case "thread.archive":
 		return committed(true, b.Archive(a.Thread, a.Archived, m.ID))
+	case "thread.snooze":
+		if a.Until == nil {
+			return result(nil, errors.New("until required"))
+		}
+		return committed(true, b.Snooze(a.Thread, *a.Until, a.Expected, m.ID))
 	case "caps.list":
 		return result(s.capabilities(ctx, a))
 	case "fs.directories":
