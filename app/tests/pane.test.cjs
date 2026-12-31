@@ -129,6 +129,32 @@ test('structured deliveries, paired tool lifecycles, interleaved requests, post-
   h.stop()
 })
 
+test('late command receipts update their original row until the native session ends', t => {
+  const h = harness(t)
+  const start = (turn, item) => ({ kind: 'tool.started', turn, item, tool: { name: 'commandExecution', title: item } })
+  const finish = (turn, item) => ({ kind: 'tool.completed', turn, item, tool: { name: 'commandExecution', title: item, status: 'ok', output: 'done' } })
+  h.snapshot(1, start('a', 'bg'), start('a', 'orphan'),
+    { kind: 'turn.completed', turn: 'a', outcome: 'done' },
+    start('b', 'short'), { kind: 'turn.completed', turn: 'b', outcome: 'interrupted' })
+  const before = h.flush().rows
+  assert.equal(before[0].tools[0].status, undefined)
+  assert.equal(before[2].tools[0].status, 'unknown')
+  h.receive({ t: 'ev', seq: 6, ev: finish('a', 'bg') })
+  h.receive({ t: 'ev', seq: 7, ev: finish('b', 'short') })
+  const { rows } = h.flush()
+  assert.deepEqual(rows.map(r => r.kind), ['tools', 'turn', 'tools', 'turn'])
+  assert.equal(rows[0].tools[0].output, 'done')
+  assert.equal(rows[2].tools[0].status, 'ok')
+  assert.equal(before[0].tools[0].status, undefined)
+  for (const [i, ev] of [{ kind: 'unloaded' }, start('c', 'orphan'), finish('c', 'orphan')].entries()) {
+    h.receive({ t: 'ev', seq: 8 + i, ev })
+  }
+  const after = h.flush().rows
+  assert.equal(after[0].tools[1].status, 'unknown')
+  assert.equal(after.at(-1).tools[0].status, 'ok')
+  h.stop()
+})
+
 test('around opens a separate page, fills a byte-limited gap and rejoins the live tail', async t => {
   const h = harness(t, async (host, op, args) => {
     if (op === 'thread.around') {

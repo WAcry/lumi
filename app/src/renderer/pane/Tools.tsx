@@ -81,12 +81,13 @@ function Call({ tool, cwd }: { tool: Tool, cwd?: string }) {
       {running && <small>运行中</small>}
       {tool.status === 'error' && <b>出错{tool.exitCode != null && ' · ' + tool.exitCode}</b>}
       {tool.status === 'denied' && <b>已拒绝</b>}
+      {tool.status === 'unknown' && <small>未收到结果</small>}
     </button>
     {open && <div className="tool-details">
       {tool.command && <div className="tool-command"><code>{tool.command}</code><CopyButton label="复制命令" text={tool.command} /></div>}
       {tool.output ? <Output text={tool.output} tail={tool.outputTail} omitted={tool.omitted} />
         : <small>{running ? '运行中…' : tool.status === 'denied' ? '未执行' : tool.status === 'error' ? '执行失败'
-          : tool.exitCode != null ? '已完成 · 退出码 ' + tool.exitCode : '已完成'}</small>}
+          : tool.status === 'unknown' ? '未收到结果' : tool.exitCode != null ? '已完成 · 退出码 ' + tool.exitCode : '已完成'}</small>}
       {tool.truncated && <small>内容过长，已截短</small>}
     </div>}
   </div>
@@ -94,7 +95,7 @@ function Call({ tool, cwd }: { tool: Tool, cwd?: string }) {
 
 export function Tools({ tools, cwd }: { tools: Tool[], cwd?: string }) {
   const [open, setOpen] = useState(false)
-  const issues = tools.filter(t => t.status === 'error' || t.status === 'denied').length
+  const issues = tools.filter(t => t.status && t.status !== 'ok').length
   const running = tools.some(t => !t.status)
   if (tools.length === 1) return <div className="tools"><Call tool={tools[0]} cwd={cwd} /></div>
   return <div className="tools">

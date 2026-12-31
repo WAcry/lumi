@@ -76,6 +76,7 @@ export interface Usage {
 }
 
 interface Wire extends ThreadEvent {
+  turn?: string
   truncated?: boolean
   reasoning?: boolean
   at?: string
@@ -154,7 +155,7 @@ class History {
   rows: Row[] = []
   drafts = new Map<string, number>()
   requests = new Map<string, number>()
-  calls = new Map<string, [number, number]>()
+  calls = new Map<string, { row: number, index: number, turn?: string }>()
   usage?: Usage
   start?: number
   dirty = true
@@ -162,12 +163,26 @@ class History {
 
   constructor(boundaries: Set<number>) { this.boundaries = boundaries }
 
+  // A background command can finish several turns after it started.
+  // A session boundary is the last point at which receipts can arrive.
+  endCalls(turn?: Wire) {
+    for (const slot of this.calls.values()) {
+      if (turn && slot.turn !== turn.turn) continue
+      const group = this.rows[slot.row]
+      if (group.kind !== 'tools') continue
+      const tools = group.tools.slice()
+      tools[slot.index] = { ...tools[slot.index], status: 'unknown' }
+      this.rows[slot.row] = { ...group, tools }
+    }
+    if (!turn) this.calls.clear()
+  }
+
   append(seq: number, ev: Wire) {
     if (this.boundaries.has(seq - 1)) {
       // IDs, tool groups and usage reports belong to a single native session.
       this.drafts.clear()
       this.requests.clear()
-      this.calls.clear()
+      this.endCalls()
       this.usage = this.start = undefined
     }
     this.log.push({ seq, ev })
@@ -196,10 +211,16 @@ class History {
           }
         }
         break
+      case 'unloaded':
+        this.endCalls()
+        break
       case 'notice':
       case 'compacted':
       case 'exited':
-        if (ev.kind === 'exited') drafts.clear()
+        if (ev.kind === 'exited') {
+          drafts.clear()
+          this.endCalls()
+        }
         if (ev.kind === 'compacted') this.usage = undefined
         if (ev.kind === 'notice' && ev.origin === 'user' && ev.error) {
           rows.push({ id, seq, kind: 'user', text, parts: ev.parts })
@@ -231,20 +252,20 @@ class History {
         if (!ev.tool) break
         const tool = { ...ev.tool, truncated: ev.truncated }
         const slot = calls.get(item)
-        const group = slot && rows[slot[0]]
+        const group = slot && rows[slot.row]
         if (ev.kind === 'tool.completed') calls.delete(item)
         if (slot && group?.kind === 'tools') {
           const tools = group.tools.slice()
-          const index = slot[1]
+          const { index } = slot
           if (tool.title === tool.name) tool.title = tools[index].title
           tools[index] = tool
-          rows[slot[0]] = { ...group, tools }
+          rows[slot.row] = { ...group, tools }
         } else {
           const last = rows.at(-1)
           const tools = last?.kind === 'tools' ? [...last.tools, tool] : [tool]
           if (last?.kind === 'tools') rows[rows.length - 1] = { ...last, tools }
           else rows.push({ id, seq, kind: 'tools', tools })
-          if (ev.kind === 'tool.started') calls.set(item, [rows.length - 1, tools.length - 1])
+          if (ev.kind === 'tool.started' && item) calls.set(item, { row: rows.length - 1, index: tools.length - 1, turn: ev.turn })
         }
         break
       }
@@ -281,7 +302,7 @@ class History {
           canFork: ev.outcome === 'done' && !!ev.forkPoint,
           ms: this.start === undefined ? undefined : at - this.start })
         this.start = undefined
-        calls.clear()
+        if (ev.outcome === 'interrupted' || ev.outcome === 'failed') this.endCalls(ev)
         drafts.clear()
     }
   }
