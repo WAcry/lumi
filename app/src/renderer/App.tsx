@@ -113,7 +113,7 @@ export function App({ store, mac }: Props) {
     <aside aria-label="侧边栏" inert={!visible} onPointerLeave={() => { if (!resizing) setPeek(false) }}>
       <header>
         <button className="toggle" aria-label={collapsed ? '固定侧边栏' : '折叠侧边栏'}
-          title={mac ? '⌘S' : 'Ctrl+S'} onClick={toggle}>
+          title={mac ? '⌘B' : 'Ctrl+B'} onClick={toggle}>
           {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
         </button>
       </header>

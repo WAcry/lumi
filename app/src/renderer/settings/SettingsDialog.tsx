@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, Info, Keyboard, Monitor, Palette, Plus, X } from 'lucide-react'
 import type { MachineIndex } from '../../shared/sidebar'
-import { actionKey, formatKey, shortcuts, editorShortcuts } from '../../shared/shortcuts'
+import { actionKey, formatKey, shortcuts } from '../../shared/shortcuts'
 import type { IndexStore } from '../indexStore'
 import { machineName } from '../commands/search'
 import { Row, Segments, useActions } from './controls'
@@ -150,8 +150,7 @@ function MachineRow({ store, machine, open }: Pick<Props, 'store'> & { machine: 
 }
 
 function Shortcuts({ mac }: Pick<Props, 'mac'>) {
-  const input = [...shortcuts.输入框, ...editorShortcuts(mac, navigator.platform.startsWith('Linux'))]
-  return Object.entries({ ...shortcuts, 输入框: input }).map(([title, rows]) => <section key={title}>
+  return Object.entries(shortcuts).map(([title, rows]) => <section key={title}>
     <h3>{title}</h3>
     <div className="settings-card">
       {rows.map(([name, ...keys]) => <Row key={name} label={name}>

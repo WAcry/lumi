@@ -25,7 +25,7 @@ test('window dimensions and sidebar survive a full desktop restart', async t => 
   await page.mouse.move(306, 310, { steps: 4 })
   await page.locator('[aria-valuenow="300"]').waitFor()
   await page.mouse.up()
-  await page.keyboard.press('Control+s')
+  await page.keyboard.press('Control+b')
   await page.locator('[data-collapsed=true]').waitFor()
   await page.waitForTimeout(650)
   const next = await launch()

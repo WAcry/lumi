@@ -51,7 +51,7 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
   useEffect(() => {
     function request(e: Event) {
       if (!ref.current?.closest('.pane[data-focused=true]') || wrongMachine) return
-      const field = (e as CustomEvent<keyof Settings>).detail
+      const field = (e as CustomEvent<Field>).detail
       setKeyboard(true)
       setOpen(field)
     }
@@ -206,7 +206,6 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
         if (items.length && step) {
           e.preventDefault()
           e.stopPropagation()
-          setKeyboard(true)
           items[(i + step + items.length) % items.length].focus()
         }
       }}>

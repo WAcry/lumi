@@ -4,7 +4,7 @@ const { execFileSync } = require('node:child_process')
 const { copyFileSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { fixture, screenshots, settle, daemon } = require('./fixture.cjs')
-const { commandKeys, commandKey, actionKey, shortcuts, editorShortcuts, formatKey } = require('../dist/shared/shortcuts')
+const { commandKeys, commandKey, actionKey, shortcuts, formatKey } = require('../dist/shared/shortcuts')
 
 const mac = process.platform === 'darwin'
 const mod = mac ? 'Meta+' : 'Control+'
@@ -29,31 +29,19 @@ test('every listed binding has a command or a matching contextual key handler', 
   const editor = read('composer/editor.ts') + read('composer/suggest.tsx')
   const pane = read('pane/Pane.tsx')
   const names = { '↑': 'ArrowUp', '↓': 'ArrowDown', '←': 'ArrowLeft', '→': 'ArrowRight', Esc: 'Escape' }
-  const { standardKeymap, historyKeymap } = require('@codemirror/commands')
   for (const mac of [true, false]) {
     assert.ok(editor.includes('...historyKeymap, ...standardKeymap'))
-    for (const linux of mac ? [false] : [true, false]) {
-      const keys = editorShortcuts(mac, linux).flatMap(row => row.slice(1))
-      for (const b of [...historyKeymap, ...standardKeymap]) {
-        const key = (mac ? b.mac : linux ? b.linux : b.win) ?? b.key
-        if (!key || key === 'Enter') continue
-        const expected = key.replace('Cmd-', 'Mod-').replaceAll('-', '+').replace(/Arrow\w+/, m =>
-          Object.keys(names).find(k => names[k] === m)).replace(/[a-z]$/, c => key.at(-2) === '-' ? c.toUpperCase() : c)
-        assert.ok(keys.includes(expected), formatKey(expected, mac))
-        if (b.shift) assert.ok(keys.includes('Shift+' + expected))
-      }
-    }
     for (const [group, rows] of Object.entries(shortcuts)) for (const [name, ...keys] of rows) {
       if (!keys.length) {
         const key = commandKeys[name]
         assert.ok(key && bar.includes("'" + name + "'") && actionKey(name, mac), name)
         const k = key.split('+').at(-1)
         assert.equal(commandKey({ key: names[k] ?? k.toLowerCase(), ctrlKey: !mac,
-          metaKey: mac, altKey: key.includes('Alt+') }, mac), key, name)
+          metaKey: mac, altKey: key.includes('Alt+'), shiftKey: key.includes('Shift+') }, mac), key, name)
       }
       for (const key of keys) {
         const k = key.split('+').at(-1)
-        const source = group === '输入框' ? editor : group === '对话' ? pane : bar + tree
+        const source = group === '输入框' ? editor : group === '对话' ? pane + bar : bar + tree
         if (/^[CXV]$/.test(k)) assert.ok(source.includes("'" + ({ C: 'copy', X: 'cut', V: 'paste' })[k] + "'"))
         else if (k === '1–8' || k === '9') assert.ok(bar.includes('[1-9]') && bar.includes("k === '9'"))
         else assert.ok(source.includes("'" + (names[k] ?? k) + "'"), name + ' ' + key)

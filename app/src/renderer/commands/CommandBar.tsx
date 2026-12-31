@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, GitFork, MessageSquarePlus, PanelLeft, Pencil, Pin,
+import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquarePlus, PanelLeft, Pencil, Pin,
+  Shield, TextCursorInput,
   PinOff, Plus, Search, Settings, Square, X, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, harnessName, status, type MachineIndex } from '../../shared/sidebar'
@@ -92,6 +93,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     }))
     if (!request) focusPane()
   }
+  const picker = (field: 'cwd' | 'effort' | 'model' | 'permission') => () =>
+    window.dispatchEvent(new CustomEvent('lumi-setting', { detail: field }))
   const actions: Action[] = [
     { name: '新建线程', icon: Plus, run: () => compose() },
   ]
@@ -104,6 +107,15 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     { name: '切换侧边栏', icon: PanelLeft, run: toggle },
     { name: '设置', icon: Settings, run: settings },
   )
+  if (!t || !t.nativeAgent && t.state !== 'stopped') {
+    actions.push(
+      { name: '聚焦输入框', icon: TextCursorInput, run: () => document.querySelector<HTMLElement>('.pane[data-focused=true] .cm-content')?.focus({ preventScroll: true }) },
+      { name: '切换模型', icon: Cpu, run: picker('model') },
+      { name: '切换推理强度', icon: Gauge, run: picker('effort') },
+      { name: '切换权限', icon: Shield, run: picker('permission') },
+    )
+    if (!t) actions.push({ name: '选择工作目录', icon: Folder, run: picker('cwd') })
+  }
   if (focused > 0) actions.push({ name: '聚焦左窗格', icon: ArrowLeft, run: () => go(focused - 1) })
   if (focused + 1 < panes.length) actions.push({
     name: '聚焦右窗格', icon: ArrowRight, run: () => go(focused + 1),
@@ -227,18 +239,19 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     }
     if (document.querySelector('dialog[open]')) return
     if (cycle) { stop(); show('recent', e.shiftKey); return }
-    if (e.shiftKey) return
     const k = e.key.toUpperCase()
-    if (primary && !e.altKey && /^[1-9]$/.test(k)) {
+    if (primary && !e.shiftKey && !e.altKey && /^[1-9]$/.test(k)) {
       stop()
       if (k === '9' || +k <= panes.length) go(k === '9' ? panes.length - 1 : +k - 1)
       return
     }
-    if (primary && !e.altKey && k === 'K') { stop(); if (!e.repeat) show('all'); return }
+    if (primary && !e.shiftKey && !e.altKey && k === 'K') { stop(); if (!e.repeat) show('all'); return }
     const shortcut = commandKey(e, mac)
-    if (!shortcut || k === 'F' && !t) return
+    if (!shortcut) return
+    const action = actions.find(a => commandKeys[a.name as keyof typeof commandKeys] === shortcut)
+    if (!action) return
     stop()
-    if (!e.repeat || e.altKey) actions.find(a => commandKeys[a.name as keyof typeof commandKeys] === shortcut)?.run()
+    if (!e.repeat || e.altKey) action.run()
   })
   const release = useEffectEvent((e: KeyboardEvent) => {
     if (e.key === 'Control' && dialog.current?.open && mode === 'recent' && !composing.current && !e.isComposing) execute()
