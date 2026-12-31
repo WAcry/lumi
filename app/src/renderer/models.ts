@@ -1,4 +1,4 @@
-import type { Settings } from '../shared/messages'
+import type { Settings, Summary } from '../shared/messages'
 import type { Capability } from './composer/parts'
 
 export function permissionPresets(harness?: string) {
@@ -33,7 +33,11 @@ export function findModel(models: Capability[], id?: string) {
 // opus. Keep names from custom providers intact.
 export function modelLabel(id: string, entry?: Capability) {
   const version = entry?.resolved || id
-  const claude = /^claude-([a-z]+)-(\d+)(?:[-.](\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(version)
+  // Cloud routes may decorate the reported id with a region or revision.
+  // Normalize just the label. The CLI still receives the original selector.
+  const base = version.replace(/^(?:[a-z-]+\.)?anthropic\./i, '')
+    .replace(/(?:-v\d+(?::\d+)?|@\d{8})(?=(?:\[1m\])?$)/i, '')
+  const claude = /^claude-([a-z]+)-(\d+)(?:[-.](\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(base)
   if (claude) {
     const [, family, major, minor, size] = claude
     return family[0].toUpperCase() + family.slice(1) + ' ' + major + (minor ? '.' + minor : '') + (size ? ' · 1M' : '')
@@ -42,6 +46,13 @@ export function modelLabel(id: string, entry?: Capability) {
   if (gpt) return 'GPT-' + gpt[1] + (gpt[2] ? ' ' + gpt[2][0].toUpperCase() + gpt[2].slice(1) : '')
   if (/^default\b/i.test(entry?.displayName || '')) return version
   return entry?.displayName || version
+}
+
+// Keep the last active model and effort together, including while a
+// different choice is queued for the next turn.
+export function threadModelLabel(t: Summary, fallback = '') {
+  const model = t.effective?.model || t.settings?.model || t.model || fallback
+  return [modelLabel(model), t.effective?.effort || t.settings?.effort].filter(Boolean).join(' · ')
 }
 
 export function selection(caps: Capability[], settings: Settings, fallback?: Settings) {

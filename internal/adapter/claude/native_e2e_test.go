@@ -146,6 +146,9 @@ func TestClaudeLumiTools(t *testing.T) {
 
 func TestClaudeIdleResume(t *testing.T) {
 	h := setup(t)
+	const model = "claude-opus-5-5"
+	h.spec.Settings.Model = "opus"
+	h.spec.Env = append(h.spec.Env, "ANTHROPIC_DEFAULT_OPUS_MODEL="+model, "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME=opus")
 	var continued atomic.Bool
 	h.observe = func(body string) {
 		if strings.Contains(body, "LUMI_FIRST_IDLE") && strings.Contains(body, "LUMI_SECOND_IDLE") {
@@ -153,8 +156,17 @@ func TestClaudeIdleResume(t *testing.T) {
 		}
 	}
 	r := adaptertest.StartWithIdleUnload(t, h.adapter, h.spec, "LUMI_FIRST_IDLE", time.Second)
+	checkVersion := func() {
+		t.Helper()
+		thread, _, _ := r.Lookup(r.ID)
+		if thread.Settings.Model != "opus" || thread.Effective.Model != model {
+			t.Fatalf("choice %q, effective %q", thread.Settings.Model, thread.Effective.Model)
+		}
+	}
 	first := r.Idle(1).(*session)
+	checkVersion()
 	second := r.ResumeAfterIdle(first, "LUMI_SECOND_IDLE").(*session)
+	checkVersion()
 	if second.spec.NativeID != first.NativeID() || !continued.Load() {
 		t.Fatal("Claude did not resume the original Messages history")
 	}

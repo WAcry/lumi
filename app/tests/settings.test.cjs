@@ -142,8 +142,6 @@ test('live instance editor, thread options, failed change rollback and screensho
   assert.equal(await d.locator('h2').innerText(), '本机')
   assert.match(await d.locator('.machine-details').innerText(), /^在线 · lumid [\d.]+ · 数据目录 /)
   assert.deepEqual(await instances.locator('.instance-label').allTextContents(), ['Claude Code', 'Codex', 'fake默认'])
-  await page.mouse.move(5, 5)
-  await screenshots(f, 'settings-machine')
   await instances.filter({ hasText: 'fake' }).click()
   const name = d.getByRole('textbox', { name: '名称' })
   const hand = config(dir)
@@ -272,7 +270,7 @@ test('add and remove SSH hosts, offline controls, install, upgrade and reconnect
 })
 
 test('model choices retain alias and version, and effort belongs to the chosen model', () => {
-  const { modelDisabled, toggleModel, selection, changeModel, modelLabel } = require('../src/renderer/models.ts')
+  const { modelDisabled, toggleModel, selection, changeModel, modelLabel, threadModelLabel } = require('../src/renderer/models.ts')
   const opus = { kind: 'model', name: 'opus', resolved: 'claude-opus-5-5', default: true, efforts: ['high', 'medium'], defaultEffort: 'medium' }
   const sonnet = { kind: 'model', name: 'sonnet', resolved: 'claude-sonnet-5-5', efforts: ['low', 'medium'], defaultEffort: 'low' }
   const caps = [opus, sonnet]
@@ -281,7 +279,14 @@ test('model choices retain alias and version, and effort belongs to the chosen m
   assert.ok(modelDisabled(opus, disabled))
   assert.ok(!modelDisabled(sonnet, disabled))
   assert.deepEqual(toggleModel(opus, disabled), ['unrelated'])
-  assert.equal(modelLabel('opus', opus), 'Opus 5.5')
+  assert.equal(modelLabel('opus', { ...opus, displayName: 'opus' }), 'Opus 5.5')
+  assert.equal(modelLabel('opus', { ...opus, resolved: 'claude-opus-5-6' }), 'Opus 5.6')
+  assert.equal(modelLabel('us.anthropic.claude-opus-5-6-v1:0'), 'Opus 5.6')
+  assert.equal(modelLabel('claude-sonnet-5-5@20261001[1m]'), 'Sonnet 5.5 · 1M')
+  assert.equal(modelLabel('opus', { ...opus, resolved: 'partner.special-3', displayName: 'Acme Large' }), 'Acme Large')
+  assert.equal(modelLabel('opus', { name: 'opus', displayName: 'Opus' }), 'Opus')
+  assert.equal(threadModelLabel({ settings: { model: 'opus', effort: 'low' },
+    effective: { model: 'claude-opus-5-5', effort: 'high' } }), 'Opus 5.5 · high')
   assert.equal(selection(caps, {}, { effort: 'high' }).effort, 'high')
   assert.equal(selection(caps, { model: 'sonnet' }, { effort: 'medium' }).effort, 'low')
   assert.equal(selection(caps, { model: sonnet.resolved }, { model: 'sonnet', effort: 'high' }).effort, 'low')
@@ -319,6 +324,9 @@ test('instance choices reach the composer and new sessions, switches remove mode
   assert.deepEqual(saved().disabledModels, ['echo'])
   assert.deepEqual(saved().defaults, { model: 'echo-plus', effort: 'high', permission: 'edits' })
   assert.equal(saved().firstLineTitle, true)
+  await page.mouse.move(5, 5)
+  await d.locator('.instance-summary').first().evaluate(el => el.scrollIntoView({ block: 'start' }))
+  await screenshots(f, 'settings-machine')
   await button(d, '天蓝').click()
   await d.getByLabel('天蓝').and(d.locator('[aria-pressed=true]')).waitFor()
   assert.equal(saved().defaults.model, 'echo-plus')

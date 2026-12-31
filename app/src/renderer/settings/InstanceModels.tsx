@@ -94,7 +94,7 @@ export function InstanceModels({ store, index, instance, harness, configDir, def
         </button>
       })}
     </details>}
-    <Row label="会话标题" description={!firstLineTitle ? '长消息由同一实例的小模型概括，无法生成时使用首行。' : undefined}>
+    <Row label="会话标题" description={!firstLineTitle ? '长消息或多行消息会额外请求一次标题，计入当前账户用量。' : undefined}>
       <select aria-label="会话标题" value={firstLineTitle ? 'first' : 'auto'}
         onChange={e => void update({ firstLineTitle: e.target.value === 'first' })}>
         <option value="auto">自动命名</option><option value="first">使用首行</option>

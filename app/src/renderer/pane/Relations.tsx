@@ -1,9 +1,9 @@
-import { modelLabel } from '../models'
 import { useId, useRef, useState } from 'react'
 import { ChevronDown, Columns2, GitFork, MessageSquarePlus, PanelLeftOpen, Search, Workflow } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
 import { color, harnessName, related, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
+import { threadModelLabel } from '../models'
 import { dragThread } from '../strip/drag'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import './relations.css'
@@ -22,8 +22,7 @@ function priority(t: Summary) {
 }
 
 function model(t: Summary) {
-  return [modelLabel(t.effective.model || t.settings.model || t.model || harnessName(t.harness)),
-    t.settings.effort || t.effective.effort].filter(Boolean).join(' · ')
+  return threadModelLabel(t, harnessName(t.harness))
 }
 
 function Connections({ thread, index, menu, close, store }: Props & {

@@ -1,6 +1,7 @@
 import { Bell, CircleAlert, CircleDashed, CirclePause, CircleSmall, LoaderCircle } from 'lucide-react'
 import { age, color, instanceName, attentionText, status, type Row } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
+import { threadModelLabel } from './models'
 
 const icons = {
   attention: Bell, error: CircleAlert, running: LoaderCircle,
@@ -21,9 +22,7 @@ export function ThreadRow({ row, now, store }: Props) {
   const approval = q?.kind === 'permission'
   const { text, icon } = connection.state === 'online' ? status(t, now) : { text: '状态未知', icon: '' }
   const Icon = icons[icon as keyof typeof icons]
-  const model = t.settings?.model || t.effective?.model
-  const effort = t.settings?.effort || t.effective?.effort
-  const title = [label, host || '本机', [model, effort].filter(Boolean).join(' · '),
+  const title = [label, host || '本机', threadModelLabel(t),
     q?.title || attention?.title || t.status, q?.detail]
     .filter(Boolean).join('\n')
   const dot = <span className="dot" style={{ backgroundColor: color(t, row.index?.status) }} title={instanceName(t.instance, row.index?.status)} />
