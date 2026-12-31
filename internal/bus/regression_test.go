@@ -294,18 +294,26 @@ func TestRejectedSubmission(t *testing.T) {
 }
 
 func TestRecoveryDuringAutonomousTurn(t *testing.T) {
-	for _, when := range []string{"before-ready", "during-check"} {
+	for _, when := range []string{"before-ready", "during-check", "check-failed"} {
 		t.Run(when, func(t *testing.T) {
 			run(t, func(r *rig) {
 				id := r.create(User)
 				s := r.ready(id)
 				m := r.input(s).Markers[0]
 				release := make(chan struct{})
-				r.adapter.Has = func(core.MessageID) (bool, error) { <-release; return true, nil }
+				checks := 0
+				r.adapter.Has = func(core.MessageID) (bool, error) {
+					<-release
+					checks++
+					if when == "check-failed" && checks == 1 {
+						return false, errors.New("transcript not ready")
+					}
+					return true, nil
+				}
 				r.restart()
 				s = <-r.adapter.Opened
 				ready := core.Event{Kind: core.EvReady}
-				if when == "during-check" {
+				if when != "before-ready" {
 					s.Emit(ready)
 					synctest.Wait()
 				}
@@ -316,12 +324,19 @@ func TestRecoveryDuringAutonomousTurn(t *testing.T) {
 				synctest.Wait()
 				close(release)
 				synctest.Wait()
-				if state := r.field(m, "state"); state != ledger.InContext || r.state.Threads[id].State != ledger.Running {
+				want := ledger.InContext
+				if when == "check-failed" {
+					want = ledger.Delivering
+				}
+				if state := r.field(m, "state"); state != want || r.state.Threads[id].State != ledger.Running || checks != 1 {
 					r.Fatalf("message=%s thread=%s", state, r.state.Threads[id].State)
 				}
 				time.Sleep(debounce)
 				r.quiet(s)
 				done(s, "autonomous")
+				if when == "check-failed" && (checks != 2 || r.field(m, "state") != ledger.Settled) {
+					r.Fatal("receipt not checked on completion")
+				}
 				if !strings.Contains(r.input(s).Text, "Lumi restarted") {
 					r.Fatal("missing restart note")
 				}

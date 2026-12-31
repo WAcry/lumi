@@ -28,13 +28,21 @@ type live struct {
 	progress
 }
 
+// Restart recovery can check the previous transcript as soon as a
+// session is ready. An unconfirmed steer may still be entering a live
+// successor turn, so its receipt can only be checked after that turn.
+type receiptCheck struct {
+	markers  []core.MessageID
+	whenIdle bool
+}
+
 // The planner sees the new flags immediately. Only a successful commit
 // publishes them to the session and starts any resulting work.
 type progress struct {
 	ready, checking, submitting bool
 	flush, active, nativeBusy   bool
 	turnID                      string
-	recover                     []core.MessageID
+	recover                     *receiptCheck
 	lastEvent, idleSince        time.Time
 }
 
@@ -101,7 +109,7 @@ func (b *Bus) plan(c *change) time.Time {
 				blocked[t.Root]++
 			}
 		}
-		if t.State == ledger.Starting || len(c.progress(l).recover) > 0 {
+		if t.State == ledger.Starting || c.progress(l).recover != nil {
 			work[id] = t
 		}
 	}
@@ -129,13 +137,11 @@ func (b *Bus) plan(c *change) time.Time {
 			if !p.ready || p.checking || p.submitting {
 				continue
 			}
-			if len(p.recover) > 0 {
-				// A late completion can leave an input outstanding while
-				// the next turn is already running. Let that turn finish.
-				if p.active {
+			if pending := p.recover; pending != nil {
+				if pending.whenIdle && p.active {
 					continue
 				}
-				markers := p.recover
+				markers := pending.markers
 				c.edit(l).checking = true
 				c.after = append(c.after, func() { b.workers.Go(func() { b.reconcile(id, l, markers) }) })
 				continue
@@ -315,7 +321,10 @@ func (c *change) input(t Thread, batch []int) core.Input {
 
 func (b *Bus) start(t Thread, markers []core.MessageID) {
 	ctx, cancel := context.WithCancel(b.ctx)
-	l := &live{ctx: ctx, cancel: cancel, resolving: make(map[string]bool), progress: progress{recover: markers}}
+	l := &live{ctx: ctx, cancel: cancel, resolving: make(map[string]bool)}
+	if len(markers) != 0 {
+		l.recover = &receiptCheck{markers: markers}
+	}
 	l.agents = make(map[string]ID)
 	if t.Turn > 0 {
 		for id, agent := range b.state.Threads {
@@ -455,6 +464,12 @@ func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 		}
 		p := c.edit(l)
 		p.checking = false
+		if err != nil && p.active {
+			// An autonomous turn started during the lookup. A read error
+			// must not cause session teardown to interrupt unrelated work.
+			p.recover = &receiptCheck{markers: markers, whenIdle: true}
+			return
+		}
 		p.recover = nil
 		if err != nil {
 			t := c.thread(id)
@@ -510,7 +525,7 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 			return
 		}
 		if errors.Is(err, core.ErrUnconfirmed) {
-			p.recover = in.Markers
+			p.recover = &receiptCheck{markers: in.Markers, whenIdle: true}
 			return
 		}
 		t := c.thread(id)

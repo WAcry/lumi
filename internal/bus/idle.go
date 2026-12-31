@@ -18,7 +18,7 @@ func (b *Bus) planIdle(c *change, next time.Time) time.Time {
 		p := c.progress(l)
 		if !t.Loaded || t.State != ledger.Idle ||
 			blocking(t) || !p.ready || p.active ||
-			p.checking || p.submitting || len(p.recover) != 0 || b.hasDelivery(c, t) {
+			p.checking || p.submitting || p.recover != nil || b.hasDelivery(c, t) {
 			if !p.idleSince.IsZero() {
 				c.edit(l).idleSince = time.Time{}
 			}
