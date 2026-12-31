@@ -88,7 +88,8 @@ export class Client {
   private sendSubscription(topic: string, sub: Topic) {
     if (!this.online) return
     sub.gen = ++this.generation
-    this.transport!.output.write(control({ t: 'sub', topic, gen: sub.gen, since: sub.seq, tail: sub.tail }))
+    this.transport!.output.write(control({ t: 'sub', topic, gen: sub.gen, since: sub.seq, tail: sub.tail,
+      includePending: topic.startsWith('thread/') || undefined }))
   }
 
   unsubscribe(topic: string) {
@@ -261,6 +262,9 @@ export class Client {
           if (m.ev.kind === 'turn.completed' || m.ev.kind === 'exited') sub.offsets.clear()
         }
         this.emit(m)
+        break
+      case 'pending':
+        if (sub.seq !== undefined) this.emit(m)
         break
       case 'delta': {
         if (sub.seq === undefined) return

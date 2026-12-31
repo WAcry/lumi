@@ -15,9 +15,10 @@ import (
 
 // Subscribe captures a consistent high-water mark and registers the live
 // receiver under the commit lock. History can then be sent without that lock.
-func (b *Bus) Subscribe(topic string, since *int64, register func()) (seq int64, snapshot bool, data Index, turn int, err error) {
+func (b *Bus) Subscribe(topic string, since *int64, register func(*PendingInput)) (seq int64, snapshot bool, data Index, turn int, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	var input *PendingInput
 	if topic != "index" {
 		id, ok := strings.CutPrefix(topic, "thread/")
 		t, found := b.state.Threads[ID(id)]
@@ -25,6 +26,8 @@ func (b *Bus) Subscribe(topic string, since *int64, register func()) (seq int64,
 			return 0, false, Index{}, 0, errors.New("unknown topic")
 		}
 		turn = t.Turn
+		work := pendingWork(b.state.Pending, map[ID]bool{t.ID: true})
+		input = pendingInput(work[t.ID].visibleInput(t))
 	}
 	first, last, err := b.db.Bounds(topic)
 	if err != nil {
@@ -34,7 +37,7 @@ func (b *Bus) Subscribe(topic string, since *int64, register func()) (seq int64,
 	if snapshot && topic == "index" {
 		data = index(b.state)
 	}
-	register()
+	register(input)
 	return last, snapshot, data, turn, nil
 }
 
@@ -201,8 +204,8 @@ func (b *Bus) readTurns(src ledger.Segment, limit int, turns *[]readTurn) (bool,
 			default:
 				continue
 			}
-			// Claude can acknowledge an input immediately before starting
-			// its turn. The read may even fall between those two events.
+			// Some clients acknowledge input before reporting turn start.
+			// A read may fall between those two events.
 			// Keep startup notices with the turn they precede. In a
 			// nested fork each source can have its own client startup.
 			beforeStart := e.Kind == core.EvNotice || (e.Kind == core.EvInput && startID != "" && e.TurnID == startID)

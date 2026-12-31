@@ -18,13 +18,30 @@ const binary = resolve(process.env.LUMI_BIN || 'resources/lumid' + exe)
 // a disappearing row alone cannot count as a successful approval.
 function buildApprovalFixture(dir) {
   const source = resolve('../internal/adapter/fake/fake.go')
+  const begin = 'if !in.Steer {'
   const submit = 's.Emit(core.Event{Kind: core.EvTextDelta,'
   const resolved = 's.Emit(core.Event{Kind: core.EvRequestResolved,'
   const original = fs.readFileSync(source, 'utf8')
-  if (!original.includes(submit) || !original.includes(resolved)) throw Error('fake adapter changed')
+  if (![begin, submit, resolved].every(text => original.includes(text))) throw Error('fake adapter changed')
   const overlay = join(dir, 'overlay.json')
   const file = join(dir, 'fake.go')
-  fs.writeFileSync(file, original.replace(submit, `
+  // Simulate a client that emits neither turn.started nor input until it
+  // gets its first response. The test releases it after inspecting the UI.
+  const gated = original.replace('"slices"', '"slices"\n "os"\n "time"').replace(begin, `
+    if in.Text == "fail-before-receipt" {
+      if _, err := os.Stat(os.Getenv("LUMI_HOME") + "/release-input"); err != nil { return err }
+    }
+    if strings.HasPrefix(in.Text, "hold-receipt") {
+      for {
+        if _, err := os.Stat(os.Getenv("LUMI_HOME") + "/release-input"); err == nil { break }
+        select {
+        case <-ctx.Done(): return ctx.Err()
+        case <-time.After(10*time.Millisecond):
+        }
+      }
+    }
+    ` + begin)
+  fs.writeFileSync(file, gated.replace(submit, `
     if from, ok := strings.CutPrefix(in.Text, "batch "); ok {
       a, b := core.NewMessageID(), core.NewMessageID()
       s.Emit(core.Event{Kind:core.EvInput, Origin:core.OriginAgent, Markers:[]core.MessageID{a,b},
@@ -127,11 +144,10 @@ async function snapshot(dir, topic, draft) {
 async function fixture(t, count = 0, devURL = '', prepare, { seed = 'flat', idleUnloadSeconds, instances = [], scale = 1 } = {}) {
   const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
   const dir = tmp.path
-  let app
+  let app, service
   t.after(async () => {
     try { await app?.close() } finally {
-      await stop()
-      tmp.remove()
+      try { await service?.stop() } finally { tmp.remove() }
     }
   })
   const bin = count === 30 || seed === 'relations' ? buildApprovalFixture(dir) : binary
@@ -151,8 +167,9 @@ async function fixture(t, count = 0, devURL = '', prepare, { seed = 'flat', idle
   // Never browse the developer's home in a screenshot or a picker test.
   const home = join(dir, 'home')
   fs.mkdirSync(home)
-  const { start, stop } = daemon({ ...env, HOME: home, USERPROFILE: home,
+  service = daemon({ ...env, HOME: home, USERPROFILE: home,
     CODEX_HOME: join(dir, 'codex'), CLAUDE_CONFIG_DIR: join(dir, 'claude') })
+  const { start, stop } = service
   await start()
   await prepare?.(cli, env, seeded)
   if (count === 30) {

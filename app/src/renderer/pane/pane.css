@@ -103,6 +103,10 @@
 .user-actions { min-height: 24px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 :is(.turn-actions, .user-actions) button { width: 24px; height: 24px; }
 .user-actions time { margin-right: 4px; }
+.user-actions[data-pending] { opacity: 1; transition-delay: 400ms; }
+@starting-style { .user-actions[data-pending] { opacity: 0; } }
+.user-actions [role=status] { display: inline-flex; align-items: center; gap: 4px; }
+.user-actions .retry-input { width: auto; gap: 4px; padding-inline: 6px; color: var(--danger); }
 .user-actions > button:last-child { margin-right: -4px; }
 .turn-actions:first-child > button:first-child { margin-left: -5px; }
 .turn-actions time { white-space: nowrap; }

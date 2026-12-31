@@ -4,16 +4,18 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
 
 type subscription struct {
-	topic string
-	gen   *int64
-	queue chan Packet
-	stop  chan struct{}
-	reset bool
+	topic          string
+	gen            *int64
+	queue          chan Packet
+	stop           chan struct{}
+	reset          bool
+	includePending bool
 }
 
 func (s *Server) unsubscribe(sub *subscription) {
@@ -26,7 +28,7 @@ func (s *Server) unsubscribe(sub *subscription) {
 }
 func (s *Server) broadcast(m Packet) {
 	for sub := range s.subscribers {
-		if sub.topic != m.Topic {
+		if sub.topic != m.Topic || m.T == "pending" && !sub.includePending {
 			continue
 		}
 		select {
@@ -37,6 +39,12 @@ func (s *Server) broadcast(m Packet) {
 			close(sub.stop)
 		}
 	}
+}
+
+func (s *Server) Pending(id core.ThreadID, input *bus.PendingInput) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.broadcast(Packet{T: "pending", Topic: "thread/" + string(id), input: input})
 }
 
 type deltaKey struct {
@@ -138,9 +146,15 @@ func (p *peer) subscribe(m Packet) {
 	if old := p.subs[m.Topic]; old != nil {
 		s.unsubscribe(old)
 	}
-	sub := &subscription{topic: m.Topic, gen: m.Gen, queue: make(chan Packet, 64), stop: make(chan struct{})}
+	sub := &subscription{topic: m.Topic, gen: m.Gen, queue: make(chan Packet, 64), stop: make(chan struct{}),
+		includePending: m.IncludePending && m.Topic != "index"}
 	var partial []Packet
-	seq, snapshot, data, turn, err := s.Bus.Subscribe(m.Topic, m.Since, func() {
+	seq, snapshot, data, turn, err := s.Bus.Subscribe(m.Topic, m.Since, func(input *bus.PendingInput) {
+		// A resumed client can have a stale bubble even when its durable
+		// cursor is current. Send an explicit null if it was withdrawn.
+		if sub.includePending && (input != nil || m.Since != nil) {
+			partial = append(partial, Packet{T: "pending", Topic: m.Topic, input: input})
+		}
 		s.mu.Lock()
 		for k, text := range s.partial {
 			if k.topic != m.Topic {
@@ -192,6 +206,9 @@ func (p *peer) subscribe(m Packet) {
 			}
 			if m.T == "ev" {
 				m.Ev = wireEvent(m.Ev)
+			}
+			if m.T == "pending" {
+				m.Data = wireEvent(ledger.JSON(m.input))
 			}
 			return enqueue(m)
 		}

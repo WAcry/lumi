@@ -178,6 +178,31 @@ test('resubscribe ignores old pages and live frames even when the seq ranges ove
   assert.equal(updates.at(-1).ev.kind, 'input')
 })
 
+test('pending input is scoped to the active thread subscription and never advances its cursor', t => {
+  const { client, updates, sent, receive, welcome, drop } = harness(t)
+  const topic = 'thread/a'
+  client.subscribe(topic, 500)
+  welcome()
+  const { gen } = sent.at(-1)
+  assert.equal(sent.at(-1).includePending, true)
+  const input = { t: 'pending', topic, gen, seq: 0, data: { id: 'msg_1', text: '检查' } }
+  receive(input)
+  assert.equal(updates.at(-1).state, 'online')
+  receive({ t: 'snapshot', topic, gen, first: 91, seq: 91, data: [{ kind: 'ready' }] })
+  receive(input)
+  assert.deepEqual(updates.at(-1), input)
+  drop()
+  t.mock.timers.tick(250)
+  welcome()
+  const resumed = sent.at(-1)
+  assert.deepEqual(resumed, { t: 'sub', topic, gen: gen + 2, since: 91, tail: 500, includePending: true })
+  receive({ ...input, gen: resumed.gen, data: null })
+  receive(input)
+  assert.equal(updates.at(-1).data, null)
+  receive({ t: 'ev', topic, gen: resumed.gen, seq: 92, ev: { kind: 'input' } })
+  assert.equal(updates.at(-1).seq, 92)
+})
+
 test('thread pages, UTF-8 byte offsets, duplicates, final message, gaps and server reset', t => {
   const { client, updates, sent, receive, welcome } = harness(t)
   const topic = 'thread/a'
@@ -198,7 +223,7 @@ test('thread pages, UTF-8 byte offsets, duplicates, final message, gaps and serv
   assert.equal(updates.at(-1).t, 'delta')
   receive({ ...delta, off: 8 })
   assert.deepEqual(updates.at(-1), { t: 'reset', topic })
-  assert.deepEqual(sent.at(-1), { t: 'sub', topic, gen: 3 })
+  assert.deepEqual(sent.at(-1), { t: 'sub', topic, gen: 3, includePending: true })
   receive({ t: 'reset', topic: 'index', gen: 1 })
   assert.deepEqual(sent.at(-1), { t: 'sub', topic: 'index', gen: 4 })
 })

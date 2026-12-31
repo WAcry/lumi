@@ -164,6 +164,58 @@ func TestSubmitFailureUnloadsRequests(t *testing.T) {
 	})
 }
 
+func TestRetryInputChecksOriginalReceipt(t *testing.T) {
+	for _, received := range []bool{false, true} {
+		t.Run(fmt.Sprintf("received=%v", received), func(t *testing.T) {
+			run(t, func(r *rig) {
+				result := r.submitResults()
+				id := r.create(User)
+				s := r.ready(id)
+				first := r.input(s)
+				marker := first.Markers[0]
+				var checked []core.MessageID
+				r.adapter.Has = func(m core.MessageID) (bool, error) {
+					checked = append(checked, m)
+					return received, nil
+				}
+				result <- errors.New("lost connection before receipt")
+				synctest.Wait()
+				version := r.summary(id).TriageVersion
+				stale := version + 1
+				if r.RetryInput(id, marker, &stale, "") == nil || r.RetryInput(id, "other", &version, "") == nil {
+					r.Fatal("accepted a stale retry")
+				}
+				check(r.T, r.RetryInput(id, marker, &version, ""))
+				if r.RetryInput(id, marker, &version, "") == nil {
+					r.Fatal("accepted a second retry during recovery")
+				}
+				s = r.ready(id)
+				if !slices.Equal(checked, first.Markers) {
+					r.Fatal("did not check the original receipt", checked)
+				}
+				if !received {
+					in := r.input(s)
+					if !slices.Equal(in.Markers, first.Markers) || first.Text != in.Text {
+						r.Fatal("changed or duplicated input", in)
+					}
+					result <- nil
+					ack(s, in)
+					done(s, "")
+				}
+				r.quiet(s)
+				if r.summary(id).State != ledger.Idle || r.summary(id).Queue != nil {
+					r.Fatal(r.summary(id))
+				}
+				history, err := r.Read(Read{Thread: id})
+				check(r.T, err)
+				if strings.Count(history, first.Text) != 1 {
+					r.Fatal(history)
+				}
+			})
+		})
+	}
+}
+
 func TestSteerQueuedUserMessage(t *testing.T) {
 	run(t, func(r *rig) {
 		id, s, _ := r.begin(User)
@@ -323,20 +375,38 @@ func TestSteerAcrossTurnBoundary(t *testing.T) {
 func TestBusySteerQueuesSkill(t *testing.T) {
 	run(t, func(r *rig) {
 		results := r.submitResults()
+		var updates []*PendingInput
+		r.cfg.Pending = func(_ ID, p *PendingInput) { updates = append(updates, p) }
 		id, s, _ := r.begin(User)
 		results <- nil
+		r.quiet(s)
+		updates = nil
 		marker, err := r.SendUser(UserSend{Send: Send{To: id, Steer: true}, Turn: r.summary(id).Turn, Parts: []core.Part{{Kind: core.PartSkill, Name: "audit"}}}, "")
 		check(r.T, err)
 		if in := r.input(s); !in.Steer || in.Text != "$audit" {
 			r.Fatal(in)
 		}
+		if len(updates) != 1 || updates[0] == nil || updates[0].ID != marker || !updates[0].Steer || r.summary(id).Queue != nil {
+			r.Fatal("missing steer preview", updates)
+		}
+		history, err := r.Read(Read{Thread: id})
+		check(r.T, err)
+		if strings.Contains(history, "$audit") {
+			r.Fatal("unconfirmed input reached thread_read", history)
+		}
 		results <- core.ErrBusy
 		r.quiet(s)
+		if q := r.summary(id).Queue; q == nil || q.ID != marker || q.Steering || len(updates) != 2 || updates[1] != nil {
+			r.Fatal("busy steer should return to the queue", q, updates)
+		}
 		if r.field(marker, "state") != ledger.Stored {
 			r.Fatal("busy skill invocation was not queued")
 		}
 		done(s, "")
 		in := r.input(s)
+		if len(updates) != 3 || updates[2] == nil || updates[2].ID != marker || updates[2].Steer || !updates[2].SentAt.Equal(updates[0].SentAt) {
+			r.Fatal("expected original message without steer after turn boundary", updates)
+		}
 		if in.Steer || in.Text != "$audit" || in.Markers[0] != marker || in.Parts[0].Kind != core.PartSkill {
 			r.Fatal(in)
 		}

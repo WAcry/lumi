@@ -67,6 +67,24 @@ export interface Index {
   inbox: Attention[]
 }
 
+export type ImagePart = { kind: 'image', id: string, name: string, path?: string }
+export type Chip =
+  | { kind: 'thread', id: string }
+  | { kind: 'file' | 'directory', path: string }
+  | { kind: 'skill', name: string, path: string }
+  | { kind: 'tool', name: string, server: string }
+export type Inline = { kind: 'text', text: string } | Chip
+export type Part = Inline | ImagePart
+
+export interface PendingInput {
+  id: string
+  text: string
+  parts?: Part[]
+  sentAt: string
+  steer?: boolean
+  truncated?: boolean
+}
+
 export interface ThreadEvent {
   kind: string
   item?: string
@@ -88,6 +106,7 @@ export type Snapshot = {
 export type Update = Snapshot
   | { t: 'status', topic: 'index', data: Status }
   | { t: 'ev', topic: string, seq: number, ev: Summary | ThreadEvent }
+  | { t: 'pending', topic: string, data: PendingInput | null }
   | { t: 'delta', topic: string, item: string, off: number, text: string, reasoning?: boolean }
   | { t: 'reset', topic: string }
   | { t: 'connection', state: 'connecting' | 'online' | 'reconnecting', machine?: Machine, error?: string }

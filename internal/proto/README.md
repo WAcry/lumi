@@ -41,6 +41,7 @@ Retry mutations with the same id and arguments within 24 hours. Subscriptions, `
 | thread.fork | thread, optional mode, seq and expected for edit | new thread id |
 | thread.promote | thread (a side chat), optional expected | true |
 | thread.send | to, message or parts, optional steer with observed turn | message id |
+| thread.retry | thread, message (pending user message id), expected (triage version) | true |
 | thread.steer | thread, message (queued user message id), turn | true |
 | thread.compact | thread, turn | true |
 | thread.configure | thread, settings | true |
@@ -170,6 +171,11 @@ has its own receipt and does not insert a user message.
 `count` and optional `steering`. Use `thread.steer` to change delivery of
 that message during the observed turn. It rejects a stale message or turn
 and never creates a second message.
+
+If a thread fails with a pending user message, `thread.retry` restarts
+delivery of that message. Supply the id from `pending` and the observed
+`triageVersion` as `expected`. Lumi checks any uncertain delivery against
+the native session before resubmitting the original message.
 
 Each explicit agent send also creates a `sent` event in the sender's topic.
 It has the message id in `item`, the recipient in `to` and the original `text`.
@@ -316,7 +322,7 @@ For both topics, concatenate consecutive pages while `more:true`. Continue
 from the final seq. An event too large for one frame has shortened fields and
 `truncated:true` on the wire only.
 
-The server echoes `gen` on every snapshot page, `ev`, `delta`, `reset` and topic
+The server echoes `gen` on every snapshot page, `ev`, `delta`, `pending`, `reset` and topic
 error. Discard frames that do not match the active generation before joining
 pages or handling errors. Frames from a replaced subscription may still be in flight.
 
@@ -453,6 +459,19 @@ matches the summary and is omitted when zero. A stale interrupt fails with
 the last 500 events followed by live updates. A valid `since` takes precedence over
 `tail`. Omit `tail` for a full snapshot. Each nonempty frame gives the
 inclusive `first` and `seq` of its array. An empty snapshot has `seq:0`.
+
+Add `"includePending":true` to the thread subscription to show a saved
+user message while the native client confirms delivery. After the snapshot
+or replay, and on changes, `{"t":"pending","topic":"thread/…","gen":4,
+"data":{"id":"msg_…","text":"…","sentAt":"…"}}` replaces the pending
+message at the live tail. Optional `parts` and `steer` match the input format.
+A null `data` clears it. A resumed subscription always refreshes this state,
+even if the cursor is current. A fresh snapshot starts empty.
+
+Keep the cursor unchanged. Match the message id in the `markers` of an
+`input` or rejection `notice` to replace the bubble in place. Only confirmed
+inputs enter the conversation history. Further queued messages stay in the
+index queue preview until their delivery starts.
 
 `thread.page` returns events strictly before `before`. Use the earliest
 loaded `first` as the next cursor. `thread.around` centers on the input

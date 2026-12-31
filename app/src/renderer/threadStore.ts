@@ -1,6 +1,5 @@
-import type { Summary, ThreadEvent, Update } from '../shared/messages'
+import type { Part, PendingInput, Summary, ThreadEvent, Update } from '../shared/messages'
 import type { Bridge } from './bridge'
-import type { Part } from './composer/parts'
 
 // Pace only transient text. Progress and the virtual list share one paint
 // cycle so a growing last paragraph cannot move away from the bottom.
@@ -101,7 +100,7 @@ interface Wire extends ThreadEvent {
 }
 
 export type Row = { id: string, seq: number } & (
-  | { kind: 'user', text: string, parts?: Part[], at?: string, steer?: boolean, editable: boolean, truncated?: boolean }
+  | { kind: 'user', text: string, parts?: Part[], at?: string, steer?: boolean, editable: boolean, pending?: boolean, truncated?: boolean }
   | { kind: 'agent', message: Delivered }
   | { kind: 'sent', to: string, text: string }
   | { kind: 'notice', text: string }
@@ -197,7 +196,8 @@ class History {
     const item = ev.item ?? ''
     const text = ev.text ?? ''
     const at = Date.parse(ev.at ?? '')
-    const userMessage = () => rows.push({ id, seq, kind: 'user', text, parts: ev.parts, at: ev.sentAt ?? ev.at,
+    const userMessage = () => rows.push({ id: ev.markers?.[0] ?? id, seq, kind: 'user',
+      text, parts: ev.parts, at: ev.sentAt ?? ev.at,
       steer: ev.steer, truncated: ev.truncated, editable: ev.kind === 'input' && !ev.steer })
     switch (ev.kind) {
       case 'sent':
@@ -341,6 +341,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
   const listeners = new Set<() => void>()
   let live = new History(boundaries), view = live
   let rows: Row[] = []
+  let pending: PendingInput | null = null
   const streams = new Map<string, string>()
   let frame = 0, generation = 0, epoch = 0
   let olderPending = false, newerPending = false
@@ -352,6 +353,11 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     if (view.dirty) {
       view.syncAnswers(live, offset)
       rows = view.rows.slice()
+      // Keep unconfirmed content out of paging, search and inherited history.
+      // The receipt reuses the same message id, even if another event arrived first.
+      if (pending && view === live) rows.push({ kind: 'user', id: pending.id, seq: 0,
+        pending: true, editable: false, text: pending.text, parts: pending.parts, at: pending.sentAt,
+        steer: pending.steer, truncated: pending.truncated })
       view.dirty = false
     }
     return { rows, streams: new Map(streams), first: view.first, historical: view !== live,
@@ -399,6 +405,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     switch (update.t) {
       case 'reset':
       case 'snapshot':
+        pending = null
         streams.clear()
         live = new History(boundaries)
         ready = update.t === 'snapshot'
@@ -422,8 +429,15 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           void restore(saved)
         }
         break
+      case 'pending':
+        if (!pending && !update.data) break
+        pending = update.data
+        live.dirty = true
+        if (view === live) notify()
+        break
       case 'ev': {
         const event = update.ev as Wire
+        if (pending && event.markers?.includes(pending.id)) pending = null
         if (event.kind === 'message' || event.kind === 'reasoning') streams.delete(event.item ?? '')
         if (event.kind === 'request' && event.item && streams.has(event.item)) {
           // A streamed async question is replaced by the interactive card.

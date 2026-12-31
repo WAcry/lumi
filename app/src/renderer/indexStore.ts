@@ -11,6 +11,7 @@ export type Action = { host: string, machine?: string } & (
   | { op: 'thread.pin', thread: string, pinned: boolean, order: number, expected: number }
   | { op: 'thread.rename', thread: string, name: string }
   | { op: 'thread.stop', thread: string }
+  | { op: 'thread.retry', thread: string, message: string, expected: number }
   | { op: 'thread.promote', thread: string, expected: number }
 )
 

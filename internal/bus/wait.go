@@ -89,10 +89,10 @@ func model(t Thread) string {
 // Pending deliveries block a revision. Only assignments contribute
 // waiting labels, and only after receipt does the recipient owe a reply.
 type threadWork struct {
-	pending       bool
-	waiting, owed []ID
-	first         *Message
-	queued        int
+	pending                   bool
+	waiting, owed             []ID
+	delivering, first, second *Message
+	queued                    int
 }
 
 func pendingWork(messages []Message, only map[ID]bool) map[ID]threadWork {
@@ -111,11 +111,18 @@ func pendingWork(messages []Message, only map[ID]bool) map[ID]threadWork {
 		if (m.NeedsReply || m.State != ledger.InContext) && (only == nil || only[m.To]) {
 			w := out[m.To]
 			w.pending = true
-			if m.State == ledger.Stored && m.From == User && m.Kind == "message" {
-				if w.first == nil {
-					w.first = m
+			if m.From == User && (m.Kind == "message" || m.Kind == "task") {
+				switch m.State {
+				case ledger.Delivering:
+					w.delivering = m
+				case ledger.Stored:
+					if w.first == nil {
+						w.first = m
+					} else if w.second == nil {
+						w.second = m
+					}
+					w.queued++
 				}
-				w.queued++
 			}
 			if m.State == ledger.InContext {
 				w.owed = append(w.owed, m.From)
@@ -124,6 +131,44 @@ func pendingWork(messages []Message, only map[ID]bool) map[ID]threadWork {
 		}
 	}
 	return out
+}
+
+// PendingInput is the user's message at the live tail, awaiting a native
+// receipt. Its body belongs only on that thread's subscription, never in
+// the global index, the model's context or a fork's history.
+type PendingInput struct {
+	ID     core.MessageID `json:"id"`
+	Text   string         `json:"text"`
+	Parts  []core.Part    `json:"parts,omitempty"`
+	SentAt time.Time      `json:"sentAt"`
+	Steer  bool           `json:"steer,omitempty"`
+}
+
+func (w threadWork) visibleInput(t Thread) *Message {
+	if w.delivering != nil {
+		return w.delivering
+	}
+	// Opening or recovering a session can take seconds. During an active
+	// turn, keep unsent messages in the queue until the scheduler takes one.
+	if t.State != ledger.Running && !blocking(t) {
+		return w.first
+	}
+	return nil
+}
+
+func (p *PendingInput) sameMessage(other *PendingInput) bool {
+	if p == nil || other == nil {
+		return p == other
+	}
+	return p.ID == other.ID && p.Steer == other.Steer
+}
+
+func pendingInput(m *Message) *PendingInput {
+	if m == nil {
+		return nil
+	}
+	return &PendingInput{ID: m.ID, Text: m.Text, Parts: m.Parts, SentAt: m.StoredAt,
+		Steer: m.State == ledger.Delivering && m.Steer}
 }
 
 func describe(s ledger.State, t Thread) Summary {
@@ -139,8 +184,12 @@ func summary(t Thread, work threadWork, get func(ID) Thread) Summary {
 	if t.Archived {
 		a.ArchivedAt = t.ArchiveChangedAt
 	}
-	if m := work.first; m != nil {
-		a.Queue = &QueuePreview{ID: m.ID, Count: work.queued, Text: shorten(strings.TrimSpace(m.Text), 100),
+	m, count := work.first, work.queued
+	if m != nil && m == work.visibleInput(t) {
+		m, count = work.second, count-1
+	}
+	if m != nil {
+		a.Queue = &QueuePreview{ID: m.ID, Count: count, Text: shorten(strings.TrimSpace(m.Text), 100),
 			Steering: m.Steer && m.TargetTurn == t.Turn}
 	}
 	if t.Fork != nil {

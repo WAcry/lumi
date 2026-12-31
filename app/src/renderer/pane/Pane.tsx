@@ -1,6 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowUpRight, CornerUpRight, ArchiveRestore, GitFork, MessageSquarePlus, PencilLine, X } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, Clock3, RotateCw, CornerUpRight, ArchiveRestore, GitFork, MessageSquarePlus, PencilLine, X } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
 import { color, status, threadRef, type MachineIndex, type ThreadRef } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -177,7 +177,15 @@ const RecordView = memo(function RecordView({ row, partial, ctx, reveal, toolSeq
           <CornerUpRight size={13} />引导
         </div>}
         <UserMessage reveal={reveal}>{body}</UserMessage>
-        <div className="user-actions">
+        <div className="user-actions" data-pending={row.pending || undefined}>
+          {row.pending && (thread.state === 'failed'
+            ? <button className="retry-input" disabled={offline} title="已保存原消息。重试时会先核对投递状态"
+                onClick={() => store.send({ ...threadRef(index, thread), op: 'thread.retry', message: row.id })}>
+                <RotateCw size={12} />重试投递
+              </button>
+            : <span role="status" title="消息已保存，等待客户端确认接收">
+                <Clock3 size={12} />{offline ? '等待重连' : '等待确认'}
+              </span>)}
           <MessageTime at={row.at} />
           {row.editable && !inherited && !thread.nativeAgent && <button
             title={busy ? '等当前任务结束后编辑' : '重新编辑'} aria-label="重新编辑"
@@ -312,8 +320,9 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
     const item = left.current && v.getVirtualItemForOffset(el.scrollTop)
     if (!item) return remember()
     mark.track(el, v.elementsCache.get(item.key), el.scrollTop - item.start)
-    const { id, seq } = history.getSnapshot().rows[item.index]
-    remember({ id, seq, offset: el.scrollTop - item.start })
+    const row = history.getSnapshot().rows[item.index]
+    if (row.kind === 'user' && row.pending) return remember()
+    remember({ id: row.id, seq: row.seq, offset: el.scrollTop - item.start })
   }
   const last = useRef<typeof position>(undefined)
   useLayoutEffect(() => {

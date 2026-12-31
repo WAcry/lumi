@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
@@ -77,7 +78,10 @@ type Error struct {
 func (e *Error) Error() string { return e.Layer + ": " + e.Message }
 
 type Packet struct {
-	blob      []byte          // assembled binary payload, never encoded into JSON
+	blob           []byte            // assembled binary payload, never encoded into JSON
+	input          *bus.PendingInput // serialize only on the subscriber goroutine
+	IncludePending bool              `json:"includePending,omitempty"`
+
 	Turn      int             `json:"turn,omitempty"`
 	More      bool            `json:"more,omitempty"`
 	T         string          `json:"t"`

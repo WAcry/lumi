@@ -35,6 +35,7 @@ type Config struct {
 	Title   func(context.Context, core.Instance, string, string) string
 	Open    func(context.Context, Thread) (core.Session, func(), error)
 	Publish func(ledger.Record)
+	Pending func(ID, *PendingInput)
 	Delta   func(ID, core.Event)
 	Clear   func(ID)
 }
@@ -59,6 +60,7 @@ type change struct {
 	ledger.State
 	writes   map[ID]Thread
 	events   []ledger.Record
+	inputs   map[ID]*PendingInput
 	after    []func()
 	updates  map[*live]*progress
 	cmd      string
@@ -282,7 +284,18 @@ func (c *change) changes(old ledger.State) []Thread {
 	prev := func(id ID) Thread { return old.Threads[id] }
 	for id := range check {
 		before := prev(id)
-		next := summary(c.thread(id), work[id], c.thread)
+		t := c.thread(id)
+		last := pendingInput(prevWork[id].visibleInput(before))
+		input := pendingInput(work[id].visibleInput(t))
+		// Message bodies and timestamps are immutable. Do not retransmit them
+		// for unrelated changes or when a cold session becomes ready.
+		if !input.sameMessage(last) {
+			if c.inputs == nil {
+				c.inputs = make(map[ID]*PendingInput)
+			}
+			c.inputs[id] = input
+		}
+		next := summary(t, work[id], c.thread)
 		if before.ID == "" || !reflect.DeepEqual(next, summary(before, prevWork[id], prev)) {
 			c.events = append(c.events, ledger.Record{Topic: "index", Data: ledger.JSON(next)})
 		}
@@ -334,6 +347,11 @@ func (b *Bus) update(fn func(*change) error) error {
 	if b.cfg.Publish != nil {
 		for _, e := range c.events {
 			b.cfg.Publish(e)
+		}
+	}
+	if b.cfg.Pending != nil {
+		for id, input := range c.inputs {
+			b.cfg.Pending(id, input)
 		}
 	}
 	if b.timer != nil {
@@ -519,6 +537,26 @@ func (b *Bus) Compact(id ID, turn int, cmd string) error {
 		c.userInput(&t)
 		c.put(t)
 		c.store(Message{From: User, To: id, Kind: "compact"})
+		c.cmd, c.result = cmd, true
+		return nil
+	})
+}
+
+// RetryInput resumes delivery of the exact saved message shown in the pane.
+// Leave the marker and delivery state intact so a lost receipt is checked
+// against the native transcript before any resubmission.
+func (b *Bus) RetryInput(id ID, message core.MessageID, expected *uint64, cmd string) error {
+	return b.update(func(c *change) error {
+		t := c.thread(id)
+		if t.State != ledger.Failed || expected == nil || t.TriageVersion != *expected {
+			return errors.New("会话状态已变化，请确认最新消息")
+		}
+		work := pendingWork(c.Pending, map[ID]bool{id: true})
+		if m := work[id].visibleInput(t); m == nil || m.ID != message {
+			return errors.New("这条消息已不再等待投递")
+		}
+		t.State, t.Problem = ledger.Idle, ""
+		c.put(t)
 		c.cmd, c.result = cmd, true
 		return nil
 	})

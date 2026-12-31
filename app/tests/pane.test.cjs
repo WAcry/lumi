@@ -57,6 +57,59 @@ test('restore seeks directly to an older record and keeps its pixel offset', asy
   h.stop()
 })
 
+test('a pending user bubble survives resubscription and becomes its receipt exactly once', t => {
+  const h = harness(t)
+  const parts = [{ kind: 'text', text: '看这张图' }, { kind: 'image', name: 'one.png', id: 'img' }]
+  const sentAt = '2026-12-31T14:32:51Z'
+  const pending = { t: 'pending', data: { id: 'msg_1', text: '看这张图[image: one.png]', sentAt, parts } }
+  h.receive({ t: 'snapshot', first: 0, seq: 0, data: [] })
+  h.receive(pending)
+  const first = h.flush()
+  assert.equal(first.first, 0)
+  assert.equal(first.rows.length, 1)
+  assert.equal(first.rows[0].pending, true)
+  assert.equal(first.rows[0].editable, false)
+  assert.deepEqual(first.rows[0].parts, parts)
+  h.receive({ t: 'ev', seq: 1, ev: { kind: 'turn.started' } })
+  h.receive(pending)
+  assert.equal(h.flush().rows.length, 1)
+  h.receive({ t: 'ev', seq: 2, ev: { kind: 'input', origin: 'user', markers: ['msg_1'], parts, sentAt } })
+  const delivered = h.flush().rows
+  assert.equal(delivered.length, 1, 'no duplicate even before the empty pending update arrives')
+  assert.equal(delivered[0].id, first.rows[0].id)
+  assert.equal(delivered[0].pending, undefined)
+  assert.equal(delivered[0].editable, true)
+  assert.equal(delivered[0].at, sentAt)
+  assert.equal(delivered[0].seq, 2)
+  h.receive({ t: 'pending', data: null })
+  assert.equal(h.flush().rows, delivered)
+  h.receive({ ...pending, data: { ...pending.data, id: 'msg_2', steer: true } })
+  assert.equal(h.flush().rows[1].steer, true)
+  h.receive({ t: 'ev', seq: 3, ev: { kind: 'notice', origin: 'user', error: 'cancelled', markers: ['msg_2'], parts, steer: true } })
+  const rejected = h.flush().rows
+  assert.deepEqual(rejected.map(row => row.id), ['msg_1', 'msg_2', 'error:3'])
+  assert.equal(rejected[1].editable, false)
+  assert.equal(rejected[1].pending, undefined)
+  h.receive(pending)
+  h.receive({ t: 'reset' })
+  h.snapshot(1, { kind: 'message', text: 'another session' })
+  assert.deepEqual(h.flush().rows.map(row => row.text), ['another session'])
+  h.stop()
+})
+
+test('a delayed send stays out of a detached historical page and reappears at the live tail', async t => {
+  const h = harness(t, async () => ({ first: 2, seq: 2, anchor: 2, events: [{ kind: 'message', text: 'old' }] }))
+  h.snapshot(600, { kind: 'message', text: 'last answer' })
+  await h.store.navigate({ seq: 2 })
+  h.receive({ t: 'pending', data: { id: 'msg_pending', text: 'follow up' } })
+  assert.deepEqual(h.flush().rows.map(row => row.text), ['old'])
+  h.store.latest()
+  assert.deepEqual(h.flush().rows.map(row => row.text), ['last answer', 'follow up'])
+  h.receive({ t: 'pending', data: null })
+  assert.deepEqual(h.flush().rows.map(row => row.text), ['last answer'])
+  h.stop()
+})
+
 test('a rejected submission shows the original chips and error without a turn', t => {
   const h = harness(t)
   const parts = [{ kind: 'skill', name: 'audit' }, { kind: 'text', text: ' extra' }]

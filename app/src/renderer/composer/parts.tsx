@@ -7,18 +7,11 @@ import { invertedEffects, isolateHistory } from '@codemirror/commands'
 import type { IndexStore } from '../indexStore'
 import { color } from '../../shared/sidebar'
 import { dragThread } from '../strip/drag'
-import type { Status, Summary } from '../../shared/messages'
+import type { Chip, ImagePart, Inline, Status, Summary } from '../../shared/messages'
 import { CapabilityChip } from './CapabilityChip'
 import './chips.css'
 
-export type ImagePart = { kind: 'image', id: string, name: string, path?: string }
-export type Chip =
-  | { kind: 'thread', id: string }
-  | { kind: 'file' | 'directory', path: string }
-  | { kind: 'skill', name: string, path: string }
-  | { kind: 'tool', name: string, server: string }
-export type Inline = { kind: 'text', text: string } | Chip
-export type Part = Inline | ImagePart
+export type { Chip, ImagePart, Inline, Part } from '../../shared/messages'
 export interface Target {
   store: IndexStore
   host: string
