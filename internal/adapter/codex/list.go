@@ -247,7 +247,7 @@ func (p *process) skills(ctx context.Context, cwd string, out *core.Listing) err
 				scope = "plugin"
 			}
 			out.Items = append(out.Items, core.Capability{Kind: core.CapSkill, Name: skill.Name, Scope: scope, Path: skill.Path,
-				Description: cmp.Or(skill.Interface.ShortDescription, skill.ShortDescription, skill.Description)})
+				Description: cmp.Or(skill.Description, skill.Interface.ShortDescription, skill.ShortDescription)})
 		}
 	}
 	return nil

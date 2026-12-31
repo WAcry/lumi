@@ -761,3 +761,44 @@ test('starting a new task makes the directory visible and offers one-click recen
   assert.ok(dialog.y >= 0 && dialog.y + dialog.height <= await page.evaluate(() => innerHeight))
   assert.deepEqual(errors, [])
 })
+
+test('skill and MCP descriptions stay available on selected, restored and sent chips', async t => {
+  const { page, pick, text, press, chip, box, reload, errors, inputs } = await setup(t)
+  await page.evaluate(() => {
+    const send = MessagePort.prototype.postMessage
+    window.lookups = 0
+    MessagePort.prototype.postMessage = function (msg, ...rest) {
+      if (msg?.op === 'caps.list' && msg.args.kinds.includes('skill')) window.lookups++
+      return send.call(this, msg, ...rest)
+    }
+  })
+  await box.pressSequentially('/rev', { delay: 45 })
+  const option = page.locator('.choices [data-kind=skill]')
+  await option.getByText(/回归和测试遗漏/).waitFor()
+  assert.equal(await page.evaluate(() => window.lookups), 1)
+  await press('Tab')
+  const panel = name => page.getByRole('dialog', { name })
+  await chip('skill').hover()
+  await panel('技能说明').getByText(/回归和测试遗漏/).waitFor()
+  assert.match(await panel('技能说明').innerText(), /skills\/review\/SKILL.md/)
+  await press('Escape')
+  await panel('技能说明').waitFor({ state: 'detached' })
+  await box.focus()
+  await press('End')
+  await text(' 查询 ')
+  await pick('$look', 'tool')
+  await chip('tool').click()
+  await panel('MCP 工具说明').getByText(/发货明细/).waitFor()
+  await press('Escape')
+  await delay(620)
+  await reload()
+  await chip('skill').click()
+  await panel('技能说明').getByText(/回归和测试遗漏/).waitFor()
+  await press('Escape')
+  await box.focus()
+  await press('Enter')
+  await page.locator('.user-message .chip[data-kind=tool]').click()
+  await panel('MCP 工具说明').getByText(/发货明细/).waitFor()
+  assert.doesNotMatch(JSON.stringify((await inputs()).at(-1)), /回归和测试遗漏|发货明细/)
+  assert.deepEqual(errors, [])
+})

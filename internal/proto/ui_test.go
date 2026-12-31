@@ -3,6 +3,7 @@ package proto
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,6 +169,46 @@ func TestListUsesOnlyLoadedSession(t *testing.T) {
 	}
 	if x, err := s.DB.Command("caps"); err != nil || x != nil {
 		t.Fatal("cached read", err)
+	}
+}
+
+func TestCapabilityPreviewsAndNamedDetailsStayWithinFrame(t *testing.T) {
+	s := setup(t)
+	catalog := core.Listing{Partial: true}
+	description := strings.Repeat("打开工具<>&\n", 100)
+	for i := range 1800 {
+		catalog.Items = append(catalog.Items, core.Capability{Kind: core.CapTool, Name: fmt.Sprint(i), Description: description})
+	}
+	s.List = func(context.Context, core.ListQuery) (core.Listing, error) { return catalog, nil }
+	c := connect(t, s)
+	args := CommandArgs{Instance: "fake", Cwd: t.TempDir()}
+	count, pages := 0, 0
+	for {
+		var page capabilityPage
+		must(t, c.Call("caps.list", args, &page))
+		pages++
+		if !page.Partial || len(page.Items) == 0 {
+			t.Fatal("missing preview page")
+		}
+		for _, item := range page.Items {
+			if item.Name != fmt.Sprint(count) || !strings.HasSuffix(item.Description, "…") || strings.ContainsRune(item.Description, '�') {
+				t.Fatalf("invalid item at %d: %+v", count, item)
+			}
+			count++
+		}
+		if page.Next == 0 {
+			break
+		}
+		args.Offset = page.Next
+	}
+	if pages < 2 || count != len(catalog.Items) {
+		t.Fatal(pages, count)
+	}
+	args.Offset, args.Name = 0, "1200"
+	var details capabilityPage
+	must(t, c.Call("caps.list", args, &details))
+	if len(details.Items) != 1 || details.Items[0].Description != description {
+		t.Fatal("expected intact cached description")
 	}
 }
 

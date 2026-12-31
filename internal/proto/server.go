@@ -479,29 +479,33 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	}
 }
 
-func (s *Server) capabilities(ctx context.Context, a CommandArgs) (core.Listing, error) {
+func (s *Server) capabilities(ctx context.Context, a CommandArgs) (capabilityPage, error) {
 	q := core.ListQuery{Instance: core.Instance{ID: a.Instance}, Cwd: a.Cwd, Kinds: a.Kinds, Server: a.Server}
 	if a.Thread != "" {
 		if a.Instance != "" || a.Cwd != "" || a.PreviewDir != nil {
-			return core.Listing{}, errors.New("specify thread or instance and cwd")
+			return capabilityPage{}, errors.New("specify thread or instance and cwd")
 		}
 		t, session, err := s.Bus.Lookup(a.Thread)
 		if err != nil {
-			return core.Listing{}, err
+			return capabilityPage{}, err
 		}
 		q.Instance.ID, q.Cwd, q.Session = t.Instance, t.Cwd, session
 	} else if a.Instance == "" || a.Cwd == "" {
-		return core.Listing{}, errors.New("thread or instance and cwd required")
+		return capabilityPage{}, errors.New("thread or instance and cwd required")
 	}
 	if a.PreviewDir != nil {
 		if a.Instance != "claude" && a.Instance != "codex" {
-			return core.Listing{}, errors.New("preview requires a built-in client")
+			return capabilityPage{}, errors.New("preview requires a built-in client")
 		}
 		q.PreviewDir = a.PreviewDir
 		q.Kinds = []core.CapabilityKind{core.CapModel, core.CapPermission}
 	}
 	if s.List == nil {
-		return core.Listing{Items: []core.Capability{}, Partial: true}, nil
+		return listPage(core.Listing{Partial: true}, a.Name, a.Offset)
 	}
-	return s.List(ctx, q)
+	list, err := s.List(ctx, q)
+	if err != nil {
+		return capabilityPage{}, err
+	}
+	return listPage(list, a.Name, a.Offset)
 }

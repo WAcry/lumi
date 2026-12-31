@@ -104,7 +104,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   const info = doc && flags(doc)
   useEffect(() => {
     if (root.current) refreshLabels(root.current, target)
-  }, [machine?.threads, status, cwd])
+  }, [machine?.threads, status, cwd, instance, host, machineID, thread?.loaded])
   useEffect(() => {
     if (online) editor.current?.refreshCapabilities()
   }, [online, thread?.loaded, cwd, instance, machineID])

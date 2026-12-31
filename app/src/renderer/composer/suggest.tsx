@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { ChevronRight, Server } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
 import { fuzzy } from '../fuzzy'
+import { place } from './position'
 import { byActivity, color, instanceName, mainThread } from '../../shared/sidebar'
 import { flags, icons as chipIcons, label, list, replace, type Chip, type Target } from './parts'
 
@@ -50,10 +51,7 @@ async function files(t: Target, q: string): Promise<Item[]> {
   }))
 }
 
-async function capabilities(t: Target, active: NonNullable<ReturnType<typeof query>>, server?: string) {
-  const { q, trigger } = active
-  const kinds = server ? ['tool'] : trigger === '/' ? ['skill'] : ['skill', 'server', 'tool']
-  const { items, partial } = await list(t, kinds, server)
+function capabilities(t: Target, q: string, { items, partial }: Awaited<ReturnType<typeof list>>, server?: string) {
   const rows: Item[] = []
   for (const item of items ?? []) {
     const { kind, name, description } = item
@@ -86,8 +84,12 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
   view.contentDOM.setAttribute('aria-controls', id)
   let active: ReturnType<typeof query>, selectedServer: string | undefined
   let rows: Item[] = [], index = 0, hint = ''
+  let catalog: ReturnType<typeof list> | undefined
+  let retry: number | undefined
 
   function close() {
+    clearTimeout(retry)
+    catalog = undefined
     active = undefined
     rows = []
     index = 0
@@ -112,36 +114,54 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
     replace(view, target, from, to, [chip])
   }
 
-  async function update(server?: string) {
-    close()
-    if (blocked() || !view.hasFocus) return
+  async function update(server?: string, attempt = 0) {
+    clearTimeout(retry)
+    if (blocked() || !view.hasFocus) return close()
     const current = query(view)
-    if (!current) return
+    if (!current) return close()
     const t = target(), { trigger, q, from } = current
     const invocation = trigger !== '@' && (flags(view.state).invocation || !!view.state.sliceDoc(0, from).trim())
-    if (invocation && trigger === '/') return
+    if (invocation && trigger === '/') return close()
+    if (active?.trigger !== trigger || server !== selectedServer) catalog = undefined
+    if (!attempt) index = 0
     active = current
     selectedServer = server
     const threads = trigger === '@' ? references(t, q) : []
-    show(threads, '正在查找…')
+    if (!attempt && !catalog) show(threads, '正在查找…')
     try {
       if (trigger === '@') {
         const matches = await files(t, q)
         if (current === active) show([...threads, ...matches], t.cwd ? '' : '选择目录后可搜索文件')
       } else {
         if (!t.thread && (!t.cwd || !t.instance)) return show([], '请先选择目录和实例')
-        const { rows, partial } = await capabilities(t, current, server)
-        if (current === active) show(invocation ? rows.filter(row => row.kind !== 'skill') : rows,
-          server && partial ? '会话加载后才能列出工具' : '')
+        // The remote list is independent of the typed substring. Reuse
+        // even the in-flight request until this menu or scope changes.
+        const kinds = server ? ['tool'] : trigger === '/' ? ['skill'] : ['skill', 'server', 'tool']
+        const result = await (catalog ??= list(t, kinds, server))
+        if (current !== active) return
+        const { rows, partial } = capabilities(t, q, result, server)
+        show(invocation ? rows.filter(row => row.kind !== 'skill') : rows,
+          server && partial ? !t.thread?.loaded ? '会话加载后才能列出工具'
+            : attempt < 3 ? '正在连接 MCP 服务器…' : '工具暂未就绪，请稍后重试' : '')
+        if (partial && trigger === '$' && t.thread?.loaded && attempt < 3) {
+          retry = window.setTimeout(() => {
+            catalog = undefined
+            void update(server, attempt + 1)
+          }, 500 * (attempt + 1))
+        }
       }
     } catch {
-      if (current === active) show(threads, '暂时无法加载候选项')
+      if (current === active) {
+        catalog = undefined
+        show(threads, '暂时无法加载候选项')
+      }
     }
   }
 
   return {
     close, update,
     refreshCapabilities() {
+      catalog = undefined
       if (active && active.trigger !== '@') void update(selectedServer)
     },
     key(key: string) {
@@ -160,29 +180,23 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
 export function Choices({ menu }: { menu: Menu }) {
   const ref = useRef<HTMLDivElement>(null)
   const { id, view, rows, index, hint, choose } = menu
+  const panel = useRef<ReturnType<typeof place>>(undefined)
   useLayoutEffect(() => {
-    const node = ref.current!
-    function position() {
-      const rect = view.coordsAtPos(view.state.selection.main.head)
-      if (!rect) return
-      node.style.left = Math.max(8, Math.min(rect.left, innerWidth - node.offsetWidth - 8)) + 'px'
-      node.style.bottom = innerHeight - rect.top + 8 + 'px'
-      node.style.maxHeight = Math.min(264, rect.top - 16) + 'px'
-    }
-    position()
-    node.children[index]?.scrollIntoView({ block: 'nearest' })
-    window.addEventListener('resize', position)
-    view.scrollDOM.addEventListener('scroll', position)
-    return () => {
-      window.removeEventListener('resize', position)
-      view.scrollDOM.removeEventListener('scroll', position)
-    }
+    const binding = place(ref.current!, view.contentDOM, {
+      rect: () => view.coordsAtPos(view.state.selection.main.head), limit: 292,
+    })
+    panel.current = binding
+    return binding.dispose
+  }, [view])
+  useLayoutEffect(() => {
+    panel.current?.reposition()
+    ref.current!.children[index]?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [menu])
-  return <div className="composer-pop choices" ref={ref} role="listbox" id={id} aria-label="候选项"
+  return <div className="composer-pop choices" popover="manual" ref={ref} role="listbox" id={id} aria-label="候选项"
     onMouseDown={e => e.preventDefault()}>
     {rows.map(({ kind, name, detail, color }, i) => {
       const Icon = kind === 'thread' ? null : icons[kind]
-      return <div role="option" data-kind={kind} aria-selected={index === i} key={i} id={id + '-' + i}
+      return <div role="option" data-kind={kind} title={detail} aria-selected={index === i} key={i} id={id + '-' + i}
         onMouseDown={() => choose(i)}>
         {Icon ? <Icon size={14} /> : <span className="dot" style={{ backgroundColor: color }} />}
         <span>{name}</span><small>{detail}</small>{kind === 'server' && <ChevronRight size={14} />}

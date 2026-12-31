@@ -95,7 +95,7 @@ export function ComposerFrame({ editor, target, wrongMachine, recent, settings, 
       align: open in names ? 'right' : 'left', below: !thread && open === 'cwd', limit: open === 'cwd' ? 404 : 350,
     })
     if (open === 'cwd') panel.querySelector('input')?.focus({ preventScroll: true })
-    return cleanup
+    return cleanup.dispose
   }, [open, !!thread, wrongMachine])
 
   useEffect(() => {

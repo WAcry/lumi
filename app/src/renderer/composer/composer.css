@@ -137,7 +137,7 @@
   overflow: auto;
   z-index: 5;
 }
-.choices { position: fixed; width: min(320px, 100cqw); }
+.choices { width: 360px; overscroll-behavior: contain; }
 .composer-pop > button, .choices [role=option] {
   display: flex;
   align-items: center;
@@ -150,6 +150,12 @@
 }
 .choices [role=option][aria-selected=true], .choices [role=option]:hover { background: var(--hover); }
 .choices .dot { margin-inline: 4px; }
+.choices [role=option]:is([data-kind=skill], [data-kind=tool]) {
+  display: grid; height: auto; grid-template-columns: 16px minmax(0, 1fr); gap: 0 8px;
+  padding: 6px 10px; line-height: 1.5;
+}
+.choices [role=option]:is([data-kind=skill], [data-kind=tool]) > svg { color: var(--muted); }
+.choices [role=option]:is([data-kind=skill], [data-kind=tool]) small { grid-column: 2; max-width: 100%; margin: 1px 0 0; }
 .choices small { margin-left: auto; max-width: 48%; color: var(--muted); font-size: 12px; }
 .composer-hint { padding: 8px; color: var(--muted); font-size: 12px; }
 .composer-pop[popover] {

@@ -28,12 +28,16 @@ export function place(panel: HTMLElement, trigger: HTMLElement, options: {
   observer.observe(panel)
   observer.observe(trigger)
   const strip = trigger.closest('.strip')
+  const editor = trigger.closest('.cm-scroller')
   strip?.addEventListener('scroll', layout)
+  editor?.addEventListener('scroll', layout)
   window.addEventListener('resize', layout)
-  return () => {
+  function dispose() {
     strip?.removeEventListener('scroll', layout)
+    editor?.removeEventListener('scroll', layout)
     window.removeEventListener('resize', layout)
     observer.disconnect()
     if (panel.matches(':popover-open')) panel.hidePopover()
   }
+  return { reposition: layout, dispose }
 }

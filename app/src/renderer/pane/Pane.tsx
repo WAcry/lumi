@@ -107,13 +107,14 @@ function Chip({ part, ctx }: { part: Part, ctx: Context }) {
   if (part.kind === 'text') return part.text
   if (part.kind === 'image') return <ImageChip image={part} />
   const { index } = ctx
-  const content = <ChipContent part={part} target={{ ...index, cwd: ctx.thread.cwd }} />
+  const content = <ChipContent part={part} target={{ ...index, cwd: ctx.thread.cwd ?? '', store: ctx.store,
+    thread: ctx.thread, instance: ctx.thread.instance, machine: index.connection.machine?.id ?? '' }} />
   if (part.kind === 'thread') return <button className="chip" data-kind="thread" title={part.id} draggable
     onDragStart={e => dragThread(e.dataTransfer, index.host, part.id)}
     onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
       detail: { host: index.host, thread: part.id },
     }))}>{content}</button>
-  return <span className="chip" data-kind={part.kind} title={'path' in part ? part.path : undefined}>{content}</span>
+  return <span className="chip" data-kind={part.kind} title={'path' in part && part.kind !== 'skill' ? part.path : undefined}>{content}</span>
 }
 
 const RecordView = memo(function RecordView({ row, partial, ctx, reveal }: { row: Row, partial?: string, ctx: Context, reveal: boolean }) {

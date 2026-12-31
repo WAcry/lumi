@@ -70,6 +70,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
     }
   }, capture)
   parent.addEventListener('keydown', e => {
+    if ((e.target as Element).closest('.capability-chip')) return
     if (e.isComposing || e.keyCode === 229 || blocked()) {
       if (e.key === 'Enter') e.stopPropagation()
       return

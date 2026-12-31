@@ -8,6 +8,7 @@ import type { IndexStore } from '../indexStore'
 import { color } from '../../shared/sidebar'
 import { dragThread } from '../strip/drag'
 import type { Status, Summary } from '../../shared/messages'
+import { CapabilityChip } from './CapabilityChip'
 import './chips.css'
 
 export type ImagePart = { kind: 'image', id: string, name: string, path?: string }
@@ -37,13 +38,26 @@ export interface Capability {
   path?: string
   server?: string
   description?: string
+  scope?: string
   efforts?: string[]
   defaultEffort?: string
   default?: boolean
 }
-export function list({ store, host, machine, instance, cwd, thread }: Target, kinds: string[], server?: string) {
+type Catalog = { items: Capability[], partial?: boolean, next?: number }
+
+export async function list({ store, host, machine, instance, cwd, thread }: Target, kinds: string[], server?: string, name?: string) {
   const scope = thread ? { thread: thread.id } : { instance, cwd }
-  return store.bridge.command<{ items: Capability[], partial?: boolean }>(host, 'caps.list', { ...scope, kinds, server }, { machine })
+  const page = (offset?: number) => store.bridge.command<Catalog>(host, 'caps.list', {
+    ...scope, kinds, server, name, offset,
+  }, { machine })
+  const result = await page()
+  while (result.next) {
+    const more = await page(result.next)
+    result.items.push(...more.items)
+    result.partial ||= more.partial
+    result.next = more.next
+  }
+  return result
 }
 
 type Display = Pick<Target, 'threads' | 'status' | 'cwd'>
@@ -70,14 +84,20 @@ export function label(part: Inline, target: Display) {
 export const icons = { file: File, directory: Folder, skill: Sparkle, tool: Plug, command: SquareSlash }
 const roots = new WeakMap<HTMLElement, { root: Root, part: Chip }>()
 
-export function ChipContent({ part, target }: { part: Chip, target: Display }) {
+export function ChipContent({ part, target }: { part: Chip, target: Target }) {
   const text = label(part, target)
   if (part.kind === 'thread') {
     const dot = color(target.threads.get(part.id), target.status)
     return <><span className="dot" style={{ backgroundColor: dot }} />{text}</>
   }
   const Icon = icons[part.kind]
-  return <><Icon size={13} strokeWidth={1.75} />{text}</>
+  const content = <><Icon size={13} strokeWidth={1.75} />{text}</>
+  if (part.kind !== 'skill' && part.kind !== 'tool') return content
+  return <CapabilityChip part={part} target={target} describe={async () => {
+    const { items } = await list(target, [part.kind], part.kind === 'tool' ? part.server : undefined, part.name)
+    return items.find(item => item.kind === part.kind && item.name === part.name &&
+      (part.kind === 'skill' ? !part.path || part.path === item.path : part.server === item.server))
+  }}>{content}</CapabilityChip>
 }
 
 export function ImageChip({ image, children }: { image: ImagePart, children?: ReactNode }) {
@@ -104,7 +124,9 @@ class ChipWidget extends WidgetType {
     node.className = 'chip'
     node.dataset.kind = part.kind
     const text = label(part, target)
-    node.title = part.kind === 'thread' ? part.id : 'path' in part ? part.path : text
+    if (part.kind !== 'tool' && part.kind !== 'skill') {
+      node.title = part.kind === 'thread' ? part.id : 'path' in part ? part.path : text
+    }
     const root = createRoot(node)
     roots.set(node, { root, part })
     if (part.kind === 'thread') {

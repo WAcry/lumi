@@ -15,6 +15,48 @@ import (
 // Reserve room for the packet envelope and page delimiters, as in ledger.Page.
 const pageLimit = MaxFrame - 1024
 
+// Descriptions are unbounded and can dwarf the catalog. Send a preview
+// while typing, and the full entry when inspecting an individual name.
+type capabilityPage struct {
+	core.Listing
+	Next int `json:"next,omitempty"`
+}
+
+func listPage(list core.Listing, name string, offset int) (capabilityPage, error) {
+	if offset < 0 {
+		return capabilityPage{}, errors.New("invalid capability offset")
+	}
+	page := capabilityPage{Listing: core.Listing{Items: []core.Capability{}, Partial: list.Partial}}
+	limit := 384
+	if name != "" {
+		limit = 64 << 10
+	}
+	remaining := pageLimit - 128
+	for i := offset; i < len(list.Items); i++ {
+		item := list.Items[i]
+		if name != "" && item.Name != name {
+			continue
+		}
+		if len(item.Description) > limit {
+			item.Description = item.Description[:prefixLen(item.Description, limit)] + "…"
+		}
+		data, err := json.Marshal(item)
+		if err != nil {
+			return capabilityPage{}, err
+		}
+		remaining -= len(data) + 1
+		if remaining < 0 {
+			if len(page.Items) == 0 {
+				return capabilityPage{}, errors.New("capability exceeds frame limit")
+			}
+			page.Next = i
+			break
+		}
+		page.Items = append(page.Items, item)
+	}
+	return page, nil
+}
+
 // The live request is authoritative. In particular, neither an inbox
 // preview nor a trimmed history event is enough to approve an action.
 type RequestPage struct {
