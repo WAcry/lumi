@@ -62,24 +62,18 @@ export class ReadingMark {
     this.line = { row, text, index, inset: y - top, width: row.clientWidth, offset }
   }
 
-  offset = (row: Element, fallback: number) => {
+  offset = (row: Element) => {
     const line = this.line
-    if (!line || row !== line.row || !row.contains(line.text) || line.index >= line.text.length) return fallback
+    if (!line || row !== line.row || !row.contains(line.text) || line.index >= line.text.length) return
     const y = lineTop(line.text, line.index)
-    if (y === undefined) return fallback
+    if (y === undefined) return
     line.width = row.clientWidth
     line.offset = y - row.getBoundingClientRect().top - line.inset
     return line.offset
   }
 
-  // The outer transcript virtualizer handles height changes separately.
-  // A scrollable output also needs a correction when only its height changes.
-  resized(view: HTMLElement, scroll: (top: number) => void, includeHeight = false) {
+  get rewrappedRow() {
     const line = this.line
-    if (!line || !line.row.isConnected || !includeHeight && line.row.clientWidth === line.width) return false
-    const delta = line.row.getBoundingClientRect().top - view.getBoundingClientRect().top
-    const correction = this.offset(line.row, -delta) + delta
-    if (Math.abs(correction) >= .5) scroll(view.scrollTop + correction)
-    return true
+    if (line?.row.isConnected && line.row.clientWidth !== line.width) return line.row
   }
 }

@@ -6,12 +6,12 @@ import { color, status, threadRef, type MachineIndex, type ThreadRef } from '../
 import type { IndexStore } from '../indexStore'
 import { threadStore, type Anchor, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
 import { useRead } from '../library/useRead'
-import { useReadingAnchor, useSizes } from '../density'
+import { restoreReading, useReadingAnchor, useSizes } from '../density'
 import { dragThread } from '../strip/drag'
 import { StowAction, StowButton } from '../strip/Shelf'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { Answer, Reasoning } from './Markdown'
-import { CopyButton, UserMessage } from './Content'
+import { CopyButton, measurePrompt, UserMessage } from './Content'
 import { ContextUsage } from './ContextUsage'
 import { Tools } from './Tools'
 import { PendingRequest, RequestCard } from './RequestCard'
@@ -415,10 +415,19 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
   // the user flung to the end and there is no further scroll event.
   useLayoutEffect(() => {
     const el = box.current!
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver(entries => {
+      if (entries.some(entry => entry.target === el)) {
+        el.querySelectorAll('.user-message .fold-body').forEach(fold => measurePrompt(fold, el))
+      }
       if (follow) stick()
       else if (!historical && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight && !position.id) setReading(false)
-      if (!follow && el.ariaBusy !== 'true') mark.resized(el, target => v.scrollToOffset(target))
+      if (!follow && el.ariaBusy !== 'true') {
+        const row = mark.rewrappedRow
+        if (row) {
+          const offset = mark.offset(row)
+          if (offset !== undefined) restoreReading(v, v.indexFromElement(row), offset)
+        }
+      }
       // Seeking can cancel an earlier page load. Recheck the actual
       // viewport after navigation even when there was no scroll event.
       if (!historical && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight) void history.older()

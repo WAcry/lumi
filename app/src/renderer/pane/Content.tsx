@@ -35,6 +35,15 @@ export function useBlockWrap() {
   }
 }
 
+// A width change can push an earlier prompt past the folding threshold.
+// Resolve that before the transcript uses the height to restore a bookmark.
+export function measurePrompt(fold: Element, viewport: Element) {
+  const body = fold.firstElementChild!
+  const height = body.getBoundingClientRect().height
+  const line = parseFloat(getComputedStyle(body).lineHeight)
+  fold.toggleAttribute('data-tall', Math.round(height / line) > 32 && height > 1.5 * viewport.clientHeight)
+}
+
 // Only very tall prompts get a preview. Follow actual wrapping, font scale
 // and the available reading area as panes or the composer change size.
 export function UserMessage({ children, reveal }: { children: ReactNode, reveal?: string[] }) {
@@ -43,19 +52,10 @@ export function UserMessage({ children, reveal }: { children: ReactNode, reveal?
   const [open, setOpen] = useBlockState('full', false)
   useLayoutEffect(() => {
     const fold = frame.current!
-    const body = fold.firstElementChild!
     const viewport = fold.closest<HTMLElement>('.transcript')!
-    // Decide whether to fold before the enclosing virtual list measures its
-    // new positions. A state update in the observer would be one layout late
-    // when a font change wraps a short prompt past the threshold.
-    function measure() {
-      const height = body.getBoundingClientRect().height
-      const line = parseFloat(getComputedStyle(body).lineHeight)
-      fold.toggleAttribute('data-tall', Math.round(height / line) > 32 && height > 1.5 * viewport.clientHeight)
-    }
+    const measure = () => measurePrompt(fold, viewport)
     const observer = new ResizeObserver(measure)
-    observer.observe(body)
-    observer.observe(viewport)
+    observer.observe(fold.firstElementChild!)
     measure()
     return () => observer.disconnect()
   }, [reading])

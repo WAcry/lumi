@@ -351,6 +351,14 @@ test('zoom and fonts preserve the passage and highlighted code line inside one l
       const drift = await offset() - initial
       assert.ok(Math.abs(drift) <= 2, field + ' drifted ' + drift)
     }
+    // Electron may apply zoom a frame after the settings update. Exercise
+    // this reflow independently of any preference notification as well.
+    await resize(f, 891, 582)
+    await page.waitForFunction(() => innerWidth === 891)
+    await check()
+    await resize(f, 980, 640)
+    await page.waitForFunction(() => innerWidth === 980)
+    await check()
     await page.keyboard.press(key + '+=')
     await page.waitForFunction(() => innerWidth < 900)
     await check()

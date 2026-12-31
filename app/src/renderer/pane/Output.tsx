@@ -57,8 +57,12 @@ function Preview({ children }: { children: ReactNode }) {
     }
     const observer = new ResizeObserver(() => {
       if (!fraction) return
-      if (fraction === 1 || !mark.resized(view, value => { view.scrollTop = value }, true)) {
+      const offset = fraction === 1 ? undefined : mark.offset(content)
+      if (offset === undefined) {
         view.scrollTop = fraction * (view.scrollHeight - view.clientHeight)
+      } else {
+        const current = view.getBoundingClientRect().top - content.getBoundingClientRect().top
+        if (Math.abs(offset - current) >= .5) view.scrollTop += offset - current
       }
     })
     observer.observe(view)
