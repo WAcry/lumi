@@ -30,7 +30,7 @@ export function ArchiveResults({ entries, machines, store, now, query, mac, acti
         {i => {
           const entry = entries[i]
           const { index, thread, name, machine, role, source, instance, when } = entry
-          const detail = [role, source, folderName(thread.cwd), instance].filter(Boolean).join(' · ')
+          const detail = [entry.group, role, source, folderName(thread.cwd), instance].filter(Boolean).join(' · ')
           const target = threadRef(index, thread)
           const title = [name, detail, thread.cwd, thread.id].filter(Boolean).join('\n')
           // An incoming archive can reuse this virtual slot between
@@ -42,7 +42,7 @@ export function ArchiveResults({ entries, machines, store, now, query, mac, acti
             <span className="dot" style={{ background: color(thread, index.status) }} />
             <div title={title}><bdi>{name}</bdi><small>{detail}</small></div>
             <small title={machine + ' · ' + new Date(when).toLocaleString()}>{machine} · {age({ activity: when }, now)}</small>
-            <button className="restore" tabIndex={active === i ? 0 : -1} title="取消归档" aria-label={'取消归档 ' + name}
+            <button className="restore" tabIndex={active === i ? 0 : -1} title="恢复" aria-label={'恢复 ' + name}
               disabled={index.connection.state !== 'online'} onClick={e => {
                 e.stopPropagation()
                 if (e.detail === 0) e.currentTarget.closest('dialog')?.querySelector('input')?.focus({ preventScroll: true })

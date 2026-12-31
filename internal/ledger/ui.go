@@ -127,6 +127,7 @@ func (d *DB) ExpiredBlobs(now time.Time) ([]string, error) {
 	rows, err := d.Query(`WITH saved(parts) AS (
 		SELECT parts FROM drafts
 		UNION ALL SELECT value->'parts' FROM prefs WHERE key IN ('composer.new','composer.uploads')
+			OR key GLOB 'composer.new:*' OR key GLOB 'composer.uploads:*'
 	), images AS MATERIALIZED (
 		SELECT p.value->>'id' AS id, p.value->>'path' AS path
 		FROM saved, json_each(saved.parts) p WHERE p.type='object' AND p.value->>'kind'='image'

@@ -57,7 +57,7 @@ export interface Summary {
   archivedAt?: string
   snoozedUntil?: string
   triageVersion?: number
-  unread?: boolean
+  replyAt?: string
   settings: Settings
   effective: Settings
 }

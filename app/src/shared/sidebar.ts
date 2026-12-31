@@ -1,4 +1,4 @@
-import { attentionItems, reminderTime, snoozed } from './reminders'
+import { snoozed } from './reminders'
 import type { Attention, Status, Summary, Update } from './messages'
 
 type Connection = Extract<Update, { t: 'connection' }>
@@ -85,18 +85,6 @@ export function applyUpdate(index: MachineIndex, update: Update) {
   }
 }
 
-export interface Row {
-  key: string
-  parent?: string
-  expanded?: boolean
-  count?: number
-  kind: 'attention' | 'pinned' | 'machine' | 'snoozed' | 'thread' | 'request'
-  label: string
-  index?: Pick<MachineIndex, 'connection' | 'status' | 'host'>
-  thread?: Summary
-  attention?: Attention
-}
-
 function activity(t: Pick<Summary, 'activity'>) {
   return Date.parse(t.activity) || 0
 }
@@ -120,20 +108,6 @@ function updateOrder(order: Summary[], previous: Summary | undefined, next: Summ
     else hi = mid
   }
   order.splice(lo, 0, next)
-}
-
-// Keep only the machine's display metadata. Retaining its entire snapshot
-// on a row would also retain past versions of the whole conversation list.
-const rowsByThread = new WeakMap<Summary, Row>()
-function threadRow(index: MachineIndex, thread: Summary, parent: string): Row {
-  const { host, connection, status } = index
-  const cached = rowsByThread.get(thread)
-  if (cached?.index?.connection === connection && cached.index.status === status &&
-    cached.index.host === host && cached.parent === parent) return cached
-  const key = JSON.stringify(['thread', host, thread.id])
-  const row: Row = { key, kind: 'thread', label: thread.name || thread.id, thread, parent, index: { host, connection, status } }
-  rowsByThread.set(thread, row)
-  return row
 }
 
 // An immutable machine snapshot is shared by the sidebar and every open pane.
@@ -164,57 +138,11 @@ export function mainThread(t: Summary) {
 
 export function visibleOwner(index: MachineIndex, id: string, now = Date.now()) {
   let current = index.threads.get(id)
-  while (current && !snoozed(current, now) && (!current.pinned || current.archived) && !mainThread(current)) {
+  let remaining = index.threads.size
+  while (current && remaining-- > 0 && !snoozed(current, now) && (!current.pinned || current.archived) && !mainThread(current)) {
     current = index.threads.get(current.parent || current.sideOf || '')
   }
   return current?.id
-}
-
-export function flatten(machines: MachineIndex[], closed: Set<string>, now = Date.now()) {
-  const pending: Row[] = [], pinned: Row[] = [], main: Row[] = []
-  const later: Row[] = []
-  let archiveCount = 0, snoozeCount = 0
-  for (const index of machines) {
-    const { host, connection } = index
-    const group = 'machine:' + host
-    const machine = connection.machine?.name
-    const expanded = !closed.has(group)
-    main.push({
-      kind: 'machine', key: group, index, expanded,
-      label: host ? machine || host : machine ? '本机 · ' + machine : '本机',
-    })
-    for (const thread of byActivity(index)) {
-      const { id, name } = thread
-      if (snoozed(thread, now)) {
-        snoozeCount++
-        if (!closed.has('snoozed')) later.push(threadRow(index, thread, 'snoozed'))
-        continue
-      }
-      if ((thread.inbox?.length || thread.snoozedUntil) && connection.state === 'online') {
-        attentionItems(thread, now).forEach((attention, i) => pending.push({
-          thread, index, label: name || id, kind: 'request', attention, parent: 'attention',
-          key: JSON.stringify(['request', host, id, attention.request?.id ?? i]),
-        }))
-      }
-      if (thread.archived) archiveCount++
-      else if (thread.pinned) pinned.push(threadRow(index, thread, 'pinned'))
-      else if (mainThread(thread) && expanded) main.push(threadRow(index, thread, group))
-    }
-  }
-  const rows: Row[] = []
-  function section(kind: 'attention' | 'pinned' | 'snoozed', label: string, items: Row[], count?: number) {
-    if (!(count ?? items.length)) return
-    const expanded = !closed.has(kind)
-    rows.push({ key: kind, kind, label, count, expanded })
-    if (expanded) for (const row of items) rows.push(row)
-  }
-  section('attention', '等你处理', pending, pending.length)
-  pinned.sort((a, b) => a.thread!.order - b.thread!.order)
-  later.sort((a, b) => reminderTime(a.thread!.snoozedUntil) - reminderTime(b.thread!.snoozedUntil))
-  section('snoozed', '稍后处理', later, snoozeCount)
-  section('pinned', '置顶', pinned)
-  for (const row of main) rows.push(row)
-  return { rows, archiveCount }
 }
 
 export function age(t: Pick<Summary, 'activity'>, now: number) {
@@ -238,8 +166,8 @@ export function attentionText(item: Attention) {
   return '等你处理'
 }
 
-export function status(t: Summary, now: number) {
-  const { state, inbox, unread } = t
+export function status(t: Summary, now: number, unread = false) {
+  const { state, inbox } = t
   if (inbox?.length) return { icon: 'attention', text: attentionText(inbox.find(i => i.request) ?? inbox[0]) }
   if (state === 'failed') return { icon: 'error', text: '出错' }
   if (state === 'running') return { icon: 'running', text: '运行中' }

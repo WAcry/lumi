@@ -625,6 +625,7 @@ test('remote status, cross-host drag, merged search, offline startup and reconne
     const id = await other.command('thread.create', { harness: 'fake', cwd: home, task: '远程任务' }, undefined, { machine: (await other.command('status', {})).machine.id })
     await remoteAlias(app, page, home)
     const local = seeded[0].id
+    await page.locator('.row[data-kind=more]').filter({hasText: '再显示 3 个'}).click()
     await row(page, local).click()
     await row(page, id).click({ modifiers: ['Control'] })
     await pane(page, id).locator('.cm-content').waitFor()
@@ -665,7 +666,7 @@ test('remote status, cross-host drag, merged search, offline startup and reconne
     assert.deepEqual(await hits.evaluateAll(rows => rows.map(row => row.dataset.thread)), [local, local, id, id])
     const name = (await other.command('status', {})).machine.name
     const meta = await hits.nth(2).locator('small').textContent()
-    assert.ok(meta.includes(' · 远程助手 · 刚刚 · 已归档 · ') && meta.endsWith(name))
+    assert.ok(meta.includes(' · 远程助手 · 刚刚 · 已搞定 · ') && meta.endsWith(name))
     // Let the real daemon reject one malformed cursor while the other succeeds.
     await page.evaluate(() => {
       const post = MessagePort.prototype.postMessage

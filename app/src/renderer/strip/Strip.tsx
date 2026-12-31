@@ -1,18 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { ArrowLeftRight, Columns2, Replace, X } from 'lucide-react'
-import { color, type MachineIndex } from '../../shared/sidebar'
+import { color, type MachineIndex, type ThreadRef } from '../../shared/sidebar'
+import type { ProjectRef } from '../../shared/library'
 import type { IndexStore } from '../indexStore'
 import type { Target } from '../threadStore'
 import { Composer } from '../composer/Composer'
-import type { Destination } from '../composer/drafts'
+import type { Destination, Prefill } from '../composer/drafts'
 import { BlockMemory } from '../pane/blockState'
 import { Header, Pane } from '../pane/Pane'
 import { source } from './drag'
-import { close, focus, key, minWidth, replace, resetWidths, resize, type Address, type Pair } from './layout'
+import { anchorKey, close, dismissStowed, focus, key, minWidth, replace, resetWidths, resize, same, stow, type Address, type Pair } from './layout'
 import type { useLayout } from './useLayout'
 import { useDrop } from './useDrop'
 import { ResizeHandle } from './ResizeHandle'
 import { StripNavigation } from './StripNavigation'
+import { Shelf, StowAction } from './Shelf'
 import { useViewport } from './useViewport'
 import './strip.css'
 
@@ -21,14 +23,15 @@ interface Props {
   machines: MachineIndex[]
   state: ReturnType<typeof useLayout>
   target?: Target & Address
-  prefill?: { text: string, done(): void }
+  prefill?: Prefill
+  project?: ProjectRef
   onDestination(value: Destination): void
   newColor: string
   onNewColor(color: string): void
 }
 
 // Subscriptions and editor mounts follow the viewport. Native sessions
-// follow open panes, including the ones outside the viewport. Each welcome
+// follow open panes, including the ones offscreen or stowed. Each welcome
 // supplies a new connection object, replaying this set after reconnect.
 function OpenSessions({ store, index: { host, connection }, ids }: { store: IndexStore, index: MachineIndex, ids: string }) {
   useEffect(() => {
@@ -48,15 +51,16 @@ function measure(gap: HTMLElement): Pair {
   }
 }
 
-export function Strip({ store, machines, state, target, newColor, onNewColor, onDestination, prefill }: Props) {
+export function Strip({ store, machines, state, target, newColor, onNewColor, onDestination, project, prefill }: Props) {
   const { layout, setLayout, scroll, scrolled, anchors, remember } = state
-  const { panes, focused } = layout
+  const { panes, focused, stowed } = layout
   const [created, setCreated] = useState<string>()
   useEffect(() => {
     if (created && key(panes[focused]) !== created) setCreated(undefined)
   }, [created, panes, focused])
   const { strip, indicator, mounted, current } = useViewport(layout, scroll)
   const navigating = useRef(false)
+  const beforeDrag = useRef<string>(undefined)
   useLayoutEffect(() => {
     if (!navigating.current) return
     navigating.current = false
@@ -64,18 +68,33 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     const target = pane?.querySelector<HTMLElement>('.cm-content') ?? pane
     target?.focus({ preventScroll: true })
   }, [layout])
-  const { hint, handlers } = useDrop(strip, store, setLayout)
+  const { hint, handlers } = useDrop(strip, store, setLayout, stowed)
   const origin = machines.find(m => m.host === source?.host)
   const tint = source && origin ? color(origin.threads.get(source.thread), origin.status) : 'var(--accent)'
 
-  return <div className="strip-wrap">
+  function collect(item: ThreadRef, picture = false) {
+    const match = (p: Address) => same(p, item)
+    if (picture) window.dispatchEvent(new CustomEvent('lumi-preview', { detail: { ...item, force: true } }))
+    // Pressing a different title temporarily focuses it. If that press
+    // turned into a drag to the shelf, keep the original keyboard target.
+    const old = source && beforeDrag.current
+    if (match(panes[focused]) || document.activeElement?.matches('.pane-stow')) navigating.current = true
+    setLayout(current => {
+      const next = stow(current, current.panes.findIndex(match))
+      const prior = old ? next.panes.findIndex(p => key(p) === old) : -1
+      return prior < 0 ? next : focus(next, prior)
+    })
+  }
+
+  const sessions = panes.concat(stowed ?? [])
+  return <StowAction value={collect}><div className="strip-wrap" data-shelf={!!stowed?.length || undefined}>
     {current !== undefined && current < panes.length && <StripNavigation layout={layout}
       current={current} machines={machines} choose={i => {
         navigating.current = true
         setLayout(state => focus(state, i))
       }} />}
     {machines.map(index => <OpenSessions key={index.host} store={store} index={index}
-      ids={panes.flatMap(p => p.host === index.host && p.thread ? [p.thread] : []).sort().join(' ')} />)}
+      ids={sessions.flatMap(p => p.host === index.host && p.thread ? [p.thread] : []).sort().join(' ')} />)}
     <div className="strip" ref={strip} {...handlers} style={{ '--drop': tint } as CSSProperties}
       onScroll={e => scrolled(e.currentTarget.scrollLeft)}>
       {panes.map((pane, i) => {
@@ -92,30 +111,34 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
           data-drop={drop}>
           <section className="card pane" data-host={pane.host} data-thread={pane.thread ?? undefined}
             data-new={pane.thread === null || undefined} data-focused={active} tabIndex={-1}
-            onPointerDownCapture={() => { if (!active) setLayout(focus(layout, i)) }}
-            onFocusCapture={() => { if (!active) setLayout(focus(layout, i)) }}>
+            onPointerDownCapture={e => {
+              beforeDrag.current = key(panes[focused])
+              if (!active && !(e.target as Element).closest('.pane-stow')) setLayout(focus(layout, i))
+            }}
+            onFocusCapture={e => { if (!active && !e.target.closest('.pane-stow')) setLayout(focus(layout, i)) }}>
             <BlockMemory>{pane.thread === null ? <>
               <div className="pane-header">
                 <strong>新建线程</strong>
                 {panes.length > 1 && <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>}
               </div>
               {live && <Composer store={store} host="" autoFocus={active} onColor={onNewColor}
-                onDestination={onDestination} prefill={prefill}
-                onCreated={(host, thread) => {
+                onDestination={onDestination} project={project} prefill={prefill}
+                onCreated={(host, thread, machine) => {
                   setCreated(key({ host, thread }))
                   setLayout(current => {
                     const slot = current.panes.findIndex(p => p.thread === null)
-                    const next = replace(current, slot, { host, thread })
+                    if (slot < 0) return current
+                    const next = replace(current, slot, { host, thread, machine })
                     return { ...next, focused: current.focused }
                   })
                 }} />}
             </> : !thread ? <div className="pane-header">
               <strong>等待线程信息…</strong>
               <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>
-            </div> : live ? <Pane host={pane.host} threadId={pane.thread} store={store} close={dismiss}
+            </div> : live ? <Pane focused={active} host={pane.host} threadId={pane.thread} store={store} close={dismiss}
               autoFocus={active && (created === id || !!thread.forkMode && thread.turn === 0)}
-              target={target && key(target) === id ? target : undefined}
-              anchor={anchors.get(id)} remember={value => remember(id, value)} />
+              target={target && same(target, pane) ? target : undefined}
+              anchor={anchors.get(anchorKey(pane)) ?? anchors.get(id)} remember={value => remember(anchorKey(pane), value)} />
               : <Header thread={thread} index={index} store={store} close={dismiss} />}</BlockMemory>
           </section>
           {drop && <div className="drop-preview" aria-hidden="true"><span>
@@ -139,5 +162,14 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
       })}
     </div>
     <div className="strip-indicator" ref={indicator} hidden />
-  </div>
+    <Shelf store={store} machines={machines} layout={layout}
+      dismiss={item => setLayout(current => dismissStowed(current, item))}
+      activate={({ host, machine, thread }, newPane) => {
+        const owner = store.getSnapshot().find(m => m.host === host)
+        if (!owner || machine && owner.connection.machine && owner.connection.machine.id !== machine) return
+        navigating.current = true
+        setCreated(key({ host, thread }))
+        window.dispatchEvent(new CustomEvent('lumi-open', { detail: { host, machine, thread, newPane } }))
+      }} />
+  </div></StowAction>
 }

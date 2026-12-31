@@ -1,25 +1,29 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { IndexStore } from '../indexStore'
-import { key, type Address } from '../strip/layout'
+import { same, type Address } from '../strip/layout'
 
 export function useRecent(store: IndexStore, online: boolean, selected: Address) {
   const [recent, setRecent] = useState<Address[]>([])
   const [ready, setReady] = useState(false)
-  const { host, thread } = selected
+  const { host, thread, machine } = selected
   useLayoutEffect(() => {
     if (!thread) return
-    setRecent(prev => prev[0]?.host === host && prev[0].thread === thread
-      ? prev : [{ host, thread }, ...prev.filter(item => key(item) !== key(selected))].slice(0, 50))
-  }, [host, thread])
+    setRecent(prev => prev[0]?.host === host && prev[0].machine === machine && prev[0].thread === thread
+      ? prev : [{ host, thread, machine }, ...prev.filter(item => !same(item, selected))].slice(0, 50))
+  }, [host, thread, machine])
   useEffect(() => {
     if (!online || ready) return
     let active = true
     store.bridge.command<Address[] | null>('', 'prefs.get', { key: 'recent' }).then(items => {
       if (!active) return
       if (Array.isArray(items)) setRecent(prev => {
-        const seen = new Set(prev.map(key))
-        return [...prev, ...items.filter(item => typeof item?.host === 'string' &&
-          typeof item.thread === 'string' && !seen.has(key(item)))].slice(0, 50)
+        const combined = prev.slice()
+        for (const item of items) {
+          if (combined.length >= 50) break
+          if (typeof item?.host === 'string' && typeof item.thread === 'string' &&
+              !combined.some(p => same(item, p))) combined.push(item)
+        }
+        return combined
       })
       setReady(true)
     }, () => window.dispatchEvent(new CustomEvent('lumi-error', { detail: '读取最近线程失败' })))

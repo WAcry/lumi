@@ -1,12 +1,15 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, ArrowUpRight, CornerUpRight, ArchiveRestore, GitFork, MessageSquarePlus, PencilLine, X } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
 import { color, status, threadRef, type MachineIndex, type ThreadRef } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadStore, type Anchor, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
+import { useRead } from '../library/useRead'
 import { useReadingAnchor, useSizes } from '../density'
 import { dragThread } from '../strip/drag'
+import { StowAction, StowButton } from '../strip/Shelf'
+import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { Answer, Reasoning } from './Markdown'
 import { CopyButton, UserMessage } from './Content'
 import { ContextUsage } from './ContextUsage'
@@ -26,6 +29,7 @@ interface Props {
   threadId: string
   store: IndexStore
   target?: Target
+  focused: boolean
   autoFocus?: boolean
   anchor?: Anchor
   remember(anchor?: Anchor): void
@@ -41,6 +45,8 @@ export function Header({ thread, usage, store, index, close }: {
   thread: Thread, usage?: Usage, store: IndexStore, index: MachineIndex, close(): void
 }) {
   const [editing, setEditing] = useState(false)
+  const [menu, setMenu] = useState<MenuState>()
+  const collect = useContext(StowAction)
   const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
     function rename() {
@@ -56,8 +62,14 @@ export function Header({ thread, usage, store, index, close }: {
   }, [])
   const { host, connection } = index
   const current = connection.state === 'online' ? status(thread, now) : { text: '状态未知', icon: '' }
-  return <div ref={bar} className="pane-header" draggable={!editing}
-    onDragStart={e => dragThread(e.dataTransfer, store, host, thread.id, thread.name, color(thread, index.status))}>
+  return <><div ref={bar} className="pane-header" draggable={!editing}
+    onContextMenu={e => {
+      if (editing || (e.target as Element).closest('button:not(.pane-stow)')) return
+      e.preventDefault()
+      setMenu({ index, thread, x: e.clientX, y: e.clientY,
+        collect: picture => collect(threadRef(index, thread), picture) })
+    }}
+    onDragStart={e => dragThread(e.dataTransfer, store, host, thread.id, thread.name || thread.id, color(thread, index.status), true)}>
     <span className="dot" style={{ backgroundColor: color(thread, index.status) }} />
     {editing ? <input autoFocus aria-label="线程名" defaultValue={thread.name} maxLength={100}
       onFocus={e => e.target.select()} onBlur={() => setEditing(false)} onKeyDown={e => {
@@ -74,14 +86,16 @@ export function Header({ thread, usage, store, index, close }: {
       aria-label="回到分叉点" onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
         detail: { host, thread: thread.forkedFrom, seq: thread.forkSeq ?? 0, newPane: true },
       }))}><GitFork size={14} /></button>}
-    {thread.archived ? <button className="pane-restore" aria-label="取消归档" title="在 Lumi 中取消归档"
+    {thread.archived ? <button className="pane-restore" aria-label="恢复" title="恢复到会话列表"
       disabled={connection.state !== 'online'} onClick={() => store.archive(threadRef(index, thread), false)}>
-      <ArchiveRestore size={14} /><span>已归档</span>
+      <ArchiveRestore size={14} /><span>已搞定</span>
     </button> : <span className="pane-status" data-icon={current.icon}>{current.text}</span>}
+    <StowButton item={threadRef(index, thread)} />
     <ContextUsage thread={thread} usage={usage} store={store} index={index} />
     <Relations index={index} thread={thread} store={store} />
     <button title="关闭" aria-label="关闭窗格" onClick={close}><X size={15} /></button>
   </div>
+  {menu && <ThreadMenu menu={menu} store={store} dismiss={() => setMenu(undefined)} />}</>
 }
 
 function EditDialog({ cancel, confirm }: { cancel(): void, confirm(): void }) {
@@ -114,10 +128,10 @@ function Chip({ part, ctx }: { part: Part, ctx: Context }) {
   const { index } = ctx
   const content = <ChipContent part={part} target={{ ...index, cwd: ctx.thread.cwd ?? '', store: ctx.store,
     thread: ctx.thread, instance: ctx.thread.instance, machine: index.connection.machine?.id ?? '' }} />
-  if (part.kind === 'thread') return <button className="chip" data-kind="thread" title={part.id} draggable
+  if (part.kind === 'thread') return <button className="chip" data-kind="thread" title={'浮窗预览 · Ctrl / ⌘ + 单击并排打开\n' + part.id} draggable
     onDragStart={e => dragThread(e.dataTransfer, ctx.store, index.host, part.id)}
-    onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
-      detail: { host: index.host, thread: part.id },
+    onClick={e => window.dispatchEvent(new CustomEvent(e.ctrlKey || e.metaKey ? 'lumi-open' : 'lumi-preview', {
+      detail: { host: index.host, machine: index.connection.machine?.id, thread: part.id, newPane: true },
     }))}>{content}</button>
   return <span className="chip" data-kind={part.kind} title={'path' in part && part.kind !== 'skill' ? part.path : undefined}>{content}</span>
 }
@@ -170,8 +184,9 @@ const RecordView = memo(function RecordView({ row, partial, ctx, reveal, toolSeq
       const harness = contact?.harness === 'claude' ? 'Claude' : contact?.harness === 'codex' ? 'Codex' : contact?.harness
       const accent = color(contact, index.status)
       return <div className="agent-message" style={{ borderColor: accent }}>
-        <button style={{ color: accent }} onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
-          detail: { host: index.host, thread: peer, ...target },
+        <button style={{ color: accent }} title="打开会话 · Shift + 单击预览"
+          onClick={e => window.dispatchEvent(new CustomEvent(e.shiftKey ? 'lumi-preview' : 'lumi-open', {
+          detail: { host: index.host, machine: index.connection.machine?.id, thread: peer, newPane: e.ctrlKey || e.metaKey, ...target },
         }))}>{sent ? '发给' : '来自'} {contact?.name || peer}{harness && '（' + harness + '）'}<ArrowUpRight size={13} /></button>
         {sent ? row.text : row.message.text}
       </div>
@@ -239,7 +254,8 @@ const RecordView = memo(function RecordView({ row, partial, ctx, reveal, toolSeq
   }
 })
 
-function Conversation({ history, data, ctx, remember, terms }: {
+function Conversation({ history, data, ctx, remember, terms, focused: active }: {
+  focused: boolean
   terms?: string[]
   remember(anchor?: Anchor): void
   history: ThreadStore, data: ReturnType<ThreadStore['getSnapshot']>, ctx: Context
@@ -346,6 +362,11 @@ function Conversation({ history, data, ctx, remember, terms }: {
   // Wheel and keys can precede the actual scroll by a frame. Stop following
   // immediately so an incoming delta cannot swallow that step.
   const follow = !away && !historical
+  const lastReply = active && data.ready && ctx.thread.replyAt && visible.find(item => {
+    const row = rows[item.index]
+    return row.kind === 'text' && row.at === ctx.thread.replyAt
+  })
+  useRead(ctx.store.library, ctx.index, ctx.thread, box, lastReply ? rows[lastReply.index].id : undefined)
   function stick() {
     const el = box.current
     if (el && !left.current && !atEnd(el)) {
@@ -461,7 +482,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
   </div>
 }
 
-export function Pane({ host, threadId, store, target, autoFocus, close, anchor, remember }: Props) {
+export function Pane({ host, threadId, store, focused, target, autoFocus, close, anchor, remember }: Props) {
   const index = useSyncExternalStore(store.subscribe, () => store.getSnapshot().find(m => m.host === host)!)
   const thread = index.threads.get(threadId)
   const saved = useRef(anchor)
@@ -487,7 +508,7 @@ export function Pane({ host, threadId, store, target, autoFocus, close, anchor, 
   return <>
     <Header {...ctx} close={close} usage={data.usage} />
     {data.restoring ? <div className="conversation" /> :
-      <Conversation key={data.epoch} data={data} history={history} ctx={ctx} terms={target?.terms} remember={value => {
+      <Conversation key={data.epoch} focused={focused} data={data} history={history} ctx={ctx} terms={target?.terms} remember={value => {
         saved.current = value
         remember(value)
       }} />}

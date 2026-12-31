@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import type { IndexStore } from '../indexStore'
 import type { Anchor } from '../threadStore'
-import { initial, key, restore, type Layout, type Pane } from './layout'
+import { anchorKey, bindLayout, editLayout, initial, key, type Layout, type Pane, type Stowed } from './layout'
 
 export const sidebarWidth = { min: 200, initial: 240, max: 400 }
 export function fitSidebar(width: number) {
@@ -10,13 +10,32 @@ export function fitSidebar(width: number) {
 
 interface Saved extends Layout {
   panes: (Pane & { anchor?: Anchor })[]
+  stowed?: (Stowed & { anchor?: Anchor })[]
   scroll: number
   sidebar: { width: number, collapsed: boolean }
 }
 
+function routes(store: IndexStore) {
+  const machines = store.getSnapshot()
+  const hosts = machines.map(m => m.host)
+  const identities = new Map<string, string>()
+  for (const { host, connection } of machines) {
+    if (connection.state === 'online' && connection.machine) identities.set(host, connection.machine.id)
+  }
+  return { hosts, identities, connecting: machines.some(m => m.host && !m.connection.machine) }
+}
+
 export function useLayout(store: IndexStore, online: boolean) {
   const [empty] = useState(initial)
-  const [layout, setLayout] = useState(empty)
+  const [previous, setSaved] = useState(empty)
+  const bindings = routes(store)
+  const signature = JSON.stringify([bindings.hosts, [...bindings.identities], bindings.connecting])
+  const { visible: layout, retained } = useMemo(() => bindLayout(previous, bindings), [previous, signature])
+  if (retained !== previous) setSaved(retained)
+  const setLayout = useCallback((change: SetStateAction<Layout>) => {
+    const bindings = routes(store)
+    setSaved(prev => editLayout(prev, bindings, change))
+  }, [store])
   const [width, setWidth] = useState(sidebarWidth.initial)
   const [collapsed, setCollapsed] = useState(false)
   const sidebar = useRef({ width, collapsed })
@@ -32,14 +51,15 @@ export function useLayout(store: IndexStore, online: boolean) {
     store.bridge.command<Saved | null>('', 'prefs.get', { key: 'layout' }).then(value => {
       if (!active) return
       if (value?.panes?.length && current.current === empty) {
-        const saved = restore(value, store.getSnapshot().map(m => m.host))
-        for (const pane of value.panes) if (pane.anchor) anchors.current.set(key(pane), pane.anchor)
+        for (const pane of value.panes.concat(Array.isArray(value.stowed) ? value.stowed : [])) {
+          if (pane?.anchor) anchors.current.set(anchorKey(pane), pane.anchor)
+        }
         scroll.current = value.scroll
         if (value.sidebar) {
           setWidth(fitSidebar(value.sidebar.width))
           setCollapsed(value.sidebar.collapsed)
         }
-        setLayout(saved)
+        setSaved({ panes: value.panes, focused: value.focused, stowed: value.stowed })
       }
       setLoading(false)
     }, () => {
@@ -54,9 +74,10 @@ export function useLayout(store: IndexStore, online: boolean) {
     if (pending.current === undefined || !online || loading) return
     clearTimeout(pending.current)
     pending.current = undefined
-    const { panes, focused } = current.current
+    const { panes, focused, stowed } = current.current
+    const withAnchor = <P extends Pane>(p: P) => ({ ...p, anchor: anchors.current.get(anchorKey(p)) })
     const value: Saved = {
-      panes: panes.map(p => ({ ...p, anchor: anchors.current.get(key(p)) })), focused, scroll: scroll.current, sidebar: sidebar.current,
+      panes: panes.map(withAnchor), stowed: stowed?.map(withAnchor), focused, scroll: scroll.current, sidebar: sidebar.current,
     }
     store.bridge.command('', 'prefs.put', { key: 'layout', value }).catch(() => {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: '保存布局失败' }))
@@ -67,14 +88,20 @@ export function useLayout(store: IndexStore, online: boolean) {
     pending.current = window.setTimeout(flush, 500)
   }
   useLayoutEffect(() => {
-    current.current = layout
+    current.current = retained
     const changed = width !== sidebar.current.width || collapsed !== sidebar.current.collapsed
     sidebar.current = { width, collapsed }
     if (loading || layout === empty && !changed && pending.current === undefined) return
-    const open = new Set(layout.panes.map(key))
+    const open = new Set<string>()
+    for (const pane of retained.panes.concat(retained.stowed ?? [])) {
+      const id = anchorKey(pane)
+      open.add(id)
+      const legacy = anchors.current.get(key(pane))
+      if (legacy && !anchors.current.has(id)) anchors.current.set(id, legacy)
+    }
     for (const id of anchors.current.keys()) if (!open.has(id)) anchors.current.delete(id)
     schedule()
-  }, [layout, loading, online, empty, width, collapsed])
+  }, [layout, retained, loading, online, empty, width, collapsed])
   useEffect(() => {
     window.addEventListener('pagehide', flush)
     window.addEventListener('lumi-flush', flush)

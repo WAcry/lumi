@@ -197,7 +197,7 @@ test('a revised side chat stays attached to its main conversation and links the 
   await page.keyboard.press('Escape')
   await relations(page, root)
   const chats = panel.locator('section').filter({ hasText: '侧聊' })
-  await chats.locator('[data-link="' + before + '"]').getByText('已归档').waitFor()
+  await chats.locator('[data-link="' + before + '"]').getByText('已搞定').waitFor()
   await chats.locator('[data-link="' + after + '"] .relation-link').click()
   assert.equal(await active(page).getAttribute('data-thread'), after)
   assert.deepEqual(errors, [])

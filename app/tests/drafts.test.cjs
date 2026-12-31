@@ -554,3 +554,46 @@ test('opening a renamed route reads the latest edit behind the unconfirmed versi
   assert.equal(reopened.data.host, 'after')
   assert.equal(disk.restore().length, 0)
 })
+
+test('the general draft and two projects on the same SSH host retain separate text and image references offline', async () => {
+  const disk = journal(), prefs = new Map()
+  const bridge = { async command(host, op, args, options) {
+    const id = options.machine + '/' + args.key
+    if (op === 'prefs.get') return prefs.get(id) ?? null
+    assert.equal(op, 'prefs.put')
+    prefs.set(id, args.value)
+  } }
+  const start = alias => {
+    const store = draftStore(bridge, assert.fail, disk)
+    store.online('', 'local')
+    store.online(alias, 'm1')
+    return store
+  }
+  const intent = id => ({ id, machine: 'm1', host: 'remote', cwd: '/' + id, name: id })
+  const before = start('remote')
+  const base = await before.open('')
+  base.save({ ...base.data, settings: { permission: 'full' } }, parts('keep'))
+  const a = await before.open('', undefined, intent('one'))
+  const b = await before.open('', undefined, intent('two'))
+  assert.equal(a.data.settings.permission, 'ask')
+  assert.equal(a.data.cwd, '/one')
+  assert.equal(b.data.cwd, '/two')
+  await base.saved()
+  before.offline('')
+  before.offline('remote')
+  for (const [editor, id] of [[a, 'one'], [b, 'two']]) {
+    editor.save(editor.data, parts(id))
+    await editor.attach(Promise.resolve({ kind: 'image', id, name: id + '.png' }))
+  }
+  assert.equal(await before.prepareClose(), undefined)
+  const after = start('new-alias')
+  await settle()
+  const restored = await after.open('', undefined, intent('two'))
+  assert.equal(restored.data.parts[0].text, 'two')
+  restored.remove('two')
+  await restored.saved()
+  assert.deepEqual(prefs.get('m1/composer.uploads:two').parts, [])
+  assert.deepEqual(prefs.get('m1/composer.uploads:one').parts, [{ kind: 'image', id: 'one' }])
+  assert.equal((await after.open('', undefined, intent('one'))).data.parts[0].text, 'one')
+  assert.deepEqual((await after.open('')).data.parts, parts('keep'))
+})

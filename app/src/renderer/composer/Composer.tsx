@@ -3,9 +3,10 @@ import { ArrowUp, ListOrdered, Paperclip, X } from 'lucide-react'
 import type { EditorState } from '@codemirror/state'
 import type { Settings, Summary } from '../../shared/messages'
 import { byActivity, color } from '../../shared/sidebar'
+import type { ProjectRef } from '../../shared/library'
 import type { IndexStore } from '../indexStore'
 import { mount, type Editor } from './editor'
-import { destinationIndex, type Destination, type DraftSession } from './drafts'
+import { destinationIndex, type Destination, type DraftSession, type Prefill } from './drafts'
 import { flags, ImageChip, read, refreshLabels, replace, type Part, type Target } from './parts'
 import { Choices, type Menu } from './suggest'
 import { ComposerFrame } from './ComposerFrame'
@@ -19,17 +20,18 @@ interface Props {
   autoFocus?: boolean
   onColor?(color: string): void
   onDestination?(destination: Destination): void
-  prefill?: { text: string, done(): void }
-  onCreated?(host: string, id: string): void
+  prefill?: Prefill
+  project?: ProjectRef
+  onCreated?(host: string, id: string, machine: string): void
 }
 const steerKey = 'composer.steer'
 
 export function Composer(props: Props) {
-  return <LoadDraft key={JSON.stringify([props.host, props.thread?.id])} {...props} />
+  return <LoadDraft key={JSON.stringify([props.host, props.thread?.id, props.project?.id])} {...props} />
 }
 
 function LoadDraft(props: Props) {
-  const { store, host, thread } = props
+  const { store, host, thread, project } = props
   const [draft, setDraft] = useState<DraftSession>()
   const [failed, setFailed] = useState(false)
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
@@ -37,11 +39,11 @@ function LoadDraft(props: Props) {
   useEffect(() => {
     if (!online || draft || failed) return
     let live = true
-    store.drafts.open(host, thread?.id).then(result => {
+    store.drafts.open(host, thread?.id, project).then(result => {
       if (live) setDraft(result)
     }, () => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [store, host, thread?.id, online, draft, failed])
+  }, [store, host, thread?.id, project, online, draft, failed])
   if (draft) return <Input {...props} draft={draft} />
   return <div className="composer composer-hint">{failed
     ? <button onClick={() => setFailed(false)}>草稿读取失败，点此重试</button> : '正在读取草稿…'}</div>
@@ -92,8 +94,8 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   const cwd = thread ? thread.cwd : where.cwd || machine?.connection.machine?.home || recent[0] || ''
   // Pin the initial choice. Index activity must not change the destination of a draft.
   useEffect(() => {
-    if (!thread && !where.cwd && cwd) setWhere(prev => ({ ...prev, cwd }))
-  }, [cwd, thread, where.cwd])
+    if (!thread && !where.cwd && cwd) setWhere(prev => prev.machine === machineID && !prev.cwd ? { ...prev, cwd } : prev)
+  }, [cwd, thread, where.cwd, machineID])
   const instance = thread ? thread.instance : where.instance || status?.default || ''
   useLayoutEffect(() => { onColor?.(color({ instance }, status)) }, [onColor, instance, status])
   const settings = thread ? thread.settings ?? {} : where.settings
@@ -208,7 +210,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
         timer.current = undefined
         save([], true)
       }
-      if (!thread && editor.current === edit) onCreated?.(host, id)
+      if (!thread && editor.current === edit) onCreated?.(host, id, machineID)
     } catch (e) {
       setError('发送失败，' + (e as Error).message)
     } finally { setBusy(false) }
@@ -240,8 +242,9 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     if (!prefill || !editor.current) return
     const { view } = editor.current
     const end = view.state.doc.length
+    if (prefill.project?.id !== draft.owner.project?.id) return
     // Preserve a draft (including its chips and images) when handing off.
-    replace(view, () => latest.current.target, end, end, [
+    if (prefill.text) replace(view, () => latest.current.target, end, end, [
       { kind: 'text', text: (end ? '\n' : '') + prefill.text },
     ])
     view.focus()

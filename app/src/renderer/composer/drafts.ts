@@ -1,4 +1,5 @@
 import type { Settings } from '../../shared/messages'
+import type { ProjectRef } from '../../shared/library'
 import type { MachineIndex } from '../../shared/sidebar'
 import type { Bridge } from '../bridge'
 import type { DraftJournal } from './journal'
@@ -11,6 +12,21 @@ export interface Destination {
   instance: string
   settings: Settings
 }
+export interface Prefill {
+  text: string
+  project?: ProjectRef
+  done(): void
+}
+
+// A project only supplies a destination for new work. Never transport
+// another machine's instance or full-access choice with it.
+export function inProject(where: Destination, project?: ProjectRef): Destination {
+  if (!project) return where
+  const { host, machine, cwd } = project
+  return machine === where.machine ? { ...where, host, cwd: cwd || where.cwd } :
+    { host, machine, cwd, instance: '', settings: { permission: 'ask' } }
+}
+
 interface Draft extends Destination { parts: Part[] }
 
 // An SSH alias is a route. Only an identity match carries a working
@@ -25,17 +41,18 @@ export function destinationIndex(machines: MachineIndex[], where: Destination) {
 
 interface Saved { version: string, parts: Part[] }
 
-const draftKey = 'composer.new'
+const prefKey = (name: string, project?: ProjectRef) => project ? name + ':' + project.id : name
 
 interface Write<T> { id: string, value: T }
 interface Queue<T> { current?: Write<T>, latest?: Write<T> }
 // The editor is addressed by alias and thread. Two panes on one ledger
 // can branch from the same saved version and must journal independently.
-interface Owner { host: string, machine: string, thread?: string }
+interface Owner { host: string, machine: string, thread?: string, project?: ProjectRef }
 interface PendingDraft extends Owner { version: string, queue: Queue<Draft> }
 type References = Pick<ImagePart, 'kind' | 'id'>[]
-export type PendingWrite = PendingDraft | { machine: string, refs: Queue<References> }
-const keyOf = ({ host, machine, thread }: Owner) => JSON.stringify([machine, thread, host])
+export type PendingWrite = PendingDraft | { machine: string, project?: ProjectRef, refs: Queue<References> }
+const keyOf = ({ host, machine, thread, project }: Owner) => project
+  ? JSON.stringify([machine, 'new', project.id]) : JSON.stringify([machine, thread, host])
 
 export interface DraftSession {
   readonly owner: Owner
@@ -110,15 +127,16 @@ function writer<T>(save: (value: T, id: string) => Promise<unknown>,
 
 // The upload belongs to the draft, not to a particular editor mount.
 // Keep unfinished work reachable while the user switches to another pane.
-export function draftStore(bridge: Bridge, onError: (message: string) => void, journal?: DraftJournal) {
-  let newThread: Promise<DraftSession> | undefined
+export function draftStore(bridge: Bridge, onError: (message: string) => void, journal?: DraftJournal,
+  onDraft?: (owner: Owner, present: boolean) => void) {
+  const starters = new Map<string, Promise<DraftSession>>()
   const machines = new Map<string, string>()
   const offline = new Set<string>()
   const recovery = new Map<string, PendingDraft>()
   const uploads = new Set<Promise<void>>()
   let failedUploads = 0
   const pending = new Map<string, DraftSession>()
-  const mirrors = new Map<string, ReturnType<typeof writer<References>>>()
+  const mirrors = new Map<string, { machine: string, writer: ReturnType<typeof writer<References>> }>()
 
   // A remote new-thread draft lives in local preferences. Retain only
   // the blob ids remotely. Both updates and clears must reach the original
@@ -132,7 +150,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
     for (const session of pending.values()) {
       if (session.owner.machine === machine) session.retry()
     }
-    mirrors.get(machine)?.retry()
+    for (const entry of mirrors.values()) if (entry.machine === machine) entry.writer.retry()
   }
   function disconnected(host: string) {
     const machine = machines.get(host)
@@ -141,32 +159,35 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
     if (machine && route(machine) !== undefined) retry(machine)
   }
 
-  function mirror(machine: string, initial?: Queue<References>) {
-    const existing = mirrors.get(machine)
-    if (existing) return existing
-    const key = JSON.stringify(['composer.uploads', machine])
+  function mirrorKey(machine: string, project?: ProjectRef) {
+    return JSON.stringify([prefKey('composer.uploads', project), machine])
+  }
+  function mirror(machine: string, project?: ProjectRef, initial?: Queue<References>) {
+    const key = mirrorKey(machine, project)
+    const existing = mirrors.get(key)
+    if (existing) return existing.writer
     const entry = writer<References>(async (parts, id) => {
       const host = route(machine)
       if (host === undefined) throw new Error('未连接')
-      await bridge.command(host, 'prefs.put', { key: 'composer.uploads', value: { parts } }, { machine, id })
+      await bridge.command(host, 'prefs.put', { key: prefKey('composer.uploads', project), value: { parts } }, { machine, id })
     }, refs => {
-      journal?.update(key, entry.pending ? { machine, refs } : undefined)
-      if (!entry.pending) mirrors.delete(machine)
+      journal?.update(key, entry.pending ? { machine, project, refs } : undefined)
+      if (!entry.pending) mirrors.delete(key)
     }, () => onError('远程图片引用尚未保存，将在重连后重试'), initial)
-    mirrors.set(machine, entry)
+    mirrors.set(key, { writer: entry, machine })
     return entry
   }
 
-  function retain(machine: string, images: ImagePart[]) {
-    mirror(machine).set(images.map(({ id, kind }) => ({ id, kind })), route(machine) === undefined)
+  function retain(machine: string, images: ImagePart[], project?: ProjectRef) {
+    mirror(machine, project).set(images.map(({ id, kind }) => ({ id, kind })), route(machine) === undefined)
   }
   for (const entry of journal?.restore() ?? []) {
-    if ('refs' in entry) mirror(entry.machine, entry.refs)
+    if ('refs' in entry) mirror(entry.machine, entry.project, entry.refs)
     else recovery.set(keyOf(entry), entry)
   }
 
   function create(owner: Owner, data: Draft, version: string, queue?: Queue<Draft>): DraftSession {
-    const { machine, thread } = owner
+    const { machine, thread, project } = owner
     const key = keyOf(owner)
     const listeners = new Set<() => void>()
     let snapshot = { images: data.parts.filter(p => p.kind === 'image'), uploads: 0 }
@@ -175,13 +196,14 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       if (host === undefined) throw new Error('未连接')
       const target = { machine, id }
       if (thread) version = await bridge.command<string>(host, 'draft.put', { thread, version, parts: value.parts }, target)
-      else await bridge.command('', 'prefs.put', { key: draftKey, value }, target)
+      else await bridge.command('', 'prefs.put', { key: prefKey('composer.new', project), value }, target)
     }, queue => {
       journal?.update(key, write.pending ? { ...owner, version, queue } : undefined)
       track()
     }, () => onError('草稿尚未同步，请检查连接和大小（上限 256 KiB）'), queue)
 
     function track() {
+      onDraft?.(owner, !!data.parts.length || !!snapshot.uploads)
       if (snapshot.uploads || write.pending) pending.set(key, session)
       else if (pending.get(key) === session) pending.delete(key)
     }
@@ -193,7 +215,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
     function save(destination: Destination, parts: Part[], images = snapshot.images) {
       data = { ...destination, parts: [...parts, ...images] }
       if (images !== snapshot.images) {
-        if (!thread && data.machine !== machine && (images.length || snapshot.images.length)) retain(data.machine, images)
+        if (!thread && data.machine !== machine && (images.length || snapshot.images.length)) retain(data.machine, images, project)
         update(images, snapshot.uploads)
       }
       write.set(data, route(machine) === undefined)
@@ -201,8 +223,8 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
     function changeImages(images: ImagePart[]) {
       save(data, data.parts.filter(p => p.kind !== 'image'), images)
     }
-    if (!thread && data.machine !== machine && snapshot.images.length && !mirrors.has(data.machine)) {
-      retain(data.machine, snapshot.images)
+    if (!thread && data.machine !== machine && snapshot.images.length && !mirrors.has(mirrorKey(data.machine, project))) {
+      retain(data.machine, snapshot.images, project)
     }
     const session: DraftSession = {
       owner,
@@ -235,10 +257,10 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
     return session
   }
 
-  async function load(host: string, thread?: string) {
+  async function load(host: string, thread?: string, project?: ProjectRef) {
     const machine = machines.get(host)
     if (!machine) throw new Error('未连接')
-    const owner = { host, machine, thread }
+    const owner = { host, machine, thread, project }
     const key = keyOf(owner)
     const existing = pending.get(key)
     if (existing) return existing
@@ -256,22 +278,34 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       data.parts = saved.parts
       version = saved.version
     } else {
-      data = await bridge.command<Draft | null>('', 'prefs.get', { key: draftKey }, { machine }) ?? data
+      const saved = await bridge.command<Draft | null>('', 'prefs.get', { key: prefKey('composer.new', project) }, { machine })
+      data = saved ?? { ...inProject(data, project), parts: [] }
     }
+    if (!pending.has(key)) onDraft?.(owner, !!data.parts.length)
     return pending.get(key) ?? create(owner, data, version)
   }
 
   return {
-    open(host: string, thread?: string) {
+    open(host: string, thread?: string, project?: ProjectRef) {
       if (thread) return load(host, thread)
-      // The command bar and the new pane share one local draft.
-      return newThread ??= load('').catch(error => { newThread = undefined; throw error })
+      // One starter per project plus an independent general-purpose draft.
+      // Pending saves and uploads stay reachable through the pending map.
+      const id = project?.id ?? ''
+      const active = starters.get(id)
+      if (active) return active
+      const session = load('', undefined, project).catch(error => {
+        if (starters.get(id) === session) starters.delete(id)
+        throw error
+      })
+      starters.set(id, session)
+      if (starters.size > 12) starters.delete(starters.keys().next().value!)
+      return session
     },
     offline: disconnected,
     online(host: string, machine = '') {
       if (machines.get(host) !== machine) {
         disconnected(host)
-        if (!host) newThread = undefined
+        if (!host) starters.clear()
       }
       offline.delete(host)
       machines.set(host, machine)

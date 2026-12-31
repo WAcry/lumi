@@ -105,7 +105,7 @@ export type Row = { id: string, seq: number } & (
   | { kind: 'agent', message: Delivered }
   | { kind: 'sent', to: string, text: string }
   | { kind: 'notice', text: string }
-  | { kind: 'text' | 'reasoning', text: string, streaming?: string, truncated?: boolean }
+  | { kind: 'text' | 'reasoning', text: string, at?: string, streaming?: string, truncated?: boolean }
   | { kind: 'tools', tools: Tool[] }
   | { kind: 'request', prompt: Prompt, resolved?: boolean, resolutionSeq?: number, resolution?: Resolution }
   | { kind: 'turn', canFork?: boolean, ms?: number, at?: string, outcome?: string }
@@ -246,7 +246,7 @@ class History {
         const i = drafts.get(item)
         if (ev.kind === 'reasoning' && i === undefined && !text.trim()) break
         const row: Row = { id: i === undefined ? id : rows[i].id, seq,
-          kind: ev.kind === 'reasoning' ? 'reasoning' : 'text', text, truncated: ev.truncated }
+          kind: ev.kind === 'reasoning' ? 'reasoning' : 'text', text, at: ev.at, truncated: ev.truncated }
         if (i === undefined) rows.push(row)
         else rows[i] = row
         drafts.delete(item)

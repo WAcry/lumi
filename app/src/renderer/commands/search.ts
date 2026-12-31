@@ -1,7 +1,9 @@
 import { attentionItems, snoozed } from '../../shared/reminders'
+import { projectTitles } from '../../shared/projects'
+import { distinctMachines, placements, type Library } from '../../shared/library'
 import type { Summary } from '../../shared/messages'
 import { instanceName, mainThread, type MachineIndex } from '../../shared/sidebar'
-import { key, type Address } from '../strip/layout'
+import { anchorKey, key, type Address } from '../strip/layout'
 import { score } from '../fuzzy'
 
 type Origin = Pick<MachineIndex, 'host' | 'connection' | 'status'>
@@ -12,6 +14,8 @@ export interface Entry {
   name: string
   fields: string[]
   rank: number
+  group?: string
+  project?: string
   title?: string
   request?: string
 }
@@ -20,11 +24,20 @@ export function machineName({ host, connection }: Origin) {
   return host ? connection.machine?.name || host : '本机'
 }
 
-function entryFor(index: Origin, thread: Summary, machine: string, rank: number): Entry {
+function names(index: MachineIndex, library?: Library) {
+  if (!library?.groups.length) return () => undefined
+  const resolve = placements(index, library)
+  const labels = new Map(library.groups.map(({ id, name }) => [id, name]))
+  return (thread: Summary) => labels.get(resolve(thread))
+}
+
+function entryFor(index: Origin, thread: Summary, machine: string, rank: number, group?: string, project?: string): Entry {
   const name = thread.name || thread.id
   const fields = [name.toLowerCase(), thread.id.toLowerCase(), thread.cwd?.toLowerCase() ?? '',
     machine.toLowerCase(), index.host.toLowerCase(), index.connection.machine?.name?.toLowerCase() ?? '']
-  return { index, thread, name, machine, fields, rank }
+  if (group) fields.push(group.toLowerCase())
+  if (project) fields.push(project.toLowerCase())
+  return { index, thread, name, machine, fields, rank, group, project }
 }
 
 export interface ArchivedEntry extends Entry {
@@ -48,21 +61,30 @@ export function archiveCatalog() {
   let sources: Pick<MachineIndex, 'connection' | 'status' | 'archiveRevision'>[] = []
   let items: ArchivedEntry[] = []
   const previous = new WeakMap<Summary, ArchivedEntry>()
-  return (machines: MachineIndex[]) => {
-    if (machines.length === sources.length && machines.every((m, i) =>
+  let library: Library | undefined
+  return (indexes: MachineIndex[], next?: Library) => {
+    const machines = distinctMachines(indexes)
+    if (next?.placements === library?.placements && next?.projectNames === library?.projectNames &&
+      next?.groups === library?.groups && machines.length === sources.length && machines.every((m, i) =>
       m.connection === sources[i].connection && m.status === sources[i].status &&
       m.archiveRevision === sources[i].archiveRevision)) return items
+    library = next
     sources = machines.map(({ connection, status, archiveRevision }) => ({ connection, status, archiveRevision }))
     items = []
-    for (const { host, connection, status, threads } of machines) {
+    for (const origin of machines) {
+      const { host, connection, status, threads } = origin
+      const groupFor = names(origin, library)
+      const titles = projectTitles(origin, library)
       const index = { host, connection, status }
       const machine = machineName(index)
       for (const thread of threads.values()) {
         if (!thread.archived) continue
         const owner = thread.sideOf || thread.parent || thread.forkedFrom
         const source = owner ? threads.get(owner)?.name || owner : ''
+        const group = groupFor(thread)
+        const project = titles.get(thread.cwd ?? '')?.short
         const saved = previous.get(thread)
-        if (saved && saved.source === source && saved.index.host === host &&
+        if (saved && saved.group === group && saved.project === project && saved.source === source && saved.index.host === host &&
           saved.index.connection === connection && saved.index.status === status) {
           items.push(saved)
           continue
@@ -70,7 +92,7 @@ export function archiveCatalog() {
         const role = thread.nativeAgent ? '原生子代理' : thread.sideOf ? '侧聊' : thread.parent ? '子线程'
           : thread.forkMode === 'edit' ? '修订版本' : thread.forkedFrom ? '分支' : ''
         const instance = instanceName(thread.instance, status)
-        const entry = { ...entryFor(index, thread, machine, 0), role, source, instance,
+        const entry = { ...entryFor(index, thread, machine, 0, group, project), role, source, instance,
           when: thread.archivedAt || thread.activity }
         entry.fields.push(role, source.toLowerCase(), instance.toLowerCase())
         previous.set(thread, entry)
@@ -81,15 +103,19 @@ export function archiveCatalog() {
   }
 }
 
-export function catalog(machines: MachineIndex[], recent: Address[], now = Date.now()) {
-  const ranks = new Map(recent.map((a, i) => [key(a), 50 - i]))
+export function catalog(machines: MachineIndex[], recent: Address[], now = Date.now(), library?: Library) {
+  const ranks = new Map(recent.map((a, i) => [anchorKey(a), 50 - i]))
   const threads: Entry[] = [], inbox: Entry[] = []
-  for (const index of machines) {
+  for (const index of distinctMachines(machines)) {
+    const groupFor = names(index, library)
+    const titles = projectTitles(index, library)
     const { host, connection } = index
     const machine = machineName(index)
     for (const thread of index.threads.values()) {
-      const rank = ranks.get(key({ host, thread: thread.id })) ?? 0
-      const entry = entryFor(index, thread, machine, rank)
+      const address = { host, machine: connection.machine?.id, thread: thread.id }
+      const rank = ranks.get(anchorKey(address)) ?? ranks.get(key(address)) ?? 0
+      const project = titles.get(thread.cwd ?? '')?.short
+      const entry = entryFor(index, thread, machine, rank, groupFor(thread), project)
       threads.push(entry)
       if (connection.state === 'online') for (const item of attentionItems(thread, now)) {
         const title = item.request?.title ?? item.title

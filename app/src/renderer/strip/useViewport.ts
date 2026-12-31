@@ -19,8 +19,8 @@ export function useViewport(layout: Layout, scroll: number) {
     const prev = previous.current
     previous.current = layout
     if (!prev) box.scrollLeft = scroll
-    // Resize is the only edit that should not pull the reader back to focus.
-    else if (prev.panes === panes || prev.focused !== focused || prev.panes.length !== panes.length
+    // Resizing and dismissing a shelf item leave the reading pane alone.
+    else if (prev.panes === panes && prev.stowed === layout.stowed || prev.focused !== focused || prev.panes.length !== panes.length
       || key(prev.panes[prev.focused]) !== key(panes[focused])) {
       tiles[focused].scrollIntoView({ inline: 'nearest', block: 'nearest' })
     }

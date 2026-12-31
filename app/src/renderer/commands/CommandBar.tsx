@@ -1,12 +1,13 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
 import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquarePlus, PanelLeft, Pencil, Pin,
   ChevronRight, Shield, TextCursorInput,
-  PinOff, Plus, Search, Settings, Square, X, type LucideIcon } from 'lucide-react'
+  PinOff, Plus, Search, Settings, Square, Workflow, X, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, harnessName, status, threadRef, type MachineIndex } from '../../shared/sidebar'
+import type { ProjectRef } from '../../shared/library'
 import type { IndexStore } from '../indexStore'
 import { destinationIndex, type Destination } from '../composer/drafts'
-import { close, focus, open, type Layout } from '../strip/layout'
+import { close, focus, open, same, type Layout } from '../strip/layout'
 import { fuzzy } from '../fuzzy'
 import { useRecent } from './recent'
 import { archiveCatalog, catalog, match, type Entry } from './search'
@@ -27,7 +28,7 @@ interface Props {
   setLayout: Dispatch<SetStateAction<Layout>>
   settings(): void
   toggle(): void
-  compose(text?: string, split?: boolean): void
+  compose(text?: string, split?: boolean, scope?: ProjectRef | null): void
   destination?: Destination
 }
 interface Action {
@@ -59,8 +60,9 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const mode = panel?.mode, split = mode === 'split'
   const scoped = mode === 'thread', archive = mode === 'archive'
   const now = useReminderClock(panel && machines)
-  const items = useMemo(() => catalog(mode && !archive && !scoped ? machines : [], recent, now),
-    [machines, recent, mode, now])
+  const library = useSyncExternalStore(store.library.subscribe, store.library.getSnapshot)
+  const items = useMemo(() => catalog(mode && !archive && !scoped ? machines : [], recent, now, library),
+    [machines, recent, mode, now, library])
   const visited = items.latest.filter(item => item.rank)
   const [group, setGroup] = useState<Group>()
   const [query, setQuery] = useState('')
@@ -84,11 +86,11 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (mode === 'recent') {
       const now = Date.now()
       const list = recent.filter(a => {
-        const t = a.thread && machines.find(m => m.host === a.host)?.threads.get(a.thread)
+        const t = a.thread && machines.find(m => a.machine ? m.connection.machine?.id === a.machine : m.host === a.host)?.threads.get(a.thread)
         return t && !t.archived && !snoozed(t, now)
       }).slice(0, 8)
       if (!list.length) return
-      const current = list[0].thread === selected.thread && list[0].host === selected.host
+      const current = same(list[0], selected)
       initial = reverse ? list.length - 1 : current ? 1 % list.length : 0
     }
     setQuery('')
@@ -109,7 +111,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   function openThread(entry: Pick<Entry, 'index' | 'thread' | 'request'>, right: boolean) {
     const { thread, index, request } = entry
     window.dispatchEvent(new CustomEvent('lumi-open', {
-      detail: { host: index.host, thread: thread.id, request, newPane: right },
+      detail: { host: index.host, machine: index.connection.machine?.id, thread: thread.id, request, newPane: right },
     }))
     if (!request) focusPane(mode === 'recent' ? 'edit' : 'read')
   }
@@ -128,6 +130,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     { name: '查看已搞定', alias: '查看归档', icon: Archive, run: () => show('archive') },
     { name: '设置', icon: Settings, run: settings },
   )
+  if (t) actions.push({ name: 'Agent 地图', alias: '会话关系图', icon: Workflow, run: () =>
+    window.dispatchEvent(new CustomEvent('lumi-map', { detail: threadRef(machine, t) })) })
   if (!t || !t.nativeAgent && t.state !== 'stopped') {
     actions.push(
       { name: '聚焦输入框', icon: TextCursorInput, run: () => document.querySelector<HTMLElement>('.pane[data-focused=true] .cm-content')?.focus({ preventScroll: true }) },
@@ -160,7 +164,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (online) actions.push(
       { name: '改名', icon: Pencil, run: () => window.dispatchEvent(new Event('lumi-rename')) },
       { name: t.pinned ? '取消置顶' : '置顶', deliberate: true, icon: t.pinned ? PinOff : Pin, run: () => store.pin(threadRef(machine, t), !t.pinned) },
-      { name: t.archived ? '取消归档' : '归档', icon: Archive, deliberate: true,
+      { name: t.archived ? '恢复会话' : '搞定', alias: t.archived ? '取消归档' : '归档', icon: Archive, deliberate: true,
         run: () => store.archive(threadRef(machine, t), !t.archived) },
     )
     actions.push({ name: '复制 ID', icon: Copy, deliberate: true, run: () => navigator.clipboard.writeText(thread).catch(fail) })
@@ -169,7 +173,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     window.dispatchEvent(new CustomEvent('lumi-error', { detail: e.message }))
   }
   const getArchive = useMemo(archiveCatalog, [archive])
-  const done = archive ? getArchive(machines) : []
+  const done = archive ? getArchive(machines, library) : []
   const archived = useMemo(() => archive ? match(done, q) : undefined, [archive, done, q])
   const matches = useMemo(() => ({
     '线程': q && !scoped && !archive ? match(items.threads, q) : [],
@@ -221,11 +225,11 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       const thread = await store.bridge.command<string>(dest.host, 'thread.create', {
         harness: instance.id, cwd, ...destination.settings, parts: [{ kind: 'text', text: query }],
       }, { machine: destination.machine })
-      setLayout(current => open(current, { host: dest.host, thread }, split || right))
+      setLayout(current => open(current, { host: dest.host, machine: destination.machine, thread }, split || right))
       focusPane()
     } catch (e) {
       // An unconfirmed command may already have created a remote thread.
-      if (!(e as { uncertain?: boolean }).uncertain) compose(query, split || right)
+      if (!(e as { uncertain?: boolean }).uncertain) compose(query, split || right, library.project ?? null)
       fail(e as Error)
     }
   }
@@ -255,7 +259,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       const thread = scoped ? selected.thread : source
       dismiss()
       window.dispatchEvent(new CustomEvent('lumi-open', {
-        detail: { host, thread, source, seq, message, terms: query.trim().split(/\s+/), newPane: !scoped && (split || right) },
+        detail: { host, machine: hit.machine, thread, source, seq, message, terms: query.trim().split(/\s+/), newPane: !scoped && (split || right) },
       }))
       focusPane('read')
       return
@@ -335,13 +339,15 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   function option({ name, entry, shortcut, icon: Icon, expand }: Omit<Result, 'group'>, i: number) {
     const summary = entry?.thread
     const state = entry && (entry.index.connection.state !== 'online' ? '状态未知'
-      : entry.thread.archived ? '已归档' : snoozed(entry.thread, now) ? '稍后 · ' + reminderLabel(entry.thread.snoozedUntil!, now)
+      : entry.thread.archived ? '已搞定' : snoozed(entry.thread, now) ? '稍后 · ' + reminderLabel(entry.thread.snoozedUntil!, now)
       : status(entry.thread, now).text || '空闲')
     return <div role="option" className={expand && 'command-more'} aria-selected={active === i} id={'command-' + i}
       data-thread={summary?.id} onPointerMove={e => { if (e.movementX || e.movementY) selection.reset(i) }}
       onMouseDown={e => e.preventDefault()} onClick={e => execute(i, mac ? e.metaKey : e.ctrlKey)}>
       {expand ? <ChevronRight size={14} /> : Icon ? <Icon /> : <span className="dot" style={{ background: color(summary, entry?.index.status) }} />}
       <span className="command-name">{name}</span>
+      {entry && !entry.title && (entry.group || entry.project) && <span className="command-request" title={entry.thread.cwd}>
+        {[entry.group, entry.project].filter(Boolean).join(' · ')}</span>}
       {entry?.title && <span className="command-request">{entry.title}</span>}
       {shortcut ? <kbd>{shortcut}</kbd> : entry && <small>{entry.machine} · {state}</small>}
     </div>

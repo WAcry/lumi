@@ -166,5 +166,3 @@
 @media (prefers-reduced-motion: reduce) {
   .drop-preview, :is(.gap, .resize)::after { transition: none; }
 }
-.pin-target { display: none; padding: 8px 12px; margin: 0 4px; background: var(--hover); border-radius: var(--r-row); }
-[data-dragging-thread] .pin-target { display: block; }

@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Box, Check, ChevronDown, Clock3, Cpu, Folder, FolderOpen, Gauge, History, House, LockKeyhole, Monitor, PencilLine, Shield, ShieldCheck, ShieldOff } from 'lucide-react'
+import { projectTitles } from '../../shared/projects'
 import { folderName, harnessName, instanceName } from '../../shared/sidebar'
 import type { Settings } from '../../shared/messages'
 import { list, type Capability, type Target } from './parts'
@@ -33,7 +34,11 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
   const [keyboard, setKeyboard] = useState(false)
   const [probe, retry] = useState(0)
   const ref = useRef<HTMLDivElement>(null)
-  const connection = store.getSnapshot().find(m => m.host === host)?.connection
+  const index = store.getSnapshot().find(m => m.host === host)
+  const connection = index?.connection
+  const projectNames = useSyncExternalStore(store.library.subscribe, () => store.library.getSnapshot().projectNames)
+  const titles = index && projectTitles(index, { projectNames })
+  const title = (path: string) => titles?.get(path)?.short ?? folderName(path)
   const online = !wrongMachine && connection?.state === 'online'
   // Reading old transcripts shouldn't start a client just to list models.
   const browsing = !!thread?.archived && !thread.loaded && !open
@@ -221,7 +226,7 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
       <button className="composer-pill" type="button" data-field="cwd" aria-label="目录" aria-expanded={open === 'cwd'}
         aria-description={cwd} title={'选择工作目录 · ' + cwd} onClick={() => setOpen(open === 'cwd' ? undefined : 'cwd')}>
         <span className="launch-label">{home ? <House /> : <FolderOpen />}
-          <bdi>{home ? '主目录' : folderName(cwd) || '选择目录'}</bdi><ChevronDown /></span>
+          <bdi>{home ? '主目录' : title(cwd) || '选择目录'}</bdi><ChevronDown /></span>
         <span className="launch-path"><bdi>{cwd}</bdi></span>
       </button>
     </div>}
@@ -230,7 +235,7 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
       <div className="composer-settings">
         <div className="composer-where" data-fixed={!!thread || undefined}>
           {pill('host', '机器', <Monitor />, machineLabel, { readonly: !!thread, tooltip: thread && cwd ? machineLabel + ' · ' + cwd : machineLabel })}
-          {!wrongMachine && thread && cwd && pill('cwd', '目录', <Folder />, folderName(cwd), { readonly: true, tooltip: cwd })}
+          {!wrongMachine && thread && cwd && pill('cwd', '目录', <Folder />, title(cwd), { readonly: true, tooltip: cwd })}
           {!wrongMachine && !thread && pill('instance', '实例', <Box />, instanceName(instance, target.status) || '选择实例')}
         </div>
         {!wrongMachine && <div className="composer-how">
@@ -245,7 +250,7 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
     {!thread && !wrongMachine && recents.length > 0 && <div className="launch-recent">
       <History size={14} />最近
       {recents.map(dir => <button key={dir} type="button" title={dir} onClick={() => choose('cwd', dir)}>
-        <Folder size={14} /><bdi>{folderName(dir)}</bdi>
+        <Folder size={14} /><bdi>{title(dir)}</bdi>
       </button>)}
     </div>}
     {open && (!wrongMachine || open === 'host') && <div popover="manual" className="composer-pop settings-popup" data-field={open} tabIndex={-1}

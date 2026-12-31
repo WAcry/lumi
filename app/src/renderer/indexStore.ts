@@ -1,6 +1,7 @@
 import type { AppInfo, ForkMode, PreferenceChange, Preferences, Status } from '../shared/messages'
 import { applyUpdate, type MachineIndex, type ThreadRef } from '../shared/sidebar'
 import type { Bridge } from './bridge'
+import type { LibraryStore } from './library/store'
 import { draftStore } from './composer/drafts'
 import type { DraftJournal } from './composer/journal'
 
@@ -15,8 +16,9 @@ export type Action = { host: string, machine?: string } & (
 
 type ArchiveNotice = ThreadRef & { restoreReminder?: string }
 
-export function indexStore(bridge: Bridge, preferences: Preferences, info: AppInfo, onError: (message: string) => void, journal?: DraftJournal) {
-  const drafts = draftStore(bridge, onError, journal)
+export function indexStore(bridge: Bridge, preferences: Preferences, info: AppInfo, onError: (message: string) => void,
+  library: LibraryStore, journal?: DraftJournal) {
+  const drafts = draftStore(bridge, onError, journal, library.draft)
   let snapshot: MachineIndex[] = []
   const subscriptions = new Map<string, () => void>()
   const listeners = new Set<() => void>()
@@ -82,7 +84,7 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
   }
   sync()
   return {
-    bridge, info, drafts,
+    bridge, info, drafts, library,
     getPreferences: () => preferences,
     async change(change: PreferenceChange) {
       preferences = await bridge.preferences(change)

@@ -57,9 +57,10 @@
 .relation small[data-icon] { max-width: 28%; }
 .relation small[data-icon=attention], .relation small[data-icon=error] { color: var(--amber-text); }
 .relation small[data-icon=running] { color: var(--accent); }
-.relation-beside { position: absolute; right: 5px; width: 24px; height: 24px; color: var(--muted); opacity: 0; }
-.relation:is(:hover, :focus-within) .relation-beside { opacity: 1; }
-.relation:is(:hover, :focus-within) small[data-icon] { visibility: hidden; min-width: 24px; }
+.relation-preview, .relation-beside { position: absolute; right: 5px; width: 24px; height: 24px; color: var(--muted); opacity: 0; }
+.relation-preview { right: 30px; }
+.relation:is(:hover, :focus-within) :is(.relation-preview, .relation-beside) { opacity: 1; }
+.relation:is(:hover, :focus-within) small[data-icon] { visibility: hidden; min-width: 49px; }
 .relation-more { color: var(--muted); width: 100%; justify-content: start; }
 .relation-empty { text-align: center; padding: 16px; }
 /* Keep the native drag source connected until dragend, including Escape. */

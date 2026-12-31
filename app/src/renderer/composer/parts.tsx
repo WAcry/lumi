@@ -120,12 +120,27 @@ class ChipWidget extends WidgetType {
     node.dataset.kind = part.kind
     const text = label(part, target)
     if (part.kind !== 'tool' && part.kind !== 'skill') {
-      node.title = part.kind === 'thread' ? part.id : 'path' in part ? part.path : text
+      node.title = part.kind === 'thread' ? '浮窗预览 · ' + part.id : 'path' in part ? part.path : text
     }
     const root = createRoot(node)
     roots.set(node, { root, part })
     if (part.kind === 'thread') {
       node.draggable = true
+      node.setAttribute('role', 'button')
+      node.tabIndex = 0
+      node.onclick = e => {
+        e.stopPropagation()
+        const current = this.target()
+        window.dispatchEvent(new CustomEvent(e.ctrlKey || e.metaKey ? 'lumi-open' : 'lumi-preview', {
+          detail: { host: current.host, machine: current.machine, thread: part.id, newPane: true },
+        }))
+      }
+      node.onkeydown = e => {
+        if (e.isComposing || e.key !== 'Enter' && e.key !== ' ') return
+        e.preventDefault()
+        e.stopPropagation()
+        node.click()
+      }
       node.ondragstart = e => {
         e.stopPropagation()
         dragThread(e.dataTransfer!, target.store, target.host, part.id)

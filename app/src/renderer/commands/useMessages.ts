@@ -1,3 +1,4 @@
+import { distinctMachines } from '../../shared/library'
 import { useEffect, useMemo, useState } from 'react'
 import { age, instanceName, type MachineIndex } from '../../shared/sidebar'
 import type { Bridge } from '../bridge'
@@ -15,7 +16,7 @@ interface Hit {
   snippet: string
 }
 interface Page { hits: Hit[], cursor?: string }
-type Result = Hit & { host: string, time: bigint }
+type Result = Hit & { host: string, machine?: string, time: bigint }
 interface Results {
   key: object
   hits: Result[]
@@ -37,11 +38,11 @@ export function metadata(hit: Hit, index: MachineIndex) {
     ? '来自 ' + (index.threads.get(hit.sender!)?.name || hit.sender)
     : t && instanceName(t.instance || t.harness, index.status)
   return [t?.name || hit.thread, hit.role === 'assistant' && who === t?.name ? '' : who, age({ activity: hit.at }, Date.now()),
-    t?.archived && '已归档', index.host && machineName(index)].filter(Boolean).join(' · ')
+    t?.archived && '已搞定', index.host && machineName(index)].filter(Boolean).join(' · ')
 }
 
 export function useMessages(bridge: Bridge, machines: MachineIndex[], query: string, scope?: Address) {
-  const sources = scope ? machines.filter(m => m.host === scope.host) : machines
+  const sources = scope ? machines.filter(m => m.host === scope.host) : distinctMachines(machines)
   const online = sources.filter(m => m.connection.state === 'online')
   // Index traffic changes the summaries, but must not restart the debounce.
   const hosts = JSON.stringify(online.map(m => [m.host, m.connection.machine?.id]))
@@ -80,7 +81,7 @@ export function useMessages(bridge: Bridge, machines: MachineIndex[], query: str
         const cursor = next.get(host)?.cursor
         bridge.command<Page>(host, 'search', { query, thread, cursor }, targets.get(host)).then(page => {
           if (!active) return
-          const batch = page.hits.map(hit => ({ ...hit, host, time: timestamp(hit.at) }))
+          const batch = page.hits.map(hit => ({ ...hit, host, machine: targets.get(host)?.machine, time: timestamp(hit.at) }))
           hits.push(...batch)
           hits.sort((a, b) => Number(b.time - a.time))
           if (page.cursor) next.set(host, { cursor: page.cursor, time: batch.at(-1)!.time })

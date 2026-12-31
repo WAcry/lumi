@@ -1,20 +1,22 @@
 import { due } from '../shared/reminders'
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Undo2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { PanelLeftOpen, Undo2 } from 'lucide-react'
 import { color, threadRef } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
 import { Reading } from './density'
 import { frameStyle, useReading } from './appearance'
 import { Zoom } from './Zoom'
 import { SettingsDialog } from './settings/SettingsDialog'
-import { ThreadTree } from './ThreadTree'
+import { Sidebar } from './library/Sidebar'
+import { ConversationMap } from './map/ConversationMap'
 import { Strip } from './strip/Strip'
-import { blank, insert, open, replace, restore, type Address } from './strip/layout'
+import { blank, insert, open, replace, same, type Address } from './strip/layout'
 import { useLayout, fitSidebar, sidebarWidth } from './strip/useLayout'
 import { ResizeHandle } from './strip/ResizeHandle'
 import type { Target } from './threadStore'
 import { CommandBar } from './commands/CommandBar'
-import type { Destination } from './composer/drafts'
+import type { ProjectRef } from '../shared/library'
+import type { Destination, Prefill } from './composer/drafts'
 
 // At higher zoom levels the sidebar floats over the conversation. Keep
 // the saved width and pinned state for when there is space again.
@@ -36,6 +38,7 @@ interface Props {
 }
 
 export function App({ store, mac }: Props) {
+  const library = useSyncExternalStore(store.library.subscribe, store.library.getSnapshot)
   const preferences = useSyncExternalStore(store.subscribe, store.getPreferences)
   const reading = useReading(preferences)
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
@@ -48,8 +51,11 @@ export function App({ store, mac }: Props) {
   const [settings, setSettings] = useState(false)
   const showSettings = () => { setPeek(false); setSettings(true) }
   const [target, setTarget] = useState<Navigation>()
-  const [prefill, setPrefill] = useState<{ text: string, done(): void }>()
-  const [destination, setDestination] = useState<Destination>()
+  const [prefill, setPrefill] = useState<Prefill>()
+  const { project } = library
+  const [starter, setStarter] = useState<{ scope?: string, where: Destination }>()
+  const destination = starter?.scope === project?.id ? starter?.where : undefined
+  const setDestination = useCallback((where: Destination) => setStarter({ scope: project?.id, where }), [project?.id])
   const [newColor, setNewColor] = useState('')
   const selected = layout.panes[layout.focused]
   const machine = machines.find(m => m.host === selected.host) ?? machines[0]
@@ -65,20 +71,28 @@ export function App({ store, mac }: Props) {
   const done = archive && owner?.threads.get(archive.thread)
   const notice = archive && done?.archived && done.triageVersion === archive.expected &&
     <div className="archive-undo" role="status">
-      <span title={done.name}>已归档 {done.name}</span>
+      <span title={done.name}>已搞定 {done.name}</span>
       <button onClick={() => store.archive(archive, false)}><Undo2 size={14} />撤销</button>
     </div>
 
   const online = machines[0].connection.state === 'online'
   useEffect(() => {
     if (!online || destination) return
-    store.drafts.open('').then(draft => {
-      setDestination(current => current ?? draft.data)
-    }, () => setError('读取新建线程设置失败'))
-  }, [store, online, destination])
+    let active = true
+    store.drafts.open('', undefined, project).then(draft => {
+      if (active) setStarter(current => current && current.scope === project?.id
+        ? current : { scope: project?.id, where: draft.data })
+    }, () => { if (active) setError('读取新建线程设置失败') })
+    return () => { active = false }
+  }, [store, online, destination, project])
 
-  function compose(text?: string, split = false) {
-    setPrefill(text ? { text, done: () => setPrefill(undefined) } : undefined)
+  function compose(text?: string, split = false, scope?: ProjectRef | null) {
+    const project = scope === undefined ? store.library.getSnapshot().project : scope ?? undefined
+    // An unsuccessful remote command may come back after a project switch.
+    if (scope !== undefined && project?.id !== store.library.getSnapshot().project?.id) {
+      store.library.update(prev => ({ ...prev, project }))
+    }
+    setPrefill(text ? { text, project, done: () => setPrefill(undefined) } : undefined)
     setLayout(current => split ? insert(current, current.focused + 1, blank) : open(current, blank))
     setTarget(undefined)
     setPeek(false)
@@ -103,15 +117,17 @@ export function App({ store, mac }: Props) {
       timer = window.setTimeout(() => setError(''), 4500)
     }
     function navigate(event: Event) {
-      const item = (event as CustomEvent<Navigation>).detail
-      const index = store.getSnapshot().find(machine => machine.host === item.host)
+      const target = (event as CustomEvent<Navigation>).detail
+      const index = store.getSnapshot().find(machine => machine.host === target.host)
+      if (!index || target.machine && target.machine !== index.connection.machine?.id) return
+      const item = { ...target, machine: index.connection.machine?.id }
       const thread = item.thread && index?.threads.get(item.thread)
       if (thread && index?.connection.state === 'online' && due(thread, Date.now())) {
         store.send({ ...threadRef(index, thread), op: 'thread.snooze', until: '' })
       }
       setLayout(current => {
         if (!item.replace) return open(current, item, item.newPane)
-        const i = current.panes.findIndex(p => p.host === item.host && p.thread === item.replace)
+        const i = current.panes.findIndex(p => same(p, { ...item, thread: item.replace! }))
         return i < 0 ? open(current, item, true) : replace(current, i, item)
       })
       setTarget(item.message || item.seq !== undefined || item.request ? item : undefined)
@@ -129,10 +145,6 @@ export function App({ store, mac }: Props) {
     }
   }, [])
 
-  if (layout.panes.some(p => !machines.some(m => m.host === p.host))) {
-    setLayout(restore(layout, machines.map(m => m.host)))
-    return null
-  }
   const style = {
     '--accent': accent, '--default-accent': fallback, '--width': width + 'px',
     ...frameStyle(preferences.frame, reading),
@@ -147,22 +159,11 @@ export function App({ store, mac }: Props) {
       }} onPointerLeave={() => clearTimeout(peekTimer.current)} />
       <button className="toggle reveal" aria-label="展开侧边栏" onClick={toggle}><PanelLeftOpen /></button>
     </>}
-    <aside aria-label="侧边栏" inert={!visible} onPointerLeave={() => { if (!resizing) setPeek(false) }}>
-      <header>
-        <button className="toggle" aria-label={collapsed && !narrow ? '固定侧边栏' : '折叠侧边栏'}
-          title={mac ? '⌘B' : 'Ctrl+B'} onClick={toggle}>
-          {collapsed && !narrow ? <PanelLeftOpen /> : <PanelLeftClose />}
-        </button>
-      </header>
-      <button className="search" onClick={() => window.dispatchEvent(new Event('lumi-search'))}>
-        <Search size={15} />搜索或新建…<kbd>{mac ? '⌘K' : 'Ctrl K'}</kbd>
-      </button>
-      <ThreadTree store={store} layout={layout} mac={mac} />
-      {visible && notice}
-      <footer>
-        <button aria-label="新建线程" title={'新建线程（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={() => compose()}><Plus size={18} /></button>
-        <button aria-label="设置" title={mac ? '⌘,' : 'Ctrl+,'} onClick={showSettings}><Settings /></button>
-      </footer>
+    <aside aria-label="侧边栏" inert={!visible} onPointerLeave={e => {
+      if (!resizing && !e.currentTarget.querySelector('dialog[open]')) setPeek(false)
+    }}>
+      <Sidebar store={store} machines={machines} layout={layout} mac={mac} collapsed={collapsed && !narrow}
+        toggle={toggle} settings={showSettings} compose={() => compose()} notice={visible && notice} />
       {!collapsed && <ResizeHandle className="resize" label="调整侧边栏宽度" min={sidebarWidth.min} max={limit}
         width={width} onDragging={setResizing} measure={() => delta => setWidth(Math.min(limit, fitSidebar(width + delta)))}
         reset={() => setWidth(sidebarWidth.initial)} />}
@@ -170,10 +171,11 @@ export function App({ store, mac }: Props) {
     {!visible && notice}
     <main>{state.loading ? <div className="card">正在读取布局…</div> :
       <Strip store={store} machines={machines} state={state} target={target}
-        newColor={newColor || fallback} onNewColor={setNewColor} prefill={prefill}
+        newColor={newColor || fallback} onNewColor={setNewColor} project={project} prefill={prefill}
         onDestination={setDestination} />}</main>
     <CommandBar store={store} machines={machines} mac={mac} layout={layout} setLayout={setLayout}
       compose={compose} toggle={toggle} destination={destination} settings={showSettings} />
+    <ConversationMap store={store} />
     <SettingsDialog store={store} machines={machines} mac={mac} open={settings} close={() => setSettings(false)} />
     {error && <div className="error" role="alert">{error}</div>}
   </div></Reading>

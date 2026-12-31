@@ -25,9 +25,9 @@ test('private lumid, renderer isolation, reconnect and resume', async t => {
   const id = cli('new', '-H', 'fake', 'before')
   const row = page.locator('[data-thread="' + id + '"]')
   await row.waitFor()
-  await page.locator('.thread[data-dim=false] .status[data-icon=""]').waitFor({ state: 'attached' })
+  await page.locator('.thread[data-dim=false] .status[data-icon=unread]').waitFor({ state: 'attached' })
   await page.evaluate(() => {
-    const tree = document.querySelector('.tree')
+    const tree = document.querySelector('aside')
     new MutationObserver(() => {
       if (tree.textContent.includes('重连中') && tree.querySelector('.thread[data-dim=true]')?.textContent.includes('状态未知')) window.sawDisconnect = true
     }).observe(tree, { subtree: true, childList: true, characterData: true })
@@ -46,7 +46,7 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   const f = await fixture(t, 30)
   const { page, errors, cli, seeded } = f
   const tree = page.getByRole('tree')
-  const group = page.locator('[data-kind=machine]')
+  const group = page.locator('[data-kind=recent]')
   const parent = page.locator('[data-kind=thread]').filter({ hasText: 'shipping-fix' })
   const request = page.locator('[data-kind=request]').filter({ hasText: 'migrate-db' })
   const keys = async (...list) => { for (const key of list) await page.keyboard.press(key) }

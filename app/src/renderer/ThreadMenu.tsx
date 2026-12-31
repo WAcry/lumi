@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Clock3, Columns2 } from 'lucide-react'
+import { Clock3, Columns2, FolderInput, ListChecks, PanelBottomClose, PictureInPicture2, Workflow } from 'lucide-react'
 import { threadRef, type MachineIndex } from '../shared/sidebar'
 import type { Summary } from '../shared/messages'
 import { canSnooze, localDateTime, reminderOptions, snoozed } from '../shared/reminders'
@@ -13,6 +13,9 @@ export interface MenuState {
   snooze?: boolean
   rowKey?: string
   beside?(): void
+  collect?(picture: boolean): void
+  organize?(): void
+  select?(): void
 }
 
 interface Props {
@@ -57,7 +60,8 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
     if (!panel.open) panel.showModal()
     function fit() {
       panel.style.left = Math.max(6, Math.min(menu.x, innerWidth - panel.offsetWidth - 6)) + 'px'
-      panel.style.top = Math.max(6, Math.min(menu.y, innerHeight - panel.offsetHeight - 6)) + 'px'
+      const top = (document.querySelector('.drag-region')?.clientHeight ?? 0) + 5
+      panel.style.top = Math.max(top, Math.min(menu.y, innerHeight - panel.offsetHeight - 6)) + 'px'
     }
     fit()
     const observer = new ResizeObserver(fit)
@@ -104,6 +108,20 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
       if ((e.target as Element).closest('button:not([aria-haspopup])')) dialog.current?.close()
     }}>
       {menu.beside && <button onClick={menu.beside}>在右侧打开<Columns2 size={14} /></button>}
+      {menu.collect
+        ? <>
+          <button onClick={() => menu.collect!(false)}>收纳到底部<PanelBottomClose size={15} /></button>
+          <button onClick={() => menu.collect!(true)} title="收纳窗格并跟进最新进展">画中画<PictureInPicture2 size={15} /></button>
+        </>
+        : <button onClick={() => window.dispatchEvent(new CustomEvent('lumi-preview', { detail: target }))}>
+          浮窗预览<PictureInPicture2 size={15} />
+        </button>}
+      <button onClick={() => window.dispatchEvent(new CustomEvent('lumi-map', { detail: target }))}>
+        Agent 地图<Workflow size={14} />
+      </button>
+      <hr />
+      {menu.organize && <button onClick={menu.organize}>移到任务组<FolderInput size={15} /></button>}
+      {menu.select && <button onClick={menu.select}>多选整理<ListChecks size={15} /></button>}
       <button disabled={offline} onClick={() => store.pin(target, !t.pinned)}>
         {t.pinned ? '取消置顶' : '置顶'}
       </button>
@@ -122,9 +140,9 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
         title={!canSnooze(t) ? '请先处理审批' : undefined} onClick={() => setPage('snooze')}>
         {later ? '调整提醒' : '稍后处理'}<Clock3 size={14} />
       </button>}
-      <button disabled={offline} title={t.archived ? '在 Lumi 中取消归档' : '在 Lumi 中归档'}
+      <button disabled={offline} title={t.archived ? '恢复到会话列表' : '在 Lumi 中归档'}
         onClick={() => store.archive(target, !t.archived)}>
-        {t.archived ? '取消归档' : '归档'}
+        {t.archived ? '恢复' : '搞定'}
       </button>
     </div>}
   </dialog>

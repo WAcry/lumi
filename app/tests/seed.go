@@ -62,7 +62,7 @@ func main() {
 				t.Root, t.Depth = t.Parent, 1
 			}
 		}
-		if mode == "columns" && i < len(columns) {
+		if (mode == "columns" || mode == "library") && i < len(columns) {
 			sample := columns[i]
 			t.Name, t.Turn = sample.name, 1
 			t.Activity = start.Add(time.Duration(55-i) * time.Minute)
@@ -81,6 +81,9 @@ func main() {
 				}
 				events = append(events, ledger.Record{Topic: topic, Data: ledger.JSON(ev)})
 			}
+		}
+		if mode == "library" {
+			seedProject(&t, i, start, threads)
 		}
 		if relations && i == 0 {
 			t.Turn = 1
@@ -112,7 +115,7 @@ func main() {
 				})})
 			}
 		}
-		if i == 6 || i == 12 {
+		if (i == 6 || i == 12) && mode != "library" {
 			t.State = ledger.Stopped
 		}
 		threads = append(threads, t)
@@ -120,8 +123,57 @@ func main() {
 	if err := db.Commit(ledger.State{}, ledger.State{}, threads, events, "", nil); err != nil {
 		panic(err)
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(threads[:min(5, len(threads))]); err != nil {
+	limit := 5
+	if mode == "library" {
+		limit = 18
+	}
+	threads = threads[:min(limit, len(threads))]
+	if err := json.NewEncoder(os.Stdout).Encode(threads); err != nil {
 		panic(err)
+	}
+}
+
+// Similar directory names and a mix of branches, recents, and old projects
+// keep tests from relying on the display name or on the order of the index.
+func seedProject(t *ledger.Thread, i int, start time.Time, previous []ledger.Thread) {
+	projects := []struct{ dir, name string }{
+		{"commerce/storefront", "免运费规则"},
+		{"commerce/storefront", "结算页改动"},
+		{"commerce/storefront", "发布前验证"},
+		{"lumi", "窄屏下的对话布局"},
+		{"lumi", "跨机器搜索"},
+		{"commerce/storefront", "优惠券叠加顺序"},
+		{"lumi", "恢复上次工作现场"},
+		{"lumi", "图标和快捷键"},
+		{"commerce/storefront", "运费说明文案"},
+		{"lumi", "处理超长回复"},
+		{"docs/storefront", "使用指南"},
+		{"design-system", "深色模式配色"},
+		{"design-system", "字号和间距"},
+		{"commerce/storefront", "购物车金额核对"},
+		{"lumi", "远程目录补全"},
+		{"docs/storefront", "迁移常见问题"},
+		{"design-system", "组件库发布说明"},
+		{"lumi", "清理旧构建"},
+	}
+	if i < len(projects) {
+		t.Cwd = filepath.Join("/work", projects[i].dir)
+		t.Name = projects[i].name
+	} else {
+		t.Cwd = filepath.Join("/work", fmt.Sprintf("project-%04d", i))
+	}
+	if i < len(columns) {
+		t.ReplyAt = t.Activity
+	} else {
+		t.Activity = start.Add(time.Hour - time.Duration(i*i%3600)*time.Minute)
+	}
+	t.Created = t.Activity.Add(-time.Hour)
+	t.Pinned = i == 5
+	switch i {
+	case 1, 2:
+		t.Fork = &ledger.Fork{Mode: "branch", Source: previous[0].ID}
+	case 17:
+		t.Archived, t.ArchiveChangedAt = true, t.Activity
 	}
 }
 

@@ -97,7 +97,7 @@ export function MachineSettings({ store, index, status }: { store: IndexStore, i
             {config?.instances.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
           </select>
         </Row>
-        <Row label="自动归档" description="空闲线程自动移入归档。打开、置顶或等你处理的线程会保留。" error={errors.archive}>
+        <Row label="自动归档" description="空闲会话自动移入“已搞定”。打开、收纳、置顶和待处理的会话会保留。" error={errors.archive}>
           <select aria-label="自动归档" value={archive} onChange={e => save('archive', { archiveAfterDays: +e.target.value })}>
             {options(days, archive, n => '空闲 ' + n + ' 天后')}
           </select>

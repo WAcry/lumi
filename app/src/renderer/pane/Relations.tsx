@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { ChevronDown, Columns2, GitFork, MessageSquarePlus, PanelLeftOpen, Search, Workflow } from 'lucide-react'
+import { ChevronDown, Columns2, GitFork, Map, MessageSquarePlus, PanelLeftOpen, PictureInPicture2, Search, Workflow } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
 import { color, harnessName, related, status, threadRef, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -51,6 +51,10 @@ function Connections({ thread, index, menu, close, store }: Props & {
     const label = t.name || t.id
     const detail = [role, model(t)].filter(Boolean).join(' · ')
     const accent = color(t, index.status)
+    function preview() {
+      close()
+      window.dispatchEvent(new CustomEvent('lumi-preview', { detail: threadRef(index, t) }))
+    }
     function navigate(beside: boolean) {
       close()
       openThread(host, t.id, beside, t.id === thread.forkedFrom ? { seq: thread.forkSeq ?? 0 } : undefined)
@@ -67,12 +71,14 @@ function Connections({ thread, index, menu, close, store }: Props & {
           dragThread(e.dataTransfer, store, host, t.id, label, accent)
         }}
         onDragEnd={close}
-        onClick={e => navigate(e.ctrlKey || e.metaKey)}
+        onClick={e => e.shiftKey ? preview() : navigate(e.ctrlKey || e.metaKey)}
         onAuxClick={e => { if (e.button === 1) navigate(true) }}>
         <span className="dot" style={{ backgroundColor: accent }} />
         <span className="relation-name">{label}<small>{detail}</small></span>
-        <small data-icon={current.icon}>{t.archived ? '已归档' : current.text}</small>
+        <small data-icon={current.icon}>{t.archived ? '已搞定' : current.text}</small>
       </button>
+      <button className="relation-preview" aria-label={'预览 ' + label} title="浮窗预览 · Shift + 点击"
+        onClick={preview}><PictureInPicture2 size={14} /></button>
       <button className="relation-beside" aria-label={'并排打开 ' + label} title="并排打开"
         onClick={() => navigate(true)}><Columns2 size={14} /></button>
     </div>
@@ -80,6 +86,10 @@ function Connections({ thread, index, menu, close, store }: Props & {
   return <>
     <div className="relations-top">
       <span>会话关系</span>
+      <button aria-label="Agent 地图" title="Agent 地图" onClick={() => {
+        close()
+        window.dispatchEvent(new CustomEvent('lumi-map', { detail: { host, machine: connection.machine?.id, thread: thread.id } }))
+      }}><Map size={14} />地图</button>
       {!thread.nativeAgent && <>
         <button title="从上个完整回合分叉" disabled={!online || !thread.canFork}
           onClick={() => { close(); void store.fork(threadRef(index, thread)) }}><GitFork size={14} />分叉</button>

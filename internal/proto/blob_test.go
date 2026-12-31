@@ -98,6 +98,11 @@ func TestBinaryUploadAndExpiration(t *testing.T) {
 	must(t, c.Call("prefs.put", map[string]any{"key": "composer.uploads", "value": map[string]any{"parts": draftParts}}, nil))
 	check(8*24*time.Hour, draft, true)
 	must(t, c.Call("prefs.put", map[string]any{"key": "composer.uploads", "value": map[string]any{"parts": []core.Part{}}}, nil))
+	for _, key := range []string{"composer.new:project1", "composer.uploads:project2"} {
+		must(t, c.Call("prefs.put", map[string]any{"key": key, "value": map[string]any{"parts": draftParts}}, nil))
+		check(8*24*time.Hour, draft, true)
+		must(t, c.Call("prefs.put", map[string]any{"key": key, "value": map[string]any{"parts": []core.Part{}}}, nil))
+	}
 	check(8*24*time.Hour, draft, false)
 	session.Emit(core.Event{Kind: core.EvInput, Markers: again.Markers, Origin: core.OriginUser})
 	session.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})

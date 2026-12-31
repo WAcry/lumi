@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type RefObject } from 'react'
 import type { IndexStore } from '../indexStore'
 import { dropped, source, threadMime } from './drag'
-import { place, type Layout, type Side } from './layout'
+import { place, same, type Layout, type Side } from './layout'
 
 interface Hint { card: number, side: Side, swap: boolean }
 
@@ -33,7 +33,7 @@ function destination(box: HTMLElement, node: Element | null, x: number): Hint | 
 }
 
 export function useDrop(strip: RefObject<HTMLDivElement | null>, store: IndexStore,
-  update: (change: (layout: Layout) => Layout) => void) {
+  update: (change: (layout: Layout) => Layout) => void, stowed: Layout['stowed']) {
   const [hint, setHint] = useState<ReturnType<typeof destination>>()
   const frame = useRef(0)
 
@@ -61,6 +61,9 @@ export function useDrop(strip: RefObject<HTMLDivElement | null>, store: IndexSto
       : (Math.min(0, x - left - 48) + Math.max(0, x - right + 48)) / 3
     const show = (node: Element | null) => {
       const next = thread ? destination(box, node, x) : undefined
+      if (next?.side === 'center' && source && stowed?.some(p => same(p, source!))) {
+        next.swap = !!box.children[next.card].querySelector('.pane[data-thread]')
+      }
       setHint(old => old?.card === next?.card && old?.side === next?.side && old?.swap === next?.swap ? old : next)
     }
     show(e.target as Element)
