@@ -38,8 +38,15 @@ func (s *Server) requestPage(key string, offset int) (RequestPage, error) {
 		if offset < 0 || offset > len(q.Detail) || offset > 0 && (offset == len(q.Detail) || !utf8.RuneStart(q.Detail[offset])) {
 			return RequestPage{}, errors.New("invalid request offset")
 		}
-		end := prefixLen(q.Detail, min(len(q.Detail), offset+pageLimit/6))
+		// The title, options and other fields travel on every page.
+		// Reserve up to six bytes per detail byte for JSON escaping.
 		page := RequestPage{Request: q}
+		page.Request.Detail = ""
+		room := (pageLimit - len(ledger.JSON(page))) / 6
+		if room < utf8.UTFMax {
+			return RequestPage{}, errors.New("request metadata exceeds the frame limit")
+		}
+		end := prefixLen(q.Detail, min(len(q.Detail), offset+room))
 		page.Request.Detail = q.Detail[offset:end]
 		if end < len(q.Detail) {
 			page.Next = end

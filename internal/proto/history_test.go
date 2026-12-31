@@ -331,8 +331,8 @@ func TestAroundQuestionAndFork(t *testing.T) {
 func TestLiveApprovalPages(t *testing.T) {
 	s, start := sessions(t)
 	sess := start()
-	detail := strings.Repeat("<界>", 230000) + "完整命令"
-	q := core.Request{ID: "very/long", Kind: core.RequestPermission, Title: "Review", Detail: detail}
+	detail := strings.Repeat("<", pageLimit/6+3) + strings.Repeat("<界>", 230000) + "完整命令"
+	q := core.Request{ID: "very/long", Kind: core.RequestPermission, Title: strings.Repeat("<", 240), Detail: detail}
 	sess.Emit(core.Event{Kind: core.EvRequest, Request: &q})
 	waitFor(t, func() bool { return len(s.Bus.Index().Inbox) > 0 })
 	preview := s.Bus.Index().Inbox[0]
@@ -365,7 +365,7 @@ func TestLiveApprovalPages(t *testing.T) {
 	if full.ID != key || full.Title != q.Title || full.Detail != detail {
 		t.Fatal("CLI did not receive the full request")
 	}
-	for _, offset := range []int{-1, 2, len(detail) + 1} {
+	for _, offset := range []int{-1, strings.Index(detail, "界") + 1, len(detail) + 1} {
 		if c.Call("request.read", CommandArgs{Request: key, Offset: offset}, nil) == nil {
 			t.Fatal("invalid offset", offset)
 		}

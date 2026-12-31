@@ -372,6 +372,19 @@ func TestSideChatsAndRevisions(t *testing.T) {
 	})
 }
 
+// Read the same locked snapshot the desktop receives. Pending deliveries
+// can refresh the index on a timer even between two synchronous commands.
+func (r *rig) summary(id ID) Summary {
+	r.Helper()
+	for _, item := range r.Index().Threads {
+		if item.ID == id {
+			return item
+		}
+	}
+	r.Fatal("no summary for ", id)
+	return Summary{}
+}
+
 func TestRevisionPreservesRelationships(t *testing.T) {
 	run(t, func(r *rig) {
 		parent, s, _ := r.begin(User)
@@ -384,14 +397,14 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 			if _, err := r.Fork(owner, point.Through, "rollback", ""); err == nil {
 				r.Fatal("archived a thread with a live assignment")
 			}
-			if describe(r.state, r.state.Threads[owner]).CanRevise {
+			if r.summary(owner).CanRevise {
 				r.Fatal("offered revision of a live assignment")
 			}
 		}
 		r.reply(id, parent, task, "report")
 		last, err := r.db.ForkAt(parent, 0)
 		check(r.T, err)
-		if _, err := r.Fork(parent, last.Through, "rollback", ""); err == nil || describe(r.state, r.state.Threads[parent]).CanRevise {
+		if _, err := r.Fork(parent, last.Through, "rollback", ""); err == nil || r.summary(parent).CanRevise {
 			r.Fatal("allowed revision before a queued reply arrived")
 		}
 		time.Sleep(debounce)
@@ -445,13 +458,13 @@ func TestRevisionRequiresNativeAgentsToFinish(t *testing.T) {
 		point, err := r.db.ForkAt(p, 0)
 		check(r.T, err)
 		for _, agent := range []*core.Agent{a, b} {
-			if _, err := r.Fork(p, point.Through, "rollback", ""); err == nil || describe(r.state, r.state.Threads[p]).CanRevise {
+			if _, err := r.Fork(p, point.Through, "rollback", ""); err == nil || r.summary(p).CanRevise {
 				r.Fatal("revised while agent active")
 			}
 			s.Emit(core.Event{Kind: core.EvTurnCompleted, Agent: agent, Outcome: core.OutcomeDone})
 			synctest.Wait()
 		}
-		if !describe(r.state, r.state.Threads[p]).CanRevise {
+		if !r.summary(p).CanRevise {
 			r.Fatal("agent did not unblock revision")
 		}
 		_, err = r.Fork(p, point.Through, "rollback", "")

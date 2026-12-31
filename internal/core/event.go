@@ -84,7 +84,8 @@ type Agent struct {
 // Text deltas and background notices are transient. The bus adds Parts to
 // user input before storage. The protocol truncates oversized events on the wire.
 type Event struct {
-	Agent *Agent `json:"-"` // routes this event to a native transcript
+	Agent     *Agent `json:"-"` // routes this event to a native transcript
+	AgentFrom string `json:"-"` // native sender of an input, resolved by the owner
 	// Set on successful turn completions. A provider may change session
 	// ids later, so record the session alongside the inclusive boundary.
 	ForkPoint   string `json:"forkPoint,omitempty"`

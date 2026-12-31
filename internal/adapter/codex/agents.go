@@ -11,25 +11,47 @@ import (
 	"github.com/WAcry/lumi/internal/core"
 )
 
-type childTurn struct {
-	id     string // empty until turn/started, retained after completion
-	active bool
-	agent  core.Agent
-	prompt string
-	sent   bool
-	path   string
+type agentInput struct {
+	sender, text string
 }
 
-func (c *childTurn) sendPrompt(s *session) {
+type childTurn struct {
+	id        string // empty until turn/started, retained after completion
+	active    bool
+	agent     core.Agent
+	path      string
+	hasTask   bool
+	projected []string // one matching native userMessage per input, within this turn
+	pending   []agentInput
+}
+
+func (c *childTurn) input(s *session, m agentInput) {
 	info := c.agent
-	s.emit(core.Event{Agent: &info, Kind: core.EvInput, TurnID: c.id, Text: c.prompt})
-	c.sent = true
+	s.emit(core.Event{Agent: &info, AgentFrom: m.sender, Kind: core.EvInput, TurnID: c.id, Text: m.text})
+	c.projected = append(c.projected, m.text)
+}
+
+// A follow-up to an idle agent can precede its next turn/started. Don't
+// attach it to the previous turn, or mark queued messages as running work.
+func (c *childTurn) accept(s *session, m agentInput, spawn bool) bool {
+	if m.text == "" || spawn && c.hasTask {
+		return false
+	}
+	if spawn {
+		c.hasTask = true
+	}
+	if c.id == "" || !spawn && !c.active {
+		c.pending = append(c.pending, m)
+		return false
+	}
+	c.input(s, m)
+	return true
 }
 
 // A native spawn and the child's first turn travel independently. Merge
 // late metadata without restarting the child or repeating its first input.
 func (s *session) observeChild(parent string, it item, done bool) {
-	register := func(id string, spawn bool) {
+	register := func(id string, spawn, message bool) {
 		if id == "" || id == s.NativeID() {
 			return
 		}
@@ -48,21 +70,20 @@ func (s *session) observeChild(parent string, it item, done bool) {
 		if it.ReasoningEffort != "" {
 			c.agent.Effort = it.ReasoningEffort
 		}
-		if spawn && !c.sent && c.prompt == "" {
-			c.prompt = it.Prompt
-			if c.prompt == "" && it.Type == "subAgentActivity" && it.ID != "" {
+		var text string
+		if spawn && !c.hasTask || message {
+			text = it.Prompt
+			if text == "" && it.Type == "subAgentActivity" && it.ID != "" {
 				if parent == s.NativeID() {
-					c.prompt = spawnPrompt(s.path, it.ID)
+					text = agentPrompt(s.path, it.ID, spawn)
 				} else if path := s.children[parent].path; path != "" {
-					c.prompt = spawnPrompt(path, it.ID)
-				} else if !done {
-					go s.nestedPrompt(parent, id, it.ID)
+					text = agentPrompt(path, it.ID, spawn)
+				} else if done {
+					go s.nestedPrompt(parent, id, it.ID, spawn)
 				}
 			}
 		}
-		if c.id != "" && c.prompt != "" && !c.sent {
-			c.sendPrompt(s)
-		} else if c.agent != old && (c.id != "" || c.active) {
+		if !c.accept(s, agentInput{parent, text}, spawn) && c.agent != old && (c.id != "" || c.active) {
 			info := c.agent
 			s.emit(core.Event{Kind: core.EvAgentInfo, Agent: &info})
 		}
@@ -74,21 +95,22 @@ func (s *session) observeChild(parent string, it item, done bool) {
 	switch it.Type {
 	case "subAgentActivity":
 		if it.Kind == "interacted" || it.Kind == "started" {
-			register(it.AgentThreadID, it.Kind == "started")
+			register(it.AgentThreadID, it.Kind == "started", done && it.Kind == "interacted")
 		}
 	case "collabAgentToolCall":
-		if done && (it.Tool == "spawnAgent" || it.Tool == "resumeAgent") {
+		message := it.Tool == "sendInput" || it.Tool == "sendMessage" || it.Tool == "followupTask"
+		if done && it.Status != "failed" && (it.Tool == "spawnAgent" || it.Tool == "resumeAgent" || message) {
 			for _, id := range it.ReceiverThreadIDs {
-				register(id, it.Tool == "spawnAgent")
+				register(id, it.Tool == "spawnAgent", message)
 			}
 		}
 	}
 }
 
-// V2 omits the assignment from both userMessage and subAgentActivity.
-// The activity id is the parent's spawn_agent call id. Only inspect a
-// bounded tail of that parent's own rollout at spawn time.
-func spawnPrompt(path, id string) string {
+// V2 omits agent messages from both userMessage and subAgentActivity.
+// The activity id is the sender's tool call id. Only inspect a bounded
+// tail of that sender's own rollout at dispatch.
+func agentPrompt(path, id string, spawn bool) string {
 	if path == "" || id == "" {
 		return ""
 	}
@@ -111,7 +133,7 @@ func spawnPrompt(path, id string) string {
 			i := bytes.LastIndexByte(buf, '\n') + 1
 			line := buf[i:]
 			buf = buf[:max(0, i-1)]
-			if !bytes.Contains(line, []byte("spawn_agent")) {
+			if !bytes.Contains(line, []byte("function_call")) {
 				continue
 			}
 			var record struct {
@@ -121,8 +143,12 @@ func spawnPrompt(path, id string) string {
 					CallID                string `json:"call_id"`
 				}
 			}
-			if json.Unmarshal(line, &record) != nil || record.Type != "response_item" || record.Payload.Type != "function_call" || record.Payload.Name != "spawn_agent" || record.Payload.CallID != id {
+			if json.Unmarshal(line, &record) != nil || record.Type != "response_item" || record.Payload.Type != "function_call" || record.Payload.CallID != id {
 				continue
+			}
+			name := record.Payload.Name
+			if spawn && name != "spawn_agent" || !spawn && name != "followup_task" && name != "send_message" {
+				return ""
 			}
 			var args struct{ Message string }
 			if json.Unmarshal([]byte(record.Payload.Arguments), &args) == nil {
@@ -138,7 +164,7 @@ func spawnPrompt(path, id string) string {
 
 // Only the owner has a path from thread/start. A nested dispatch needs
 // one metadata lookup for its parent. Run it outside packet dispatch.
-func (s *session) nestedPrompt(parent, id, call string) {
+func (s *session) nestedPrompt(parent, id, call string, spawn bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = s.do(ctx, func(p *process) error {
@@ -154,11 +180,8 @@ func (s *session) nestedPrompt(parent, id, call string) {
 			sender.path = r.Thread.Path
 			s.children[parent] = sender
 		}
-		if c, ok := s.children[id]; ok && !c.sent {
-			c.prompt = spawnPrompt(sender.path, call)
-			if c.prompt != "" && c.id != "" {
-				c.sendPrompt(s)
-			}
+		if c, ok := s.children[id]; ok {
+			c.accept(s, agentInput{parent, agentPrompt(sender.path, call, spawn)}, spawn)
 			s.children[id] = c
 		}
 		return nil

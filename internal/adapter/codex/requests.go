@@ -86,6 +86,15 @@ func (s *session) autoApprove(r *request) bool {
 	}
 }
 
+// The title travels with every page. Keep original text in the detail
+// even when a command or an MCP prompt exceeds a whole protocol frame.
+func approvalTitle(text string) string {
+	if len(text) > 240 {
+		return oneLine(strings.ToValidUTF8(text[:240], "")) + "…"
+	}
+	return oneLine(text)
+}
+
 func (r *request) prompt() *core.Request {
 	q := &core.Request{Kind: core.RequestPermission, Detail: r.Reason}
 	switch r.method {
@@ -101,8 +110,11 @@ func (r *request) prompt() *core.Request {
 		if command == "" {
 			command = string(r.NetworkApprovalContext)
 		}
-		q.Tool, q.Title = "commandExecution", "Shell: "+oneLine(command)
-		q.Detail = strings.TrimSpace(strings.Join([]string{r.Reason, r.Cwd, command}, "\n"))
+		q.Tool, q.Title = "commandExecution", "Shell: "+approvalTitle(command)
+		q.Detail = command
+		if context := strings.TrimSpace(r.Reason + "\n" + r.Cwd); context != "" {
+			q.Detail = context + "\n" + command
+		}
 	case fileApproval, "applyPatchApproval":
 		q.Tool, q.Title = "fileChange", "Allow file changes"
 		q.Detail = strings.TrimSpace(strings.Join([]string{r.Reason, r.GrantRoot, string(r.FileChanges)}, "\n"))
@@ -117,8 +129,11 @@ func (r *request) prompt() *core.Request {
 			})
 		}
 	case elicitation:
-		q.Tool, q.Title = r.ServerName, oneLine(r.Message)
+		q.Tool, q.Title = r.ServerName, approvalTitle(r.Message)
 		q.Detail = strings.TrimSpace(r.URL + "\n" + string(r.RequestedSchema))
+		if q.Title != r.Message {
+			q.Detail = r.Message + "\n" + q.Detail
+		}
 	default:
 		return nil
 	}

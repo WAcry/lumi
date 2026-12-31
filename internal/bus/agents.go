@@ -52,7 +52,11 @@ func (c *change) agentEvent(owner ID, l *live, e core.Event) {
 		}
 	case core.EvInput:
 		e.Origin = core.OriginAgent
-		e.Delivered = []core.Delivered{{From: owner, Kind: "task", Text: e.Text}}
+		sender := l.agents[e.AgentFrom]
+		if sender == "" {
+			sender = owner
+		}
+		e.Delivered = []core.Delivered{{From: sender, Kind: "task", Text: e.Text}}
 	}
 	if running := t.State == ledger.Running; running != wasRunning {
 		parent := c.thread(owner)

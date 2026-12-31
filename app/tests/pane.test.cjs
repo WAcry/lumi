@@ -312,3 +312,23 @@ test('the beginning of a branch is the end of its inherited prefix', async t => 
   assert.deepEqual(next.rows.map(row => row.seq), [4, 5, 6])
   h.stop()
 })
+
+test('a reply to an old message skips unrelated pending cards and seeks the original batch', async t => {
+  let calls = 0
+  const h = harness(t, async (host, op, args) => {
+    assert.equal(op, 'thread.around')
+    assert.equal(args.message, 'task')
+    calls++
+    return { first: 10, seq: 10, anchor: 10, events: [{ kind: 'input', origin: 'agent', delivered: [
+      { from: 'parent', id: 'other', text: 'another' },
+      { from: 'parent', id: 'task', text: 'original' },
+    ] }] }
+  })
+  h.snapshot(1001, { kind: 'request', request: { id: 'pending', kind: 'permission', title: 'Allow?' } })
+  await h.store.navigate({ message: 'task' })
+  const view = h.flush()
+  assert.equal(calls, 1)
+  assert.equal(view.position.id, 'task')
+  assert.equal(view.historical, true)
+  h.stop()
+})

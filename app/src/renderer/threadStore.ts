@@ -474,6 +474,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           const match = history.rows.find(row => row.id === message && row.seq > offset)
           if (match) return match
         }
+        if (anchor === undefined) return
         return history.rows.find(row => row.kind === 'request' && row.resolutionSeq === anchor ||
           row.seq === anchor && (row.kind === 'user' || row.kind === 'text' || row.kind === 'turn' ||
             row.kind === 'agent' || row.kind === 'sent' || row.kind === 'request'))

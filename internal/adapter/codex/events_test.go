@@ -508,10 +508,10 @@ func TestSpawnPromptFromMatchingCall(t *testing.T) {
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := spawnPrompt(path, "yes"); got != "the actual task" {
+	if got := agentPrompt(path, "yes", true); got != "the actual task" {
 		t.Fatal(got)
 	}
-	if got := spawnPrompt(path, "absent"); got != "" {
+	if got := agentPrompt(path, "absent", true); got != "" {
 		t.Fatal(got)
 	}
 }
@@ -527,4 +527,56 @@ func TestChildAsyncQuestionBelongsToOwner(t *testing.T) {
 	if e := next(t, s, core.EvMessage); e.Agent.ID != "worker" || e.Text != "Ship?" {
 		t.Fatal(e)
 	}
+}
+
+func TestVeryLongApprovalPreview(t *testing.T) {
+	command := "printf " + strings.Repeat("界<&", 180000) + "   "
+	raw, _ := json.Marshal(command)
+	q := (&request{method: commandApproval, Command: raw, Cwd: "/workspace", Reason: "Run checks"}).prompt()
+	if len(q.Title) > 256 || !utf8.ValidString(q.Title) || !strings.Contains(q.Title, "printf") || !strings.HasSuffix(q.Detail, command) {
+		t.Fatalf("command title=%d bytes, detail=%d bytes", len(q.Title), len(q.Detail))
+	}
+	message := strings.Repeat("Note　", 200000) + "end"
+	q = (&request{method: elicitation, Message: message, ServerName: "demo", URL: "https://example.org"}).prompt()
+	if len(q.Title) > 256 || !utf8.ValidString(q.Title) || !strings.Contains(q.Detail, message) || !strings.Contains(q.Detail, "https://example.org") {
+		t.Fatalf("elicitation title=%d bytes, detail=%d bytes", len(q.Title), len(q.Detail))
+	}
+}
+
+func TestNativeFollowupsBeforeAndDuringTurn(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"root"}`)
+	next(t, s, core.EvTurnStarted)
+	s.children["agent"] = childTurn{id: "previous", agent: core.Agent{ID: "agent"}, hasTask: true}
+	send := func(id string) {
+		feed(s, "item/completed", fmt.Sprintf(`"item":{"type":"collabAgentToolCall","tool":"sendInput","id":%q,"receiverThreadIds":["agent"],"prompt":"same"}`, id))
+		next(t, s, core.EvToolCompleted)
+	}
+	send("one")
+	send("two")
+	if s.Busy() || len(s.events) != 0 {
+		t.Fatal("an idle agent received a message in the previous turn")
+	}
+	feedThread(s, "agent", "turn/started", `"turn":{"id":"current"}`)
+	next(t, s, core.EvTurnStarted)
+	for range 2 {
+		if e := next(t, s, core.EvInput); e.TurnID != "current" || e.Text != "same" || e.AgentFrom != "s" {
+			t.Fatal(e)
+		}
+	}
+	for range 2 {
+		feedThread(s, "agent", "item/completed", `"item":{"type":"userMessage","content":[{"type":"text","text":"same"}]}`)
+	}
+	if len(s.events) != 0 {
+		t.Fatal("repeated userMessage echo")
+	}
+	feedThread(s, "agent", "item/completed", `"item":{"type":"userMessage","content":[{"type":"text","text":"same"}]}`)
+	if e := next(t, s, core.EvInput); e.AgentFrom != "" || e.Text != "same" {
+		t.Fatal(e)
+	}
+	feed(s, "item/completed", `"item":{"type":"collabAgentToolCall","id":"three","tool":"sendInput","receiverThreadIds":["agent"],"prompt":"extra"}`)
+	if e := next(t, s, core.EvInput); e.AgentFrom != "s" || e.TurnID != "current" || e.Text != "extra" {
+		t.Fatal(e)
+	}
+	next(t, s, core.EvToolCompleted)
 }

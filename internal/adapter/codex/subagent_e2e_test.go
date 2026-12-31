@@ -349,3 +349,94 @@ func TestCLIStopTwoChildren(t *testing.T) {
 		t.Fatal("sibling lost the app-server", err)
 	}
 }
+
+// A nested V2 agent's assignment lives on its immediate parent's rollout.
+// The follow-up arrives in the existing worker rather than a third transcript.
+func TestCLINestedAgentHistory(t *testing.T) {
+	spec, _ := responsesServer(t, func(n int, body string) object {
+		var req struct {
+			Input []struct {
+				CallID  string `json:"call_id"`
+				Content json.RawMessage
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil || len(req.Input) == 0 {
+			t.Errorf("missing input: %v", err)
+			return nil
+		}
+		last := req.Input[len(req.Input)-1]
+		prompt := string(last.Content)
+		text := "OWNER_RESULT"
+		spawn := func(name, task string) object {
+			return object{"type": "function_call", "call_id": name, "namespace": "agents", "name": "spawn_agent",
+				"arguments": fmt.Sprintf(`{"fork_turns":"none","task_name":%q,"message":%q}`, name, task)}
+		}
+		switch {
+		case n == 1:
+			return spawn("worker", "CHECK_PACKET")
+		case strings.Contains(prompt, "CHECK_PACKET"):
+			return spawn("verifier", "READ_PROOF")
+		case strings.Contains(prompt, "READ_PROOF"):
+			text = "PROOF_OK"
+		case last.CallID == "verifier":
+			text = "WORKER_RESULT"
+		case strings.Contains(prompt, "SECOND_REVIEW"):
+			return object{"type": "function_call", "call_id": "again", "namespace": "agents", "name": "followup_task",
+				"arguments": `{"target":"worker","message":"VERIFY_FOLLOWUP"}`}
+		case strings.Contains(prompt, "VERIFY_FOLLOWUP"):
+			text = "FOLLOWUP_RESULT"
+		}
+		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": text}}}
+	})
+	spec.Instance.Args = append(spec.Instance.Args, "features.multi_agent_v2.enabled=true", `features.multi_agent_v2.tool_namespace="agents"`, "features.multi_agent_v2.max_concurrent_threads_per_session=33", "agents.max_depth=3")
+	r := adaptertest.Start(t, New(), spec, "BEGIN_REVIEW")
+	check := func(turn int) {
+		t.Helper()
+		r.Wait(func(th bus.Thread) bool {
+			if th.State != ledger.Idle || th.Turn != turn || th.ActiveAgents != 0 {
+				return false
+			}
+			turns := 0
+			for _, agent := range r.Index().Threads {
+				if agent.NativeAgent && agent.Parent == r.ID && agent.State == ledger.Idle {
+					turns += agent.Turn
+				}
+			}
+			return turns >= turn+1
+		})
+		ids := map[string]core.ThreadID{}
+		for _, agent := range r.Index().Threads {
+			if agent.NativeAgent {
+				if ids[agent.Name] != "" || agent.Parent != r.ID {
+					t.Fatalf("unexpected agent %+v", agent)
+				}
+				ids[agent.Name] = agent.ID
+			}
+		}
+		worker, verifier := ids["worker"], ids["worker/verifier"]
+		if len(ids) != 2 || worker == "" || verifier == "" {
+			t.Fatal(ids)
+		}
+		verify := func(id, from core.ThreadID, task, answer string) {
+			t.Helper()
+			body, err := r.Read(bus.Read{Thread: id, Limit: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected := fmt.Sprintf("From %s: %s", from, task)
+			if strings.Count(body, task) != 1 || strings.Count(body, answer) != 1 || !strings.Contains(body, expected) ||
+				strings.Index(body, expected) > strings.Index(body, answer) || strings.Count(body, "From ") != 1 {
+				t.Fatalf("expected %q then %q in last turn: %s", expected, answer, body)
+			}
+		}
+		verify(verifier, worker, "READ_PROOF", "PROOF_OK")
+		if turn == 1 {
+			verify(worker, r.ID, "CHECK_PACKET", "WORKER_RESULT")
+		} else {
+			verify(worker, r.ID, "VERIFY_FOLLOWUP", "FOLLOWUP_RESULT")
+		}
+	}
+	check(1)
+	r.Say("SECOND_REVIEW")
+	check(2)
+}

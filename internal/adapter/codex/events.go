@@ -178,14 +178,12 @@ func (s *session) childEvent(method string, n notification) {
 	agent.ID = id
 	switch method {
 	case "turn/started":
-		if child.id != "" && child.id != n.Turn.ID {
-			child.prompt = ""
-		}
 		child.id, child.active, child.agent = n.Turn.ID, true, agent
 		s.emit(core.Event{Agent: &agent, Kind: core.EvTurnStarted, TurnID: child.id})
-		if child.prompt != "" && !child.sent {
-			child.sendPrompt(s)
+		for _, m := range child.pending {
+			child.input(s, m)
 		}
+		child.pending = nil
 		s.children[id] = child
 		s.childChanged()
 	case "item/started", "item/completed":
@@ -193,10 +191,15 @@ func (s *session) childEvent(method string, n notification) {
 		e := core.Event{Agent: &agent, TurnID: n.TurnID, ItemID: it.ID}
 		if done && it.Type == "userMessage" {
 			text := it.inputText()
-			if text == "" || child.sent && child.prompt == text {
+			if text == "" {
 				return
 			}
-			child.sent = true
+			child.hasTask = true
+			if i := slices.Index(child.projected, text); i >= 0 {
+				child.projected = slices.Delete(child.projected, i, i+1)
+				s.children[id] = child
+				return
+			}
 			s.children[id] = child
 			e.Kind, e.Text = core.EvInput, text
 		} else if done && it.Type == "agentMessage" {
@@ -267,6 +270,7 @@ func (s *session) finishChild(thread, turn string, outcome core.Outcome, problem
 		s.emit(core.Event{Agent: &child.agent, Kind: core.EvTurnCompleted, TurnID: child.id, Outcome: outcome, Error: problem})
 	}
 	child.active = false
+	child.projected = nil
 	s.children[thread] = child
 	s.childChanged()
 }
