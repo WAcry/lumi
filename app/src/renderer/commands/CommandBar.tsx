@@ -177,10 +177,11 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   function execute(right = false, tab = false, i = active) {
     const hit = messages.hits[i - rows.length]
     if (hit) {
-      const { host, thread, seq, message } = hit
+      const { host, thread: source, seq, message } = hit
+      const thread = scoped ? selected.thread : source
       dismiss()
       window.dispatchEvent(new CustomEvent('lumi-open', {
-        detail: { host, thread, seq, message, terms: query.trim().split(/\s+/), newPane: !scoped && (split || right) },
+        detail: { host, thread, source, seq, message, terms: query.trim().split(/\s+/), newPane: !scoped && (split || right) },
       }))
       focusPane()
       return

@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/WAcry/lumi/internal/adapter/fake"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
@@ -167,6 +168,51 @@ func TestReadNestedForksAcrossPages(t *testing.T) {
 		}))
 		if _, err := r.Read(Read{Thread: leaf}); err == nil {
 			r.Fatal("fork cycle")
+		}
+	})
+}
+
+func TestSearchPinnedHistory(t *testing.T) {
+	run(t, func(r *rig) {
+		root, parent, _ := r.begin(User)
+		done(parent, "ready")
+		write := func(id ID, s *fake.Session, text string) (*fake.Session, core.MessageID) {
+			m := r.send(User, id, "needle "+text)
+			if s == nil {
+				s = r.ready(id)
+			}
+			ack(s, r.input(s))
+			done(s, "ok")
+			return s, m
+		}
+		_, a := write(root, parent, "A")
+		fork, err := r.Fork(root, 0, "branch", "")
+		check(r.T, err)
+		write(root, parent, "hidden later on root")
+		branch, b := write(fork, nil, "B")
+		leaf, err := r.Fork(fork, 0, "side", "")
+		check(r.T, err)
+		write(fork, branch, "hidden later on branch")
+		_, c := write(leaf, nil, "C")
+		write(root, parent, "also hidden")
+		r.restart()
+		var cursor int64
+		for _, want := range []struct {
+			id  ID
+			msg core.MessageID
+		}{{leaf, c}, {fork, b}, {root, a}} {
+			page, err := r.Search(r.Context(), "needle", leaf, cursor, 1)
+			check(r.T, err)
+			if len(page.Hits) != 1 || page.Hits[0].Message != want.msg || page.Hits[0].Thread != want.id ||
+				page.Hits[0].Seq == 0 || (page.Cursor == 0) != (want.id == root) {
+				r.Fatalf("wanted %s at %s, got %+v", want.msg, want.id, page)
+			}
+			cursor = page.Cursor
+		}
+		global, err := r.Search(r.Context(), "needle", "", 0, 30)
+		check(r.T, err)
+		if len(global.Hits) != 6 {
+			r.Fatal("global search duplicated or missed a local event", global)
 		}
 	})
 }

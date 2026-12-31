@@ -1,7 +1,6 @@
 package ledger
 
 import (
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -24,8 +23,7 @@ func BenchmarkSearch(b *testing.B) {
 	check(err)
 	db := seed.DB
 	defer db.Close()
-	_, err = db.Exec("DROP TABLE search")
-	check(err)
+	start := time.Now()
 	tx, err := db.Begin()
 	check(err)
 	defer tx.Rollback()
@@ -44,38 +42,29 @@ func BenchmarkSearch(b *testing.B) {
 		if i%3 == 0 {
 			e.Kind, e.Origin = core.EvInput, core.OriginUser
 		}
-		_, err = stmt.Exec("thread/"+string(threads[i%len(threads)]), i/len(threads)+1, string(JSON(e)))
+		record := Record{Topic: "thread/" + string(threads[i%len(threads)]), Seq: int64(i/len(threads) + 1), Data: JSON(e)}
+		_, err = stmt.Exec(record.Topic, record.Seq, string(record.Data))
 		check(err)
+		check(indexEvent(tx, record))
 	}
 	check(stmt.Close())
 	check(tx.Commit())
-	size := func(db *sql.DB) int64 {
-		var n int64
-		check(db.QueryRow("SELECT page_count*page_size FROM pragma_page_count,pragma_page_size").Scan(&n))
-		return n
-	}
-	before := size(db)
-	check(db.Close())
-	start := time.Now()
-	d, err := Open(path)
-	check(err)
 	elapsed := time.Since(start)
-	defer d.Close()
-	after := size(d.DB)
-	b.Logf("%d messages in %s (%.0f/s), database %d -> %d bytes (+%d)", count, elapsed, count/elapsed.Seconds(), before, after, after-before)
+	b.Logf("wrote and indexed %d messages in %s (%.0f/s)", count, elapsed, count/elapsed.Seconds())
 	for _, tc := range []struct {
 		name, query string
-		thread      core.ThreadID
+		scope       []Segment
 		want        int
 	}{
-		{"miss", "nonexistentterm", "", 0},
-		{"english", "search", "", 30},
-		{"chinese", "搜索", "", 30},
-		{"thread", "search", threads[0], 30},
+		{"miss", "nonexistentterm", nil, 0},
+		{"english", "search", nil, 30},
+		{"chinese", "搜索", nil, 30},
+		{"thread", "search", searchScope(threads[0]), 30},
+		{"branch", "search", []Segment{{Thread: threads[0], Through: 5}, {Thread: threads[1], Through: 50}, {Thread: threads[2], Through: 1700}}, 30},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			for b.Loop() {
-				page, err := d.Search(b.Context(), tc.query, tc.thread, 0, 0)
+				page, err := seed.Search(b.Context(), tc.query, tc.scope, 0, 0)
 				if err != nil || len(page.Hits) != tc.want {
 					b.Fatal(err, len(page.Hits))
 				}

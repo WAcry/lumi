@@ -1,6 +1,7 @@
 package bus
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/WAcry/lumi/internal/core"
+	"github.com/WAcry/lumi/internal/ledger"
 )
 
 // Subscribe captures a consistent high-water mark and registers the live
@@ -43,15 +45,21 @@ type Read struct {
 	IncludeTools *bool  `json:"include_tools,omitempty" jsonschema:"Include one-line tool summaries. Defaults to true."`
 }
 
-// A source contributes its own events through a fixed, inclusive boundary.
-// Fork ancestry is independent of the tree of delegated tasks.
-type historySource struct {
-	id      ID
-	through int64
-	offset  int64 // number of events inherited before this segment
+// A scoped search uses exactly the immutable prefixes visible to Read.
+// Hits retain their source coordinates. Global search sees each event once.
+func (b *Bus) Search(ctx context.Context, query string, thread ID, cursor int64, limit int) (ledger.SearchPage, error) {
+	var scope []ledger.Segment
+	if thread != "" {
+		var err error
+		_, _, scope, err = b.history(Read{Thread: thread})
+		if err != nil {
+			return ledger.SearchPage{}, err
+		}
+	}
+	return b.db.Search(ctx, query, scope, cursor, limit)
 }
 
-func (b *Bus) history(q Read) (Thread, string, []historySource, error) {
+func (b *Bus) history(q Read) (Thread, string, []ledger.Segment, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	t, ok := b.state.Threads[q.Thread]
@@ -62,7 +70,7 @@ func (b *Bus) history(q Read) (Thread, string, []historySource, error) {
 	if err != nil {
 		return Thread{}, "", nil, err
 	}
-	sources := []historySource{{id: t.ID, through: last}}
+	sources := []ledger.Segment{{Thread: t.ID, Through: last}}
 	seen := map[ID]bool{t.ID: true}
 	for f := t.Fork; f != nil; {
 		src, ok := b.state.Threads[f.Source]
@@ -70,15 +78,15 @@ func (b *Bus) history(q Read) (Thread, string, []historySource, error) {
 			return Thread{}, "", nil, errors.New("invalid fork history")
 		}
 		seen[f.Source] = true
-		sources = append(sources, historySource{id: src.ID, through: f.Through})
+		sources = append(sources, ledger.Segment{Thread: src.ID, Through: f.Through})
 		f = src.Fork
 	}
 	// Count from the beginning of the immutable prefix, just as the UI
 	// does. This makes cursors short and stable as more turns arrive.
 	var length int64
 	for i := len(sources) - 1; i >= 0; i-- {
-		sources[i].offset = length
-		length += sources[i].through
+		sources[i].Offset = length
+		length += sources[i].Through
 	}
 	if q.Before != "" {
 		thread, value, _ := strings.Cut(q.Before, "/")
@@ -86,10 +94,10 @@ func (b *Bus) history(q Read) (Thread, string, []historySource, error) {
 		if err != nil || ID(thread) != t.ID || before <= 0 || before > length {
 			return Thread{}, "", nil, errors.New("invalid before cursor for this thread")
 		}
-		for len(sources) > 1 && before <= sources[0].offset {
+		for len(sources) > 1 && before <= sources[0].Offset {
 			sources = sources[1:]
 		}
-		sources[0].through = before - 1 - sources[0].offset
+		sources[0].Through = before - 1 - sources[0].Offset
 	}
 	return t, describe(b.state, t).Status, sources, nil
 }
@@ -160,21 +168,21 @@ func (b *Bus) Read(q Read) (string, error) {
 
 // Stop after finding the first event beyond the page. The preceding turn
 // can itself contain thousands of events.
-func (b *Bus) readTurns(src historySource, limit int, turns *[]readTurn) (bool, error) {
+func (b *Bus) readTurns(src ledger.Segment, limit int, turns *[]readTurn) (bool, error) {
 	var turn readTurn
 	var started, hasInput bool
 	var startID string
 	finish := func() {
 		if len(turn.events) != 0 {
-			turn.source = src.id
+			turn.source = src.Thread
 			*turns = append(*turns, turn)
 			turn = readTurn{}
 		}
 		started, hasInput, startID = false, false, ""
 	}
-	before := src.through + 1
+	before := src.Through + 1
 	for before > 1 {
-		rows, err := b.db.Before("thread/"+string(src.id), before, 128)
+		rows, err := b.db.Before("thread/"+string(src.Thread), before, 128)
 		if err != nil {
 			return false, err
 		}
@@ -208,7 +216,7 @@ func (b *Bus) readTurns(src historySource, limit int, turns *[]readTurn) (bool, 
 			if e.Kind == core.EvInput {
 				hasInput = true
 			}
-			turn.first = src.offset + row.Seq
+			turn.first = src.Offset + row.Seq
 			turn.events = append(turn.events, e)
 		}
 	}

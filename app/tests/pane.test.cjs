@@ -1,4 +1,5 @@
 const { test } = require('node:test')
+const { setImmediate: settle } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 const { threadStore } = require('../src/renderer/threadStore.ts')
 
@@ -47,7 +48,7 @@ test('restore seeks directly to an older record and keeps its pixel offset', asy
   }, { id: 'task', offset: 11, seq: 102 })
   h.snapshot(9501, { kind: 'message', text: 'tail' })
   assert.equal(h.flush().restoring, true)
-  await Promise.resolve()
+  await settle()
   const restored = h.flush()
   assert.deepEqual(restored.position, { id: 'task', offset: 11 })
   assert.ok(restored.historical)
@@ -237,10 +238,35 @@ test('a nested fork pages through immutable prefixes and addresses the local tur
   h.stop()
 })
 
+test('scoped search resolves the source and exact message without fetching beyond a fork', async t => {
+  const calls = []
+  const h = harness(t, async (host, op, args) => {
+    calls.push([op, args.thread, args.before])
+    const result = await forkPage(host, op, args)
+    if (args.thread === 'branch') result.events[0] = { kind: 'input', origin: 'agent', delivered: [
+      { id: 'first', from: 'one', text: 'ordinary' }, { id: 'second', from: 'two', text: 'needle' },
+    ] }
+    return result
+  }, undefined, ancestry)
+  h.snapshot(1, { kind: 'message', text: 'worker1' })
+  await h.store.navigate({ seq: 1, source: 'branch', message: 'second', terms: ['needle'] })
+  assert.equal(h.flush().position.id, 'second')
+  await h.store.navigate({ seq: 1, source: 'source', terms: ['source1'] })
+  assert.equal(h.flush().position.id, '1')
+  await h.store.navigate({ seq: 4, source: 'source' }) // after the cut
+  await h.store.navigate({ seq: 1, source: 'unrelated' })
+  assert.deepEqual(calls, [['thread.page', 'branch', 3], ['thread.page', 'source', 4], ['thread.page', 'source', 2]])
+  assert.equal(h.flush().position.id, '1')
+  await h.store.newer()
+  assert.equal(h.flush().rows.at(-1).text, 'worker1')
+  assert.equal(h.flush().historical, false)
+  h.stop()
+})
+
 test('an inherited reading anchor restores without following the source and joins a live fork across boundaries', async t => {
   const h = harness(t, forkPage, { id: '2', offset: 11, seq: 2 }, ancestry)
   h.snapshot(4, { kind: 'message', text: 'worker4' })
-  await Promise.resolve()
+  await settle()
   assert.deepEqual(h.flush().position, { id: '2', offset: 11 })
   h.receive({ t: 'ev', seq: 5, ev: { kind: 'message', text: 'worker5' } })
   await h.store.newer()

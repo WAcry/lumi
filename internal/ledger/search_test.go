@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -31,9 +32,16 @@ func appendEvents(t *testing.T, d *DB, id core.ThreadID, events ...core.Event) {
 	}
 }
 
+func searchScope(thread core.ThreadID) []Segment {
+	if thread == "" {
+		return nil
+	}
+	return []Segment{{Thread: thread, Through: math.MaxInt64}}
+}
+
 func search(t *testing.T, d *DB, query string, thread core.ThreadID, cursor int64, limit int) SearchPage {
 	t.Helper()
-	p, err := d.Search(t.Context(), query, thread, cursor, limit)
+	p, err := d.Search(t.Context(), query, searchScope(thread), cursor, limit)
 	if err != nil || p.Hits == nil {
 		t.Fatalf("%q: %+v, %v", query, p, err)
 	}

@@ -167,6 +167,11 @@ The desktop uses that sequence of ranges for virtual scrolling and restores
 the local sequence for `thread.around`. The agent tool `thread_read` follows
 the same boundaries. Native fork markers are opaque.
 
+A scoped `search` follows the same pinned prefixes. Each hit reports the
+original `thread` and its local `seq`. To open a hit inside a branch, keep
+the branch selected and locate the matching source range. Global searches
+return the original events once regardless of how many branches inherit them.
+
 `thread.configure` patches the selected `settings`, for example
 `{"thread":"thr_…","settings":{"model":"echo-plus","effort":"high","permission":"edits"}}`.
 Omitted fields retain their values. Set a string to `""` to use the harness

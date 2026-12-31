@@ -77,7 +77,7 @@ export type Row = { id: string, seq: number } & (
 
 type Entry = { seq: number, ev: Wire }
 interface Page { first: number, seq: number, events: Wire[], anchor?: number }
-export interface Target { request?: string, message?: string, seq?: number, terms?: string[] }
+export interface Target { request?: string, message?: string, seq?: number, source?: string, terms?: string[] }
 export interface Anchor { id: string, seq: number, offset: number }
 
 type Link = Pick<Summary, 'forkedFrom' | 'forkSeq'>
@@ -102,7 +102,10 @@ function timeline(thread: string, summaries?: ReadonlyMap<string, Link>) {
   function locate(seq: number) {
     return seq > offset ? local : segments.find(s => seq <= s.offset + s.length) ?? local
   }
-  return { offset, boundaries, locate }
+  function segment(id: string) {
+    return id === thread ? local : segments.find(s => s.thread === id)
+  }
+  return { offset, boundaries, locate, segment }
 }
 
 function shift(page: Page, offset: number): Page {
@@ -282,7 +285,7 @@ class History {
 const limit = 200
 export function threadStore(bridge: Bridge, host: string, thread: string, fail: (e: Error) => void,
   anchor?: () => Anchor | undefined, summaries?: ReadonlyMap<string, Link>) {
-  const { offset, boundaries, locate } = timeline(thread, summaries)
+  const { offset, boundaries, locate, segment } = timeline(thread, summaries)
   const listeners = new Set<() => void>()
   let live = new History(boundaries), view = live
   let rows: Row[] = []
@@ -376,6 +379,16 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     return segment.offset ? read.then(value => shift(value, segment.offset)) : read
   }
 
+  // Only read up to the pinned end of this segment. A byte-limited
+  // page can still stop short of a large record, so retry at the hit.
+  async function windowAt(seq: number, token: number) {
+    const source = locate(seq)
+    const end = Math.min(seq + limit / 2, live.first, source.offset + source.length + 1)
+    let window = await page(end)
+    if (token === generation && window.first > seq) window = await page(seq + 1)
+    return { ...window, anchor: seq }
+  }
+
   // Seek by sequence even for records with non-numeric ids. Keep a separate
   // window if the reader is far behind the subscribed tail.
   async function restore(saved: Anchor) {
@@ -383,11 +396,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     let next = live
     try {
       if (saved.seq < live.first) {
-        const segment = locate(saved.seq)
-        let window = await page(Math.min(saved.seq + limit / 2, live.first, segment.offset + segment.length + 1))
-        if (token !== generation) return
-        // A byte-limited page can stop short of a large record.
-        if (window.first > saved.seq) window = await page(saved.seq + 1)
+        const window = await windowAt(saved.seq, token)
         if (token !== generation) return
         next = new History(boundaries)
         next.page(window)
@@ -454,8 +463,10 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     }
   }
 
-  async function navigate({ message, seq, request, terms }: Target) {
+  async function navigate({ message, seq, source = thread, request, terms }: Target) {
     if (!ready || (!message && seq === undefined && !request)) return
+    const from = segment(source)
+    if (!from || (source !== thread && (!seq || seq < 1 || seq > from.length))) return
     // Zero names the boundary before the first local turn. A branch
     // already has a prefix there, even with no local events of its own.
     const beginning = seq === 0 && !message && !request
@@ -471,7 +482,8 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           return row && row.seq > offset ? row : undefined
         }
         if (message) {
-          const match = history.rows.find(row => row.id === message && row.seq > offset)
+          const match = history.rows.find(row => row.id === message &&
+            (anchor !== undefined ? row.seq === anchor : row.seq > offset))
           if (match) return match
         }
         if (anchor === undefined) return
@@ -479,14 +491,15 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           row.seq === anchor && (row.kind === 'user' || row.kind === 'text' || row.kind === 'turn' ||
             row.kind === 'agent' || row.kind === 'sent' || row.kind === 'request'))
       }
-      const anchor = seq ? seq + offset : (message ? live.log.find(({ ev }) => ev.markers?.includes(message))?.seq : undefined)
+      const anchor = seq ? seq + from.offset : (message ? live.log.find(({ ev }) => ev.markers?.includes(message))?.seq : undefined)
       const target = find(live, anchor)
       if (!target) {
         if (beginning && !live.seq) return show(live)
         // A search hit's sequence locates the page. The message id
         // selects the matching row in a batch delivered at that sequence.
         const address = request ? { request } : seq || beginning ? { seq: seq || 1 } : { message }
-        const around = beginning && offset ? await page(offset + 1)
+        const around = source !== thread && anchor !== undefined ? await windowAt(anchor, token)
+          : beginning && offset ? await page(offset + 1)
           : shift(await bridge.command<Page>(host, 'thread.around', { thread, ...address, limit }), offset)
         if (token !== generation) return
         const next = new History(boundaries)

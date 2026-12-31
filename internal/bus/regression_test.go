@@ -648,7 +648,7 @@ func TestNativeTranscriptLifecycle(t *testing.T) {
 		if id == "" {
 			r.Fatal(index)
 		}
-		hits, err := r.db.Search(r.Context(), "audit this", id, 0, 10)
+		hits, err := r.Search(r.Context(), "audit this", id, 0, 10)
 		check(r.T, err)
 		if len(hits.Hits) != 1 || hits.Hits[0].Message != "" || hits.Hits[0].Seq == 0 {
 			r.Fatal("native input did not resolve by sequence", hits)

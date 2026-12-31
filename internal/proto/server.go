@@ -393,7 +393,7 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	case "thread.page", "thread.around":
 		return result(s.history(m.Op, a))
 	case "search":
-		return result(s.DB.Search(ctx, a.Query, a.Thread, a.Cursor, a.Limit))
+		return result(b.Search(ctx, a.Query, a.Thread, a.Cursor, a.Limit))
 	case "thread.fork":
 		return committed(b.Fork(a.Thread, a.Seq, a.Mode, m.ID))
 	case "thread.promote":

@@ -111,7 +111,15 @@ func quotePhrase(s string) string {
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, "\x00", " "), `"`, `""`) + `"`
 }
 
-func searchMatch(query string, thread core.ThreadID) string {
+// Segment contributes local events 1..Through to a conversation. Offset
+// counts the inherited events that precede it in the visible timeline.
+type Segment struct {
+	Thread  core.ThreadID
+	Through int64
+	Offset  int64
+}
+
+func searchMatch(query string, scope []Segment) string {
 	var terms []string
 	for term := range strings.FieldsSeq(query) {
 		if strings.IndexFunc(term, func(r rune) bool {
@@ -129,9 +137,13 @@ func searchMatch(query string, thread core.ThreadID) string {
 		return ""
 	}
 	match := "body : (" + strings.Join(terms, " AND ") + ")"
-	if thread != "" {
+	if len(scope) != 0 {
 		// Intersect posting lists before reading the matching messages.
-		match += " AND thread : " + quotePhrase(string(thread))
+		threads := make([]string, len(scope))
+		for i, source := range scope {
+			threads[i] = quotePhrase(string(source.Thread))
+		}
+		match += " AND thread : (" + strings.Join(threads, " OR ") + ")"
 	}
 	return match
 }
@@ -154,9 +166,9 @@ type SearchPage struct {
 // JSON message text is valid UTF-8, so this marker cannot occur in it.
 const matchStart = "\xff"
 
-func (d *DB) Search(ctx context.Context, query string, thread core.ThreadID, cursor int64, limit int) (SearchPage, error) {
+func (d *DB) Search(ctx context.Context, query string, scope []Segment, cursor int64, limit int) (SearchPage, error) {
 	page := SearchPage{Hits: []SearchHit{}}
-	match := searchMatch(query, thread)
+	match := searchMatch(query, scope)
 	if match == "" {
 		return page, nil
 	}
@@ -167,9 +179,13 @@ func (d *DB) Search(ctx context.Context, query string, thread core.ThreadID, cur
 	q := `SELECT rowid,thread,seq,message,role,sender,at,highlight(search,0,?,'')
 		FROM search WHERE search MATCH ?`
 	args := []any{matchStart, match}
-	if thread != "" {
-		q += " AND thread=?"
-		args = append(args, thread)
+	if len(scope) != 0 {
+		// Apply fork boundaries before LIMIT so a long continuation in
+		// any source cannot hide a hit or create an empty cursor page.
+		q += " AND seq <= CASE thread" + strings.Repeat(" WHEN ? THEN ?", len(scope)) + " ELSE 0 END"
+		for _, source := range scope {
+			args = append(args, source.Thread, source.Through)
+		}
 	}
 	if cursor > 0 {
 		q += " AND rowid<?"
