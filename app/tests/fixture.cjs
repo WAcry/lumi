@@ -90,7 +90,7 @@ function daemon(env) {
   return { start, stop }
 }
 
-async function fixture(t, count = 0, devURL = '', prepare, { relations = false } = {}) {
+async function fixture(t, count = 0, devURL = '', prepare, { relations = false, columns = false } = {}) {
   const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
   const dir = tmp.path
   let app
@@ -112,7 +112,7 @@ async function fixture(t, count = 0, devURL = '', prepare, { relations = false }
   fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
     default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }],
   }))
-  const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count), relations ? 'relations' : 'flat'], { env })) : []
+  const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count), relations ? 'relations' : columns ? 'columns' : 'flat'], { env })) : []
   const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()
   const { start, stop } = daemon(env)
   await start()
@@ -156,7 +156,7 @@ const screenshotStyle = `
   .settings .settings-foot::after { content: "环境变量、启动参数等高级选项请在 ~/.lumi/config.json 中编辑，重启 lumid 后生效。"; font-size: 12px }
   .row[data-kind=machine] .name::after { content: "本机"; font-size: 12px }
 `
-async function screenshots({ app, page }, name) {
+async function screenshots({ app, page }, name, width = 1200) {
   for (const theme of ['light', 'dark']) {
     await app.evaluate(({ nativeTheme }, value) => { nativeTheme.themeSource = value }, theme)
     await page.emulateMedia({ colorScheme: theme })
@@ -164,7 +164,7 @@ async function screenshots({ app, page }, name) {
     await settle(page)
     const png = await page.screenshot({ path: process.env.LUMI_SCREENSHOTS === '1' && 'screenshots/' + name + '-' + theme + '.png',
       scale: 'css', animations: 'disabled', style: screenshotStyle })
-    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 720])
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, 720])
   }
 }
 

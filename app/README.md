@@ -36,7 +36,7 @@ npm test
 | [src/renderer](src/renderer/) | React 外壳、index store、虚拟列表、窗格条带、对话和输入框 |
 | [scripts](scripts/) | 构建 lumid、启动 Vite 和 Electron |
 | [tests](tests/) | 协议、侧边栏单测，Go 账本夹具和 Playwright 测试 |
-| [screenshots](screenshots/) | Windows 上的 1200 × 720 CSS px 页面截图 |
+| [screenshots](screenshots/) | Windows 下的页面截图，三栏示例为 1580 × 720，其余为 1200 × 720 CSS px |
 
 ## 连接与状态
 
@@ -80,7 +80,7 @@ npm test
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 6.9 ms | 7.6 ms | 8.4 ms | 8.4 ms | 0 | 0 | 55 |
 
-帧时间为相邻 rAF 回调的 `performance.now()` 间隔，包含屏幕刷新等待。空白采样检查视口中点是否命中树行。这是单次本机渲染测试，未测 GPU 实际呈现或连续触控板手势。
+帧时间为相邻 rAF 回调的 `performance.now()` 间隔，包含屏幕刷新等待。空白采样检查视口中点是否命中侧栏列表项。这是单次本机渲染测试，未测 GPU 实际呈现或连续触控板手势。
 
 另做了以下独立检查。
 
@@ -106,6 +106,8 @@ npm test
 | 新建线程输入框 | [composer-new-light.png](screenshots/composer-new-light.png) | [composer-new-dark.png](screenshots/composer-new-dark.png) |
 | 权限选择 | [composer-permission-light.png](screenshots/composer-permission-light.png) | [composer-permission-dark.png](screenshots/composer-permission-dark.png) |
 | 双窗格 | [strip-two-light.png](screenshots/strip-two-light.png) | [strip-two-dark.png](screenshots/strip-two-dark.png) |
+| 三栏对照 | [strip-three-light.png](screenshots/strip-three-light.png) | [strip-three-dark.png](screenshots/strip-three-dark.png) |
+| 会话关系 | [relations-light.png](screenshots/relations-light.png) | [relations-dark.png](screenshots/relations-dark.png) |
 | 四窗格横向滚动 | [strip-four-light.png](screenshots/strip-four-light.png) | [strip-four-dark.png](screenshots/strip-four-dark.png) |
 | 拖到缝隙插入 | [strip-insert-light.png](screenshots/strip-insert-light.png) | [strip-insert-dark.png](screenshots/strip-insert-dark.png) |
 | 拖到卡片替换 | [strip-replace-light.png](screenshots/strip-replace-light.png) | [strip-replace-dark.png](screenshots/strip-replace-dark.png) |

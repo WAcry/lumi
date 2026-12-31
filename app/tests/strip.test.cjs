@@ -170,7 +170,7 @@ test('two panes, live resize, drag hints, overflowing strip, keyboard and new pa
 })
 
 test('three columns share one screen, side drops split and title swaps keep drafts', async t => {
-  const f = await fixture(t, 8)
+  const f = await fixture(t, 8, '', undefined, { columns: true })
   const { page, app, seeded, errors } = f
   const [a, b, c, d] = seeded.map(s => s.id)
   const left = pane(page, a)
@@ -189,7 +189,7 @@ test('three columns share one screen, side drops split and title swaps keep draf
   }
   await windowWidth(1580)
   await row(page, a).click()
-  await left.locator('.cm-content').fill('这是一条草稿')
+  await left.locator('.cm-content').fill('还有哪些订单会受到影响？')
   await aim(row(page, b), left, .82, '并排')
   assert.deepEqual(await order(page), [a, b])
   assert.deepEqual(await widths(page), Array(2).fill(((await workspace()) - 6) / 2))
@@ -198,6 +198,10 @@ test('three columns share one screen, side drops split and title swaps keep draf
   const three = ((await workspace()) - 12) / 3
   assert.ok((await widths(page)).every(w => Math.abs(w - three) < .05))
   assert.equal(await page.locator('.strip-indicator').isVisible(), false)
+  await pane(page, b).locator('.shiki').waitFor()
+  await left.locator('.markdown table').waitFor()
+  await page.mouse.move(720, 20)
+  await screenshots(f, 'strip-three', 1580)
   const before = await widths(page)
   await resize(f, 1, 48)
   const after = await widths(page)
@@ -208,7 +212,7 @@ test('three columns share one screen, side drops split and title swaps keep draf
   assert.ok((await widths(page)).every(w => Math.abs(w - three) < .05))
   await aim(left.locator('.pane-header'), pane(page, b), .5, '交换')
   assert.deepEqual(await order(page), [b, c, a])
-  assert.equal(await left.locator('.cm-content').innerText(), '这是一条草稿')
+  assert.equal(await left.locator('.cm-content').innerText(), '还有哪些订单会受到影响？')
   await pane(page, c).locator('.pane-header').dragTo(left.locator('.cm-content'))
   await left.locator('.chip[data-kind=thread]').waitFor()
   assert.deepEqual(await order(page), [b, c, a])

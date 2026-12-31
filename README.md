@@ -25,7 +25,9 @@ For the command line, build with `go build ./cmd/lumid`. Run `lumid help` for th
 - Delegated threads inherit the parent's permission preset at creation. The assigning agent can answer ordinary questions. Approvals remain with the user, who can also handle a descendant's request from the parent pane.
 - Agents deliver results explicitly and can use `thread_read` to page back through the branch and its inherited history. Knowing a thread ID on the same daemon is enough to read or message it.
 
-See the relationship panel in [light](app/screenshots/relations-light.png) or [dark](app/screenshots/relations-dark.png) mode. See also the [collaboration design](docs/harness-design.md), [desktop design](docs/phase1.md) and [wire protocol](internal/proto/README.md).
+Explore the [three-column workspace](app/screenshots/strip-three-light.png) and the [relationship panel](app/screenshots/relations-light.png). The [screenshot gallery](app/README.md#截图) shows both themes.
+
+See the [collaboration design](docs/harness-design.md), [desktop design](docs/phase1.md) and [wire protocol](internal/proto/README.md).
 
 ## Tests
 
