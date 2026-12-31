@@ -45,7 +45,7 @@
 .command-results small { margin-left: auto; max-width: 54%; font-size: 12px; }
 .command-bar kbd { padding: 1px 6px; border-radius: var(--r-control); font-size: 11px; background: color-mix(in srgb, var(--ink) 4%, transparent); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 16%, transparent); }
 .command-request { color: var(--amber-text); }
-.command-notice { padding: 8px 12px; color: var(--muted); }
+.command-notice { box-sizing: content-box; min-height: 1lh; padding: 8px 12px; color: var(--muted); }
 .command-window { position: relative; }
 .command-window > div { position: absolute; width: 100%; }
 .command-results .command-more { color: var(--muted); font-size: 12px; }

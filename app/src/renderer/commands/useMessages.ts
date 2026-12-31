@@ -105,8 +105,10 @@ export function useMessages(bridge: Bridge, machines: MachineIndex[], query: str
   const notices: string[] = []
   if (query && !enabled) notices.push('再输入一个字符即可搜索消息')
   if (enabled) {
+    // Reserve the status line during debounce so an empty search doesn't
+    // move the create buttons between pointer down and pointer up.
     if (current?.slow) notices.push('正在搜索…')
-    if (current && !current.pending && !current.hits.length) notices.push('没有找到消息')
+    else if (!current?.hits.length) notices.push(current && !current.pending ? '没有找到消息' : '')
     for (const m of sources) {
       if (m.connection.state !== 'online') notices.push(machineName(m) + ' 离线，未搜索')
       else if (current?.failed.includes(m.host)) notices.push(machineName(m) + ' 搜索失败')
