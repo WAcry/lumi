@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,14 +16,54 @@ type agentInput struct {
 	sender, text string
 }
 
+type sendingInput struct {
+	id, sender, text string
+	received         bool
+}
+
 type childTurn struct {
 	id        string // empty until turn/started, retained after completion
 	active    bool
 	agent     core.Agent
 	path      string
 	hasTask   bool
-	projected []string // one matching native userMessage per input, within this turn
+	projected []string       // sender completed before the native userMessage
+	sending   []sendingInput // V1 sendInput calls still in flight
 	pending   []agentInput
+}
+
+// V1 emits a tool call on the sender and userMessage on the receiver.
+// The latter has no sender id. Remember the call from its start and
+// consume each matching echo once, in either completion order.
+func (c *childTurn) forward(sender string, it item, done bool) bool {
+	if !done {
+		if it.ID != "" && it.Prompt != "" {
+			c.sending = append(c.sending, sendingInput{id: it.ID, sender: sender, text: it.Prompt})
+		}
+		return false
+	}
+	for i, call := range c.sending {
+		if call.sender == sender && call.id == it.ID {
+			c.sending = slices.Delete(c.sending, i, i+1)
+			return !call.received
+		}
+	}
+	return true
+}
+
+func (c *childTurn) receive(text string) (sender string, emit bool) {
+	c.hasTask = true
+	if i := slices.Index(c.projected, text); i >= 0 {
+		c.projected = slices.Delete(c.projected, i, i+1)
+		return "", false
+	}
+	for i, call := range c.sending {
+		if !call.received && call.text == text {
+			c.sending[i].received = true
+			return call.sender, true
+		}
+	}
+	return "", true
 }
 
 func (c *childTurn) input(s *session, m agentInput) {
@@ -99,8 +140,15 @@ func (s *session) observeChild(parent string, it item, done bool) {
 		}
 	case "collabAgentToolCall":
 		message := it.Tool == "sendInput" || it.Tool == "sendMessage" || it.Tool == "followupTask"
-		if done && it.Status != "failed" && (it.Tool == "spawnAgent" || it.Tool == "resumeAgent" || message) {
-			for _, id := range it.ReceiverThreadIDs {
+		for _, id := range it.ReceiverThreadIDs {
+			if c, ok := s.children[id]; ok && message {
+				forward := c.forward(parent, it, done)
+				s.children[id] = c
+				if !forward {
+					continue
+				}
+			}
+			if done && it.Status != "failed" && (it.Tool == "spawnAgent" || it.Tool == "resumeAgent" || message) {
 				register(id, it.Tool == "spawnAgent", message)
 			}
 		}

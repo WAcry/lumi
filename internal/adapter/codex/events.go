@@ -194,14 +194,12 @@ func (s *session) childEvent(method string, n notification) {
 			if text == "" {
 				return
 			}
-			child.hasTask = true
-			if i := slices.Index(child.projected, text); i >= 0 {
-				child.projected = slices.Delete(child.projected, i, i+1)
-				s.children[id] = child
+			sender, emit := child.receive(text)
+			s.children[id] = child
+			if !emit {
 				return
 			}
-			s.children[id] = child
-			e.Kind, e.Text = core.EvInput, text
+			e.Kind, e.Text, e.AgentFrom = core.EvInput, text, sender
 		} else if done && it.Type == "agentMessage" {
 			e.Kind, e.Text = core.EvMessage, it.Text
 			if q := it.asyncQuestion(); q != nil {

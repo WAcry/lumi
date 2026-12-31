@@ -600,3 +600,49 @@ func TestNativeFollowupsBeforeAndDuringTurn(t *testing.T) {
 	}
 	next(t, s, core.EvToolCompleted)
 }
+
+// Item notifications from different native threads can interleave. The
+// receiver can even finish its turn before sendInput completes on the sender.
+func TestNativeSendInputReceiverFirst(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"root"}`)
+	next(t, s, core.EvTurnStarted)
+	s.children["parent"] = childTurn{agent: core.Agent{ID: "parent"}, id: "p", active: true}
+	s.children["worker"] = childTurn{agent: core.Agent{ID: "worker"}, id: "previous", hasTask: true}
+	sending := `"item":{"type":"collabAgentToolCall","id":"followup","tool":"sendInput","receiverThreadIds":["worker"],"prompt":"check"}`
+	feedThread(s, "parent", "item/started", sending)
+	next(t, s, core.EvToolStarted)
+	feedThread(s, "worker", "turn/started", `"turn":{"id":"t"}`)
+	next(t, s, core.EvTurnStarted)
+	feedThread(s, "worker", "item/completed", `"item":{"type":"userMessage","content":[{"type":"text","text":"check"}]}`)
+	if e := next(t, s, core.EvInput); e.AgentFrom != "parent" || e.Agent.ID != "worker" || e.Text != "check" {
+		t.Errorf("lost the actual sender: %+v", e)
+	}
+	feedThread(s, "worker", "turn/completed", `"turn":{"id":"t","status":"completed"}`)
+	next(t, s, core.EvTurnCompleted)
+	feedThread(s, "parent", "item/completed", sending)
+	next(t, s, core.EvToolCompleted)
+	feedThread(s, "worker", "turn/started", `"turn":{"id":"later-turn"}`)
+	next(t, s, core.EvTurnStarted)
+	if len(s.events) != 0 {
+		t.Fatal("late sender notification repeated an input on the next turn", <-s.events)
+	}
+}
+
+func TestNativeSendInputConcurrentCalls(t *testing.T) {
+	var child childTurn
+	first := item{ID: "a", Prompt: "same"}
+	second := item{ID: "b", Prompt: first.Prompt}
+	if child.forward("parent", first, false) || child.forward("sibling", second, false) {
+		t.Fatal("forwarded an unfinished sendInput")
+	}
+	if sender, emit := child.receive("same"); !emit || sender != "parent" {
+		t.Fatal("wrong first sender", sender)
+	}
+	if !child.forward("sibling", second, true) || child.forward("parent", first, true) {
+		t.Fatal("out-of-order receipts did not match their calls")
+	}
+	if len(child.sending) != 0 {
+		t.Fatal("stale sendInput calls", child.sending)
+	}
+}

@@ -440,3 +440,87 @@ func TestCLINestedAgentHistory(t *testing.T) {
 	r.Say("SECOND_REVIEW")
 	check(2)
 }
+
+// V1 reports both sides of a send_input on independent streams. Exercise
+// a nested sender so mistaking the root for the actual sender is visible.
+func TestCLINestedAgentSendInput(t *testing.T) {
+	target := make(chan string, 1)
+	spec, _ := responsesEndpoint(t, func(ctx context.Context, n int, body string) object {
+		var req struct {
+			Input []struct {
+				CallID  string `json:"call_id"`
+				Content json.RawMessage
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil || len(req.Input) == 0 {
+			t.Errorf("missing input: %v", err)
+			return nil
+		}
+		last := req.Input[len(req.Input)-1]
+		if strings.Contains(string(last.Content), "<subagent_notification>") && len(req.Input) > 1 {
+			last = req.Input[len(req.Input)-2]
+		}
+		prompt, text := string(last.Content), "OWNER_DONE"
+		call := func(id, name, args string) object {
+			return object{"type": "function_call", "call_id": id, "namespace": "multi_agent_v1", "name": name, "arguments": args}
+		}
+		switch {
+		case n == 1:
+			return call("worker", "spawn_agent", `{"fork_context":false,"message":"COORDINATE_TEST"}`)
+		case strings.Contains(prompt, "COORDINATE_TEST"):
+			return call("verifier", "spawn_agent", `{"fork_context":false,"message":"FIRST_CHECK"}`)
+		case strings.Contains(prompt, "FIRST_CHECK"):
+			text = "FIRST_OK"
+		case last.CallID == "verifier":
+			select {
+			case id := <-target:
+				return call("followup", "send_input", fmt.Sprintf(`{"target":%q,"message":"SECOND_CHECK"}`, id))
+			case <-ctx.Done():
+			case <-t.Context().Done():
+			}
+		case strings.Contains(prompt, "SECOND_CHECK"):
+			text = "SECOND_OK"
+		case last.CallID == "followup":
+			text = "WORKER_DONE"
+		}
+		return object{"type": "message", "id": fmt.Sprint("response", n), "role": "assistant", "content": []object{{"type": "output_text", "text": text}}}
+	})
+	spec.Settings.Model = "gpt-5.6-luna"
+	spec.Instance.Args = append(spec.Instance.Args, "agents.max_depth=3")
+	r := adaptertest.Start(t, New(), spec, "BEGIN")
+	var worker, verifier bus.Thread
+	r.Wait(func(bus.Thread) bool {
+		worker, verifier = bus.Thread{}, bus.Thread{}
+		for _, row := range r.Index().Threads {
+			if !row.NativeAgent {
+				continue
+			}
+			agent, _, err := r.Lookup(row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if agent.State == ledger.Idle {
+				verifier = agent
+			} else if agent.State == ledger.Running {
+				worker = agent
+			}
+		}
+		return worker.ID != "" && verifier.ID != ""
+	})
+	target <- verifier.NativeID
+	r.Wait(func(th bus.Thread) bool {
+		v, _, _ := r.Lookup(verifier.ID)
+		return th.State == ledger.Idle && th.ActiveAgents == 0 && v.Turn == 2
+	})
+	body, err := r.Read(bus.Read{Thread: verifier.ID, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []string{"FIRST", "SECOND"} {
+		input := fmt.Sprintf("From %s: %s_CHECK", worker.ID, check)
+		if strings.Count(body, check+"_CHECK") != 1 || strings.Count(body, input) != 1 ||
+			strings.Index(body, input) >= strings.Index(body, check+"_OK") {
+			t.Fatalf("want one %q followed by result: %s", input, body)
+		}
+	}
+}
