@@ -103,7 +103,10 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
     if (index >= rows.length) index = 0
     if (rows.length) view.contentDOM.setAttribute('aria-activedescendant', id + '-' + index)
     else view.contentDOM.removeAttribute('aria-activedescendant')
-    set({ id, view, rows, hint, index, choose })
+    // A slash line is ordinary input unless a skill is actually offered.
+    // Keep the catalog while typing, but leave the text and Enter alone.
+    if (active?.trigger === '/' && !rows.length) set()
+    else set({ id, view, rows, hint, index, choose })
   }
 
   function choose(i: number) {
@@ -127,7 +130,7 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
     active = current
     selectedServer = server
     const threads = trigger === '@' ? references(t, q) : []
-    if (!attempt && !catalog) show(threads, '正在查找…')
+    if (!attempt && (!catalog || trigger === '/')) show(threads, '正在查找…')
     try {
       if (trigger === '@') {
         const matches = await files(t, q)
@@ -167,7 +170,7 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
       if (active && active.trigger !== '@') void update(selectedServer)
     },
     key(key: string) {
-      if (!active) return false
+      if (!active || active.trigger === '/' && !rows.length) return false
       if (key === 'Escape') close()
       else if (key === 'Enter' || key === 'Tab') choose(index)
       else if (rows.length && (key === 'ArrowUp' || key === 'ArrowDown')) {

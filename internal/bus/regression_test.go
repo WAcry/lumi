@@ -164,6 +164,45 @@ func TestSubmitFailureUnloadsRequests(t *testing.T) {
 	})
 }
 
+func TestSteerQueuedUserMessage(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		turn := r.summary(id).Turn
+		a, err := r.SendUser(UserSend{Send: Send{To: id, Message: "first"}}, "")
+		check(t, err)
+		b, err := r.SendUser(UserSend{Send: Send{To: id, Message: "second"}}, "")
+		check(t, err)
+		peer, _, _ := r.begin(User)
+		other, err := r.Send(peer, Send{To: id, Message: "other"}, "")
+		check(t, err)
+		if r.SteerQueued(id, a, turn+1, "") == nil || r.SteerQueued(id, other, turn, "") == nil {
+			t.Fatal("accepted an unrelated message or turn")
+		}
+		r.quiet(s)
+		if q := r.summary(id).Queue; q == nil || q.ID != a || q.Text != "first" || q.Count != 2 || q.Steering {
+			t.Fatal(q)
+		}
+		check(t, r.SteerQueued(id, a, turn, ""))
+		in := r.input(s)
+		if !in.Steer || in.Text != "first" || !slices.Equal(in.Markers, []core.MessageID{a}) {
+			t.Fatal(in)
+		}
+		if r.SteerQueued(id, a, turn, "") == nil {
+			t.Fatal("already delivering")
+		}
+		ack(s, in)
+		r.quiet(s)
+		if q := r.summary(id).Queue; q == nil || q.ID != b || q.Count != 1 {
+			t.Fatal(q)
+		}
+		done(s, "done")
+		in = r.input(s)
+		if in.Steer || in.Text != "second" || r.summary(id).Queue != nil {
+			t.Fatal(in)
+		}
+	})
+}
+
 func TestSteerTargetsTheTurnAtSendTime(t *testing.T) {
 	for _, mode := range []string{"queued", "queued-agent", "delayed-client"} {
 		t.Run(mode, func(t *testing.T) {

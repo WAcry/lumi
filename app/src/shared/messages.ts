@@ -47,6 +47,7 @@ export interface Summary {
   loaded: boolean
   status: string
   inbox?: Attention[]
+  queue?: { id: string, text: string, count: number, steering?: boolean }
   turn: number
   activity: string
   pinned: boolean

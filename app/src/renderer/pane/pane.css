@@ -172,7 +172,7 @@
 .reasoning-body :is(h1,h2,h3,h4) { font-size: 13px; }
 .pane :is(.tools, .diff, .reasoning) button:not(:disabled):hover { color: var(--ink); }
 .pane :is(.tools, .diff, .reasoning) button > svg:first-child { color: var(--faint); }
-.pane button[aria-expanded=true] > svg:first-child { transform: rotate(90deg); }
+.pane :is(.tool-head, .reasoning > button)[aria-expanded=true] > svg:first-child { transform: rotate(90deg); }
 .tool-list { padding-left: 14px; margin: 3px 0 4px 6px; border-left: 1px solid var(--line); }
 .tool-list > :not(:first-child) { margin-top: 3px; }
 .tool-head svg { flex: none; }

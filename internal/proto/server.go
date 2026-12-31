@@ -463,6 +463,8 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		return committed(true, b.Stop(bus.User, a.Thread, a.Reason, m.ID))
 	case "budget.reset":
 		return committed(true, b.Reset(a.Thread, m.ID))
+	case "thread.steer":
+		return committed(true, b.SteerQueued(a.Thread, a.Message, a.Turn, m.ID))
 	case "thread.interrupt":
 		if a.Turn <= 0 {
 			return result(nil, errors.New("turn required"))

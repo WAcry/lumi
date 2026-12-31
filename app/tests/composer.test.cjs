@@ -311,7 +311,7 @@ test('late file results, debounced draft save and renamed reference', async t =>
   assert.deepEqual(errors, [])
 })
 
-test('360px settings keep their labels and actions in both themes, running and idle', async t => {
+test('360px settings prioritize the model and keep secondary controls identifiable, running and idle', async t => {
   const { page, cli, id, field, errors } = await setup(t)
   const tile = page.locator('.tile')
   await tile.evaluate(el => { el.style.maxWidth = '360px' })
@@ -321,7 +321,7 @@ test('360px settings keep their labels and actions in both themes, running and i
   for (const [kind, name] of [['model', 'echo-plus'], ['effort', 'high'], ['permission', '自动接受编辑']]) {
     await field(kind).click()
     await page.locator('.settings-popup').getByRole('button', { name, exact: true }).click()
-    await field(kind).getByText(name).waitFor()
+    await until(async () => (await field(kind).getAttribute('title')).includes(name))
   }
   await page.keyboard.press('Escape')
   for (const running of [true, false]) {
@@ -330,30 +330,35 @@ test('360px settings keep their labels and actions in both themes, running and i
       await settle(page)
       const values = await page.locator('.composer-how .composer-pill').evaluateAll(pills => pills.map(pill => {
         const text = pill.querySelector('span')
-        return [text.innerText, text.scrollWidth <= text.clientWidth, pill.querySelector('.dot')?.title]
+        return [text.textContent, text.clientWidth > 0, !!pill.querySelector('svg')?.clientWidth, pill.title.includes('下一回合生效')]
       }))
-      assert.deepEqual(values, ['echo-plus', 'high', '自动接受编辑'].map(value =>
-        [value, true, running ? '下一回合生效' : undefined]))
+      assert.deepEqual(values, [['echo-plus',true,!running,running], ['high',false,true,running], ['自动接受编辑',false,true,running]])
+      assert.equal(await field('permission').getAttribute('aria-description'), '权限 · 自动接受编辑' + (running ? ' · 下一回合生效' : ''))
+      assert.ok(await field('host').locator('span').isVisible())
+      assert.equal(await page.locator('.composer-pending').count(), running ? 1 : 0)
       assert.ok(await page.locator('.composer-settings').evaluate(el => {
-        const button = el.querySelector('.composer-send').getBoundingClientRect()
-        const row = el.getBoundingClientRect()
-        return el.clientWidth === el.scrollWidth && row.right - button.right <= 4 && row.bottom === button.bottom
+        const root = el.closest('.composer-surface')
+        const card = root.querySelector('.composer-card').getBoundingClientRect()
+        const button = root.querySelector('.composer-stop, .send-group').getBoundingClientRect()
+        const scroller = root.querySelector('.cm-scroller')
+        return el.clientWidth === el.scrollWidth && scroller.scrollWidth === scroller.clientWidth &&
+          card.top < button.top && card.bottom > button.bottom && button.left > scroller.getBoundingClientRect().right &&
+          Math.abs(card.right - button.right - 10) < 1 && el.offsetHeight <= 36 && root.offsetHeight < 96
       }))
     }
-    // Exercise wrapping with a label longer than the fake adapter's catalog.
+    // A long model name must truncate without pushing actions out of the pane.
     assert.ok(await page.locator('.composer-settings').evaluate(el => {
       const model = el.querySelector('[data-field=model] span')
       const bdi = model.querySelector('bdi')
       const label = bdi.textContent
       bdi.textContent = label.repeat(8)
       const fits = el.scrollWidth === el.clientWidth && model.scrollWidth > model.clientWidth &&
-        model.clientWidth >= parseFloat(getComputedStyle(model).minWidth) &&
-        el.querySelector('.composer-send').getBoundingClientRect().top > model.getBoundingClientRect().bottom
+        model.clientWidth >= 50 && el.querySelector('[data-field=permission]').getBoundingClientRect().right <= el.getBoundingClientRect().right
       bdi.textContent = label
       return fits
     }))
     if (running) {
-      await page.getByRole('switch').waitFor()
+      assert.equal(await page.locator('.send-group').count(), 0)
       await page.getByRole('button', { name: '停止', exact: true }).click()
       await page.getByRole('button', { name: '发送', exact: true }).waitFor()
     }
@@ -535,20 +540,61 @@ test('thread and disk file drops use actual coordinates and absolute paths', asy
   assert.deepEqual(errors, [])
 })
 
+test('the mouse can queue, advance a queued message or steer without moving the stop control', async t => {
+  const { page, box, inputs, errors } = await setup(t, 30)
+  const composer = page.locator('.pane[data-focused=true] .composer')
+  const button = name => composer.getByRole('button', { name, exact: true })
+  const queue = composer.locator('.composer-queue')
+  const mode = async name => {
+    await button('发送方式').click()
+    await composer.getByRole('menuitemradio', { name }).click()
+  }
+  const input = async value => { await box.focus(); await page.keyboard.insertText(value) }
+  const initial = await button('停止').boundingBox()
+  assert.equal(await button('立即插话').count(), 0)
+  await input('run')
+  await mode(/排队/)
+  await button('加入队列').click()
+  await queue.getByText('run').waitFor()
+  await input('请检查未完成的测试')
+  await button('加入队列').click()
+  await queue.getByText('已排队 · 2').waitFor()
+  assert.equal((await inputs()).filter(e => e.parts).length, 0)
+  await button('改为插话').click()
+  await queue.getByText('请检查未完成的测试').waitFor()
+  await input('再检查一遍')
+  await mode(/插话/)
+  assert.deepEqual(await button('停止').boundingBox(), initial)
+  await button('立即插话').click()
+  await until(async () => (await inputs()).find(e => e.parts?.[0]?.text === '请检查未完成的测试'))
+  const sent = (await inputs()).filter(e => e.parts).map(e => [e.parts[0].text, !!e.steer])
+  assert.deepEqual(sent, [['run', true], ['再检查一遍', true], ['请检查未完成的测试', false]])
+  await queue.waitFor({ state: 'detached' })
+  await button('发送').waitFor()
+  assert.deepEqual(errors, [])
+})
+
 test('steer and interrupt address the observed running turn', async t => {
   const f = await setup(t, 30)
   const { page, text, press, box, inputs, cli, id, errors } = f
-  const toggle = page.getByRole('switch')
-  assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+  const toggle = page.getByRole('button', { name: '发送方式' })
+  await box.focus()
+  await text('更新计划')
+  assert.equal(await toggle.getAttribute('title'), '发送方式 · 插话')
   await page.getByRole('button', { name: '模型' }).click()
   await page.getByRole('button', { name: 'echo-plus' }).click()
   await page.getByLabel('下一回合生效').waitFor()
   await toggle.click()
+  await page.getByRole('menuitemradio', { name: /排队/ }).click()
+  await delay(570)
   await f.reload()
-  await page.locator('[role=switch][aria-checked=false]').waitFor()
+  await page.getByTitle('发送方式 · 排队').waitFor()
   await toggle.click()
+  await page.getByRole('menuitemradio', { name: /排队/, checked: true }).waitFor()
+  await press('ArrowUp')
+  await press('Enter')
+  await page.getByTitle('发送方式 · 插话').waitFor()
   await box.focus()
-  await text('更新计划')
   await press('Enter')
   const inserted = await until(async () => (await inputs()).find(e => e.parts?.[0]?.text === '更新计划'))
   assert.equal(inserted.steer, true)
@@ -806,6 +852,24 @@ test('skill and MCP descriptions stay available on selected, restored and sent c
   await page.locator('.user-message .chip[data-kind=tool]').click()
   await panel('MCP 工具说明').getByText(/发货明细/).waitFor()
   assert.doesNotMatch(JSON.stringify((await inputs()).at(-1)), /回归和测试遗漏|发货明细/)
+  assert.deepEqual(errors, [])
+})
+
+test('unmatched slash lines go straight through as plain text even during skill discovery', async t => {
+  const { page, box, text, menu, press, inputs, errors } = await setup(t)
+  await holdReply(page, 'caps.list')
+  for (const line of ['/compact', '/btw', '/config', '/side', '/unknown-command']) {
+    await box.focus()
+    await text(line)
+    if (line === '/compact') await page.waitForFunction(() => !!window.release)
+    await settle(page)
+    assert.equal(await menu.count(), 0)
+    await press('Enter')
+    await page.locator('.cm-placeholder').waitFor()
+    if (line === '/compact') await page.evaluate(() => window.release())
+    const message = await until(async () => (await inputs()).find(e => e.parts?.[0].text === line))
+    assert.deepEqual(message.parts, [{ kind: 'text', text: line }])
+  }
   assert.deepEqual(errors, [])
 })
 

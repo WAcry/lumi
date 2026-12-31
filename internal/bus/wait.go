@@ -10,7 +10,17 @@ import (
 	"github.com/WAcry/lumi/internal/ledger"
 )
 
+// QueuePreview describes the next unsent user message. The index stays
+// bounded even if the queue contains long prompts with attachments.
+type QueuePreview struct {
+	ID       core.MessageID `json:"id"`
+	Text     string         `json:"text"`
+	Count    int            `json:"count"`
+	Steering bool           `json:"steering,omitempty"`
+}
+
 type Summary struct {
+	Queue       *QueuePreview `json:"queue,omitempty"`
 	NativeAgent bool          `json:"nativeAgent,omitempty"`
 	ID          ID            `json:"id"`
 	Parent      ID            `json:"parent,omitempty"`
@@ -76,6 +86,8 @@ func model(t Thread) string {
 type threadWork struct {
 	pending       bool
 	waiting, owed []ID
+	first         *Message
+	queued        int
 }
 
 func pendingWork(messages []Message, only map[ID]bool) map[ID]threadWork {
@@ -94,6 +106,12 @@ func pendingWork(messages []Message, only map[ID]bool) map[ID]threadWork {
 		if (m.NeedsReply || m.State != ledger.InContext) && (only == nil || only[m.To]) {
 			w := out[m.To]
 			w.pending = true
+			if m.State == ledger.Stored && m.From == User && m.Kind == "message" {
+				if w.first == nil {
+					w.first = m
+				}
+				w.queued++
+			}
 			if m.State == ledger.InContext {
 				w.owed = append(w.owed, m.From)
 			}
@@ -112,6 +130,10 @@ func summary(t Thread, work threadWork, get func(ID) Thread) Summary {
 	a := Summary{ID: t.ID, Parent: t.Parent, SideOf: t.SideOf, NativeAgent: t.NativeAgent,
 		CanFork: t.CanFork, CanRevise: canRevise(t, work), Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
 		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived}
+	if m := work.first; m != nil {
+		a.Queue = &QueuePreview{ID: m.ID, Count: work.queued, Text: shorten(strings.TrimSpace(m.Text), 100),
+			Steering: m.Steer && m.TargetTurn == t.Turn}
+	}
 	if t.Fork != nil {
 		a.ForkedFrom, a.ForkSeq, a.ForkMode = t.Fork.Source, t.Fork.Through, t.Fork.Mode
 		if a.Name == "" {

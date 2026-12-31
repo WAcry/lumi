@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { Box, Check, ChevronDown, Cpu, Folder, FolderOpen, Gauge, History, House, Monitor, Shield } from 'lucide-react'
+import { Box, Check, ChevronDown, Clock3, Cpu, Folder, FolderOpen, Gauge, History, House, LockKeyhole, Monitor, PencilLine, Shield, ShieldCheck, ShieldOff } from 'lucide-react'
 import { harnessName, instanceName } from '../../shared/sidebar'
 import type { Settings } from '../../shared/messages'
 import { list, type Capability, type Target } from './parts'
@@ -21,11 +21,10 @@ interface Props {
   settings: Settings
   change(field: Where, value: string): void
   configure(settings: Settings): void
-  editor: ReactNode
   children: ReactNode
 }
 
-export function ComposerFrame({ editor, target, wrongMachine, recent, settings, change, configure, children }: Props) {
+export function ComposerFrame({ target, wrongMachine, recent, settings, change, configure, children }: Props) {
   const { host, cwd, instance, thread, store } = target
   const instances = target.status?.instances ?? []
   const [caps, setCaps] = useState<Capability[]>([])
@@ -120,6 +119,8 @@ export function ComposerFrame({ editor, target, wrongMachine, recent, settings, 
   const models = choices.models.filter(m => !config?.disabledModels?.some(name => name === modelId(m) || name === m.name))
   const presets = permissionPresets(thread?.harness || config?.harness)
   const preset = presets.find(p => p[0] === permission)
+  const PermissionIcon = permission === 'full' ? ShieldOff : permission === 'edits' ? PencilLine
+    : permission === 'ask' ? LockKeyhole : permission === 'auto' ? ShieldCheck : Shield
   const reason = !online ? '机器离线' : failed ? '读取实例设置失败' : !caps.length ? '正在读取…' : '当前模型不支持此选项'
   const selected = {
     model: model && modelLabel(model, current),
@@ -141,24 +142,25 @@ export function ComposerFrame({ editor, target, wrongMachine, recent, settings, 
   }
 
   function pill(field: Field, title: string, icon: ReactNode, text: string,
-    { readonly, dot, inherited }: { readonly?: boolean, dot?: boolean, inherited?: boolean } = {}) {
-    const display = field === 'cwd' && text.length > 40 ? text.replace(/^.*([\\/][^\\/]+)$/, '…$1') : text
+    { readonly, deferred, tooltip }: { readonly?: boolean, deferred?: boolean, tooltip?: string } = {}) {
+    const display = field === 'model' ? text.replace(/^GPT-(?=\d+\.\d+ \w)/, '') : text
+    const description = title + ' · ' + (tooltip || text) + (deferred ? ' · 下一回合生效' : '')
     return <button type="button" className="composer-pill" data-field={field} key={field} disabled={readonly}
-      data-inherited={inherited || undefined}
-      title={title + ' · ' + text + (dot ? ' · 下一回合生效' : '')}
+      title={description} aria-description={description}
       aria-label={title} aria-expanded={open === field}
       onClick={event => { setKeyboard(event.detail === 0); setOpen(open === field ? undefined : field) }}>
-      {icon}<span><bdi>{display}</bdi></span>{dot && <i className="dot" title="下一回合生效" aria-label="下一回合生效" />}
-      {!readonly && <ChevronDown size={12} />}
+      {icon}<span><bdi>{display}</bdi></span>
+      {!readonly && !(field in names) && <ChevronDown size={12} />}
     </button>
   }
 
+  const pendingFields = (Object.keys(names) as (keyof Settings)[]).filter(field =>
+    thread?.state === 'running' && (field in pending ||
+      !!settings[field] && !!effective?.[field] && settings[field] !== effective[field]))
   function how(field: keyof Settings, icon: ReactNode) {
     const value = selected[field]
     const text = value || (failed || !online ? names[field] : '…')
-    const dot = thread?.state === 'running' && (field in pending ||
-      !!settings[field] && !!effective?.[field] && settings[field] !== effective[field])
-    return pill(field, names[field], icon, text, { dot, inherited: !settings[field] })
+    return pill(field, names[field], icon, text, { deferred: pendingFields.includes(field) })
   }
 
   function options(field: Field, values: string[], current: string | null = '', labels?: string[]) {
@@ -208,6 +210,7 @@ export function ComposerFrame({ editor, target, wrongMachine, recent, settings, 
     }
   }
 
+  const machineLabel = host || connection?.machine?.name || '本机'
   const home = cwd === connection?.machine?.home
   const recents = recent.filter(dir => dir !== cwd).slice(0, 3)
   return <div className="composer-frame" ref={ref}>
@@ -220,19 +223,20 @@ export function ComposerFrame({ editor, target, wrongMachine, recent, settings, 
       </button>
     </div>}
     <div className="composer-surface">
-      {editor}
+      {children}
       <div className="composer-settings">
-        <div className="composer-where">
-          {pill('host', '机器', <Monitor />, host || '本机', { readonly: !!thread })}
-          {!wrongMachine && thread && cwd && pill('cwd', '目录', <Folder />, cwd, { readonly: true })}
+        <div className="composer-where" data-fixed={!!thread || undefined}>
+          {pill('host', '机器', <Monitor />, machineLabel, { readonly: !!thread, tooltip: thread && cwd ? machineLabel + ' · ' + cwd : machineLabel })}
+          {!wrongMachine && thread && cwd && pill('cwd', '目录', <Folder />, folderName(cwd), { readonly: true, tooltip: cwd })}
           {!wrongMachine && !thread && pill('instance', '实例', <Box />, instanceName(instance, target.status) || '选择实例')}
         </div>
         {!wrongMachine && <div className="composer-how">
+          {!!pendingFields.length && <span className="composer-pending" role="img" aria-label="下一回合生效"
+            title={pendingFields.map(f => names[f]).join('、') + ' · 下一回合生效'}><Clock3 size={13} /></span>}
           {how('model', <Cpu />)}
           {how('effort', <Gauge />)}
-          {how('permission', <Shield />)}
+          {how('permission', <PermissionIcon />)}
         </div>}
-        <div className="composer-actions">{children}</div>
       </div>
     </div>
     {!thread && !wrongMachine && recents.length > 0 && <div className="launch-recent">

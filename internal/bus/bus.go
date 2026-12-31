@@ -242,7 +242,7 @@ func (c *change) changes(old ledger.State) []Thread {
 	// after commit. An assignment also depends on the other party's name.
 	for i := range c.Pending {
 		m := &c.Pending[i]
-		if i >= len(old.Pending) || m.State != old.Pending[i].State || m.NeedsReply && (renamed[m.From] || renamed[m.To]) {
+		if i >= len(old.Pending) || m.State != old.Pending[i].State || m.Steer != old.Pending[i].Steer || m.TargetTurn != old.Pending[i].TargetTurn || m.NeedsReply && (renamed[m.From] || renamed[m.To]) {
 			check[m.To] = true
 			if m.NeedsReply {
 				check[m.From] = true
@@ -452,6 +452,26 @@ type UserSend struct {
 
 func (b *Bus) SendUser(a UserSend, cmd string) (core.MessageID, error) {
 	return b.send(User, a, cmd)
+}
+
+// SteerQueued changes the delivery of an existing user message. Binding
+// both ids prevents a delayed click from steering the next message or turn.
+func (b *Bus) SteerQueued(id ID, message core.MessageID, turn int, cmd string) error {
+	return b.update(func(c *change) error {
+		t := c.thread(id)
+		if turn < 1 || t.State != ledger.Running || t.Turn != turn {
+			return errors.New("turn already ended")
+		}
+		for i := range c.Pending {
+			m := &c.Pending[i]
+			if m.ID == message && m.To == id && m.From == User && m.Kind == "message" && m.State == ledger.Stored {
+				m.Steer, m.TargetTurn = true, turn
+				c.cmd, c.result = cmd, true
+				return nil
+			}
+		}
+		return errors.New("message is no longer queued")
+	})
 }
 
 func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {

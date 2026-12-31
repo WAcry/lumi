@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowUp, Paperclip, Square, X } from 'lucide-react'
+import { ArrowUp, ListOrdered, Paperclip, X } from 'lucide-react'
 import type { EditorState } from '@codemirror/state'
 import type { Settings, Summary } from '../../shared/messages'
 import { byActivity, color } from '../../shared/sidebar'
@@ -9,6 +9,7 @@ import { destinationIndex, type Destination, type DraftSession } from './drafts'
 import { flags, ImageChip, read, refreshLabels, replace, type Part, type Target } from './parts'
 import { Choices, type Menu } from './suggest'
 import { ComposerFrame } from './ComposerFrame'
+import { SendControls } from './SendControls'
 import './composer.css'
 
 interface Props {
@@ -109,6 +110,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     if (online) editor.current?.refreshCapabilities()
   }, [online, thread?.loaded, cwd, instance, machineID])
   const running = thread?.state === 'running'
+  const queue = thread?.queue
   const disabled = !online || !machineID || busy || !!uploads || !doc || info?.invalid ||
     (info?.empty && !images.length) || (!thread && !(instance && cwd))
 
@@ -250,34 +252,44 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     {wrongMachine ? <div role="alert">{images.length || info?.reference
       ? '请连接原机器，或移除图片和引用后重新选择机器' : '机器已更换，请重新选择目标机器'}</div>
       : (info?.invalid || error) && <div role="alert">{info?.invalid ? '请把一个技能放在消息开头' : error}</div>}
-    <ComposerFrame target={target} wrongMachine={wrongMachine} recent={recent} settings={settings} change={change} configure={configure}
-      editor={<div className="composer-card">
-          {(!!images.length || !!uploads) && <div className="composer-images">
-            {images.map(image => <ImageChip key={image.id} image={image}>
-              <button aria-label="移除图片" onClick={() => {
-                sessionStorage.removeItem(image.id)
-                draft.remove(image.id)
-              }}><X size={12} /></button>
-            </ImageChip>)}
-            {!!uploads && <small>正在上传…</small>}
-          </div>}
-          <div ref={root} className="composer-editor" />
-          <input type="file" multiple hidden ref={picker} onChange={e => {
-            if (e.target.files) editor.current?.addFiles(e.target.files)
-            e.target.value = ''
-          }} />
-          <button className="composer-attach" aria-label="添加附件" disabled={!!wrongMachine} onClick={() => picker.current?.click()}><Paperclip /></button>
-        </div>}>
-      {running &&
-        <button className="composer-steer" role="switch" aria-checked={steer} onClick={() => {
-          setSteer(!steer)
-          bridge.command('', 'prefs.put', { key: steerKey, value: !steer }).catch(() => setError('插话偏好保存失败'))
-        }}>插话<i /></button>}
-      {running ? <button className="composer-send" aria-label="停止" title="停止当前回合" disabled={!online}
-        onClick={() => bridge.command(host, 'thread.interrupt', { thread: thread.id, turn: thread.turn }, { machine: machineID })
-          .catch(() => setError('无法停止，当前回合可能已经结束'))}><Square fill="currentColor" size={12} /></button>
-        : <button className="composer-send" aria-label="发送" title="发送（Enter）" disabled={disabled}
-          onClick={send}><ArrowUp size={18} /></button>}
+    {thread && queue && <div className="composer-queue" role="status">
+      <ListOrdered size={14} />
+      <span>{queue.steering ? '等待接收' : '已排队'}{queue.count > 1 && ' · ' + queue.count}</span>
+      <bdi title={queue.text}>{queue.text}</bdi>
+      {running && !queue.steering && <button disabled={!online} title="在当前回合送出这条消息"
+        onClick={() => bridge.command(host, 'thread.steer', { thread: thread.id, message: queue.id, turn: thread.turn }, { machine: machineID })
+          .catch(() => setError('无法插话，请查看最新的发送状态'))}><ArrowUp size={13} />改为插话</button>}
+    </div>}
+    <ComposerFrame target={target} wrongMachine={wrongMachine} recent={recent} settings={settings} change={change} configure={configure}>
+      <div className="composer-card">
+        {(!!images.length || !!uploads) && <div className="composer-images">
+          {images.map(image => <ImageChip key={image.id} image={image}>
+            <button aria-label="移除图片" onClick={() => {
+              sessionStorage.removeItem(image.id)
+              draft.remove(image.id)
+            }}><X size={12} /></button>
+          </ImageChip>)}
+          {!!uploads && <small>正在上传…</small>}
+        </div>}
+        <div ref={root} className="composer-editor" />
+        <input type="file" multiple hidden ref={picker} onChange={e => {
+          if (e.target.files) editor.current?.addFiles(e.target.files)
+          e.target.value = ''
+        }} />
+        <div className="composer-actions">
+          <button className="composer-attach" aria-label="添加附件" title="添加文件或图片" disabled={!!wrongMachine} onClick={() => picker.current?.click()}>
+            <Paperclip size={16} />
+          </button>
+          <SendControls empty={!!info?.empty && !images.length && !uploads} disabled={disabled} online={online} steer={steer} send={send}
+            choose={value => {
+              setSteer(value)
+              editor.current?.view.focus()
+              bridge.command('', 'prefs.put', { key: steerKey, value }).catch(() => setError('发送偏好保存失败'))
+            }}
+            stop={running ? () => bridge.command(host, 'thread.interrupt', { thread: thread.id, turn: thread.turn }, { machine: machineID })
+              .catch(() => setError('无法停止，当前回合可能已经结束')) : undefined} />
+        </div>
+      </div>
     </ComposerFrame>
     {menu && <Choices menu={menu} />}
   </div>

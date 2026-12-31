@@ -24,6 +24,24 @@ let clipboard: { token: string, machine: string, parts: Inline[] } | undefined
 export function mount(parent: HTMLElement, parts: Inline[], target: () => Target, actions: Actions) {
   let composing = false, pending = 0
   const blocked = (): boolean => composing || view.compositionStarted
+  // Once the draft wraps, let the text use the full card. If that makes
+  // it fit on a single line, reserve the controls' width before shrinking
+  // again. Do the reads in CodeMirror's own layout pass, not on keydown.
+  const controls = parent.parentElement!.querySelector<HTMLElement>('.composer-actions')!
+  const sizing = {
+    key: parent,
+    read(view: EditorView) {
+      if (!view.state.doc.length) return false
+      if (view.state.doc.lines > 1 || view.contentHeight > view.defaultLineHeight * 1.6) return true
+      if (!parent.hasAttribute('data-expanded')) return false
+      const line = view.contentDOM.querySelector('.cm-line')
+      if (!line) return false
+      const range = document.createRange()
+      range.selectNodeContents(line)
+      return range.getBoundingClientRect().width + controls.offsetWidth + 10 > parent.clientWidth
+    },
+    write(expanded: boolean) { parent.toggleAttribute('data-expanded', expanded) },
+  }
   function state(parts: Inline[]): EditorState {
     const { field, ...content } = initial(parts, target)
     return EditorState.create({
@@ -33,6 +51,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
         keymap.of([...historyKeymap, ...standardKeymap]), placeholder('输入消息，@ 引用文件或线程，/ 选技能，$ 选工具…'),
         EditorView.contentAttributes.of({ 'aria-label': '消息', 'aria-multiline': 'true', 'aria-autocomplete': 'list' }),
         EditorView.updateListener.of(update => {
+          if (update.docChanged || update.geometryChanged) update.view.requestMeasure(sizing)
           if (blocked() || (!update.docChanged && !update.selectionSet)) return
           if (update.docChanged) actions.changed(update.state)
           if (update.transactions.some(tr => tr.isUserEvent('input.lumi'))) menu.close()
@@ -43,6 +62,8 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
   }
   const view = new EditorView({ parent, state: state(parts) })
   const menu = suggestions(view, target, actions.menu, blocked)
+  const size = new ResizeObserver(() => view.requestMeasure(sizing))
+  size.observe(controls)
   const events = new AbortController()
   const capture = { capture: true, signal: events.signal }
   const selection = () => view.state.selection.main
@@ -178,9 +199,11 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
     reset(parts: Inline[] = []) {
       menu.close()
       view.setState(state(parts))
+      view.requestMeasure(sizing)
       actions.changed(view.state)
     },
     destroy() {
+      size.disconnect()
       events.abort()
       cancelAnimationFrame(pending)
       hide()
