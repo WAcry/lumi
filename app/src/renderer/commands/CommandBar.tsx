@@ -159,7 +159,12 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
             }, { machine: destination.machine })
             setLayout(current => open(current, { host: dest.host, thread }, right))
             focusPane()
-          } catch (e) { fail(e as Error) }
+          } catch (e) {
+            // Keep text the client definitively refused to send. An unknown
+            // outcome may already have created a thread on the remote host.
+            if (!(e as { uncertain?: boolean }).uncertain) compose(query, right)
+            fail(e as Error)
+          }
         },
       })
     }

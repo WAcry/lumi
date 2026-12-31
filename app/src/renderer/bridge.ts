@@ -16,8 +16,8 @@ export function bridge(port: MessagePort) {
   port.onmessage = ({ data }: MessageEvent<MainMessage>) => {
     if (data.t === 'prepare-close') {
       void Promise.resolve(prepareClose?.()).then(
-        reason => post({ t: 'prepared', reason }),
-        () => post({ t: 'prepared', reason: '部分草稿还没有保存。' }),
+        reason => post({ t: 'prepared', attempt: data.attempt, reason }),
+        () => post({ t: 'prepared', attempt: data.attempt, reason: '部分草稿还没有保存。' }),
       )
     } else if (data.t === 'res') {
       const reply = replies.get(data.id)

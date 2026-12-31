@@ -445,3 +445,33 @@ test('a delayed event cannot steal focus back from a more recent jump', async t 
   assert.deepEqual(view.position.terms, ['tail'])
   h.stop()
 })
+
+test('a reset and replacement snapshot in the same frame still honor a pending search hit', async t => {
+  const first = { kind: 'message', text: 'tail' }, hit = { kind: 'message', text: 'instant' }
+  const h = harness(t, async (_, op, { seq }) => ({ first: seq, seq, anchor: seq, events: [hit] }))
+  h.snapshot(10, first)
+  await h.store.navigate({ seq: 11, terms: ['instant'] })
+  h.receive({ t: 'reset' })
+  h.snapshot(10, first, hit)
+  const view = h.flush()
+  assert.equal(view.position.id, '11')
+  assert.deepEqual(view.position.terms, ['instant'])
+  assert.deepEqual(view.rows.map(row => row.id), ['10', '11'])
+  h.stop()
+})
+
+test('an in-flight seek survives a subscription reset and ignores its stale page', async t => {
+  const pending = Promise.withResolvers()
+  const h = harness(t, async () => pending.promise)
+  h.snapshot(10, { kind: 'message', text: 'tail' })
+  const seek = h.store.navigate({ seq: 9, terms: ['restored'] })
+  h.receive({ t: 'reset' })
+  h.snapshot(9, { kind: 'message', text: 'restored' }, { kind: 'message', text: 'tail' })
+  pending.resolve({ seq: 9, first: 9, anchor: 9, events: [{ kind: 'message', text: 'stale' }] })
+  await seek
+  const view = h.flush()
+  assert.equal(view.position.id, '9')
+  assert.deepEqual(view.position.terms, ['restored'])
+  assert.deepEqual(view.rows.map(row => row.text), ['restored', 'tail'])
+  h.stop()
+})

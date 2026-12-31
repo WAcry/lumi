@@ -110,14 +110,14 @@ export interface Config {
 export interface CommandTarget { machine: string, id?: string }
 
 export type MainMessage =
-  | { t: 'prepare-close' }
+  | { t: 'prepare-close', attempt: number }
   | { t: 'init', mac: boolean, preferences: Preferences, info: AppInfo }
   | { t: 'update', host: string, update: Update }
   | { t: 'res', id: number, ok: boolean, result?: unknown, error?: string, uncertain?: boolean }
 
 // Renderer → main. Main forwards allowlisted ops; lumid validates arguments.
 export type ToMain =
-  | { t: 'prepared', reason?: string }
+  | { t: 'prepared', attempt: number, reason?: string }
   | { t: 'preferences', id: number, change: PreferenceChange }
   | { t: 'install', id: number, host: string }
   | { t: 'open-home', id: number }

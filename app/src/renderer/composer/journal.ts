@@ -11,7 +11,7 @@ export interface DraftJournal {
 // quota. No image bytes are copied here.
 export async function openJournal(): Promise<DraftJournal> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open('lumi', 1)
+    const open = indexedDB.open('lumi-drafts', 1)
     open.onupgradeneeded = () => open.result.createObjectStore('drafts')
     open.onsuccess = () => resolve(open.result)
     open.onerror = () => reject(open.error)

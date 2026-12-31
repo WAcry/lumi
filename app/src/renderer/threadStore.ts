@@ -295,7 +295,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
   let ready = false
   let restoring = false
   let position: { id?: string, offset?: number, request?: string, terms?: string[] } = {}
-  let pendingJump: { seq: number, position(): typeof position } | undefined
+  let pendingJump: { target: Target, seq?: number } | undefined
   function read() {
     if (view.dirty) {
       view.syncAnswers(live, offset)
@@ -342,11 +342,15 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           live.first = offset + 1
           live.seq = offset
         }
-        const saved = ready && anchor?.()
+        const jump = pendingJump
+        const saved = ready && !jump && anchor?.()
         // A fresh tail is ready to render even if the window's first frame
         // is delayed. Keep streaming updates batched and wait for saved anchors.
-        show(live, {}, ready && !saved)
-        if (saved) {
+        show(live, {}, ready && !saved && !jump)
+        if (jump) {
+          if (ready) void navigate(jump.target)
+          else pendingJump = jump
+        } else if (saved) {
           restoring = true
           void restore(saved)
         }
@@ -359,7 +363,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           streams.clear()
         }
         live.append(update.seq + offset, event)
-        if (pendingJump && live.seq >= pendingJump.seq) show(live, pendingJump.position())
+        if (pendingJump?.seq !== undefined && live.seq >= pendingJump.seq) void navigate(pendingJump.target)
         if (event.kind === 'request.resolved') view.dirty = true
         notify()
         break
@@ -476,7 +480,8 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     }
   }
 
-  async function navigate({ message, seq, source = thread, request, terms }: Target) {
+  async function navigate(destination: Target) {
+    const { message, seq, source = thread, request, terms } = destination
     if (!ready || (!message && seq === undefined && !request)) return
     const from = segment(source)
     if (!from || (source !== thread && (!seq || seq < 1 || seq > from.length))) return
@@ -509,6 +514,9 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
       const target = find(live, anchor)
       if (!target) {
         if (beginning && !live.seq) return show(live)
+        // A reset invalidates this page, but the next snapshot may
+        // already cover the same target.
+        pendingJump = { target: destination }
         // A search hit's sequence locates the page. The message id
         // selects the matching row in a batch delivered at that sequence.
         const address = request ? { request } : seq || beginning ? { seq: seq || 1 } : { message }
@@ -521,7 +529,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         // the precise row (several messages can share one sequence).
         const at = around.anchor
         if (source === thread && at !== undefined && at > live.seq) {
-          pendingJump = { seq: at, position: () => ({ id: find(live, at)?.id, request, terms }) }
+          pendingJump = { target: destination, seq: at }
           return
         }
         const next = withWindow(around)
@@ -534,7 +542,10 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         notify()
       }
     } catch (e) {
-      if (token === generation) fail(e as Error)
+      if (token === generation) {
+        pendingJump = undefined
+        fail(e as Error)
+      }
     }
   }
 

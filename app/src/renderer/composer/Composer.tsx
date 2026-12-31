@@ -168,7 +168,8 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
         setWhere({ host: value, machine: next, settings: wrongMachine ? { permission: 'ask' } : {}, instance: '', cwd: '' })
       }
     } else if (field === 'instance' && value !== instance) {
-      setWhere({ ...where, instance: value, settings: {} })
+      // Permission belongs to this task. Model and effort belong to the instance.
+      setWhere({ ...where, instance: value, settings: { permission: where.settings.permission } })
     } else setWhere({ ...where, [field]: value })
     schedule()
   }

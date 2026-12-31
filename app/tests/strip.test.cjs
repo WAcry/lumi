@@ -520,7 +520,9 @@ test('a remote image stays on the original machine and removing it survives a re
     function server(name) {
       const home = resolve(env.LUMI_HOME, name)
       mkdirSync(home)
-      writeFileSync(resolve(home, 'config.json'), JSON.stringify({ default: 'fake' }))
+      writeFileSync(resolve(home, 'config.json'), JSON.stringify({
+        default: 'fake', instances: [{ id: 'second', name: '另一个实例', harness: 'fake' }],
+      }))
       return { home, ...daemon({ ...env, LUMI_HOME: home }) }
     }
     original = server('original')
@@ -592,12 +594,15 @@ test('a remote image stays on the original machine and removing it survives a re
     const rebound = await saved(local, value => value.machine === nextID, 'composer.new')
     assert.deepEqual(rebound.settings, { permission: 'ask' })
     assert.equal(rebound.cwd, '')
+    await composer.locator('button[data-field=instance]').click()
+    await composer.locator('.settings-popup').getByText('另一个实例', { exact: true }).click()
+    await composer.locator('button[data-field=permission]').getByText('询问').waitFor()
     await composer.locator('[data-field=cwd]').click()
     await composer.getByLabel('工作目录').fill(original.home)
     await page.keyboard.press('Enter')
     await composer.getByRole('button', { name: '发送' }).click()
     await page.locator('.user-message').getByText(/仍需确认/).waitFor()
-    assert.deepEqual(await page.evaluate(() => window.creations.map(c => [c.target.machine, c.args.permission])), [[nextID, 'ask']])
+    assert.deepEqual(await page.evaluate(() => window.creations.map(c => [c.target.machine, c.args.harness, c.args.permission])), [[nextID, 'second', 'ask']])
     await f.app.close()
     await original.start()
     const resumed = await connect(t, original.home, dir)

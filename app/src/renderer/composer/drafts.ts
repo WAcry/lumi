@@ -29,17 +29,20 @@ const draftKey = 'composer.new'
 
 interface Write<T> { id: string, value: T }
 interface Queue<T> { current?: Write<T>, latest?: Write<T> }
-interface Owner { machine: string, thread?: string }
+// The editor is addressed by alias and thread. Two panes on one ledger
+// can branch from the same saved version and must journal independently.
+interface Owner { host: string, machine: string, thread?: string }
 interface PendingDraft extends Owner { version: string, queue: Queue<Draft> }
 type References = Pick<ImagePart, 'kind' | 'id'>[]
 export type PendingWrite = PendingDraft | { machine: string, refs: Queue<References> }
-const keyOf = ({ machine, thread }: Owner) => JSON.stringify(['draft', machine, thread])
+const keyOf = ({ host, machine, thread }: Owner) => JSON.stringify([machine, thread, host])
 
 export interface DraftSession {
   readonly owner: Owner
   readonly data: Draft
   save(destination: Destination, parts: Part[], images?: ImagePart[]): void
   retry(): void
+  saved(): Promise<void>
   subscribe(fn: () => void): () => void
   snapshot(): { images: ImagePart[], uploads: number }
   remove(id: string): void
@@ -52,47 +55,55 @@ function writer<T>(save: (value: T, id: string) => Promise<unknown>,
   changed: (queue: Queue<T>) => void, failed: () => void, initial?: Queue<T>) {
   let { current, latest } = initial ?? {}
   let writing = false, retryRequested = false
+  let draining = Promise.resolve()
   function notify() { changed({ current, latest }) }
   async function drain() {
-    if (writing) return
-    const replay = !!current
-    if (!current) {
-      current = latest
-      latest = undefined
-    }
-    if (!current) return
+    if (!current && !latest) return
     writing = true
-    notify()
-    const attempt = current
     try {
-      await save(attempt.value, attempt.id)
-      current = undefined
-    } catch (error) {
-      // Only a definitive refusal can retire a previously submitted
-      // command. A failed attempt to reconnect says nothing about it.
-      const uncertain = (error as { uncertain?: boolean })?.uncertain ?? replay
-      if (!uncertain) {
-        latest ??= attempt
-        current = undefined
+      while (current || latest) {
+        const replay = !!current
+        if (!current) {
+          current = latest!
+          latest = undefined
+        }
+        retryRequested = false
+        notify()
+        const attempt = current
+        try {
+          await save(attempt.value, attempt.id)
+          current = undefined
+        } catch (error) {
+          // Only a definitive refusal can retire a submitted command.
+          // A failed attempt to reconnect says nothing about the first one.
+          const uncertain = (error as { uncertain?: boolean })?.uncertain ?? replay
+          if (uncertain) {
+            if (retryRequested) continue
+          } else {
+            current = undefined
+            if (latest) continue
+            latest = attempt
+          }
+          failed()
+          break
+        }
       }
-      if (current ? !retryRequested : latest === attempt) failed()
     } finally {
-      const again = current ? retryRequested : latest && latest !== attempt
-      writing = retryRequested = false
-      if (again) void drain()
-      else notify()
+      writing = false
+      notify()
     }
   }
   return {
     set(value: T, defer = false) {
       latest = { id: crypto.randomUUID(), value }
       if (writing || defer) notify()
-      else void drain()
+      else draining = drain()
     },
     retry() {
       if (writing) retryRequested = true
-      else void drain()
+      else draining = drain()
     },
+    saved: () => draining,
     get pending() { return !!(current || latest) },
   }
 }
@@ -112,8 +123,22 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
   // A remote new-thread draft lives in local preferences. Retain only
   // the blob ids remotely. Both updates and clears must reach the original
   // ledger even if the network, the app or the SSH alias changes.
-  function route(machine: string) {
+  function route(machine: string, preferred?: string) {
+    if (preferred !== undefined && machines.get(preferred) === machine && !offline.has(preferred)) return preferred
     for (const [host, id] of machines) if (machine === id && !offline.has(host)) return host
+  }
+
+  function retry(machine: string) {
+    for (const session of pending.values()) {
+      if (session.owner.machine === machine) session.retry()
+    }
+    mirrors.get(machine)?.retry()
+  }
+  function disconnected(host: string) {
+    const machine = machines.get(host)
+    if (offline.has(host)) return
+    offline.add(host)
+    if (machine && route(machine) !== undefined) retry(machine)
   }
 
   function mirror(machine: string, initial?: Queue<References>) {
@@ -146,7 +171,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
     const listeners = new Set<() => void>()
     let snapshot = { images: data.parts.filter(p => p.kind === 'image'), uploads: 0 }
     const write = writer<Draft>(async (value, id) => {
-      const host = route(machine)
+      const host = route(machine, owner.host)
       if (host === undefined) throw new Error('未连接')
       const target = { machine, id }
       if (thread) version = await bridge.command<string>(host, 'draft.put', { thread, version, parts: value.parts }, target)
@@ -184,6 +209,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       get data() { return data },
       save,
       retry: write.retry,
+      saved: write.saved,
       subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
       snapshot: () => snapshot,
       remove(id) { changeImages(snapshot.images.filter(p => p.id !== id)) },
@@ -212,13 +238,20 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
   async function load(host: string, thread?: string) {
     const machine = machines.get(host)
     if (!machine) throw new Error('未连接')
-    const owner = { machine, thread }
+    const owner = { host, machine, thread }
     const key = keyOf(owner)
     const existing = pending.get(key)
     if (existing) return existing
     let data: Draft = { host, machine, cwd: '', instance: '', settings: {}, parts: [] }
     let version = ''
     if (thread) {
+      // A newly named connection may be replaying two queued writes for
+      // the old alias. Read its acknowledged version before editing it.
+      for (const session of pending.values()) {
+        const prior = session.owner
+        if (prior.machine === machine && prior.thread === thread && prior.host !== host &&
+          (machines.get(prior.host) !== machine || offline.has(prior.host))) await session.saved()
+      }
       const saved = await bridge.command<Saved>(host, 'draft.get', { thread }, { machine })
       data.parts = saved.parts
       version = saved.version
@@ -234,9 +267,12 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       // The command bar and the new pane share one local draft.
       return newThread ??= load('').catch(error => { newThread = undefined; throw error })
     },
-    offline(host: string) { offline.add(host) },
+    offline: disconnected,
     online(host: string, machine = '') {
-      if (machines.get(host) !== machine && !host) newThread = undefined
+      if (machines.get(host) !== machine) {
+        disconnected(host)
+        if (!host) newThread = undefined
+      }
       offline.delete(host)
       machines.set(host, machine)
       for (const [key, record] of recovery) {
@@ -245,10 +281,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
         pending.set(key, create(owner, (queue.latest ?? queue.current)!.value, version, queue))
         recovery.delete(key)
       }
-      for (const session of pending.values()) {
-        if (session.owner.machine === machine) session.retry()
-      }
-      mirrors.get(machine)?.retry()
+      retry(machine)
     },
     async prepareClose(flush: () => void = () => {}) {
       const failures = failedUploads

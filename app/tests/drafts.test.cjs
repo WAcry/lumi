@@ -477,3 +477,80 @@ test('removing an attachment leaves text and settings bound to their original ma
   assert.equal(destinationIndex([replacement], draft.data), undefined)
   assert.equal(destinationIndex([replacement, original], draft.data), original)
 })
+
+test('editing a thread over two offline aliases durably preserves both versions', async () => {
+  const disk = journal(), versions = new Map([['base', parts('before')]])
+  const bridge = { async command(host, op, args, target) {
+    if (op === 'draft.get') {
+      const [version, data] = [...versions].at(-1)
+      return { version, parts: data }
+    }
+    assert.equal(target.machine, 'original')
+    assert.equal(args.version, 'base')
+    versions.delete(args.version)
+    if (args.parts.length) versions.set(target.id, args.parts)
+    return target.id
+  } }
+  const store = draftStore(bridge, assert.fail, disk)
+  store.online('first', 'original')
+  store.online('second', 'original')
+  const a = await store.open('first', 'thread')
+  const b = await store.open('second', 'thread')
+  store.offline('first')
+  store.offline('second')
+  a.save(a.data, parts('first text'))
+  b.save(b.data, parts('second text'))
+  assert.equal(await store.prepareClose(), undefined)
+  assert.equal(disk.restore().length, 2)
+  const restored = draftStore(bridge, assert.fail, disk)
+  restored.online('new-name', 'original')
+  await settle()
+  assert.deepEqual([...versions.values()].map(v => v[0].text).sort(), ['first text', 'second text'])
+  assert.equal(disk.restore().length, 0)
+})
+
+test('an already connected alias takes over a write when its original route is removed', async () => {
+  const disk = journal(), calls = [], slow = Promise.withResolvers()
+  const store = draftStore({ async command(host, op, args, target) {
+    if (op === 'draft.get') return { version: 'base', parts: [] }
+    calls.push({ host, args, target })
+    if (calls.length === 1) return slow.promise
+    return target.id
+  } }, () => {}, disk)
+  store.online('a', 'original')
+  store.online('b', 'original')
+  const draft = await store.open('a', 'one')
+  draft.save(draft.data, parts('last'))
+  store.offline('a')
+  slow.reject(Object.assign(Error('alias removed'), { uncertain: true }))
+  await settle()
+  assert.deepEqual(calls, [calls[0], { ...calls[0], host: 'b' }])
+  assert.equal(disk.restore().length, 0)
+})
+
+test('opening a renamed route reads the latest edit behind the unconfirmed version', async () => {
+  const disk = journal(), slow = Promise.withResolvers()
+  let saved = { version: 'old', parts: parts('initial') }
+  const bridge = { async command(host, op, args, target) {
+    if (op === 'draft.get') return saved
+    if (host === 'before') return new Promise(() => {})
+    if (args.version === 'old') await slow.promise
+    saved = { version: target.id, parts: args.parts }
+    return target.id
+  } }
+  const store = draftStore(bridge, assert.fail, disk)
+  store.online('before', 'server')
+  const draft = await store.open('before', 'one')
+  draft.save(draft.data, parts('sent'))
+  draft.save(draft.data, parts('latest'))
+  await store.prepareClose()
+  const restored = draftStore(bridge, assert.fail, disk)
+  restored.online('after', 'server')
+  const opening = restored.open('after', 'one')
+  await settle()
+  slow.resolve()
+  const reopened = await opening
+  assert.deepEqual(reopened.data.parts, parts('latest'))
+  assert.equal(reopened.data.host, 'after')
+  assert.equal(disk.restore().length, 0)
+})

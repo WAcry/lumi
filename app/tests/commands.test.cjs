@@ -467,3 +467,32 @@ test('number keys through eight, last pane, saved recent order and command actio
   await page.locator('.row[data-kind=pinned]').waitFor({ state: 'detached' })
   assert.deepEqual(errors, [])
 })
+
+test('quick create hands text back to the existing draft if main detects a changed destination', async t => {
+  const { page, press, calls, errors } = await setup(t)
+  const box = page.locator('[data-new] .cm-content')
+  await page.locator('[data-field=cwd]').click()
+  await page.getByLabel('工作目录').fill(process.cwd())
+  await press('Enter')
+  await box.fill('先前的文字')
+  // A welcome from a replacement ledger can reach main before the
+  // renderer updates. Submit the renderer's now stale target id.
+  await page.evaluate(() => {
+    const post = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function(m, ...args) {
+      if (m?.op === 'thread.create') {
+        MessagePort.prototype.postMessage = post
+        m.target.machine = 'previous'
+      }
+      return post.call(this, m, ...args)
+    }
+  })
+  await press(mod + 'k')
+  await bar(page).getByRole('combobox').fill('保留这段新输入')
+  await press('Enter')
+  await box.getByText('保留这段新输入').waitFor()
+  assert.equal(await box.innerText(), '先前的文字\n保留这段新输入')
+  assert.equal((await calls('thread.create')).length, 1)
+  assert.equal(await active(page).getAttribute('data-thread'), null)
+  assert.deepEqual(errors, [])
+})

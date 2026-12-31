@@ -40,6 +40,7 @@ function connect(win: BrowserWindow) {
   // Keep the renderer and transports alive until every editor has flushed
   // to disk. No network acknowledgement is required to close offline.
   let closing: NodeJS.Timeout | undefined
+  let closeAttempt = 0
   function requestClose(event: Electron.Event) {
     if (win.webContents.isCrashed()) return
     event.preventDefault()
@@ -47,7 +48,7 @@ function connect(win: BrowserWindow) {
     // Stop new edits while the renderer commits its final snapshots.
     win.setEnabled(false)
     closing = setTimeout(() => finishClose('暂时无法确认草稿是否已保存。'), 10_000)
-    send({ t: 'prepare-close' })
+    send({ t: 'prepare-close', attempt: ++closeAttempt })
   }
   function finishClose(reason?: string) {
     if (!closing || closed) return
@@ -93,7 +94,7 @@ function connect(win: BrowserWindow) {
   port1.on('close', close)
   port1.on('message', ({ data }: { data: ToMain }) => {
     if (data?.t === 'prepared') {
-      finishClose(data.reason)
+      if (data.attempt === closeAttempt) finishClose(data.reason)
       return
     }
     if (data?.t === 'open') {

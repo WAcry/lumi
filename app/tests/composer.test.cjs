@@ -621,3 +621,41 @@ test('trusted 1 MiB log paste stays editable and intact', async t => {
     ', max two rAF ' + Math.max(...samples.map(s => s.frame)).toFixed(1) + ', longest task ' + Math.max(...samples.map(s => s.longest)))
   assert.deepEqual(errors, [])
 })
+
+test('a late close acknowledgement cannot settle a later attempt after cancellation', async t => {
+  const { app, page, errors } = await setup(t)
+  await page.evaluate(() => {
+    const post = MessagePort.prototype.postMessage
+    let first
+    MessagePort.prototype.postMessage = function(m, ...args) {
+      if (m?.t === 'prepared') {
+        if (!first) { first = m; return }
+        MessagePort.prototype.postMessage = post
+        post.call(this, { ...first, reason: '上一次' })
+        m = { ...m, reason: '这一次' }
+      }
+      return post.call(this, m, ...args)
+    }
+  })
+  const warnings = await app.evaluate(({ BrowserWindow, dialog }) => new Promise(resolve => {
+    const win = BrowserWindow.getAllWindows()[0]
+    const show = dialog.showMessageBoxSync, timer = global.setTimeout
+    const messages = []
+    dialog.showMessageBoxSync = (_, options) => {
+      messages.push(options.message)
+      if (messages.length === 1) setImmediate(() => win.close())
+      else {
+        dialog.showMessageBoxSync = show
+        setImmediate(() => resolve(messages))
+      }
+      return 0
+    }
+    // Trigger the real main-process timeout without a ten-second delay.
+    global.setTimeout = (fn, delay, ...args) => timer(fn, delay === 10000 ? 100 : delay, ...args)
+    win.close()
+    global.setTimeout = timer
+  }))
+  assert.match(warnings[0], /暂时无法确认/)
+  assert.equal(warnings[1], '这一次')
+  assert.deepEqual(errors, [])
+})
