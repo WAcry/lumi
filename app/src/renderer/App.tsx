@@ -1,5 +1,5 @@
 import { due } from '../shared/reminders'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { PanelLeftOpen, Undo2 } from 'lucide-react'
 import { color, threadRef } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
@@ -10,7 +10,7 @@ import { SettingsDialog } from './settings/SettingsDialog'
 import { Sidebar } from './library/Sidebar'
 import { ConversationMap } from './map/ConversationMap'
 import { Strip } from './strip/Strip'
-import { blank, insert, open, replace, same, type Address } from './strip/layout'
+import { blank, insert, open, replace, same, splitWidth, type Address } from './strip/layout'
 import { useLayout, fitSidebar, sidebarWidth } from './strip/useLayout'
 import { ResizeHandle } from './strip/ResizeHandle'
 import type { Target } from './threadStore'
@@ -25,10 +25,7 @@ function subscribeWidth(update: () => void) {
   return () => window.removeEventListener('resize', update)
 }
 
-// Leave room for one 360px pane, the gap and both window margins.
-function sidebarLimit() {
-  return Math.min(window.innerWidth - 378, sidebarWidth.max)
-}
+const viewportWidth = () => window.innerWidth
 
 type Navigation = Target & Address & { newPane?: boolean, replace?: string }
 
@@ -44,10 +41,24 @@ export function App({ store, mac }: Props) {
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const state = useLayout(store, machines[0].connection.state === 'online')
   const { layout, setLayout, setWidth, setCollapsed } = state
-  const limit = useSyncExternalStore(subscribeWidth, sidebarLimit)
+  const viewport = useSyncExternalStore(subscribeWidth, viewportWidth)
+  // Leave room for one 360px pane, the gap and both window margins.
+  const limit = Math.min(viewport - 378, sidebarWidth.max)
   const narrow = limit < sidebarWidth.min
   const width = narrow || state.collapsed ? state.width : Math.min(limit, state.width)
-  const collapsed = narrow || state.collapsed
+  // On a small laptop, a newly opened pair can fit by borrowing the
+  // sidebar's space. Leave manual preferences and later resizes alone.
+  const [fitted, setFitted] = useState(false)
+  const count = layout.panes.length
+  const prior = useRef<number>(undefined)
+  const canFit = count > 1 && viewport >= splitWidth && viewport < splitWidth + width + 6 && !state.collapsed
+  useLayoutEffect(() => {
+    if (state.loading) return
+    if (!canFit) setFitted(false)
+    else if (prior.current !== undefined && count > prior.current) setFitted(true)
+    prior.current = count
+  }, [count, canFit, state.loading])
+  const collapsed = narrow || state.collapsed || (canFit && fitted)
   const [settings, setSettings] = useState(false)
   const showSettings = () => { setPeek(false); setSettings(true) }
   const [target, setTarget] = useState<Navigation>()
@@ -103,7 +114,8 @@ export function App({ store, mac }: Props) {
     clearTimeout(peekTimer.current)
     if (narrow) return setPeek(value => !value)
     setPeek(false)
-    setCollapsed(prev => !prev)
+    if (fitted) setFitted(false)
+    else setCollapsed(prev => !prev)
   }
 
   useEffect(() => {

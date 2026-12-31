@@ -123,7 +123,7 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
     const { from, to } = active, { chip, name } = rows[i]
     if (!chip) return void update(name)
     close()
-    replace(view, target, from, to, [chip])
+    replace(view, from, to, [chip])
   }
 
   async function update(server?: string, attempt = 0) {

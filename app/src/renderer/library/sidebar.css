@@ -62,13 +62,11 @@
 }
 .selection-bar button { padding: 0 5px; height: 25px; font-size: 12px; }
 .selection-bar button.review-selection {
-  flex: 1; min-width: 0; padding-inline: 2px; justify-content: start; white-space: nowrap; font-variant-numeric: tabular-nums;
+  flex: 1; min-width: 0; padding: 3px 2px; justify-content: start; white-space: nowrap; font-variant-numeric: tabular-nums;
+  flex-wrap: wrap; gap: 0 5px; height: auto; min-height: 25px; line-height: 16px;
 }
-.review-selection span { overflow: hidden; text-overflow: ellipsis; color: var(--section); font-size: 11px; }
+.review-selection span + span { color: var(--section); font-size: 11px; }
 .review-selection[data-review=true] { font-weight: 600; }
-@container (max-width: 240px) {
-  .selection-bar > :first-child { display: none; }
-}
 .library-empty { padding: 30px 12px; text-align: center; color: var(--section); font-size: 13px; }
 
 .row.heading { padding: 0 9px 0 10px; color: var(--section); font-weight: 570; font-size: 12px; gap: 7px; }

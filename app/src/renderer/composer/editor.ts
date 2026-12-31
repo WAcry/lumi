@@ -1,7 +1,7 @@
-import { EditorState } from '@codemirror/state'
+import { EditorState, type EditorSelection } from '@codemirror/state'
 import { EditorView, keymap, placeholder } from '@codemirror/view'
-import { history, historyKeymap, standardKeymap, insertNewline } from '@codemirror/commands'
-import { initial, label, read, replace, restoreDeleted, type Inline, type Target } from './parts'
+import { history, historyField, historyKeymap, standardKeymap, insertNewline } from '@codemirror/commands'
+import { activeTarget, initial, label, read, replace, restoreDeleted, type Inline, type Target } from './parts'
 import { dropped, threadMime } from '../strip/drag'
 import { suggestions, type Menu } from './suggest'
 
@@ -21,7 +21,21 @@ interface Actions {
 const clipboardMime = 'application/x-lumi-parts'
 let clipboard: { token: string, machine: string, parts: Inline[] } | undefined
 
-export function mount(parent: HTMLElement, parts: Inline[], target: () => Target, actions: Actions) {
+// Reuse the editing position and undo stack only if the saved contents
+// still match. Bound the cache independently of the number of open panes.
+// No EditorView, DOM, remote connection or callback lives in the cache.
+interface Resume {
+  text: string
+  selection: EditorSelection
+  undo: unknown
+  scroll: number
+}
+const recent = new Map<string, Resume>()
+
+export function mount(parent: HTMLElement, project: string | undefined, parts: Inline[], target: () => Target, actions: Actions) {
+  const key = () => JSON.stringify([target().machine, target().thread?.id, project])
+  const saved = recent.get(key())
+  recent.delete(key())
   let composing = false, pending = 0
   const blocked = (): boolean => composing || view.compositionStarted
   // Once the draft wraps, let the text use the full card. If that makes
@@ -42,12 +56,14 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
     },
     write(expanded: boolean) { parent.toggleAttribute('data-expanded', expanded) },
   }
-  function state(parts: Inline[]): EditorState {
-    const { field, ...content } = initial(parts, target)
+  function state(parts: Inline[], resume?: Resume): EditorState {
+    const { field, doc, selection } = initial(parts)
     return EditorState.create({
-      ...content,
+      doc, selection: resume?.selection ?? selection,
       extensions: [
-        field, restoreDeleted, history(), EditorState.lineSeparator.of('\n'), EditorView.lineWrapping,
+        field, activeTarget.of(target), restoreDeleted, history(),
+        resume ? historyField.init(() => resume.undo) : [],
+        EditorState.lineSeparator.of('\n'), EditorView.lineWrapping,
         keymap.of([...historyKeymap, ...standardKeymap]), placeholder('输入消息，@ 引用文件或线程，/ 选技能，$ 选工具…'),
         EditorView.contentAttributes.of({ 'aria-label': '消息', 'aria-multiline': 'true', 'aria-autocomplete': 'list' }),
         EditorView.updateListener.of(update => {
@@ -60,7 +76,9 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
       ],
     })
   }
-  const view = new EditorView({ parent, state: state(parts) })
+  const resume = saved && saved.text === JSON.stringify(parts) ? saved : undefined
+  const view = new EditorView({ parent, state: state(parts, resume) })
+  if (resume?.scroll) view.scrollDOM.scrollTop = resume.scroll
   const menu = suggestions(view, target, actions.menu, blocked)
   const size = new ResizeObserver(() => view.requestMeasure(sizing))
   size.observe(controls)
@@ -68,7 +86,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
   const capture = { capture: true, signal: events.signal }
   const selection = () => view.state.selection.main
   const insert = (parts: Inline[], { from, to }: { from: number, to: number } = selection()) =>
-    replace(view, target, from, to, parts)
+    replace(view, from, to, parts)
   const insertText = (text: string) => insert([{ kind: 'text', text: text.replace(/\r\n?/g, '\n') }])
   view.contentDOM.addEventListener('blur', menu.close, capture)
   parent.addEventListener('compositionstart', () => {
@@ -100,7 +118,9 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
     }
   }, capture)
   parent.addEventListener('keydown', e => {
-    if ((e.target as Element).closest('.capability-chip')) return
+    // Interactive widgets live inside the contenteditable. Their Enter
+    // activates the widget and must never reach the composer send binding.
+    if (e.target !== view.contentDOM) return
     if (e.isComposing || e.keyCode === 229 || blocked()) {
       if (e.key === 'Enter') e.stopPropagation()
       return
@@ -193,7 +213,8 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
       }
     } else if (data.types.includes(threadMime)) {
       const item = dropped(data, target().store)
-      if (!item || item.host !== target().host || !target().threads.has(item.thread)) {
+      const destination = target()
+      if (!item?.machine || item.machine !== destination.machine || !destination.threads.has(item.thread)) {
         return actions.error('只能引用同一台机器上的线程')
       }
       view.focus()
@@ -212,6 +233,14 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
       actions.changed(view.state)
     },
     destroy() {
+      const id = key()
+      recent.delete(id)
+      if (!blocked() && view.state.doc.length && view.state.doc.length <= 256 * 1024) {
+        const { state } = view
+        recent.set(id, { text: JSON.stringify(read(state)), selection: state.selection,
+          undo: state.field(historyField), scroll: view.scrollDOM.scrollTop })
+        if (recent.size > 12) recent.delete(recent.keys().next().value!)
+      }
       size.disconnect()
       events.abort()
       cancelAnimationFrame(pending)

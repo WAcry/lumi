@@ -123,6 +123,7 @@ interface Context {
 }
 
 function Chip({ part, ctx }: { part: Part, ctx: Context }) {
+  const composing = useRef<HTMLElement | null>(null)
   if (part.kind === 'text') return part.text
   if (part.kind === 'image') return <ImageChip image={part} />
   const { index } = ctx
@@ -130,9 +131,21 @@ function Chip({ part, ctx }: { part: Part, ctx: Context }) {
     thread: ctx.thread, instance: ctx.thread.instance, machine: index.connection.machine?.id ?? '' }} />
   if (part.kind === 'thread') return <button className="chip" data-kind="thread" title={'浮窗预览 · Ctrl / ⌘ + 单击并排打开\n' + part.id} draggable
     onDragStart={e => dragThread(e.dataTransfer, ctx.store, index.host, part.id)}
-    onClick={e => window.dispatchEvent(new CustomEvent(e.ctrlKey || e.metaKey ? 'lumi-open' : 'lumi-preview', {
-      detail: { host: index.host, machine: index.connection.machine?.id, thread: part.id, newPane: true },
-    }))}>{content}</button>
+    onPointerDown={e => {
+      const el = document.activeElement
+      composing.current = el instanceof HTMLElement && el.matches('.cm-content') &&
+        el.closest('.pane') === e.currentTarget.closest('.pane') ? el : null
+    }}
+    onClick={e => {
+      const open = e.ctrlKey || e.metaKey
+      // Keep native dragging and keyboard focus on the button. A quick
+      // pointer preview can resume typing in the same pane immediately.
+      if (!open && e.detail) composing.current?.focus({ preventScroll: true })
+      composing.current = null
+      window.dispatchEvent(new CustomEvent(open ? 'lumi-open' : 'lumi-preview', {
+        detail: { host: index.host, machine: index.connection.machine?.id, thread: part.id, newPane: true },
+      }))
+    }}>{content}</button>
   return <span className="chip" data-kind={part.kind} title={'path' in part && part.kind !== 'skill' ? part.path : undefined}>{content}</span>
 }
 

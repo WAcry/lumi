@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { key, type Layout } from './layout'
 import { readingPane, resizeScroll, type Viewport } from './viewport'
 
-export function useViewport(layout: Layout, scroll: number) {
+export function useViewport(layout: Layout, scroll: number | null) {
   const strip = useRef<HTMLDivElement>(null)
   const indicator = useRef<HTMLDivElement>(null)
   const previous = useRef<Layout>(undefined)
@@ -18,7 +18,10 @@ export function useViewport(layout: Layout, scroll: number) {
     const tiles = Array.from(box.children) as HTMLElement[]
     const prev = previous.current
     previous.current = layout
-    if (!prev) box.scrollLeft = scroll
+    if (!prev) {
+      if (scroll === null) tiles[focused].scrollIntoView({ inline: 'nearest', block: 'nearest' })
+      else box.scrollLeft = scroll
+    }
     // Resizing and dismissing a shelf item leave the reading pane alone.
     else if (prev.panes === panes && prev.stowed === layout.stowed || prev.focused !== focused || prev.panes.length !== panes.length
       || key(prev.panes[prev.focused]) !== key(panes[focused])) {

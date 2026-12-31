@@ -93,11 +93,11 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
     if (box.current) box.current.scrollTop = 0
   }, [view])
 
-  function activate(i: number) {
+  function activate(i: number, keepFocus = false) {
     const row = rows[i]
     if (!row) return
     setCursor({ key: row.key, parent: row.parent })
-    box.current?.focus({ preventScroll: true })
+    if (!keepFocus) box.current?.focus({ preventScroll: true })
     list.scrollToIndex(i, { align: 'auto' })
   }
   function archive(row: Row) {
@@ -161,7 +161,11 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
         if (!multi.selected) return
         multi.end()
         break
-      case 'Delete': archive(active); break
+      case 'Delete':
+        // A disappearing row falls back to its parent for navigation only.
+        // Holding Delete must never archive that parent or the next row.
+        if (!e.repeat && active.key === (cursor?.key ?? current)) archive(active)
+        break
       case 'ContextMenu':
       case 'F10': {
         if (e.key === 'F10' && !e.shiftKey) return
@@ -211,8 +215,11 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
               activate(i)
               context(row, { x: e.clientX, y: e.clientY })
             }}
+            onMouseDown={e => {
+              if (e.shiftKey && !multi.selected && (row.item || row.latest)) e.preventDefault()
+            }}
             onClick={e => {
-              activate(i)
+              activate(i, !!(e.shiftKey && !multi.selected && (row.item || row.latest)))
               open(row, e.ctrlKey || e.metaKey, e.shiftKey)
             }}
             onAuxClick={e => { if (e.button === 1 && t) open(row, true) }}>

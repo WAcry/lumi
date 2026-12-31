@@ -127,8 +127,13 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
                   setCreated(key({ host, thread }))
                   setLayout(current => {
                     const slot = current.panes.findIndex(p => p.thread === null)
-                    if (slot < 0) return current
-                    const next = replace(current, slot, { host, thread, machine })
+                    const created = { host, thread, machine }
+                    // The index can arrive before the create receipt. If the
+                    // user has already opened or stowed this thread, leave
+                    // their layout (including the blank pane) alone.
+                    if (slot < 0 || current.panes.some(p => same(p, created)) ||
+                      current.stowed?.some(p => same(p, created))) return current
+                    const next = replace(current, slot, created)
                     return { ...next, focused: current.focused }
                   })
                 }} />}

@@ -140,16 +140,18 @@ export function Organization({ panel, library, storage, data, machines, filter, 
       case 'move': {
         const choices: Choice[] = library.groups.map(({ name, id }) => ({ name, id, icon: Folder }))
         const { entries } = panel
-        const create = () => show({ page: 'create', point, entries, hidden: panel.hidden })
+        const create = <button onClick={() => show({ page: 'create', point, entries, hidden: panel.hidden })}>
+          <FolderPlus size={15} />新建任务组
+        </button>
         const canDetach = entries.some(t => t.family.startsWith('group:') || t.family !== t.key && !!t.thread.forkedFrom)
         return <>
-          {!!choices.length && <>
-            <Picker label="查找任务组" choices={choices} choose={id => assign(entries, library.groups.find(g => g.id === id))}
-              create={name => assign(entries, { id: 'group:' + crypto.randomUUID(), name })} />
+          {!!panel.hidden && <p>已选 {entries.length} 个，含隐藏的 {panel.hidden} 个</p>}
+          {choices.length ? <Picker label="查找任务组" choices={choices}
+            choose={id => assign(entries, library.groups.find(g => g.id === id))}
+            create={name => assign(entries, { id: 'group:' + crypto.randomUUID(), name })}>
             <hr />
-          </>}
-          {!!panel.hidden && <p>已选 {entries.length} 个会话，含其他列表中的 {panel.hidden} 个。</p>}
-          <button onClick={() => create()}><FolderPlus size={15} />新建任务组</button>
+            {create}
+          </Picker> : create}
           {canDetach && <button onClick={() => assign(entries)}><FolderMinus size={15} />移出分组</button>}
         </>
       }

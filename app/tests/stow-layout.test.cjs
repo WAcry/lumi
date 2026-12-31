@@ -93,3 +93,25 @@ test('a delayed welcome on a renamed host preserves visible and stowed slots wit
   assert.deepEqual(order(different.retained), ['a'])
   assert.equal(different.retained.stowed.length, 0)
 })
+
+test('merging two aliases preserves the focused conversation even when it was the later duplicate', () => {
+  const old = { host: 'alpha', machine: 'remote', thread: 'pair', width: 430 }
+  const saved = { panes: [old, panes[0], { ...old, host: 'beta' }], focused: 2 }
+  const linked = restore(saved, ['', 'alpha', 'beta'], new Map([['alpha', 'remote'], ['beta', 'remote']]))
+  assert.deepEqual(order(linked), ['pair', 'a'])
+  assert.equal(linked.focused, 0)
+})
+
+test('the known alias can change machines while another route to the original is still reconnecting', () => {
+  const remote = { host: 'alpha', machine: 'remote', thread: 'pair', width: 430 }
+  const saved = { panes: [panes[0], remote], focused: 1, stowed: [{ ...remote, thread: 'review', gap: 0 }] }
+  const routes = { hosts: ['', 'alpha', 'beta'], identities: new Map([['', 'here'], ['alpha', 'different']]), connecting: true }
+  const projected = bindLayout(saved, routes)
+  assert.deepEqual(order(projected.visible), ['a'])
+  assert.strictEqual(projected.retained, saved)
+  routes.identities.set('beta', 'remote')
+  const { visible } = bindLayout(projected.retained, { ...routes, connecting: false })
+  assert.equal(visible.panes[1].host, 'beta')
+  assert.equal(visible.stowed[0].host, 'beta')
+  assert.equal(visible.focused, 1)
+})

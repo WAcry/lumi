@@ -22,7 +22,7 @@ function routes(store: IndexStore) {
   for (const { host, connection } of machines) {
     if (connection.state === 'online' && connection.machine) identities.set(host, connection.machine.id)
   }
-  return { hosts, identities, connecting: machines.some(m => m.host && !m.connection.machine) }
+  return { hosts, identities, connecting: machines.some(m => m.host && m.connection.state !== 'online') }
 }
 
 export function useLayout(store: IndexStore, online: boolean) {
@@ -32,7 +32,14 @@ export function useLayout(store: IndexStore, online: boolean) {
   const signature = JSON.stringify([bindings.hosts, [...bindings.identities], bindings.connecting])
   const { visible: layout, retained } = useMemo(() => bindLayout(previous, bindings), [previous, signature])
   if (retained !== previous) setSaved(retained)
+  // Users can invoke New or select a search result before the preferences
+  // reply arrives. Replay those actions against the actual saved workspace.
+  const early = useRef<SetStateAction<Layout>[] | undefined>([])
   const setLayout = useCallback((change: SetStateAction<Layout>) => {
+    if (early.current) {
+      early.current.push(change)
+      return
+    }
     const bindings = routes(store)
     setSaved(prev => editLayout(prev, bindings, change))
   }, [store])
@@ -41,30 +48,39 @@ export function useLayout(store: IndexStore, online: boolean) {
   const sidebar = useRef({ width, collapsed })
   const [loading, setLoading] = useState(true)
   const anchors = useRef(new Map<string, Anchor>())
-  const scroll = useRef(0)
+  const scroll = useRef<number | null>(0)
   const pending = useRef<number>(undefined)
   const current = useRef(layout)
 
   useEffect(() => {
     if (!loading || !online) return
     let active = true
-    store.bridge.command<Saved | null>('', 'prefs.get', { key: 'layout' }).then(value => {
+    function ready(value?: Saved | null) {
       if (!active) return
-      if (value?.panes?.length && current.current === empty) {
+      let next = empty
+      const actions = early.current ?? []
+      early.current = undefined
+      if (value?.panes?.length) {
         for (const pane of value.panes.concat(Array.isArray(value.stowed) ? value.stowed : [])) {
           if (pane?.anchor) anchors.current.set(anchorKey(pane), pane.anchor)
         }
-        scroll.current = value.scroll
+        const activePane = value.panes[value.focused]
+        if (activePane?.anchor) anchors.current.set(anchorKey(activePane), activePane.anchor)
+        scroll.current = actions.length ? null : value.scroll
         if (value.sidebar) {
-          setWidth(fitSidebar(value.sidebar.width))
-          setCollapsed(value.sidebar.collapsed)
+          setWidth(prev => prev === sidebarWidth.initial ? fitSidebar(value.sidebar.width) : prev)
+          setCollapsed(prev => prev || value.sidebar.collapsed)
         }
-        setSaved({ panes: value.panes, focused: value.focused, stowed: value.stowed })
+        next = { panes: value.panes, focused: value.focused, stowed: value.stowed }
       }
+      const bindings = routes(store)
+      for (const action of actions) next = editLayout(next, bindings, action)
+      setSaved(next)
       setLoading(false)
-    }, () => {
+    }
+    store.bridge.command<Saved | null>('', 'prefs.get', { key: 'layout' }).then(ready, () => {
       if (!active) return
-      setLoading(false)
+      ready()
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: '读取布局失败' }))
     })
     return () => { active = false }
@@ -77,7 +93,7 @@ export function useLayout(store: IndexStore, online: boolean) {
     const { panes, focused, stowed } = current.current
     const withAnchor = <P extends Pane>(p: P) => ({ ...p, anchor: anchors.current.get(anchorKey(p)) })
     const value: Saved = {
-      panes: panes.map(withAnchor), stowed: stowed?.map(withAnchor), focused, scroll: scroll.current, sidebar: sidebar.current,
+      panes: panes.map(withAnchor), stowed: stowed?.map(withAnchor), focused, scroll: scroll.current ?? 0, sidebar: sidebar.current,
     }
     store.bridge.command('', 'prefs.put', { key: 'layout', value }).catch(() => {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: '保存布局失败' }))
@@ -112,7 +128,7 @@ export function useLayout(store: IndexStore, online: boolean) {
   }, [online, loading])
 
   return {
-    layout, setLayout, width, setWidth, collapsed, setCollapsed, loading: loading && layout === empty, anchors: anchors.current, scroll: scroll.current,
+    layout, setLayout, width, setWidth, collapsed, setCollapsed, loading, anchors: anchors.current, scroll: scroll.current,
     scrolled(left: number) {
       scroll.current = left
       schedule()

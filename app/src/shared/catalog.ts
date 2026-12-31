@@ -63,6 +63,23 @@ function entry(index: Origin, thread: Summary, family: string, project: string, 
   return item
 }
 
+// A replacement edit inherits the manually sorted slot. A normal fork
+// only inherits its group and can be pinned separately.
+function inheritPin(order: Map<string, number>, index: MachineIndex, { thread, key }: Entry) {
+  if (!order.size || order.has(key) || thread.forkMode !== 'edit') return
+  const visited = new Set<string>()
+  let prior: Summary | undefined = thread
+  while (prior?.forkMode === 'edit' && prior.forkedFrom && !visited.has(prior.id)) {
+    visited.add(prior.id)
+    const slot = order.get(identity(index, prior.forkedFrom))
+    if (slot !== undefined) {
+      order.set(key, slot)
+      return
+    }
+    prior = index.threads.get(prior.forkedFrom)
+  }
+}
+
 const byTime = (a: Entry, b: Entry) => b.time - a.time
 export function catalog(machines: MachineIndex[], library: Library, now: number) {
   const pending: Row[] = [], pinned: Entry[] = [], later: Entry[] = [], threads: Entry[] = []
@@ -70,6 +87,7 @@ export function catalog(machines: MachineIndex[], library: Library, now: number)
   const projectPins = new Set(library.projectPins)
   const items = new Map<string, Entry>()
   const origins = distinctMachines(machines)
+  const order = new Map(library.pins.map((id, i) => [id, i]))
   let archiveCount = 0
   for (const index of origins) {
     const { host, connection, status } = index
@@ -105,13 +123,14 @@ export function catalog(machines: MachineIndex[], library: Library, now: number)
           projects.set(project.id, project)
         }
         if (working(t)) project.active++
-        if (t.pinned) pinned.push(item)
-        else threads.push(item)
+        if (t.pinned) {
+          pinned.push(item)
+          inheritPin(order, index, item)
+        } else threads.push(item)
       }
     }
   }
   if (origins.length > 1) threads.sort(byTime)
-  const order = new Map(library.pins.map((id, i) => [id, i]))
   pinned.sort((a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity) || a.thread.order - b.thread.order)
   later.sort((a, b) => reminderTime(a.thread.snoozedUntil) - reminderTime(b.thread.snoozedUntil))
   return { items, pending, pinned, later, threads, archiveCount, projects, origins }

@@ -597,3 +597,56 @@ test('the general draft and two projects on the same SSH host retain separate te
   assert.equal((await after.open('', undefined, intent('one'))).data.parts[0].text, 'one')
   assert.deepEqual((await after.open('')).data.parts, parts('keep'))
 })
+
+
+test('a pending send follows a remounted editor without resending or clearing fresh typing', async () => {
+  const accepted = Promise.withResolvers(), calls = []
+  const store = draftStore({ async command(host, op, args, target) {
+    if (op === 'draft.get') return { version: 'base', parts: parts('initial') }
+    calls.push(args.parts)
+    return target.id
+  } }, assert.fail)
+  store.online('first', 'original')
+  store.online('second', 'original')
+  const draft = await store.open('first', 'thread')
+  const unmount = draft.bind({ clear: assert.fail, error: assert.fail, flush() {} })
+  const sent = draft.submit(draft.data, () => accepted.promise)
+  unmount()
+  const remounted = await store.open('second', 'thread')
+  assert.equal(remounted.snapshot().sending, true)
+  await remounted.submit(remounted.data, assert.fail)
+  const unbind = remounted.bind({
+    flush() { remounted.save(remounted.data, parts('latest unsaved edit')) }, clear: assert.fail, error: assert.fail,
+  })
+  accepted.resolve('receipt')
+  assert.equal(await sent, 'receipt')
+  assert.equal(remounted.snapshot().sending, false)
+  assert.deepEqual(calls, [parts('latest unsaved edit')])
+  unbind()
+  const submitted = remounted.data
+  await remounted.submit(submitted, async () => 'sent')
+  assert.deepEqual(calls.at(-1), [])
+  assert.deepEqual(remounted.data.parts, [])
+})
+
+test('close waits for the outstanding send and journals its clear before exiting', async () => {
+  const disk = journal(), sent = Promise.withResolvers(), slowSave = Promise.withResolvers()
+  const store = draftStore({ command(host, op) {
+    if (op === 'draft.get') return { version: 'base', parts: parts('in flight') }
+    return slowSave.promise
+  } }, assert.fail, disk)
+  store.online('first', 'original')
+  const draft = await store.open('first', 'thread')
+  const pending = draft.submit(draft.data, () => sent.promise)
+  let ready = false
+  const close = store.prepareClose().then(reason => { ready = true; return reason })
+  await settle()
+  assert.equal(ready, false)
+  sent.resolve('accepted')
+  assert.equal(await pending, 'accepted')
+  assert.equal(await close, undefined)
+  assert.deepEqual(disk.restore()[0].queue.current.value.parts, [])
+  slowSave.resolve('receipt')
+  await draft.saved()
+  assert.equal(disk.restore().length, 0)
+})

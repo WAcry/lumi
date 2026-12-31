@@ -198,7 +198,7 @@ test('preview is read-only, ignores stale machines, follows updates and stays in
     // Small viewports intentionally omit the resize button. All remaining
     // controls must still be reachable, including in the single-row header.
     assert.deepEqual(hit, { fits: true,
-      controls: [...(factor === .75 ? ['放大预览'] : []), '关闭预览', '并排', '打开'], blocked: [],
+      controls: [...(factor === .75 ? ['放大预览'] : []), '关闭预览', factor === .75 ? '并排' : '另开', '打开'], blocked: [],
     }, 'preview at zoom ' + factor)
   }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 720))
@@ -311,5 +311,108 @@ test('one step picture-in-picture frees a column, resizes in bounds, and restore
   await page.keyboard.press('Escape')
   await panel.waitFor({ state: 'detached' })
   assert.deepEqual(await order(page), [b])
+  assert.deepEqual(errors, [])
+})
+
+test('stow and reopen preserve the selection, undo history and the target of an undone reference', async t => {
+  const { page, seeded, errors } = await fixture(t, 8)
+  const [a, b] = seeded.map(s => s.id)
+  await row(page, a).click()
+  const box = pane(page, a).locator('.cm-content')
+  await box.fill('先检查订单')
+  await row(page, b).dragTo(box)
+  const ref = box.locator('.chip[data-kind=thread]')
+  await ref.waitFor()
+  await box.focus()
+  await page.keyboard.press(mod + '+a')
+  await page.keyboard.insertText('另一行正文')
+  await page.keyboard.press('Shift+ArrowLeft')
+  await page.keyboard.press('Shift+ArrowLeft')
+  await collect(page, a)
+  const restore = () => chip(page, a).locator('.shelf-restore').click()
+  await restore()
+  await pane(page, a).locator('.cm-content:focus').waitFor()
+  await page.keyboard.insertText('问题')
+  assert.equal(await box.innerText(), '另一行问题')
+  await page.keyboard.press(mod + '+z')
+  assert.equal(await box.innerText(), '另一行正文')
+  await page.keyboard.press(mod + '+z')
+  await ref.waitFor()
+  assert.match(await box.innerText(), /先检查订单/)
+  await ref.click()
+  await page.locator('.progress[data-thread="' + b + '"]').waitFor()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press(mod + '+y')
+  assert.equal(await box.innerText(), '另一行正文')
+  assert.deepEqual(errors, [])
+})
+
+test('new pane pressed during startup replays after restoring the saved strip and shelf', async t => {
+  const { page, seeded, errors, dir } = await fixture(t, 8)
+  const [a, b] = seeded.map(s => s.id)
+  await row(page, a).click()
+  await row(page, b).click({ modifiers: [mod] })
+  await collect(page, b)
+  await page.evaluate(() => window.dispatchEvent(new Event('lumi-flush')))
+  const client = await connect(t, dir)
+  await settle(page)
+  const stored = await client.command('prefs.get', { key: 'layout' })
+  assert.equal(stored?.stowed[0].thread, b)
+  await page.addInitScript(() => {
+    const post = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function (m, ...args) {
+      if (m?.op === 'prefs.get' && m.args.key === 'layout') {
+        window.restoreLayout = () => post.call(this, m, ...args)
+        return
+      }
+      return post.call(this, m, ...args)
+    }
+  })
+  await page.reload()
+  await page.waitForFunction(() => !!window.restoreLayout)
+  await page.keyboard.press(mod + '+n')
+  await page.evaluate(() => window.restoreLayout())
+  await page.locator('.pane[data-new] .cm-content').waitFor()
+  await chip(page, b).waitFor()
+  assert.deepEqual(await order(page), [a, null])
+  await page.evaluate(() => window.dispatchEvent(new Event('lumi-flush')))
+  await settle(page)
+  const saved = await client.command('prefs.get', { key: 'layout' })
+  assert.deepEqual(saved.panes.map(p => p.thread), [a, null])
+  assert.equal(saved.stowed[0]?.thread, b)
+  assert.deepEqual(errors, [])
+})
+
+test('a requested split can borrow the sidebar width and restore it after the comparison', async t => {
+  const { app, page, seeded, errors } = await fixture(t, 8)
+  const [a, b] = seeded.map(s => s.id)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 620))
+  await page.waitForFunction(() => innerWidth === 960)
+  await row(page, a).click()
+  const input = pane(page, a).locator('.cm-content')
+  await input.fill('先保留这个问题')
+  await row(page, b).click({ modifiers: ['Shift'] })
+  const panel = page.locator('.progress')
+  await panel.getByRole('button', { name: '并排' }).click()
+  await page.locator('.frame[data-collapsed=true]').waitFor()
+  await pane(page, b).locator('.cm-content').waitFor()
+  await page.waitForFunction(() => {
+    const [first, second] = [...document.querySelectorAll('.pane')].map(node => node.getBoundingClientRect())
+    return first.left > 0 && first.width >= 360 && second.width >= 360 && second.right < innerWidth
+  })
+  await pane(page, b).getByRole('button', { name: '关闭窗格' }).click()
+  await page.locator('.frame[data-collapsed=false]').waitFor()
+  await input.getByText('先保留这个问题').waitFor()
+
+  // An explicit choice to show the sidebar on a small display survives
+  // restoring two columns. Restore is not another split request.
+  await row(page, b).click({ modifiers: [mod] })
+  await page.locator('.frame[data-collapsed=true] .reveal').click()
+  await page.locator('.frame[data-collapsed=false]').waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('lumi-flush')))
+  await settle(page)
+  await page.reload()
+  await pane(page, b).locator('.cm-content').waitFor()
+  assert.equal(await page.locator('.frame').getAttribute('data-collapsed'), 'false')
   assert.deepEqual(errors, [])
 })

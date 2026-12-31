@@ -16,7 +16,7 @@ interface Props {
   locate: number
   viewport: RefObject<HTMLDivElement | null>
   select(node: MapNode): void
-  open(node: MapNode, beside: boolean): void
+  open(node: MapNode, beside: boolean, picture?: boolean): void
 }
 
 export function MapCanvas({ index, graph, selected, matches, scale, locate, viewport, select, open }: Props) {
@@ -94,10 +94,14 @@ export function MapCanvas({ index, graph, selected, matches, scale, locate, view
           aria-level={n.depth + 1} aria-selected={chosen} aria-current={current || undefined}
           id={'map-node-' + n.order}
           data-thread={t.id} data-ancestor={path.has(n) || undefined} data-icon={state.icon}
-          data-match={matches?.has(n)} title={[label, kind, state.text].join(' · ')}
+          data-match={matches?.has(n)} title={[label, kind, state.text].filter(Boolean).join(' · ') + '\nShift + 点击预览'}
           style={{ left: x(n), top: y(n), width: nodeWidth, height: nodeHeight }}
           onMouseDown={e => e.preventDefault()}
-          onClick={e => { if (e.ctrlKey || e.metaKey) open(n, true); else select(n) }}
+          onClick={e => {
+            if (e.shiftKey) open(n, false, true)
+            else if (e.ctrlKey || e.metaKey) open(n, true)
+            else select(n)
+          }}
           onDoubleClick={() => open(n, false)}
           onAuxClick={e => { if (e.button === 1) open(n, true) }}>
           <span className="map-icon" style={{ color: 'color-mix(in srgb, ' + tint + ' 78%, var(--ink))' }}><Icon /></span>

@@ -6,6 +6,8 @@ export interface Stowed extends Pane { thread: string, gap: number }
 export interface Layout { panes: Pane[], focused: number, stowed?: Stowed[] }
 
 export const minWidth = 360
+// Two automatic columns, the 6px gap and 6px margins on each side.
+export const splitWidth = 2 * minWidth + 18
 export const blank: Address = { host: '', thread: null }
 export const key = ({ host, thread }: Address) => thread === null ? 'new' : host + '/' + thread
 export const anchorKey = (p: Address) => p.machine ? '@' + p.machine + '/' + p.thread : key(p)
@@ -172,6 +174,10 @@ export function restore(saved: Layout, hosts: string[], online?: Map<string, str
     if (item) {
       if (i <= saved.focused) focused = panes.length
       panes.push(item)
+    } else if (i === saved.focused && p.thread) {
+      // Two aliases can resolve to one thread after both handshakes.
+      const survivor = panes.findIndex(other => same(other, { ...p, machine: p.machine ?? online?.get(p.host) }))
+      if (survivor >= 0) focused = survivor
     }
     gaps.push(panes.length)
   })

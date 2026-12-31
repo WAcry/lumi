@@ -16,11 +16,24 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     if (!reply) return
     let timer: number | undefined
     let paneVisible = false, replyVisible = false
+    // React may unmount a modal without a native close event. Only watch
+    // its removal while an otherwise visible unread reply is behind it.
+    const blocker = new MutationObserver(schedule)
     function schedule() {
       clearTimeout(timer)
-      if (!paneVisible || !replyVisible || !document.hasFocus() || document.querySelector('dialog[open]')) return
+      blocker.disconnect()
+      if (!paneVisible || !replyVisible || !document.hasFocus() || document.hidden) return
+      const dialog = document.querySelector('dialog[open]')
+      if (dialog) {
+        blocker.observe(dialog, { attributes: true, attributeFilter: ['open'] })
+        for (let node = dialog.parentElement; node; node = node.parentElement) {
+          blocker.observe(node, { childList: true })
+        }
+        return
+      }
       timer = window.setTimeout(() => {
-        if (reply?.isConnected && document.hasFocus() && !document.querySelector('dialog[open]')) library.markRead(key, at!)
+        if (document.querySelector('dialog[open]')) return schedule()
+        if (reply?.isConnected && document.hasFocus() && !document.hidden) library.markRead(key, at!)
       }, 450)
     }
     const observer = new IntersectionObserver(entries => {
@@ -36,13 +49,14 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     observer.observe(reply)
     window.addEventListener('focus', schedule)
     window.addEventListener('blur', schedule)
-    document.addEventListener('close', schedule, true)
+    document.addEventListener('visibilitychange', schedule)
     return () => {
       observer.disconnect()
+      blocker.disconnect()
       clearTimeout(timer)
       window.removeEventListener('focus', schedule)
       window.removeEventListener('blur', schedule)
-      document.removeEventListener('close', schedule, true)
+      document.removeEventListener('visibilitychange', schedule)
     }
   }, [record, box, at, key, library])
 }

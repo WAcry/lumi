@@ -7,7 +7,7 @@ import type { ProjectRef } from '../../shared/library'
 import type { IndexStore } from '../indexStore'
 import { mount, type Editor } from './editor'
 import { destinationIndex, type Destination, type DraftSession, type Prefill } from './drafts'
-import { flags, ImageChip, read, refreshLabels, replace, type Part, type Target } from './parts'
+import { flags, ImageChip, read, refreshLabels, replace, type Target } from './parts'
 import { Choices, type Menu } from './suggest'
 import { ComposerFrame } from './ComposerFrame'
 import { SendControls } from './SendControls'
@@ -74,10 +74,9 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   const online = machine?.connection.state === 'online'
   const status = machine?.status
   const [steer, setSteer] = useState(true)
-  const { images, uploads } = useSyncExternalStore(draft.subscribe, draft.snapshot)
+  const { images, uploads, sending } = useSyncExternalStore(draft.subscribe, draft.snapshot)
   const [menu, setMenu] = useState<Menu>()
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
   const [doc, setDoc] = useState<EditorState>()
   const editor = useRef<Editor>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -113,7 +112,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   }, [online, thread?.loaded, cwd, instance, machineID])
   const running = thread?.state === 'running'
   const queue = thread?.queue
-  const disabled = !online || !machineID || busy || !!uploads || !doc || info?.invalid ||
+  const disabled = !online || !machineID || sending || !!uploads || !doc || info?.invalid ||
     (info?.empty && !images.length) || (!thread && !(instance && cwd))
 
   useEffect(() => {
@@ -130,15 +129,13 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     return () => clearTimeout(id)
   }, [error])
 
-  function save(parts: Part[], clear = false) {
-    draft.save({ host, machine: machineID, cwd, instance, settings }, parts, clear ? [] : undefined)
-  }
+  const destination = { host, machine: machineID, cwd, instance, settings }
   function flush() {
     if (!doc || timer.current === undefined) return
     clearTimeout(timer.current)
     timer.current = undefined
     // A slash choice can edit and unmount in the same React commit.
-    save(read(editor.current?.view.state ?? doc))
+    draft.save(destination, read(editor.current?.view.state ?? doc))
   }
   function schedule() {
     clearTimeout(timer.current)
@@ -153,7 +150,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
       await draft.attach(bridge.upload(host, file, machineID).then(async ({ id }) => {
         await preview(file, id).catch(() => {})
         return { kind: 'image', name: file.name, id }
-      }), { host, machine: machineID, cwd, instance, settings })
+      }), destination)
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       setError(message.includes('matching extension')
@@ -196,30 +193,18 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     const state = edit.view.state
     const parts = [...read(state), ...images]
     if (!parts.some(p => p.kind !== 'text' || p.text.trim())) return
-    setBusy(true)
-    try {
-      const id = thread
-        ? await bridge.command<string>(host, 'thread.send', {
-          to: thread.id, parts, ...(running && steer ? { steer, turn: thread.turn } : {}),
-        }, { machine: machineID })
-        : await bridge.command<string>(host, 'thread.create', { harness: instance, cwd, ...settings, parts }, { machine: machineID })
-      // A slow remote reply must not erase anything typed in the meantime.
-      if (editor.current === edit && edit.view.state.doc === state.doc && latest.current.images === images) {
-        edit.reset()
-        clearTimeout(timer.current)
-        timer.current = undefined
-        save([], true)
-      }
-      if (!thread && editor.current === edit) onCreated?.(host, id, machineID)
-    } catch (e) {
-      setError('发送失败，' + (e as Error).message)
-    } finally { setBusy(false) }
+    const id = await draft.submit(destination, () => thread
+      ? bridge.command<string>(host, 'thread.send', {
+        to: thread.id, parts, ...(running && steer ? { steer, turn: thread.turn } : {}),
+      }, { machine: machineID })
+      : bridge.command<string>(host, 'thread.create', { harness: instance, cwd, ...settings, parts }, { machine: machineID }))
+    if (id && !thread && editor.current === edit && !draft.data.parts.length) onCreated?.(host, id, machineID)
   }
 
-  const latest = useRef({ target, attach, send, flush, images })
-  latest.current = { target, attach, send, flush, images }
+  const latest = useRef({ target, attach, send, flush })
+  latest.current = { target, attach, send, flush }
   useLayoutEffect(() => {
-    const edit = mount(root.current!, draft.data.parts.filter(p => p.kind !== 'image'), () => latest.current.target, {
+    const edit = mount(root.current!, draft.owner.project?.id, draft.data.parts.filter(p => p.kind !== 'image'), () => latest.current.target, {
       send: () => void latest.current.send(), attach: file => void latest.current.attach(file),
       error: setError, menu: setMenu, changed(state) { setDoc(state); schedule() },
     })
@@ -227,12 +212,22 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     setDoc(edit.view.state)
     if (autoFocus) edit.view.focus()
     const persist = () => latest.current.flush()
+    const unbind = draft.bind({
+      flush: persist,
+      error: setError,
+      clear() {
+        edit.reset()
+        clearTimeout(timer.current)
+        timer.current = undefined
+      },
+    })
     window.addEventListener('pagehide', persist)
     window.addEventListener('lumi-flush', persist)
     return () => {
       window.removeEventListener('pagehide', persist)
       window.removeEventListener('lumi-flush', persist)
       persist()
+      unbind()
       edit.destroy()
       editor.current = null
     }
@@ -244,7 +239,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     const end = view.state.doc.length
     if (prefill.project?.id !== draft.owner.project?.id) return
     // Preserve a draft (including its chips and images) when handing off.
-    if (prefill.text) replace(view, () => latest.current.target, end, end, [
+    if (prefill.text) replace(view, end, end, [
       { kind: 'text', text: (end ? '\n' : '') + prefill.text },
     ])
     view.focus()

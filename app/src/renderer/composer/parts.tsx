@@ -1,7 +1,7 @@
 import { createRoot, type Root } from 'react-dom/client'
 import type { ReactNode } from 'react'
 import { File, Folder, Image as ImageIcon, MessageCircle, Plug, Sparkle } from 'lucide-react'
-import { EditorState, StateEffect, StateField, type Range } from '@codemirror/state'
+import { EditorState, Facet, StateEffect, StateField, type Range } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import { invertedEffects, isolateHistory } from '@codemirror/commands'
 import type { IndexStore } from '../indexStore'
@@ -111,16 +111,21 @@ export function refreshLabels(parent: HTMLElement, target: Target) {
   }
 }
 
+// Undo history can outlive an editor mount. Keep widgets as pure data
+// and resolve the active route from the new view, even after an SSH rename.
+export const activeTarget = Facet.define<() => Target>()
+
 class ChipWidget extends WidgetType {
-  constructor(readonly part: Chip, private target: () => Target) { super() }
-  toDOM() {
-    const part = this.part, target = this.target()
+  constructor(readonly part: Chip) { super() }
+  toDOM(view: EditorView) {
+    const currentTarget = view.state.facet(activeTarget)[0]
+    const part = this.part, target = currentTarget()
     const node = document.createElement('span')
     node.className = 'chip'
     node.dataset.kind = part.kind
     const text = label(part, target)
     if (part.kind !== 'tool' && part.kind !== 'skill') {
-      node.title = part.kind === 'thread' ? '浮窗预览 · ' + part.id : 'path' in part ? part.path : text
+      node.title = part.kind === 'thread' ? '浮窗预览 · Ctrl / ⌘ + 单击并排打开\n' + part.id : 'path' in part ? part.path : text
     }
     const root = createRoot(node)
     roots.set(node, { root, part })
@@ -128,22 +133,26 @@ class ChipWidget extends WidgetType {
       node.draggable = true
       node.setAttribute('role', 'button')
       node.tabIndex = 0
-      node.onclick = e => {
+      const activate = (e: MouseEvent | KeyboardEvent) => {
         e.stopPropagation()
-        const current = this.target()
+        // A draggable reference takes DOM focus on pointer-down. Refocus
+        // the editor with its original selection before the preview mounts.
+        view.focus()
+        const current = currentTarget()
         window.dispatchEvent(new CustomEvent(e.ctrlKey || e.metaKey ? 'lumi-open' : 'lumi-preview', {
           detail: { host: current.host, machine: current.machine, thread: part.id, newPane: true },
         }))
       }
+      node.onclick = activate
       node.onkeydown = e => {
-        if (e.isComposing || e.key !== 'Enter' && e.key !== ' ') return
+        if (e.isComposing || e.keyCode === 229 || e.key !== 'Enter' && e.key !== ' ') return
         e.preventDefault()
         e.stopPropagation()
-        node.click()
+        if (!e.repeat) activate(e)
       }
       node.ondragstart = e => {
         e.stopPropagation()
-        dragThread(e.dataTransfer!, target.store, target.host, part.id)
+        dragThread(e.dataTransfer!, target.store, currentTarget().host, part.id)
       }
     }
     root.render(<ChipContent part={part} target={target} />)
@@ -183,27 +192,27 @@ export const restoreDeleted = invertedEffects.of(tr => {
   return effects
 })
 
-function encode(parts: Inline[], target: () => Target, offset = 0) {
+function encode(parts: Inline[], offset = 0) {
   let doc = ''
   const ranges: Range<Decoration>[] = []
   for (const part of parts) {
     if (part.kind === 'text') doc += part.text
     else {
       const from = offset + doc.length
-      ranges.push(Decoration.replace({ widget: new ChipWidget(part, target) }).range(from, from + 1))
+      ranges.push(Decoration.replace({ widget: new ChipWidget(part) }).range(from, from + 1))
       doc += '\uFFFC'
     }
   }
   return { doc, ranges }
 }
 
-export function initial(parts: Inline[], target: () => Target) {
-  const { doc, ranges } = encode(parts, target)
+export function initial(parts: Inline[]) {
+  const { doc, ranges } = encode(parts)
   return { doc, selection: { anchor: doc.length }, field: chips.init(() => Decoration.set(ranges)) }
 }
 
-export function replace(view: EditorView, target: () => Target, from: number, to: number, parts: Inline[]) {
-  const { doc, ranges } = encode(parts, target, from)
+export function replace(view: EditorView, from: number, to: number, parts: Inline[]) {
+  const { doc, ranges } = encode(parts, from)
   view.dispatch({
     changes: { from, to, insert: doc }, effects: ranges.map(range => add.of(range)),
     selection: { anchor: from + doc.length }, scrollIntoView: true,

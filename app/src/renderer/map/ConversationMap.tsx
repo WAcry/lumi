@@ -1,3 +1,4 @@
+import { useSplitLabel } from '../strip/useSplitLabel'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { ArrowUpRight, ChevronDown, ChevronUp, Columns2, CornerUpLeft, LocateFixed, Map as MapIcon, Minus, PictureInPicture2, Plus, Search, X } from 'lucide-react'
 import { color, harnessName, instanceName, related, status, type MachineIndex } from '../../shared/sidebar'
@@ -55,6 +56,7 @@ interface Props {
 }
 
 function MapDialog({ store, index, graph, dismiss }: Props) {
+  const split = useSplitLabel()
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
@@ -73,6 +75,9 @@ function MapDialog({ store, index, graph, dismiss }: Props) {
   const selected = chosen && (!matches || matches.has(chosen)) ? chosen : hits?.[0] ?? graph.origin
   const at = hits?.indexOf(selected) ?? -1
   const empty = hits?.length === 0
+  // Pin even the first implicit hit. Branches with new children may
+  // change position while the user is reading a result.
+  if (searching && !empty && id !== selected.thread.id) setId(selected.thread.id)
   useLayoutEffect(() => {
     const el = dialog.current!
     el.showModal()
@@ -101,7 +106,7 @@ function MapDialog({ store, index, graph, dismiss }: Props) {
     if (!picture) detail.newPane = newPane
     dialog.current!.close()
     dismiss()
-    window.dispatchEvent(new CustomEvent(picture ? 'lumi-preview' : 'lumi-open', { detail }))
+    window.dispatchEvent(new CustomEvent(picture ? 'lumi-preview' : 'lumi-open', { detail: picture ? { ...detail, force: true } : detail }))
   }
   function key(e: KeyboardEvent) {
     e.stopPropagation()
@@ -116,7 +121,7 @@ function MapDialog({ store, index, graph, dismiss }: Props) {
       input.current?.select()
     } else if (!editing && e.target !== viewport.current) return
     else if (e.key === 'Enter') {
-      if (!empty && !e.repeat) navigate(selected, primary)
+      if (!empty && !e.repeat) navigate(selected, primary, e.shiftKey)
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const delta = e.key === 'ArrowDown' ? 1 : -1
       if (hits) jump(delta)
@@ -165,12 +170,12 @@ function MapDialog({ store, index, graph, dismiss }: Props) {
             select(n)
             viewport.current?.focus({ preventScroll: true })
           }} />
-          <div className="map-actions">
-            <button aria-label="浮窗预览" title="浮窗预览" onClick={() => navigate(selected, false, true)}>
+          <div className="map-actions" key={selected.thread.id}>
+            <button aria-label="浮窗预览" title="浮窗预览 · Shift+Enter" onClick={() => navigate(selected, false, true)}>
               <PictureInPicture2 />
             </button>
-            <button aria-label="并排打开" title="并排打开" onClick={() => navigate(selected, true)}>
-              <Columns2 /><span>并排打开</span>
+            <button aria-label={split.title} title={split.title} onClick={() => navigate(selected, true)}>
+              <Columns2 /><span>{split.title}</span>
             </button>
             <button aria-label="打开会话" title="打开会话 · Enter" onClick={() => navigate(selected, false)}>
               <ArrowUpRight /><span>打开</span>
@@ -210,7 +215,7 @@ function Preview({ store, index, node, jump }: {
       {preview.assistant && <><small>最近回复</small><p>{plainSnippet(preview.assistant) || preview.assistant}</p></>}
       {preview.activity && <><small>最近活动</small><p>{preview.activity}</p></>}
       {!preview.user && !preview.assistant && !preview.activity && <small>
-        {preview.error || (preview.loading ? '正在读取…' : '暂无消息')}
+        {preview.error || (preview.loading ? '正在读取…' : t.forkedFrom ? '分叉后还没有新消息' : '暂无消息')}
       </small>}
     </div>
   </div>

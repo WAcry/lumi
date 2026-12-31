@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ArrowUpRight, Columns2, GripVertical, Maximize2, Minimize2, X } from 'lucide-react'
 import MarkdownIt from 'markdown-it'
 import type { Summary } from '../../shared/messages'
 import { color, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { usePreview } from '../preview'
+import { useSplitLabel } from './useSplitLabel'
 
 interface Props {
   store: IndexStore
@@ -21,6 +22,7 @@ const md = new MarkdownIt({ html: false }).disable(['image', 'link', 'autolink']
 
 export function Progress({ store, index, thread, draft, close, open }: Props) {
   const { user, assistant, activity, error, loading } = usePreview(store, index, thread)
+  const split = useSplitLabel()
   const body = useMemo(() => assistant && md.render(assistant), [assistant])
   const panel = useRef<HTMLDivElement>(null)
   const [large, setLarge] = useState(false)
@@ -30,13 +32,17 @@ export function Progress({ store, index, thread, draft, close, open }: Props) {
   const current = index.connection.state === 'online' ? status(thread, Date.now()) : { icon: '', text: '离线' }
   const request = thread.inbox?.find(item => item.request)?.request
 
+  useLayoutEffect(() => {
+    if (!panel.current?.contains(document.activeElement)) origin.current = document.activeElement
+  }, [index.connection.machine?.id, thread.id])
   function dismiss() {
-    if (panel.current?.contains(document.activeElement) && origin.current instanceof HTMLElement) {
+    if ((panel.current?.contains(document.activeElement) || document.activeElement === document.body) &&
+        origin.current instanceof HTMLElement && origin.current.isConnected) {
       origin.current.focus({ preventScroll: true })
     }
     close()
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         document.querySelector('dialog[open], :popover-open')) return
@@ -53,7 +59,12 @@ export function Progress({ store, index, thread, draft, close, open }: Props) {
     box.style.setProperty('--y', top - bounds.top + 'px')
   }
   return <div className="progress-layer">
-    <div className="progress" ref={panel} role="region" aria-label="浮窗预览" data-thread={thread.id} data-large={large || undefined}
+    <div className="progress" ref={panel} role="region" aria-label="浮窗预览"
+      onFocusCapture={e => {
+        // The user may have switched columns since opening the preview.
+        if (e.relatedTarget instanceof HTMLElement && !e.currentTarget.contains(e.relatedTarget)) origin.current = e.relatedTarget
+      }}
+      data-thread={thread.id} data-large={large || undefined}
       style={{ '--accent': color(thread, index.status) } as CSSProperties}>
       <div className="progress-head">
         <div className="progress-grip" role="group" tabIndex={0} title="拖动或用方向键移动" aria-label="移动预览"
@@ -83,16 +94,16 @@ export function Progress({ store, index, thread, draft, close, open }: Props) {
         <button title="关闭预览 (Esc)" aria-label="关闭预览" onClick={dismiss}><X size={15} /></button>
       </div>
       <div className="progress-body" key={index.host + '/' + thread.id} aria-busy={!!loading}>
+        {request && <div className="progress-request" title={request.title}>{request.title}</div>}
+        {activity && <div className="progress-activity" title={activity}>{activity}</div>}
         {user && <div className="progress-user" title={user}>{user}</div>}
         {body && <div className="progress-reply" dangerouslySetInnerHTML={{ __html: body }} />}
-        {activity && <div className="progress-activity">{activity}</div>}
-        {request && <div className="progress-request">{request.title}</div>}
         {draft && <span className="draft-flag">有未发送的草稿</span>}
-        {!body && !activity && !request && !draft && <span>{error || (loading ? '读取中…' : user ? '等待回复' : '暂无消息')}</span>}
+        {!body && !activity && !request && !draft && <span>{error || (loading ? '读取中…' : user ? '等待回复' : thread.forkedFrom ? '分叉后还没有新消息' : '暂无消息')}</span>}
       </div>
       <div className="progress-actions">
         <span data-icon={current.icon}>{[index.host, current.text].filter(Boolean).join(' · ')}</span>
-        <button onClick={() => open(true)} title="并排打开"><Columns2 size={13} />并排</button>
+        <button onClick={() => open(true)} title={split.title}><Columns2 size={13} />{split.short}</button>
         <button onClick={() => open(false)}>打开<ArrowUpRight size={13} /></button>
       </div>
     </div>

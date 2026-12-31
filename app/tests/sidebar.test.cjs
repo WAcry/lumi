@@ -203,6 +203,20 @@ test('projects use full machine and directory, groups cross both, and offline al
   assert.equal(catalog([other], library, 0).items.get(identity(other, 'a')).family, identity(other, 'a'))
 })
 
+test('moving a source leaves side chat forks and later promotions in their original place', () => {
+  const source = summary('main')
+  const side = summary('side', { sideOf: source.id, forkedFrom: source.id, forkMode: 'side' })
+  const fork = summary('fork', { forkedFrom: side.id, forkMode: 'branch' })
+  const m = machine('desktop', '', [source, side, fork])
+  const group = { id: 'group:first', name: '准备发布' }
+  const l = arrange(emptyLibrary(), [m], new Set([identity(m, source.id)]), group)
+  const members = () => sidebarRows(catalog([m], l, 0), l).filter(r => r.parent === group.id).map(r => r.label)
+  assert.deepEqual(members(), [source.id])
+  applyUpdate(m, { t: 'ev', topic: 'index', ev: { ...side, sideOf: undefined } })
+  assert.deepEqual(members(), [source.id])
+  assert.equal(placements(m, l)(fork), identity(m, source.id))
+})
+
 test('moving a source keeps existing forks in place; future forks and edits inherit the new task group', () => {
   const branch = (id, from, opts) => summary(id, { forkMode: 'branch', forkedFrom: from, ...opts })
   const source = summary('a')
@@ -277,4 +291,14 @@ test('thousands of nested or historical forks have bounded depth and no repeated
   const rows = sidebarRows(data, l)
   assert.equal(new Set(rows.map(r => r.key)).size, 3001)
   assert.equal(Math.max(...rows.map(r => r.level)), 3)
+})
+
+test('a renamed or edited pin keeps its manual rank through several revisions', () => {
+  const pin = (id, order, opts) => summary(id, { order, pinned: true, ...opts })
+  const m = machine('desktop', '', [pin('a', 1), pin('b', 2), pin('c', 3, { archived: true, pinned: false }),
+    pin('edit', 3, { archived: true, pinned: false, forkedFrom: 'c', forkMode: 'edit' }),
+    pin('now', 3, { forkedFrom: 'edit', forkMode: 'edit' }),
+    pin('fork', 4, { forkedFrom: 'c', forkMode: 'branch' })])
+  const l = { ...emptyLibrary(), pins: ['c', 'a', 'b'].map(id => identity(m, id)) }
+  assert.deepEqual(catalog([m], l, 0).pinned.map(t => t.thread.id), ['now', 'a', 'b', 'fork'])
 })

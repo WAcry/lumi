@@ -131,8 +131,10 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
         rows.flatMap(r => r.kind === 'thread' && r.item ? [r.item] : []))}><ListChecks size={15} /></button>
       <button className="review-selection" data-review={reviewing} disabled={!picked.length}
         title={reviewing ? '返回列表' : '查看已选会话'} aria-label={reviewing ? '返回列表' : '查看已选会话'}
+        aria-description={'已选 ' + picked.length + ' 个会话' + (hidden ? '，其中隐藏 ' + hidden + ' 个' : '')}
         onClick={() => setReview(value => !value)}>
-        {reviewing ? '返回 · ' + picked.length : '已选 ' + picked.length}{!!hidden && <span>（隐藏 {hidden}）</span>}
+        <span>{reviewing ? '返回 · ' + picked.length : '已选 ' + picked.length}</span>
+        {!!hidden && <span>隐藏 {hidden}</span>}
       </button>
       <button title="移到任务组" aria-label="移到任务组" disabled={!picked.length}
         onClick={e => show({ page: 'move', entries: picked, hidden, point: at(e.currentTarget) })}>

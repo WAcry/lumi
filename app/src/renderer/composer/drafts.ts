@@ -54,6 +54,12 @@ export type PendingWrite = PendingDraft | { machine: string, project?: ProjectRe
 const keyOf = ({ host, machine, thread, project }: Owner) => project
   ? JSON.stringify([machine, 'new', project.id]) : JSON.stringify([machine, thread, host])
 
+interface MountedEditor {
+  flush(): void
+  clear(): void
+  error(message: string): void
+}
+
 export interface DraftSession {
   readonly owner: Owner
   readonly data: Draft
@@ -61,7 +67,9 @@ export interface DraftSession {
   retry(): void
   saved(): Promise<void>
   subscribe(fn: () => void): () => void
-  snapshot(): { images: ImagePart[], uploads: number }
+  bind(editor: MountedEditor): () => void
+  submit(destination: Destination, deliver: () => Promise<string>): Promise<string | undefined>
+  snapshot(): { images: ImagePart[], uploads: number, sending: boolean }
   remove(id: string): void
   attach(image: Promise<ImagePart>, destination?: Destination): Promise<void>
 }
@@ -134,6 +142,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
   const offline = new Set<string>()
   const recovery = new Map<string, PendingDraft>()
   const uploads = new Set<Promise<void>>()
+  const submissions = new Set<Promise<string>>()
   let failedUploads = 0
   const pending = new Map<string, DraftSession>()
   const mirrors = new Map<string, { machine: string, writer: ReturnType<typeof writer<References>> }>()
@@ -190,7 +199,8 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
     const { machine, thread, project } = owner
     const key = keyOf(owner)
     const listeners = new Set<() => void>()
-    let snapshot = { images: data.parts.filter(p => p.kind === 'image'), uploads: 0 }
+    let editor: MountedEditor | undefined
+    let snapshot = { images: data.parts.filter(p => p.kind === 'image'), uploads: 0, sending: false }
     const write = writer<Draft>(async (value, id) => {
       const host = route(machine, owner.host)
       if (host === undefined) throw new Error('未连接')
@@ -204,11 +214,11 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
 
     function track() {
       onDraft?.(owner, !!data.parts.length || !!snapshot.uploads)
-      if (snapshot.uploads || write.pending) pending.set(key, session)
+      if (snapshot.uploads || snapshot.sending || write.pending) pending.set(key, session)
       else if (pending.get(key) === session) pending.delete(key)
     }
-    function update(images: ImagePart[], uploads: number) {
-      snapshot = { images, uploads }
+    function update(images: ImagePart[], uploads: number, sending = snapshot.sending) {
+      snapshot = { images, uploads, sending }
       track()
       listeners.forEach(notify => notify())
     }
@@ -234,6 +244,38 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       saved: write.saved,
       subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
       snapshot: () => snapshot,
+      bind(view) {
+        editor = view
+        return () => { if (editor === view) editor = undefined }
+      },
+      async submit(destination, deliver) {
+        if (snapshot.sending || snapshot.uploads) return
+        // The editor can be stowed, remounted or switched to another project
+        // while the daemon accepts the message. Compare immutable drafts,
+        // including any edits that are still inside the debounce interval.
+        editor?.flush()
+        const submitted = data
+        update(snapshot.images, 0, true)
+        let receipt: Promise<string> | undefined
+        try {
+          receipt = deliver()
+          submissions.add(receipt)
+          const id = await receipt
+          editor?.flush()
+          if (data === submitted) {
+            editor?.clear()
+            save(destination, [], [])
+          }
+          return id
+        } catch (error) {
+          const message = '发送失败，' + (error as Error).message
+          if (editor) editor.error(message)
+          else onError(message)
+        } finally {
+          if (receipt) submissions.delete(receipt)
+          update(snapshot.images, snapshot.uploads, false)
+        }
+      },
       remove(id) { changeImages(snapshot.images.filter(p => p.id !== id)) },
       async attach(image, destination) {
         // Keep the destination even if an image-only editor has since closed.
@@ -271,8 +313,9 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       // the old alias. Read its acknowledged version before editing it.
       for (const session of pending.values()) {
         const prior = session.owner
-        if (prior.machine === machine && prior.thread === thread && prior.host !== host &&
-          (machines.get(prior.host) !== machine || offline.has(prior.host))) await session.saved()
+        if (prior.machine !== machine || prior.thread !== thread || prior.host === host) continue
+        if (session.snapshot().sending || session.snapshot().uploads) return session
+        if (machines.get(prior.host) !== machine || offline.has(prior.host)) await session.saved()
       }
       const saved = await bridge.command<Saved>(host, 'draft.get', { thread }, { machine })
       data.parts = saved.parts
@@ -322,21 +365,24 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       flush()
       const deadline = Date.now() + 4000
       do {
-        if (uploads.size) {
+        if (uploads.size || submissions.size) {
           let timeout: ReturnType<typeof setTimeout> | undefined
           try {
             const expired = new Promise<never>((_, reject) => { timeout = setTimeout(reject, deadline - Date.now()) })
-            while (uploads.size) await Promise.race([Promise.all(uploads), expired])
+            // Let an accepted send clear its own saved draft before the
+            // journal closes, even if its editor is no longer mounted.
+            while (uploads.size || submissions.size) await Promise.race([Promise.all([...uploads, ...submissions]), expired])
             flush()
           } catch {
-            return '还有图片未上传完成。'
+            return uploads.size || failedUploads !== failures
+              ? '还有图片未上传完成。' : '消息尚未确认送达，重新打开后请先检查发送状态。'
           } finally { clearTimeout(timeout) }
         }
         if (journal) await journal.flush()
         else if (pending.size || mirrors.size) return '草稿暂时无法保存到本机。'
         // An already dispatched file selection can start while IndexedDB
         // is committing the text. Wait for its reference to be durable too.
-      } while (uploads.size)
+      } while (uploads.size || submissions.size)
       if (failedUploads !== failures) return '部分图片上传失败。'
       return undefined
     },

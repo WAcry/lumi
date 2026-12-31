@@ -84,9 +84,10 @@ export function arrange(library: Library, machines: MachineIndex[], selected: Re
   for (const index of distinctMachines(machines)) {
     const resolve = placements(index, library)
     for (const t of index.threads.values()) {
-      if (!mainThread(t)) continue
       const key = identity(index, t.id)
-      if (selected.has(key)) {
+      // A hidden side chat can itself be the source of independent forks.
+      // Preserve its place when moving only its parent.
+      if (selected.has(key) && mainThread(t)) {
         next.set(key, target?.id ?? 'split:' + crypto.randomUUID())
       } else if (t.forkedFrom && selected.has(identity(index, t.forkedFrom)) && !next.has(key)) {
         next.set(key, resolve(t))
