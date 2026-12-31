@@ -17,7 +17,7 @@ import (
 // Each daemon owns one machine. Live tools can differ even for two sessions
 // in the same working directory.
 type listKey struct {
-	instance, cwd, kinds, server, session string
+	instance, configDir, cwd, kinds, server, session string
 }
 
 type cachedList struct {
@@ -34,6 +34,18 @@ func capabilityLister(home string, lookup func(string) (core.Instance, bool), ad
 		if !ok {
 			return core.Listing{}, fmt.Errorf("unknown instance %q", q.Instance.ID)
 		}
+		if q.PreviewDir != nil {
+			// A newly added account starts with the stock client. Do not
+			// inherit another instance's arguments or secret environment.
+			dir := *q.PreviewDir
+			if dir != "" {
+				info, err := os.Stat(dir)
+				if err != nil || !info.IsDir() || !filepath.IsAbs(dir) {
+					return core.Listing{}, fmt.Errorf("找不到配置目录")
+				}
+			}
+			inst = core.Instance{ID: "preview:" + string(inst.Harness), Harness: inst.Harness, ConfigDir: dir}
+		}
 		lister, ok := adapters[inst.Harness].(core.Lister)
 		if !ok {
 			return core.Listing{Items: []core.Capability{}, Partial: true}, nil
@@ -48,7 +60,7 @@ func capabilityLister(home string, lookup func(string) (core.Instance, bool), ad
 		if inst.Harness == core.HarnessClaude {
 			return lister.List(ctx, q)
 		}
-		key := listKey{instance: inst.ID, cwd: q.Cwd, kinds: fmt.Sprint(q.Kinds), server: q.Server}
+		key := listKey{instance: inst.ID, configDir: inst.ConfigDir, cwd: q.Cwd, kinds: fmt.Sprint(q.Kinds), server: q.Server}
 		if q.Session != nil {
 			key.session = q.Session.NativeID()
 		}
@@ -65,6 +77,11 @@ func capabilityLister(home string, lookup func(string) (core.Instance, bool), ad
 		}
 		if list.Items == nil {
 			list.Items = []core.Capability{}
+		}
+		// Cold lookups and live sessions have separate cache keys. Never
+		// freeze a still-starting MCP server for the full cache interval.
+		if list.Partial && q.Session != nil {
+			return list, nil
 		}
 		now := time.Now()
 		mu.Lock()

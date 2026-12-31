@@ -5,15 +5,8 @@ import type { Settings } from '../../shared/messages'
 import { list, type Capability, type Target } from './parts'
 import { DirectoryPicker } from './DirectoryPicker'
 
-function permissionPresets(harness?: string) {
-  const codex = harness === 'codex'
-  return [
-    ['ask', '询问', codex ? '只读，编辑文件、运行命令前询问' : '编辑文件、运行命令前都会询问'],
-    ['edits', '自动接受编辑', codex ? '可在工作区内编辑文件、运行命令，越出工作区前询问' : '自动批准编辑，其他操作前询问'],
-    ['auto', '自动审查', codex ? '越出工作区的操作交给自动审查代理批准' : '由 Claude 的自动模式判断，有风险的操作前询问'],
-    ['full', '完全访问', '允许执行命令和编辑，无需确认。'],
-  ]
-}
+import { changeModel, modelId, modelLabel, permissionPresets, selection } from '../models'
+
 const names = { model: '模型', effort: '推理强度', permission: '权限' }
 type Where = 'host' | 'cwd' | 'instance'
 type Field = Where | keyof Settings
@@ -34,6 +27,9 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
   const [caps, setCaps] = useState<Capability[]>([])
   const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState<Field>()
+  const [preview, setPreview] = useState<string>()
+  const [keyboard, setKeyboard] = useState(false)
+  const [probe, retry] = useState(0)
   const ref = useRef<HTMLDivElement>(null)
   const online = !wrongMachine && store.getSnapshot().find(m => m.host === host)?.connection.state === 'online'
 
@@ -46,14 +42,37 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
       result => { if (live) setCaps(result.items ?? []) },
       () => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [host, target.machine, instance, cwd, thread?.id, thread?.loaded, online])
+  }, [host, target.machine, instance, cwd, thread?.id, thread?.loaded, online, probe])
+
+  function focusEditor() {
+    ref.current?.closest('.composer')?.querySelector<HTMLElement>('.cm-content')?.focus({ preventScroll: true })
+  }
 
   useEffect(() => {
+    function request(e: Event) {
+      if (!ref.current?.closest('.pane[data-focused=true]') || wrongMachine) return
+      const field = (e as CustomEvent<keyof Settings>).detail
+      setKeyboard(true)
+      setOpen(field)
+    }
+    window.addEventListener('lumi-setting', request)
+    return () => window.removeEventListener('lumi-setting', request)
+  }, [wrongMachine])
+
+  useEffect(() => {
+    setPreview(undefined)
     if (!open) return
     function outside(e: PointerEvent) {
       if (!ref.current?.contains(e.target as Node)) setOpen(undefined)
     }
-    function key(e: KeyboardEvent) { if (e.key === 'Escape') setOpen(undefined) }
+    function key(e: KeyboardEvent) {
+      if (e.isComposing) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setOpen(undefined)
+        focusEditor()
+      }
+    }
     window.addEventListener('pointerdown', outside)
     window.addEventListener('keydown', key)
     return () => {
@@ -62,30 +81,40 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
     }
   }, [open])
 
-  const models = caps.filter(c => c.kind === 'model')
-  const permissions = caps.filter(c => c.kind === 'permission')
-  const effective = thread?.effective
-  const model = settings.model || effective?.model || models.find(c => c.default)?.name
-  const current = models.find(m => m.name === model)
-  const efforts = current?.efforts ?? []
-  const presets = permissionPresets(thread?.harness || instances.find(i => i.id === instance)?.harness)
-  const permission = settings.permission || effective?.permission || permissions.find(c => c.default)?.name
+  useEffect(() => {
+    if (open && open !== 'cwd' && keyboard) {
+      const popup = ref.current?.querySelector('.settings-popup')
+      const button = popup?.querySelector<HTMLButtonElement>('button[aria-pressed=true]:enabled') || popup?.querySelector<HTMLButtonElement>('button:enabled')
+      button?.focus({ preventScroll: true })
+      button?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [open, caps, keyboard])
+
+  const config = instances.find(i => i.id === instance)
+  const effective = thread ? thread.effective : config?.defaults
+  const choices = selection(caps, settings, effective)
+  const { current, model, efforts, permissions, permission } = choices
+  const models = choices.models.filter(m => !config?.disabledModels?.some(name => name === modelId(m) || name === m.name))
+  const presets = permissionPresets(thread?.harness || config?.harness)
   const preset = presets.find(p => p[0] === permission)
-  const reason = failed ? '读取可用设置失败' : !thread && !cwd ? '请先选择目录' : '当前实例不支持此选项'
-  const selected = { model, effort: settings.effort || effective?.effort || current?.defaultEffort, permission: preset?.[1] }
+  const reason = !online ? '机器离线' : failed ? '读取实例设置失败' : !caps.length ? '正在读取…' : '当前模型不支持此选项'
+  const selected = {
+    model: model && modelLabel(model, current),
+    effort: choices.effort || (current && !efforts.length ? '不可调' : undefined),
+    permission: preset?.[1] || (permissions.length ? '自定义' : undefined),
+  }
   const [pending, setPending] = useState<Settings>({})
   useEffect(() => { setPending({}) }, [thread?.turn, thread?.state])
 
   function choose(field: Field, value: string) {
     if (field === 'host' || field === 'cwd' || field === 'instance') change(field, value)
     else {
-      const patch: Settings = { [field]: value }
-      const next = models.find(m => value ? m.name === value : m.default)
-      if (field === 'model' && settings.effort && next?.efforts && !next.efforts.includes(settings.effort)) patch.effort = ''
+      const next = field === 'model' && models.find(m => modelId(m) === value)
+      const patch: Settings = next ? changeModel(next, choices.effort) : { [field]: value }
       if (thread?.state === 'running') setPending(prev => ({ ...prev, ...patch }))
       configure(patch)
     }
-    if (field !== 'permission') setOpen(undefined)
+    if (field !== 'permission' || keyboard) { setOpen(undefined); focusEditor() }
   }
 
   function pill(field: Field, title: string, icon: ReactNode, text: string,
@@ -93,9 +122,9 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
     const display = field === 'cwd' && text.length > 40 ? text.replace(/^.*([\\/][^\\/]+)$/, '…$1') : text
     return <button type="button" className="composer-pill" data-field={field} key={field} disabled={readonly}
       data-inherited={inherited || undefined}
-      title={title + ' · ' + text + (inherited ? ' · 默认' : '') + (dot ? ' · 下一回合生效' : '')}
+      title={title + ' · ' + text + (dot ? ' · 下一回合生效' : '')}
       aria-label={title} aria-expanded={open === field}
-      onClick={() => setOpen(open === field ? undefined : field)}>
+      onClick={event => { setKeyboard(event.detail === 0); setOpen(open === field ? undefined : field) }}>
       {icon}<span><bdi>{display}</bdi></span>{dot && <i className="dot" title="下一回合生效" aria-label="下一回合生效" />}
       {!readonly && <ChevronDown size={12} />}
     </button>
@@ -103,17 +132,16 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
 
   function how(field: keyof Settings, icon: ReactNode) {
     const value = selected[field]
-    // Inherited values read quieter than explicit ones; the tooltip says 默认.
-    const text = value || names[field]
+    const text = value || (failed || !online ? names[field] : '…')
     const dot = thread?.state === 'running' && (field in pending ||
       !!settings[field] && !!effective?.[field] && settings[field] !== effective[field])
     return pill(field, names[field], icon, text, { dot, inherited: !settings[field] })
   }
 
   function options(field: Field, values: string[], current: string | null = '', labels?: string[]) {
-    return values.map((value, i) => <button key={value} title={labels?.[i] || value}
+    return values.map((value, i) => <button key={value} title={value || labels?.[i]} aria-pressed={value === current}
       onClick={() => choose(field, value)}>
-      <span>{labels?.[i] || value || '默认'}</span>{value === current && <Check size={14} />}
+      <span>{labels?.[i] || value}</span>{value === current && <Check size={14} />}
     </button>)
   }
 
@@ -129,9 +157,10 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
         return <DirectoryPicker target={target} recent={recent} choose={value => choose(field, value)} />
       case 'model':
       case 'effort': {
-        const values = field === 'model' ? models.map(m => m.name) : efforts
+        const values = field === 'model' ? models.map(modelId) : efforts
+        const labels = field === 'model' ? models.map(m => modelLabel(modelId(m), m)) : undefined
         return <>
-          {options(field, ['', ...values], settings[field])}
+          {options(field, values, choices[field], labels)}
           {!values.length && <div className="composer-hint">{reason}</div>}
         </>
       }
@@ -142,11 +171,13 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
             {presets.map(([key, title, caption]) => {
               const unavailable = !permissions.some(c => c.name === key)
               return <button key={key} disabled={unavailable} title={unavailable ? reason : caption}
+                onMouseEnter={() => setPreview(key)} onMouseLeave={() => setPreview(undefined)}
+                onFocus={() => setPreview(key)} onBlur={() => setPreview(undefined)}
                 aria-pressed={key === permission} onClick={() => choose(field, key)}>{title}</button>
             })}
           </div>
-          <div className="permission-caption">{preset?.[2] || '沿用实例的权限设置'}
-            <button disabled={!settings.permission} onClick={() => choose(field, '')}>恢复默认</button>
+          <div className="permission-caption">
+            {presets.find(p => p[0] === preview)?.[2] || preset?.[2] || '使用客户端当前的权限设置'}
           </div>
           {!!disabled.length && <div className="composer-hint">{disabled.map(p => p[1]).join('、')} · {reason}</div>}
         </>
@@ -166,6 +197,21 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
       {how('permission', <Shield />)}
     </div>}
     <div className="composer-actions">{children}</div>
-    {open && (!wrongMachine || open === 'host') && <div className="composer-pop settings-popup" data-field={open}>{popover(open)}</div>}
+    {open && (!wrongMachine || open === 'host') && <div className="composer-pop settings-popup" data-field={open}
+      onKeyDown={e => {
+        if (e.nativeEvent.isComposing || open === 'cwd') return
+        const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')]
+        const i = items.indexOf(document.activeElement as HTMLButtonElement)
+        const step = ['ArrowDown', 'ArrowRight'].includes(e.key) ? 1 : ['ArrowUp', 'ArrowLeft'].includes(e.key) ? -1 : 0
+        if (items.length && step) {
+          e.preventDefault()
+          e.stopPropagation()
+          setKeyboard(true)
+          items[(i + step + items.length) % items.length].focus()
+        }
+      }}>
+      {popover(open)}
+      {failed && online && open in names && <button onClick={() => retry(n => n + 1)}>重新读取</button>}
+    </div>}
   </div>
 }

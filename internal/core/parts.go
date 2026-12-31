@@ -61,6 +61,9 @@ const (
 type Capability struct {
 	Kind CapabilityKind `json:"kind"`
 	Name string         `json:"name"`
+	// A model may have a shorthand name as well as a concrete API id.
+	Resolved    string `json:"resolved,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
 	// Server: the MCP server of a tool.
 	Server string `json:"server,omitempty"`
 	// Path: where a skill lives, to send back in Part.Path.
@@ -98,6 +101,8 @@ type ListQuery struct {
 	Instance Instance
 	Cwd      string
 	Env      []string
+	// PreviewDir selects a new instance configuration during setup.
+	PreviewDir *string
 	// Session is the thread's live session, or nil.
 	Session Session
 	Kinds   []CapabilityKind

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -154,6 +155,10 @@ func (b *Bus) Configure(id ID, s SettingsPatch, cmd string) error {
 			return errNativeAgent
 		}
 		if s.Model != nil {
+			inst := b.cfg.Instances[t.Instance]
+			if slices.Contains(inst.DisabledModels, *s.Model) {
+				return fmt.Errorf("model %q is disabled for %s", *s.Model, t.Instance)
+			}
 			t.Model = *s.Model
 		}
 		if s.Effort != nil {

@@ -1,3 +1,4 @@
+import { modelLabel } from '../models'
 import { useId, useRef, useState } from 'react'
 import { ChevronDown, Columns2, GitFork, MessageSquarePlus, PanelLeftOpen, Search, Workflow } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
@@ -21,7 +22,7 @@ function priority(t: Summary) {
 }
 
 function model(t: Summary) {
-  return [t.settings.model || t.effective.model || t.model || harnessName(t.harness),
+  return [modelLabel(t.effective.model || t.settings.model || t.model || harnessName(t.harness)),
     t.settings.effort || t.effective.effort].filter(Boolean).join(' · ')
 }
 

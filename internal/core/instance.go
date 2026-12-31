@@ -1,5 +1,12 @@
 package core
 
+import (
+	"cmp"
+	"errors"
+	"slices"
+	"strings"
+)
+
 // Harness names a vendor harness Lumi drives. Lumi never runs a model loop of
 // its own.
 type Harness string
@@ -29,6 +36,11 @@ type Instance struct {
 	Name    string  `json:"name"`
 	Color   string  `json:"color,omitempty"`
 
+	// A template for new conversations. Saved threads keep their choices.
+	Defaults       Settings `json:"defaults,omitzero"`
+	DisabledModels []string `json:"disabledModels,omitempty"`
+	FirstLineTitle bool     `json:"firstLineTitle,omitempty"`
+
 	// Env is added to the inherited environment. Values of the form
 	// "secret:<name>" are resolved by lumid on the machine it runs on and
 	// are never sent to a client.
@@ -44,4 +56,32 @@ type Instance struct {
 	// Args are appended to the harness command line (Claude) or passed as
 	// config overrides (Codex, "key=value").
 	Args []string `json:"args,omitempty"`
+}
+
+func (i Instance) ValidateDefaults() error {
+	switch i.Defaults.Permission {
+	case "", PermissionAsk, PermissionEdits, PermissionAuto, PermissionFull:
+	default:
+		return errors.New("权限模式无效")
+	}
+	if len(i.DisabledModels) != 0 && (i.Defaults.Model == "" || slices.Contains(i.DisabledModels, i.Defaults.Model)) {
+		return errors.New("请选择已启用的模型")
+	}
+	for _, name := range append(slices.Clone(i.DisabledModels), i.Defaults.Model, i.Defaults.Effort) {
+		if strings.TrimSpace(name) != name || strings.ContainsAny(name, "\x00\r\n") || len(name) > 512 {
+			return errors.New("模型或推理强度无效")
+		}
+	}
+	return nil
+}
+
+func (i Instance) NewSettings(chosen Settings) Settings {
+	next := chosen
+	next.Model = cmp.Or(chosen.Model, i.Defaults.Model)
+	// Effort names and ranges differ between models.
+	if i.Defaults.Model == "" || next.Model == i.Defaults.Model {
+		next.Effort = cmp.Or(chosen.Effort, i.Defaults.Effort)
+	}
+	next.Permission = cmp.Or(chosen.Permission, i.Defaults.Permission)
+	return next
 }

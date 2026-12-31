@@ -32,6 +32,9 @@ func (cfg Config) instances(registry map[core.Harness]core.Adapter) (map[string]
 		if i.ID == "" || registry[i.Harness] == nil || i.Color != "" && !hexColor.MatchString(i.Color) {
 			return nil, fmt.Errorf("invalid instance %q (%s)", i.ID, i.Harness)
 		}
+		if err := i.ValidateDefaults(); err != nil {
+			return nil, fmt.Errorf("%s: %w", i.ID, err)
+		}
 		i.Name = cmp.Or(i.Name, instances[i.ID].Name, i.ID)
 		instances[i.ID] = i
 	}
@@ -50,11 +53,14 @@ func (cfg Config) instances(registry map[core.Harness]core.Adapter) (map[string]
 // This allowlist is also used for decoding instance edits. Launch options
 // never cross the protocol boundary in either direction.
 type publicInstance struct {
-	ID        string       `json:"id"`
-	Harness   core.Harness `json:"harness"`
-	Name      string       `json:"name"`
-	Color     string       `json:"color"`
-	ConfigDir string       `json:"configDir"`
+	ID             string         `json:"id"`
+	Harness        core.Harness   `json:"harness"`
+	Name           string         `json:"name"`
+	Color          string         `json:"color"`
+	ConfigDir      string         `json:"configDir"`
+	Defaults       *core.Settings `json:"defaults,omitempty"`
+	DisabledModels []string       `json:"disabledModels,omitempty"`
+	FirstLineTitle *bool          `json:"firstLineTitle,omitempty"`
 }
 type instanceInfo struct {
 	publicInstance
@@ -81,7 +87,7 @@ func bindSettings(s *proto.Server, home string, registry map[core.Harness]core.A
 		for _, id := range slices.Sorted(maps.Keys(cfg.Instances)) {
 			i := cfg.Instances[id]
 			out.Instances = append(out.Instances, instanceInfo{
-				publicInstance{id, i.Harness, i.Name, i.Color, i.ConfigDir}, builtin(id), counts[id],
+				publicInstance{ID: id, Harness: i.Harness, Name: i.Name, Color: i.Color, ConfigDir: i.ConfigDir, Defaults: &i.Defaults, DisabledModels: i.DisabledModels, FirstLineTitle: &i.FirstLineTitle}, builtin(id), counts[id],
 			})
 		}
 		return out
@@ -116,8 +122,8 @@ func bindSettings(s *proto.Server, home string, registry map[core.Harness]core.A
 			// Hand-edited launch options are picked up at the next restart.
 			for id, i := range instances {
 				if old, ok := current.Instances[id]; ok {
-					old.Name, old.Color, old.ConfigDir, old.Harness = i.Name, i.Color, i.ConfigDir, i.Harness
-					instances[id] = old
+					i.Binary, i.Args, i.Env = old.Binary, old.Args, old.Env
+					instances[id] = i
 				}
 			}
 			if err := replaceConfig(path, data); err != nil {
@@ -208,7 +214,24 @@ func patchConfig(data, raw []byte, counts map[string]int, builtin func(string) b
 			}
 			row := rows[n]
 			row["id"], row["harness"] = ledger.JSON(i.ID), ledger.JSON(i.Harness)
-			row["name"], row["color"], row["configDir"] = ledger.JSON(i.Name), ledger.JSON(i.Color), ledger.JSON(i.ConfigDir)
+			row["name"], row["color"] = ledger.JSON(i.Name), ledger.JSON(i.Color)
+			// Model-only edits must not reset a saved account path.
+			var fields object
+			if err := json.Unmarshal(v, &fields); err != nil {
+				return nil, err
+			}
+			if fields["configDir"] != nil {
+				row["configDir"] = ledger.JSON(i.ConfigDir)
+			}
+			if i.Defaults != nil {
+				row["defaults"] = ledger.JSON(*i.Defaults)
+			}
+			if i.DisabledModels != nil {
+				row["disabledModels"] = ledger.JSON(i.DisabledModels)
+			}
+			if i.FirstLineTitle != nil {
+				row["firstLineTitle"] = ledger.JSON(*i.FirstLineTitle)
+			}
 		}
 		if v := patch["remove"]; v != nil {
 			var id string

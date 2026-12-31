@@ -23,8 +23,8 @@ func (a *Adapter) Harness() core.Harness { return Harness }
 func (a *Adapter) List(_ context.Context, q core.ListQuery) (core.Listing, error) {
 	list := core.Listing{Items: []core.Capability{}}
 	for _, item := range []core.Capability{
-		{Kind: core.CapModel, Name: "echo", Efforts: []string{"low", "high"}, Default: true},
-		{Kind: core.CapModel, Name: "echo-plus", Efforts: []string{"low", "high"}},
+		{Kind: core.CapModel, Name: "echo", DefaultEffort: "low", Efforts: []string{"low", "high"}, Default: true},
+		{Kind: core.CapModel, Name: "echo-plus", DefaultEffort: "low", Efforts: []string{"low", "high"}},
 		{Kind: core.CapPermission, Name: "ask", Default: true},
 		{Kind: core.CapPermission, Name: "edits"},
 		{Kind: core.CapPermission, Name: "auto"},

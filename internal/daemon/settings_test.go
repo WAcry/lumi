@@ -53,7 +53,7 @@ func TestSettings(t *testing.T) {
 	}
 	s.Bus, err = bus.Open(db, bus.Config{Instances: instances, Default: "fake", Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
 		i, _ := s.Bus.Instance(th.Instance)
-		session, err := reg[i.Harness].Open(ctx, core.SessionSpec{Instance: i, Thread: th.ID})
+		session, err := reg[i.Harness].Open(ctx, core.SessionSpec{Instance: i, Thread: th.ID, Settings: th.Settings})
 		return session, nil, err
 	}})
 	if err != nil {
@@ -139,6 +139,11 @@ func TestSettings(t *testing.T) {
 	if !got.Instances[0].Builtin || got.Instances[0].Name != "橙" {
 		t.Fatal(got)
 	}
+	set(`{"instance":{"id":"work","harness":"fake","name":"Custom","color":"#112233","defaults":{"model":"echo-plus","effort":"high","permission":"edits"},"disabledModels":["echo"],"firstLineTitle":true}}`)
+	set(`{"instance":{"id":"work","harness":"fake","name":"Custom 2","color":"#112233"}}`)
+	if i := got.Instances[3]; i.Defaults == nil || i.Defaults.Model != "echo-plus" || i.Defaults.Permission != core.PermissionEdits || i.Defaults.Effort != "high" || len(i.DisabledModels) != 1 || i.DisabledModels[0] != "echo" || i.FirstLineTitle == nil || !*i.FirstLineTitle {
+		t.Fatalf("instance options were lost: %+v", i)
+	}
 	add := `{"instance":{"harness":"fake","name":"Work","color":"#112233"}}`
 	set(add)
 	set(add)
@@ -169,7 +174,7 @@ func TestSettings(t *testing.T) {
 			t.Fatal(want, string(f))
 		}
 	}
-	for _, bad := range []string{`{"default":"missing"}`, `{"wakeBudget":0}`, `{"wakeBudget":1001}`, `{"archiveAfterDays":-1}`, `{"idleUnloadSeconds":-1}`, `{"remove":"claude"}`, `{"instance":{"harness":"bad","name":"bad","color":"#112233"}}`, `{"instance":{"harness":"fake","name":"bad","color":"#abc"}}`, `{"instance":{"harness":"fake","name":"bad","color":"#112233","args":[]}}`, `{"env":{}}`} {
+	for _, bad := range []string{`{"instance":{"id":"work","harness":"fake","name":"custom","color":"#112233","defaults":{"model":"echo"}}}`, `{"instance":{"harness":"fake","name":"bad","color":"#112233","defaults":{"permission":"unrecognized"}}}`, `{"default":"missing"}`, `{"wakeBudget":0}`, `{"wakeBudget":1001}`, `{"archiveAfterDays":-1}`, `{"idleUnloadSeconds":-1}`, `{"remove":"claude"}`, `{"instance":{"harness":"bad","name":"bad","color":"#112233"}}`, `{"instance":{"harness":"fake","name":"bad","color":"#abc"}}`, `{"instance":{"harness":"fake","name":"bad","color":"#112233","args":[]}}`, `{"env":{}}`} {
 		if err := c.Call("config.set", json.RawMessage(bad), nil); err == nil {
 			t.Fatal(bad)
 		}
@@ -193,7 +198,7 @@ func TestSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := next()
-	if first.Spec.Instance.ConfigDir != "test" || second.Spec.Instance.ConfigDir != "second" {
+	if first.Spec.Instance.ConfigDir != "test" || second.Spec.Instance.ConfigDir != "second" || first.Spec.Settings.Model != "echo-plus" || first.Spec.Settings.Effort != "high" || first.Spec.Settings.Permission != core.PermissionEdits {
 		t.Fatal("an instance edit must only affect subsequently opened sessions")
 	}
 	t.Setenv("LUMI_FAKE", "0")

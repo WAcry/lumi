@@ -43,6 +43,12 @@ func (c configuration) permission() core.Permission {
 	if sandbox == "read-only" || sandbox == "danger-full-access" {
 		sandbox = ":" + sandbox
 	}
+	// The native combination is displayed as unrestricted access. This
+	// discovery result never grants approvals: only an explicit Lumi
+	// selection configures the granular Full preset for a session.
+	if sandbox == ":danger-full-access" && string(c.Approval) == `"never"` {
+		return core.PermissionFull
+	}
 	return permission(sandbox, c.Approval, c.Reviewer)
 }
 
@@ -73,12 +79,14 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 	if !config && !want(core.CapSkill) && (s == nil || !want(core.CapTool)) {
 		return out, nil
 	}
-	if i == nil {
+	if q.PreviewDir != nil {
+		i = &instance{cfg: q.Instance, env: q.Env}
+	} else if i == nil {
 		i = a.instance(core.SessionSpec{Instance: q.Instance, Env: q.Env})
 	}
 	// One operation per query. The instance loop closes a cold app-server
 	// when this operation returns without any open threads.
-	err := i.do(ctx, func() error {
+	read := func() error {
 		if s != nil && i.sessions[s.NativeID()] != s {
 			return errClosed
 		}
@@ -144,7 +152,16 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 			}
 		}
 		return nil
-	})
+	}
+	var err error
+	if q.PreviewDir != nil {
+		err = read()
+		if i.proc != nil {
+			i.proc.close()
+		}
+	} else {
+		err = i.do(ctx, read)
+	}
 	return out, err
 }
 
@@ -158,9 +175,9 @@ func (p *process) models(ctx context.Context, cfg configuration, out *core.Listi
 		var r struct {
 			NextCursor string
 			Data       []struct {
-				ID, Model, Description, DefaultReasoningEffort string
-				Hidden, IsDefault                              bool
-				SupportedReasoningEfforts                      []struct{ ReasoningEffort string }
+				ID, Model, DisplayName, Description, DefaultReasoningEffort string
+				Hidden, IsDefault                                           bool
+				SupportedReasoningEfforts                                   []struct{ ReasoningEffort string }
 			}
 		}
 		if err := p.call(ctx, "model/list", params, &r); err != nil {
@@ -173,7 +190,7 @@ func (p *process) models(ctx context.Context, cfg configuration, out *core.Listi
 			}
 			def := cfg.Model == name || (cfg.Model == "" && m.IsDefault)
 			found = found || def
-			item := core.Capability{Kind: core.CapModel, Name: name, Description: m.Description, Default: def, DefaultEffort: m.DefaultReasoningEffort}
+			item := core.Capability{Kind: core.CapModel, Name: name, DisplayName: m.DisplayName, Description: m.Description, Default: def, DefaultEffort: m.DefaultReasoningEffort}
 			for _, e := range m.SupportedReasoningEfforts {
 				item.Efforts = append(item.Efforts, e.ReasoningEffort)
 			}

@@ -32,6 +32,8 @@ export interface Target {
 export interface Capability {
   kind: 'model' | 'permission' | 'server' | 'tool' | 'skill' | 'command'
   name: string
+  resolved?: string
+  displayName?: string
   path?: string
   server?: string
   description?: string

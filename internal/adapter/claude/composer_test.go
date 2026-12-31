@@ -254,3 +254,18 @@ func TestSummaryPatchAndLastRequest(t *testing.T) {
 		t.Fatal(u)
 	}
 }
+
+func TestVersionedModelsAndConfiguredEffort(t *testing.T) {
+	var inv inventory
+	if err := json.Unmarshal([]byte(`{"models":[
+        {"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"},
+        {"value":"opus","resolvedModel":"claude-opus-5-5","supportedEffortLevels":["medium","high"]},
+        {"value":"sonnet","resolvedModel":"claude-sonnet-5-5","supportedEffortLevels":["low","medium"]}
+    ]}`), &inv); err != nil {
+		t.Fatal(err)
+	}
+	got := inv.models(core.Settings{Model: "claude-opus-5-5", Effort: "high"})
+	if len(got) != 2 || got[0].Resolved != "claude-opus-5-5" || got[0].Name != "opus" || !got[0].Default || got[0].DefaultEffort != "high" || got[1].Default || got[1].DefaultEffort != "" {
+		t.Fatal(got)
+	}
+}

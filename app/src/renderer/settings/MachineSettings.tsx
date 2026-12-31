@@ -5,6 +5,7 @@ import { color, harnessName, harnessNames, type MachineIndex } from '../../share
 import type { IndexStore } from '../indexStore'
 import { machineName } from '../commands/search'
 import { Row, Segments, useActions } from './controls'
+import { InstanceModels, type Account, type Preferences } from './InstanceModels'
 
 const palette = {
   橙: '#d97a4a', 珊瑚: '#d9605a', 玫红: '#cf5f8a', 紫: '#9a6ad6', 靛: '#6672d9', 蓝: '#4a7fd9',
@@ -39,7 +40,7 @@ export function MachineSettings({ store, index, status }: { store: IndexStore, i
     return () => { active = false }
   }, [store, host, connection, index.status, index.threads.size, online])
   const save: Save = (id, patch) => run(id, async () => {
-    setConfig(await store.bridge.command<Config>(host, 'config.set', patch))
+    setConfig(await store.bridge.command<Config>(host, 'config.set', patch, { machine: connection.machine!.id }))
   })
   const version = config?.version || index.status?.version
   const archive = config?.archiveAfterDays ?? 7
@@ -56,10 +57,10 @@ export function MachineSettings({ store, index, status }: { store: IndexStore, i
       <h3>实例</h3>
       <p>每个实例对应一套 Claude Code 或 Codex 的账号配置。实例的颜色就是窗口外框和线程色点的颜色。</p>
       <div className="settings-card">
-        {config?.instances.map(i => <Instance key={i.id} instance={i} primary={config.default === i.id}
+        {config?.instances.map(i => <Instance store={store} index={index} key={i.id} instance={i} primary={config.default === i.id}
           open={expanded === i.id} toggle={() => { expand(expanded === i.id ? '' : i.id); add(false) }}
           errors={errors} save={save} />)}
-        {adding ? <AddInstance save={save} error={errors.add} close={() => add(false)} /> :
+        {adding ? <AddInstance store={store} index={index} save={save} error={errors.add} close={() => add(false)} /> :
           <div className="setting-row"><button className="flat" onClick={() => { add(true); expand('') }}>
             <Plus size={14} />添加实例
           </button></div>}
@@ -107,7 +108,7 @@ function Budget({ value, save }: { value: number, save: Save }) {
     onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
 }
 
-function Instance({ instance: i, primary, open, toggle, save, errors }: {
+function Instance({ store, index, instance: i, primary, open, toggle, save, errors }: Account & {
   instance: ConfigInstance, primary: boolean, open: boolean, toggle(): void, save: Save, errors: Record<string, string>
 }) {
   const harness = harnessName(i.harness)
@@ -143,6 +144,13 @@ function Instance({ instance: i, primary, open, toggle, save, errors }: {
             onClick={() => edit('color', hex)}>{tint.toLowerCase() === hex && <Check size={14} />}</button>)}
         </div>
       </Row>
+      <InstanceModels store={store} index={index} harness={i.harness} instance={i.id} configDir={i.configDir}
+        defaults={i.defaults} disabledModels={i.disabledModels} firstLineTitle={i.firstLineTitle} error={errors['models' + i.id]}
+        change={async patch => {
+          await save('models' + i.id, { instance: {
+            id: i.id, name: draft ?? i.name, harness: i.harness, configDir: i.configDir, color: tint, ...patch,
+          } })
+        }} />
       {!i.builtin && <div className="instance-actions">
         <span title={reason}><button className="danger" disabled={!!reason} title={reason}
           onClick={() => save('remove' + i.id, { remove: i.id })}>删除实例</button></span>
@@ -152,23 +160,26 @@ function Instance({ instance: i, primary, open, toggle, save, errors }: {
   </div>
 }
 
-function AddInstance({ save, error, close }: { save: Save, error: string, close(): void }) {
+function AddInstance({ store, index, save, error, close }: Account & { save: Save, error: string, close(): void }) {
   const [harness, setHarness] = useState<keyof typeof harnessNames>('claude')
   const [name, setName] = useState('')
   const [configDir, setDir] = useState('')
   const [busy, setBusy] = useState(false)
+  const [prefs, setPrefs] = useState<Preferences>({})
   return <form className="instance-add" onSubmit={async e => {
     e.preventDefault()
     setBusy(true)
-    const ok = await save('add', { instance: { harness, name, configDir: configDir.trim(), color: color({ harness }) } })
+    const ok = await save('add', { instance: { harness, name, configDir: configDir.trim(), color: color({ harness }), ...prefs } })
     setBusy(false)
     if (ok) close()
   }}>
-    <Row label="类型"><Segments<keyof typeof harnessNames> options={harnessNames} label="类型" value={harness} change={setHarness} /></Row>
+    <Row label="类型"><Segments<keyof typeof harnessNames> options={harnessNames} label="类型" value={harness} change={h => { setHarness(h); setPrefs({}) }} /></Row>
     <Row label="名称"><input autoFocus aria-label="名称" value={name} onChange={e => setName(e.target.value)} /></Row>
     <Row label="配置目录" description="同时使用另一个账号时，填它的配置目录，也就是 CLAUDE_CONFIG_DIR 或 CODEX_HOME。留空则使用默认配置。">
-      <input aria-label="配置目录" value={configDir} onChange={e => setDir(e.target.value)} />
+      <input aria-label="配置目录" value={configDir} onChange={e => { setDir(e.target.value); setPrefs({ firstLineTitle: prefs.firstLineTitle }) }} />
     </Row>
+    <InstanceModels store={store} index={index} harness={harness} configDir={configDir} {...prefs}
+      change={patch => setPrefs(prev => ({ ...prev, ...patch }))} />
     <div className="instance-actions">
       <button className="primary" disabled={busy || !name.trim()}>添加</button>
       <button type="button" onClick={close}>取消</button>

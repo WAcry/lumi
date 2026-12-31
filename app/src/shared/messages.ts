@@ -87,7 +87,10 @@ export type Update = Snapshot
   | { t: 'reset', topic: string }
   | { t: 'connection', state: 'connecting' | 'online' | 'reconnecting', machine?: Machine, error?: string }
 
-export interface Instance { id: string, harness: string, name?: string, color?: string }
+export interface Instance {
+  id: string, harness: string, name?: string, color?: string
+  defaults?: Settings, disabledModels?: string[]
+}
 export interface Status { version: string, instances: Instance[], default: string }
 
 export interface Preferences {
@@ -98,8 +101,8 @@ export interface Preferences {
 export type PreferenceChange = { theme: Preferences['theme'] } | { density: Preferences['density'] }
   | { add: string } | { remove: string }
 export interface AppInfo { version: string, home: string, log: string }
-export interface ConfigInstance {
-  id: string, harness: string, name: string, color: string, configDir: string, builtin: boolean, threads: number
+export interface ConfigInstance extends Instance {
+  name: string, color: string, configDir: string, builtin: boolean, threads: number, firstLineTitle?: boolean
 }
 export interface Config {
   home: string, path: string, version: string, instances: ConfigInstance[]

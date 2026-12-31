@@ -96,3 +96,21 @@
   .settings { box-shadow: 0 0 0 .5px rgb(255 255 255 / 12%), 0 24px 72px -12px rgb(0 0 0 / 60%); }
   .settings nav { background: color-mix(in srgb, var(--accent) 8%, #161419); }
 }
+
+.instance-models { border: 0; min-width: 0; padding: 0; margin: 0; }
+.instance-models .setting-row { border-top: 1px solid var(--edge); }
+.instance-models select { width: 182px; }
+.instance-models .models-unavailable { display: block; margin-bottom: 10px; }
+.model-catalog { border-top: 1px solid var(--edge); }
+.instance-add .model-catalog, .instance-add .models-unavailable { padding-inline: 16px; }
+.model-catalog summary, .model-catalog button { display: flex; align-items: center; gap: 8px; width: 100%; }
+.model-catalog summary { list-style: none; padding-block: 12px; cursor: pointer; }
+.model-catalog[open] summary svg { transform: rotate(90deg); }
+.model-catalog[open] { padding-bottom: 8px; }
+.model-catalog button { justify-content: flex-start; }
+.model-catalog button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-catalog button:disabled { opacity: 1; cursor: default; }
+.model-catalog button[aria-checked=false] { color: var(--muted); }
+.model-catalog summary small, .model-catalog button i { margin-left: auto; }
+.model-catalog button i { display: grid; place-items: center; border-radius: 5px; width: 16px; height: 16px; flex-shrink: 0; box-shadow: inset 0 0 0 1px var(--line); }
+.model-catalog button[aria-checked=true] i { color: var(--paper); background: var(--ink); }

@@ -412,6 +412,10 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 			return fmt.Errorf("No agent instance has the id %q. Available instances: %s.", t.Instance, strings.Join(ids, ", "))
 		}
 		t.Harness = inst.Harness
+		t.Settings = inst.NewSettings(t.Settings)
+		if slices.Contains(inst.DisabledModels, t.Model) {
+			return fmt.Errorf("model %q is disabled for %s", t.Model, t.Instance)
+		}
 		if t.Name == "" {
 			t.Name, t.AutoName = messageTitle(m, t.Harness.DisplayName()), true
 		}

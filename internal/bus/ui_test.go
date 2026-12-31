@@ -298,7 +298,7 @@ func TestSpawnInheritsPermissions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			run(t, func(r *rig) {
 				r.cfg.Instances["codex"] = core.Instance{ID: "codex", Harness: core.HarnessCodex}
-				r.cfg.Instances["claude"] = core.Instance{ID: "claude", Harness: core.HarnessClaude}
+				r.cfg.Instances["claude"] = core.Instance{ID: "claude", Harness: core.HarnessClaude, Defaults: core.Settings{Permission: core.PermissionFull}}
 				p, err := r.CreateUser(UserSpawn{Spawn: Spawn{Harness: "codex", Task: "parent"}, Permission: tc.selected}, "")
 				check(r.T, err)
 				parent := r.ready(p)
@@ -339,4 +339,36 @@ func TestSpawnInheritsPermissions(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestInstanceDefaultsOnlyApplyToNewThreads(t *testing.T) {
+	run(t, func(r *rig) {
+		cfg := r.cfg.Instances["fake"]
+		cfg.Defaults = core.Settings{Model: "preferred", Effort: "medium", Permission: core.PermissionEdits}
+		cfg.DisabledModels = []string{"unavailable"}
+		r.cfg.Instances["fake"] = cfg
+		if _, err := r.Create(User, Spawn{Task: "x", Model: "unavailable"}, ""); err == nil {
+			r.Fatal("accepted disabled model")
+		}
+		id, s, in := r.begin(User)
+		if s.Spec.Settings != cfg.Defaults || in.Settings != cfg.Defaults {
+			r.Fatal(s.Spec.Settings, in.Settings)
+		}
+		done(s, "first")
+		disabled := "unavailable"
+		if err := r.Configure(id, SettingsPatch{Model: &disabled}, ""); err == nil {
+			r.Fatal("switched to disabled model")
+		}
+		other, err := r.CreateUser(UserSpawn{Spawn: Spawn{Model: "other", Task: "question"}, Permission: core.PermissionAsk}, "")
+		check(t, err)
+		if got := r.ready(other).Spec.Settings; got.Model != "other" || got.Effort != "" || got.Permission != core.PermissionAsk {
+			r.Fatal(got)
+		}
+		cfg.Defaults.Permission = core.PermissionFull
+		r.cfg.Instances["fake"] = cfg
+		r.send(User, id, "continue")
+		if got := r.input(s); got.Settings != in.Settings {
+			r.Fatal("changed an existing thread", got.Settings)
+		}
+	})
 }

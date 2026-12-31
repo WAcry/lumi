@@ -21,12 +21,13 @@ type slashCommand struct {
 }
 
 type inventory struct {
-	Version  string `json:"claude_code_version"`
-	Mode     string `json:"current_permission_mode"`
+	Defaults core.Settings `json:"-"`
+	Version  string        `json:"claude_code_version"`
+	Mode     string        `json:"current_permission_mode"`
 	Commands []slashCommand
 	Models   []struct {
-		Value, Description, ResolvedModel string
-		SupportedEffortLevels             []string
+		Value, DisplayName, Description, ResolvedModel string
+		SupportedEffortLevels                          []string
 	}
 	Account struct{ SubscriptionType string }
 }
@@ -104,7 +105,9 @@ func (a *adapter) probe(ctx context.Context, q core.ListQuery) (inventory, error
 	a.mu.Unlock()
 	s, err := a.start(ctx, core.SessionSpec{Instance: q.Instance, Cwd: q.Cwd, Env: q.Env})
 	if err == nil {
+		err = s.settings(ctx)
 		p.data = s.init
+		p.data.Defaults = s.defaults
 		s.shutdown()
 	}
 	a.mu.Lock()
@@ -130,14 +133,13 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 	} else {
 		var err error
 		inv, err = a.probe(ctx, q)
+		defaults = inv.Defaults
 		if err != nil {
 			return out, err
 		}
 	}
 	if want(core.CapModel) {
-		for _, m := range inv.Models {
-			out.Items = append(out.Items, core.Capability{Kind: core.CapModel, Name: m.Value, Description: m.Description, Efforts: m.SupportedEffortLevels, DefaultEffort: defaults.Effort, Default: m.Value == cmp.Or(defaults.Model, "default") || m.ResolvedModel == defaults.Model && m.Value != "default"})
-		}
+		out.Items = append(out.Items, inv.models(defaults)...)
 	}
 	if want(core.CapPermission) {
 		for _, p := range []core.Permission{core.PermissionAsk, core.PermissionEdits, core.PermissionAuto, core.PermissionFull} {
@@ -190,4 +192,46 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 		}
 	}
 	return out, nil
+}
+
+// Keep the CLI invocation name and the resolved version together. "default"
+// often points at the same API model as an alias like "opus".
+func (inv inventory) models(defaults core.Settings) []core.Capability {
+	var result []core.Capability
+	seen := make(map[string]int)
+	selected := defaults.Model
+	for _, m := range inv.Models {
+		if m.Value == "default" && (selected == "" || selected == "default") {
+			selected = m.ResolvedModel
+		}
+	}
+	for _, m := range inv.Models {
+		id := cmp.Or(m.ResolvedModel, m.Value)
+		if id == "" || id == "default" {
+			continue
+		}
+		name := m.Value
+		if name == "default" || name == "" {
+			name = id
+		}
+		effort := defaults.Effort
+		if len(m.SupportedEffortLevels) > 0 && !slices.Contains(m.SupportedEffortLevels, effort) {
+			effort = ""
+		}
+		entry := core.Capability{Kind: core.CapModel, Name: name, Resolved: id, DisplayName: m.DisplayName, Description: m.Description,
+			Efforts: m.SupportedEffortLevels, DefaultEffort: effort, Default: name == selected || id == selected}
+		if i, ok := seen[id]; ok {
+			if m.Value != "default" {
+				entry.Default = entry.Default || result[i].Default
+				result[i] = entry
+			}
+			continue
+		}
+		seen[id] = len(result)
+		result = append(result, entry)
+	}
+	if selected != "" && selected != "default" && !slices.ContainsFunc(result, func(it core.Capability) bool { return it.Default }) {
+		result = append(result, core.Capability{Kind: core.CapModel, Name: selected, Default: true, DefaultEffort: defaults.Effort})
+	}
+	return result
 }

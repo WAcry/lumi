@@ -201,10 +201,12 @@ func (p *peer) heartbeat() {
 
 // InstanceInfo is an allowlist. Never marshal the adapter's launch configuration.
 type InstanceInfo struct {
-	ID      string       `json:"id"`
-	Harness core.Harness `json:"harness"`
-	Name    string       `json:"name,omitempty"`
-	Color   string       `json:"color,omitempty"`
+	Defaults       core.Settings `json:"defaults,omitzero"`
+	DisabledModels []string      `json:"disabledModels,omitempty"`
+	ID             string        `json:"id"`
+	Harness        core.Harness  `json:"harness"`
+	Name           string        `json:"name,omitempty"`
+	Color          string        `json:"color,omitempty"`
 }
 
 func (s *Server) SetInstances(instances map[string]core.Instance, defaultID string) {
@@ -215,7 +217,7 @@ func (s *Server) SetInstances(instances map[string]core.Instance, defaultID stri
 	for _, id := range slices.Sorted(maps.Keys(instances)) {
 		i := instances[id]
 		s.instances = append(s.instances, InstanceInfo{
-			ID: id, Harness: i.Harness, Name: i.Name, Color: i.Color,
+			ID: id, Harness: i.Harness, Name: i.Name, Color: i.Color, Defaults: i.Defaults, DisabledModels: i.DisabledModels,
 		})
 	}
 	s.broadcast(Packet{T: "status", Topic: "index", Data: ledger.JSON(map[string]any{
@@ -232,6 +234,7 @@ type Status struct {
 	Default     string         `json:"default"`
 }
 type CommandArgs struct {
+	PreviewDir *string               `json:"previewDir,omitempty"`
 	Hidden     bool                  `json:"hidden,omitempty"`
 	Mode       string                `json:"mode,omitempty"`
 	Thread     core.ThreadID         `json:"thread"`
@@ -470,7 +473,7 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 func (s *Server) capabilities(ctx context.Context, a CommandArgs) (core.Listing, error) {
 	q := core.ListQuery{Instance: core.Instance{ID: a.Instance}, Cwd: a.Cwd, Kinds: a.Kinds, Server: a.Server}
 	if a.Thread != "" {
-		if a.Instance != "" || a.Cwd != "" {
+		if a.Instance != "" || a.Cwd != "" || a.PreviewDir != nil {
 			return core.Listing{}, errors.New("specify thread or instance and cwd")
 		}
 		t, session, err := s.Bus.Lookup(a.Thread)
@@ -480,6 +483,13 @@ func (s *Server) capabilities(ctx context.Context, a CommandArgs) (core.Listing,
 		q.Instance.ID, q.Cwd, q.Session = t.Instance, t.Cwd, session
 	} else if a.Instance == "" || a.Cwd == "" {
 		return core.Listing{}, errors.New("thread or instance and cwd required")
+	}
+	if a.PreviewDir != nil {
+		if a.Instance != "claude" && a.Instance != "codex" {
+			return core.Listing{}, errors.New("preview requires a built-in client")
+		}
+		q.PreviewDir = a.PreviewDir
+		q.Kinds = []core.CapabilityKind{core.CapModel, core.CapPermission}
 	}
 	if s.List == nil {
 		return core.Listing{Items: []core.Capability{}, Partial: true}, nil

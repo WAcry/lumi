@@ -282,3 +282,51 @@ test('add and remove SSH hosts, offline controls, install, upgrade and reconnect
     assert.deepEqual(errors, [])
   } finally { await remote.stop() }
 })
+
+test('instance choices reach the composer and new sessions, switches remove models from the picker', async t => {
+  const f = await fixture(t)
+  const { page, dir, errors } = f
+  const d = dialog(page)
+  await open(page)
+  await section(page, '机器')
+  const line = d.locator('.machine-line')
+  await line.click({ position: { x: (await line.boundingBox()).width - 5, y: 14 } })
+  await d.locator('.instance-summary').filter({ hasText: 'fake' }).click()
+  const field = name => d.getByLabel(name, { exact: true })
+  const saved = () => config(dir).instances.find(i => i.id === 'fake')
+  const select = async (name, value) => {
+    await field(name).selectOption(value)
+    await page.waitForFunction(([name, value]) => {
+      const node = [...document.querySelectorAll('.instance-edit select')].find(el => el.ariaLabel === name)
+      return node && !node.matches(':disabled') && node.value === value
+    }, [name, value])
+  }
+  await select('新线程模型', 'echo-plus')
+  await select('新线程推理强度', 'high')
+  await select('新线程权限', 'edits')
+  await select('会话标题', 'first')
+  await d.locator('.model-catalog summary').click()
+  await d.getByRole('switch', { name: 'echo', exact: true }).click()
+  await d.locator('.model-catalog [aria-checked=false]').waitFor()
+  assert.deepEqual(saved().disabledModels, ['echo'])
+  assert.deepEqual(saved().defaults, { model: 'echo-plus', effort: 'high', permission: 'edits' })
+  assert.equal(saved().firstLineTitle, true)
+  await button(d, '天蓝').click()
+  await d.getByLabel('天蓝').and(d.locator('[aria-pressed=true]')).waitFor()
+  assert.equal(saved().defaults.model, 'echo-plus')
+  await close(page)
+  const visible = key => page.locator('.pane[data-focused=true] .composer-pill[data-field=' + key + ']')
+  for (const [key, value] of [['model', 'echo-plus'], ['effort', 'high'], ['permission', '自动接受编辑']]) {
+    await visible(key).getByText(value, { exact: true }).waitFor()
+  }
+  await visible('model').click()
+  assert.deepEqual(await page.locator('.settings-popup button').allTextContents(), ['echo-plus'])
+  await page.keyboard.press('Escape')
+  await page.locator('.cm-content').fill('settings test')
+  await page.keyboard.press('Enter')
+  await page.locator('.user-message').getByText('settings test').waitFor()
+  await visible('model').getByText('echo-plus').waitFor()
+  await visible('effort').getByText('high').waitFor()
+  await visible('permission').getByText('自动接受编辑').waitFor()
+  assert.deepEqual(errors, [])
+})
