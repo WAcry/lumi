@@ -1,15 +1,14 @@
 package bus
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/WAcry/lumi/internal/core"
-	"github.com/WAcry/lumi/internal/ledger"
 )
 
 // Subscribe captures a consistent high-water mark and registers the live
@@ -37,113 +36,254 @@ func (b *Bus) Subscribe(topic string, since *int64, register func()) (seq int64,
 	return last, snapshot, data, turn, nil
 }
 
-const (
-	truncated = "\n[Truncated at 8 KB. Read again for the rest.]"
-	cutItem   = "\n[Item %s is cut off at 8 KB. Read it in full with mode=item and item=%s. Read again for anything after it.]"
-	cutText   = "\n[This message is cut off at 8 KB. Read again for anything after it.]"
-)
+type Read struct {
+	Thread       ID     `json:"thread" jsonschema:"Thread id (thr_...)."`
+	Before       string `json:"before,omitempty" jsonschema:"Cursor from the previous page."`
+	Limit        int    `json:"limit,omitempty" jsonschema:"Number of turns to read. Defaults to 3."`
+	IncludeTools *bool  `json:"include_tools,omitempty" jsonschema:"Include one-line tool summaries. Defaults to true."`
+}
 
-func (b *Bus) Read(from, to ID, mode, item string) (string, error) {
+// A source contributes its own events through a fixed, inclusive boundary.
+// Fork ancestry is independent of the tree of delegated tasks.
+type historySource struct {
+	id      ID
+	through int64
+	offset  int64 // number of events inherited before this segment
+}
+
+func (b *Bus) history(q Read) (Thread, string, []historySource, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !can(b.state, from, to) {
-		return "", errUnreachable
+	t, ok := b.state.Threads[q.Thread]
+	if !ok {
+		return Thread{}, "", nil, errors.New("unknown thread")
 	}
-	t := b.state.Threads[to]
-	topic := "thread/" + string(to)
-	suffix := ""
-	if t.State == ledger.Running || t.State == ledger.Starting {
-		suffix = "\nThe thread is still running."
+	_, last, err := b.db.Bounds("thread/" + string(t.ID))
+	if err != nil {
+		return Thread{}, "", nil, err
 	}
-	switch mode {
-	case "status":
-		return describe(b.state, t).Status, nil
-	case "item", "last":
-		var row *sql.Row
-		if mode == "item" {
-			if item == "" {
-				return "", errors.New("item required")
-			}
-			row = b.db.QueryRow("SELECT data FROM events WHERE topic=? AND data->>'item'=? ORDER BY seq DESC LIMIT 1", topic, item)
-		} else {
-			row = b.db.QueryRow("SELECT data->>'text' FROM events WHERE topic=? AND data->>'kind' IN ('message','turn.completed') AND data->>'text' IS NOT NULL ORDER BY seq DESC LIMIT 1", topic)
+	sources := []historySource{{id: t.ID, through: last}}
+	seen := map[ID]bool{t.ID: true}
+	for f := t.Fork; f != nil; {
+		src, ok := b.state.Threads[f.Source]
+		if !ok || seen[f.Source] || f.Through < 0 {
+			return Thread{}, "", nil, errors.New("invalid fork history")
 		}
-		var text string
-		err := row.Scan(&text)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "No matching item." + suffix, nil
-		}
-		return text + suffix, err
-	case "", "new":
-	default:
-		return "", errors.New("mode must be status, last, new or item")
+		seen[f.Source] = true
+		sources = append(sources, historySource{id: src.ID, through: f.Through})
+		f = src.Fork
 	}
-	rows, err := b.db.Query(`SELECT seq,data FROM events WHERE topic=? AND seq>coalesce(
- (SELECT seq FROM cursors WHERE reader=? AND target=?),0) ORDER BY seq`, topic, from, to)
+	// Count from the beginning of the immutable prefix, just as the UI
+	// does. This makes cursors short and stable as more turns arrive.
+	var length int64
+	for i := len(sources) - 1; i >= 0; i-- {
+		sources[i].offset = length
+		length += sources[i].through
+	}
+	if q.Before != "" {
+		thread, value, _ := strings.Cut(q.Before, "/")
+		before, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || ID(thread) != t.ID || before <= 0 || before > length {
+			return Thread{}, "", nil, errors.New("invalid before cursor for this thread")
+		}
+		for len(sources) > 1 && before <= sources[0].offset {
+			sources = sources[1:]
+		}
+		sources[0].through = before - 1 - sources[0].offset
+	}
+	return t, describe(b.state, t).Status, sources, nil
+}
+
+type readTurn struct {
+	source ID
+	first  int64
+	events []core.Event // collected in reverse ledger order
+}
+
+// Read walks backward by turn, releasing SQLite between bounded chunks.
+// There is no per-reader state. New events cannot shift an older page.
+func (b *Bus) Read(q Read) (string, error) {
+	if q.Limit < 0 {
+		return "", errors.New("limit must be positive")
+	}
+	if q.Limit == 0 {
+		q.Limit = 3
+	}
+	t, status, sources, err := b.history(q)
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
-	limit := 8192 - len(suffix)
-	var buf strings.Builder
-	var cursor int64
-	for rows.Next() {
-		var seq int64
-		var data []byte
-		var e core.Event
-		if err = rows.Scan(&seq, &data); err != nil {
+	var turns []readTurn
+	var more bool
+	for _, src := range sources {
+		more, err = b.readTurns(src, q.Limit, &turns)
+		if err != nil {
 			return "", err
 		}
-		if err = json.Unmarshal(data, &e); err != nil {
-			return "", err
+		if more {
+			break
 		}
-		var text string
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "%s · %s\n", label(t), status)
+	if t.NativeAgent {
+		fmt.Fprintf(&out, "Native agent of %s (read-only).\n", t.Parent)
+	}
+	if t.Fork != nil {
+		fmt.Fprintf(&out, "Forked from %s. Inherited turns belong to this conversation up to the fork point.\n", t.Fork.Source)
+	}
+	if more {
+		fmt.Fprintf(&out, "Showing %d recent turns. Earlier history available.\n", len(turns))
+	} else if len(turns) > 0 {
+		out.WriteString("Start of history.\n")
+	}
+	// An asynchronous decision and its later delivery may straddle a
+	// page boundary. Show the answer once per page, even on a one-turn read.
+	answers := make(map[string]bool)
+	for _, turn := range slices.Backward(turns) {
+		if turn.source != t.ID {
+			fmt.Fprintf(&out, "\n--- Turn inherited from %s ---\n", turn.source)
+		} else {
+			fmt.Fprintf(&out, "\n--- Turn in %s ---\n", t.ID)
+		}
+		turn.write(&out, q.IncludeTools == nil || *q.IncludeTools, answers)
+	}
+	if t.NativePath != "" {
+		fmt.Fprintf(&out, "\nNative session: %s\n", t.NativePath)
+	}
+	if more {
+		next := fmt.Sprintf("%s/%d", t.ID, turns[len(turns)-1].first)
+		fmt.Fprintf(&out, "\nFor earlier context, continue with thread_read(thread=%q, before=%q).\n", t.ID, next)
+	}
+	return out.String(), nil
+}
+
+// Stop after finding the first event beyond the page. The preceding turn
+// can itself contain thousands of events.
+func (b *Bus) readTurns(src historySource, limit int, turns *[]readTurn) (bool, error) {
+	var turn readTurn
+	var started, hasInput bool
+	var startID string
+	finish := func() {
+		if len(turn.events) != 0 {
+			turn.source = src.id
+			*turns = append(*turns, turn)
+			turn = readTurn{}
+		}
+		started, hasInput, startID = false, false, ""
+	}
+	before := src.through + 1
+	for before > 1 {
+		rows, err := b.db.Before("thread/"+string(src.id), before, 128)
+		if err != nil {
+			return false, err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			before = row.Seq
+			var e core.Event
+			if err := json.Unmarshal(row.Data, &e); err != nil {
+				return false, err
+			}
+			switch e.Kind {
+			case core.EvTurnStarted, core.EvInput, core.EvSent, core.EvMessage, core.EvTurnCompleted,
+				core.EvToolStarted, core.EvRequest, core.EvRequestResolved, core.EvNotice:
+			default:
+				continue
+			}
+			// Claude can acknowledge an input immediately before starting
+			// its turn. The read may even fall between those two events.
+			beforeStart := e.Kind == core.EvInput && startID != "" && e.TurnID == startID
+			if started && !beforeStart || hasInput && e.Kind == core.EvTurnCompleted {
+				finish()
+			}
+			if len(*turns) == limit {
+				return true, nil
+			}
+			if e.Kind == core.EvTurnStarted {
+				started, startID = true, e.TurnID
+			}
+			if e.Kind == core.EvInput {
+				hasInput = true
+			}
+			turn.first = src.offset + row.Seq
+			turn.events = append(turn.events, e)
+		}
+	}
+	finish()
+	return false, nil
+}
+
+func (turn readTurn) write(out *strings.Builder, tools bool, answers map[string]bool) {
+	var last string
+	for _, e := range slices.Backward(turn.events) {
 		switch e.Kind {
-		case core.EvMessage, core.EvInput:
-			text = e.Text
-		case core.EvToolStarted:
-			if e.Tool != nil {
-				text = e.Tool.Title
-			}
-		}
-		if text != "" {
-			if e.ItemID != "" {
-				text = fmt.Sprintf("[%s] %s", e.ItemID, text)
-			}
-			if buf.Len() > 0 {
-				if buf.Len()+1+len(text) > limit-len(truncated) {
-					buf.WriteString(truncated)
-					break
+		case core.EvInput:
+			if e.Origin == core.OriginUser {
+				if !answers[e.AnswerTo] {
+					fmt.Fprintf(out, "User: %s\n", e.Text)
 				}
-				buf.WriteByte('\n')
-			} else if len(text) > limit-len(truncated) {
-				trailer := cutText
-				if e.ItemID != "" {
-					// Native item IDs have no length bound. Only advertise
-					// mode=item if the full ID fits in both places.
-					if hint := fmt.Sprintf(cutItem, e.ItemID, e.ItemID); len(hint) <= limit {
-						trailer = hint
+				for _, p := range e.Parts {
+					if p.Kind == core.PartImage && p.Path != "" {
+						fmt.Fprintf(out, "Image: %s\n", p.Path)
 					}
 				}
-				text = text[:limit-len(trailer)]
-				for !utf8.ValidString(text) {
-					text = text[:len(text)-1]
+			} else if len(e.Delivered) > 0 {
+				for _, m := range e.Delivered {
+					if m.Kind != "answer" || !answers[m.Request] {
+						fmt.Fprintf(out, "From %s [%s]: %s\n", m.From, m.ID, m.Text)
+					}
 				}
-				buf.WriteString(text)
-				buf.WriteString(trailer)
-				cursor = seq
-				break
+			} else if e.Text != "" {
+				fmt.Fprintf(out, "%s: %s\n", e.Origin, e.Text)
 			}
-			buf.WriteString(text)
+		case core.EvSent:
+			fmt.Fprintf(out, "To %s [%s]: %s\n", e.To, e.ItemID, e.Text)
+		case core.EvMessage:
+			fmt.Fprintf(out, "Assistant: %s\n", e.Text)
+			last = e.Text
+		case core.EvTurnCompleted:
+			if e.Text != "" && e.Text != last {
+				fmt.Fprintf(out, "Assistant: %s\n", e.Text)
+			}
+			if e.Outcome != "" && e.Outcome != core.OutcomeDone {
+				fmt.Fprintf(out, "Turn %s %s\n", e.Outcome, e.Error)
+			}
+		case core.EvToolStarted:
+			if tools && e.Tool != nil {
+				fmt.Fprintf(out, "Tool: %s\n", shorten(strings.Join(strings.Fields(e.Tool.Title), " "), 240))
+			}
+		case core.EvRequest:
+			if q := e.Request; q != nil {
+				if q.Kind == core.RequestQuestion {
+					fmt.Fprintf(out, "Question: %s\n", questionText(*q))
+				} else {
+					fmt.Fprintf(out, "Approval requested: %s\n", q.Title)
+				}
+			}
+		case core.EvRequestResolved:
+			if r := e.Resolution; r != nil && e.Request != nil {
+				if e.Request.Kind == core.RequestQuestion {
+					if e.Request.Async {
+						answers[string(turn.source)+"/"+e.Request.ID] = true
+					}
+					who := "User"
+					if r.By != "" {
+						who = string(r.By)
+					}
+					for _, field := range e.Request.Questions {
+						fmt.Fprintf(out, "%s answered %q: %s\n", who, field.Text, r.Answers[field.ID])
+					}
+				} else if r.Allow {
+					fmt.Fprintf(out, "User approved %s\n", e.Request.Title)
+				} else {
+					fmt.Fprintf(out, "User denied %s %s\n", e.Request.Title, r.Message)
+				}
+			}
+		case core.EvNotice:
+			fmt.Fprintf(out, "Lumi: %s\n", strings.TrimSpace(e.Text+" "+e.Error))
 		}
-		cursor = seq
 	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
-		return "", err
-	}
-	if cursor > 0 {
-		_, err = b.db.Exec("INSERT OR REPLACE INTO cursors VALUES(?,?,?)", from, to, cursor)
-	}
-	return strings.TrimSpace(buf.String()) + suffix, err
 }

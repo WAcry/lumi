@@ -59,7 +59,7 @@ func TestBinaryUploadAndExpiration(t *testing.T) {
 		}
 		return blob
 	}
-	used, unused := put("used"), put("unused")
+	used, unused, draft := put("used"), put("unused"), put("draft")
 	if put("used") != used || used == unused {
 		t.Fatal("upload retry changed blob")
 	}
@@ -85,15 +85,23 @@ func TestBinaryUploadAndExpiration(t *testing.T) {
 			t.Fatal(blob, after, err)
 		}
 	}
+	draftParts := []core.Part{{Kind: core.PartImage, ID: draft.ID, Name: "draft.png"}}
+	must(t, c.Call("draft.put", map[string]any{"thread": id, "parts": draftParts}, nil))
 	check(23*time.Hour, unused, true)
 	check(25*time.Hour, unused, false)
 	check(8*24*time.Hour, used, true)
+	check(8*24*time.Hour, draft, true)
+	must(t, c.Call("draft.put", map[string]any{"thread": id, "parts": []core.Part{}}, nil))
+	must(t, c.Call("prefs.put", map[string]any{"key": "composer.uploads", "value": map[string]any{"parts": draftParts}}, nil))
+	check(8*24*time.Hour, draft, true)
+	must(t, c.Call("prefs.put", map[string]any{"key": "composer.uploads", "value": map[string]any{"parts": []core.Part{}}}, nil))
+	check(8*24*time.Hour, draft, false)
 	session.Emit(core.Event{Kind: core.EvInput, Markers: again.Markers, Origin: core.OriginUser})
 	session.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})
 	waitFor(t, func() bool { return s.Bus.Index().Threads[0].State == ledger.Idle })
-	check(6*24*time.Hour, used, true)
-	check(8*24*time.Hour, used, false)
-	if err := c.Call("thread.send", args, nil); err == nil {
+	check(365*24*time.Hour, used, true)
+	must(t, c.Call("thread.send", args, nil))
+	if err := c.Call("thread.send", map[string]any{"to": id, "parts": draftParts}, nil); err == nil {
 		t.Fatal("expired image accepted")
 	}
 }

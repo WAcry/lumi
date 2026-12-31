@@ -223,6 +223,9 @@ func TestChildStillRunningAtParentCompletion(t *testing.T) {
 		t.Fatal("expected an idle parent and a running child")
 	}
 	feedThread(s, "child", "turn/completed", `"turn":{"id":"first"}`)
+	if e := next(t, s, core.EvTurnCompleted); e.Agent == nil || e.Agent.ID != "child" {
+		t.Fatal(e)
+	}
 	next(t, s, core.EvBackground)
 	if s.Busy() || s.instance.owner("child", "") != s {
 		t.Fatal("lost ownership or missed completion during startup")
@@ -234,6 +237,9 @@ func TestLateTurnCompletion(t *testing.T) {
 	feed(s, "turn/started", `"turn":{"id":"new"}`)
 	next(t, s, core.EvTurnStarted)
 	feedThread(s, "child", "turn/started", `"turn":{"id":"new","rootTurnId":"new"}`)
+	if e := next(t, s, core.EvTurnStarted); e.Agent == nil || e.Agent.ID != "child" {
+		t.Fatal(e)
+	}
 	s.finals["new"], s.active = "current", true
 	for _, thread := range []string{"s", "child"} {
 		for _, turn := range []string{"old", "new"} {
@@ -314,5 +320,138 @@ func TestBackgroundCommands(t *testing.T) {
 	next(t, s, core.EvBackground)
 	if !s.Busy() {
 		t.Fatal("lost second background command")
+	}
+}
+
+func TestAsyncMessageAndQuestion(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"t","status":"inProgress"}`)
+	next(t, s, core.EvTurnStarted)
+	feed(s, "item/completed", `"item":{"type":"agentMessage","id":"a","delivery":"async","phase":"final_answer","text":"update"}`)
+	if got := next(t, s, core.EvMessage); got.Text != "update" {
+		t.Fatal(got)
+	}
+	item := `"item":{"type":"agentMessage","id":"call1","delivery":"async","phase":"final_answer","text":"Where?","questions":[{"title":"Where?","options":["a","b"]},{"title":"When?"}]}`
+	feed(s, "item/started", item)
+	feed(s, "item/completed", item)
+	q := next(t, s, core.EvRequest).Request
+	if !q.Async || q.Kind != core.RequestQuestion || len(q.Questions) != 2 || len(q.Questions[0].Options) != 2 || q.Questions[1].ID != `["request_user_input_async","call1",1]` {
+		t.Fatal(q)
+	}
+	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed"}`)
+	if e := next(t, s, core.EvTurnCompleted); e.Text != "" || len(s.requests) != 0 {
+		t.Fatal(e)
+	}
+	in := core.Input{Origin: core.OriginUser, Answers: []core.Answer{{ID: q.Questions[0].ID, Question: "Where?", Answer: "a"}}}
+	got := structuredInput(in)[0]["text"].(string)
+	if !strings.Contains(got, `"questionItemId":"[\"request_user_input_async\",\"call1\",0]"`) || !strings.HasPrefix(got, "<send_user_message_question_reply>") {
+		t.Fatal(got)
+	}
+}
+
+func TestSyncQuestionAnswerAuthority(t *testing.T) {
+	r := request{method: userInput}
+	if err := json.Unmarshal([]byte(`{"questions":[{"id":"fruit","question":"Which?"}]}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	a := core.Resolution{Answers: map[string]string{"fruit": "Pear"}}
+	got := func() string {
+		return r.reply(a)["answers"].(object)["fruit"].(object)["answers"].([]string)[0]
+	}
+	if got() != "Pear" {
+		t.Fatal(got())
+	}
+	a.By = "thr_planner"
+	a.Attribution = "Answered by your parent agent, Claude Code (thr_planner)."
+	if !strings.Contains(got(), "thr_planner") || a.Answers["fruit"] != "Pear" {
+		t.Fatal(got())
+	}
+}
+
+func TestAsyncQuestionQuotesOnlyModelFields(t *testing.T) {
+	user := "use $my-skill on @this\nor give me an alternative"
+	input := asyncReply([]core.Answer{{ID: "id-$generated", Question: "@file $skill\r" + strings.Repeat("界", 300), Answer: user}})
+	if strings.Contains(input, "@file") || strings.Contains(input, "$skill") || strings.Contains(input, "$generated") || !strings.Contains(input, "$my-skill on @this") {
+		t.Fatal(input)
+	}
+	var batch []core.Answer
+	if err := json.Unmarshal([]byte(strings.Split(input, "\n")[1]), &batch); err != nil {
+		t.Fatal(err)
+	}
+	a := batch[0]
+	if a.ID != "id-$generated" || a.Answer != user || len(a.Question) > 512 || !strings.HasPrefix(a.Question, "@file $skill ") || strings.Contains(a.Question, "�") {
+		t.Fatal(a)
+	}
+}
+
+func TestFullAccessApprovalScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, fields string
+		accept               bool
+	}{
+		{"command", commandApproval, `"command":"echo hello"`, true},
+		{"network null", commandApproval, `"networkApprovalContext":null,"proposedNetworkPolicyAmendments":[]`, true},
+		{"single file edit", fileApproval, `"grantRoot":null`, true},
+		{"file session grant", fileApproval, `"grantRoot":"workspace"`, false},
+		{"command choices", commandApproval, `"availableDecisions":[{"acceptWithExecpolicyAmendment":{}},"accept","decline"]`, true},
+		{"no single command option", commandApproval, `"availableDecisions":["acceptForSession","cancel"]`, false},
+		{"managed network", commandApproval, `"networkApprovalContext":{"host":"example.org"}`, false},
+		{"network policy", commandApproval, `"proposedNetworkPolicyAmendments":[{}]`, false},
+		{"user", userInput, `"questions":[]`, false},
+		{"permissions", permissions, `"permissions":{}`, false},
+		{"MCP", elicitation, `"message":"Sign in"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testSession()
+			feed(s, "turn/started", `"turn":{"id":"t"}`)
+			next(t, s, core.EvTurnStarted)
+			var result object
+			s.instance.proc = &process{writeJSON: func(msg any) error {
+				result = msg.(object)["result"].(object)
+				return nil
+			}}
+			for _, mode := range []core.Permission{core.PermissionFull, core.PermissionAsk, ""} {
+				s.spec.Settings.Permission = mode
+				s.effective.Permission = mode
+				if mode == "" {
+					s.effective.Permission = core.PermissionFull
+				}
+				result = nil
+				s.instance.handleRequest(packet{ID: json.RawMessage("4"), Method: tc.method, Params: json.RawMessage(`{"threadId":"s","turnId":"t",` + tc.fields + "}")})
+				if tc.accept && mode == core.PermissionFull {
+					if result["decision"] != "accept" || len(s.requests) != 0 || len(s.events) != 0 {
+						t.Fatal(result, s.requests)
+					}
+				} else {
+					if result != nil {
+						t.Fatal("unexpected auto approval", mode, result)
+					}
+					next(t, s, core.EvRequest)
+					delete(s.requests, "4")
+				}
+			}
+		})
+	}
+}
+
+func TestFullAccessIsScopedToTheSelectedSessionAndTurn(t *testing.T) {
+	s := testSession()
+	s.spec.Settings.Permission = core.PermissionFull
+	s.effective.Permission = core.PermissionFull
+	feed(s, "turn/started", `"turn":{"id":"current"}`)
+	next(t, s, core.EvTurnStarted)
+	for _, r := range []*request{
+		{method: commandApproval, ThreadID: "s"},
+		{method: commandApproval, ThreadID: "s", TurnID: "previous"},
+		{method: commandApproval, ThreadID: "other", TurnID: "current"},
+		{method: fileApproval, ThreadID: "s", TurnID: "previous"},
+	} {
+		if s.autoApprove(r) {
+			t.Fatalf("approved outside the current turn: %+v", r)
+		}
+	}
+	s.effective.Permission = core.PermissionAsk
+	if s.autoApprove(&request{method: commandApproval, ThreadID: "s", TurnID: "current"}) {
+		t.Fatal("ignored the active policy")
 	}
 }

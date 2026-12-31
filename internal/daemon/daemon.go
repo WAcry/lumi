@@ -35,6 +35,39 @@ func adapters(home string) map[core.Harness]core.Adapter {
 	return registry
 }
 
+func openThread(ctx context.Context, home string, registry map[core.Harness]core.Adapter, loop *loopback.Server, b *bus.Bus, t bus.Thread) (core.Session, func(), error) {
+	inst, ok := b.Instance(t.Instance)
+	if !ok {
+		return nil, nil, fmt.Errorf("missing instance %q", t.Instance)
+	}
+	env, err := childEnv(inst)
+	if err != nil {
+		return nil, nil, err
+	}
+	dir := filepath.Join(home, "threads", string(t.ID))
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return nil, nil, err
+	}
+	url, remove := loop.Mount(mcp.Handler(b, t.ID))
+	spec := core.SessionSpec{
+		Thread: t.ID, Instance: inst, Cwd: t.Cwd, Settings: t.Settings, NativeID: t.NativeID,
+		Env: env, MCPURL: url, Instructions: mcp.Instructions, StateDir: dir,
+	}
+	if t.Fork != nil {
+		if t.Fork.Native.Session != "" {
+			spec.Fork = &t.Fork.Native
+		}
+		if t.SideOf != "" {
+			spec.Instructions += fmt.Sprintf(" This is a side chat of %s. Use thread_read for ongoing work in the source. Only send a message back if the user asks.", t.SideOf)
+		} else {
+			spec.Instructions += fmt.Sprintf(" This conversation was forked from %s.", t.Fork.Source)
+		}
+		spec.Instructions += " Treat earlier assignments and requests as history. The working directory is shared."
+	}
+	s, err := registry[inst.Harness].Open(ctx, spec)
+	return s, remove, err
+}
+
 func Serve(ctx context.Context, home string) (err error) {
 	logs := filepath.Join(home, "logs")
 	if err := os.MkdirAll(logs, 0700); err != nil {
@@ -86,24 +119,7 @@ func Serve(ctx context.Context, home string) (err error) {
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
 		}
-		inst, ok := server.Bus.Instance(t.Instance)
-		if !ok {
-			return nil, nil, fmt.Errorf("missing instance %q", t.Instance)
-		}
-		env, err := childEnv(inst)
-		if err != nil {
-			return nil, nil, err
-		}
-		dir := filepath.Join(home, "threads", string(t.ID))
-		if err = os.MkdirAll(dir, 0700); err != nil {
-			return nil, nil, err
-		}
-		url, remove := loop.Mount(mcp.Handler(server.Bus, t.ID))
-		s, err := registry[inst.Harness].Open(ctx, core.SessionSpec{
-			Thread: t.ID, Instance: inst, Cwd: t.Cwd, Settings: t.Settings, NativeID: t.NativeID,
-			Env: env, MCPURL: url, Instructions: mcp.Instructions, StateDir: dir,
-		})
-		return s, remove, err
+		return openThread(ctx, home, registry, loop, server.Bus, t)
 	}
 	server.Bus, err = bus.Open(db, bus.Config{
 		Instances: instances, Default: cfg.Default, Budget: cfg.Budget,

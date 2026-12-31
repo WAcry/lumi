@@ -44,10 +44,25 @@ func indexEvent(tx *sql.Tx, record Record) error {
 		return err
 	}
 	switch e.Kind {
-	case core.EvMessage:
+	case core.EvMessage, core.EvSent:
 		return add(e.Text, "assistant", "", "")
+	case core.EvRequestResolved:
+		if e.Request == nil || e.Request.Kind != core.RequestQuestion || e.Resolution == nil {
+			return nil
+		}
+		lines := []string{}
+		for _, q := range e.Request.Questions {
+			if !q.Secret {
+				lines = append(lines, q.Text+" "+e.Resolution.Answers[q.ID])
+			}
+		}
+		role := "user"
+		if e.Resolution.By != "" {
+			role = "agent"
+		}
+		return add(strings.Join(lines, "\n"), role, "", e.Resolution.By)
 	case core.EvInput:
-		if e.Origin == core.OriginUser {
+		if e.Origin == core.OriginUser && e.AnswerTo == "" {
 			var id core.MessageID
 			if len(e.Markers) == 1 {
 				id = e.Markers[0]
@@ -57,7 +72,7 @@ func indexEvent(tx *sql.Tx, record Record) error {
 			}
 		}
 		for _, m := range e.Delivered {
-			if m.From != "lumi" && m.From != "" {
+			if m.Kind != "answer" && m.From != "lumi" && m.From != "" {
 				if err := add(m.Text, "agent", m.ID, m.From); err != nil {
 					return err
 				}

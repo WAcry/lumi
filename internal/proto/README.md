@@ -26,13 +26,15 @@ Retry mutations with the same id and arguments within 24 hours. Subscriptions, `
 | config.get | {} | public machine configuration and thread counts |
 | config.set | configuration patch below | updated public configuration |
 | thread.create | task or parts, optional harness (instance id), model, effort, permission, cwd, name | thread id |
-| thread.send | to, message or parts, optional urgent | message id |
+| thread.fork | thread, optional mode and seq (see below) | new thread id |
+| thread.promote | thread (a side chat) | true |
+| thread.send | to, message or parts, optional steer | message id |
 | thread.configure | thread, settings | true |
 | thread.rename | thread, name | true |
 | thread.pin | thread, pinned (boolean), order (integer) | true |
 | thread.archive | thread, archived (boolean) | true |
 | thread.page | thread, before, limit | first, seq, events |
-| thread.around | thread, either message (message id) or seq (event sequence), limit | first, seq, anchor, events |
+| thread.around | thread, one of message, request or seq, limit | first, seq, anchor, events |
 | search | query, optional thread, cursor, limit | hits, cursor? |
 | thread.interrupt | thread, turn (the number observed in the snapshot or summary) | true |
 | budget.reset | thread | true |
@@ -56,6 +58,18 @@ On the thread topic, `request.resolved` identifies the original request by
 keyed by question id, including answers submitted as an ordered array.
 If the adapter reports no native decision, `resolution` is absent.
 Treat the decision as unknown.
+
+For a delegated question, `request.responders` lists the threads invited to
+answer. An agent can answer with the MCP tool `thread_answer`. A user can
+always submit an answer directly. The first accepted answer wins. The daemon
+sets `resolution.by` to the answering thread id for delegated decisions and
+ignores any client-supplied `by`. Permissions and secret fields stay with the
+user. Secret answers are redacted in history.
+
+`request.async` denotes a nonblocking question. It survives session unload and
+daemon restart. Its answer is queued durably and delivered as a new input.
+Render the decision once using the receipt. Skip the corresponding user input
+with `answerTo` or individual entries of kind `answer` in a delivery batch.
 
 ### Machine configuration
 
@@ -107,10 +121,40 @@ blank text. The daemon resolves image ids to uploaded paths before committing.
 The rendered message and the stored parts array each have a 256 KiB limit.
 For user submissions, the `input` event carries the original parts with resolved
 paths, plain `text` and message ids in `markers`. Agent and Lumi inputs carry
-each message in `delivered`. Agent tools accept text only. `urgent:true`
+each message in `delivered`. Agent tools accept text only. `steer:true`
 requests steering during a running turn, including messages with images.
 Claude sends image bytes as base64 content blocks, paths as text, skills and
 commands as `/name args` and MCP tools as `mcp__server__tool`.
+
+Each explicit agent send also creates a `sent` event in the sender's topic.
+It has the message id in `item`, the recipient in `to` and the original `text`.
+The recipient sees an entry in `delivered` when the message enters context.
+
+`thread.fork` takes a source thread and an optional `mode`. The result has
+the same agent instance, selected settings and working directory. The client
+starts a native session on first input. This operation leaves files unchanged.
+
+| Mode | Boundary | Result |
+|---|---|---|
+| `branch` (default) | successful `turn.completed` with a `forkPoint`, newest if `seq` omitted | independent conversation |
+| `side` | same as branch, or the initial context if no completed turn exists | independent conversation attached to its source through `sideOf` |
+| `edit` | `seq` of the user input that started a turn | previous completed turn plus the selected input as an unsent draft |
+| `rollback` | `seq` of a successful `turn.completed` with a `forkPoint` | conversation through the selected turn |
+
+`canFork` indicates a usable latest completion. `canRevise` indicates the
+thread has no active turn, requests or unsettled assignments preventing a
+revision. Edit and rollback archive the original version with its draft,
+transfer its pin and preserve `parent` or `sideOf`. `thread.promote` clears
+`sideOf` and makes a side chat visible in the main list. It preserves the
+history, original `forkMode` and thread ID.
+
+Event sequences are local to each thread. Follow `forkedFrom` recursively,
+including each source only through its inclusive `forkSeq`. A missing or
+zero `forkSeq` contributes no local events from that source but still
+inherits its own prefix. Only subscribe to live events from the open branch.
+The desktop uses that sequence of ranges for virtual scrolling and restores
+the local sequence for `thread.around`. The agent tool `thread_read` follows
+the same boundaries. Native fork markers are opaque.
 
 `thread.configure` patches the selected `settings`, for example
 `{"thread":"thr_…","settings":{"model":"echo-plus","effort":"high","permission":"edits"}}`.
@@ -165,8 +209,10 @@ Save `[]` to clear a draft. References are validated at send time.
 4. Use the returned `{"id":"blob_…","path":"…"}` (absolute path) in a part
    such as `{"kind":"image","id":"blob_…","name":"photo.png"}`.
 
-Unreferenced uploads expire after 24 hours. Any unsettled message keeps its
-images alive. The last settlement starts a seven-day retention period.
+Unreferenced uploads expire after 24 hours. Saved drafts protect their current
+images. A new-thread draft targeting a remote machine mirrors just its image
+IDs there in the device preference `composer.uploads`. Images sent in a
+message remain available with that message, including for forks and edits.
 Cleanup runs on startup and hourly.
 
 ## Topics
@@ -194,6 +240,12 @@ separately across pages. Each index event replaces one summary by id including
 all its inbox entries (absent means empty). Request titles and details are
 previews. The thread topic carries the full request.
 
+`parent` identifies a delegated thread or native agent. `nativeAgent: true`
+means a read-only transcript whose requests and execution belong to its
+parent. A client may page or search the transcript and open the owner.
+The main list omits children and side chats unless explicitly pinned.
+All pending requests remain in the inbox.
+
 Each summary includes `id`, optional `parent`, `name` (up to 100 characters),
 `harness`, `instance`, `cwd`, `state`, `status`, `turn`, `loaded`, optional `inbox`,
 `activity` (RFC 3339 timestamp of the latest durable activity, initially creation),
@@ -209,7 +261,7 @@ subscribing and pinning in the sidebar do not keep sessions loaded.
 
 After 120 eligible idle seconds by default, the scheduler publishes an
 `unloaded` thread event and updates the index. This event needs no display,
-does not advance `activity` and leaves archived threads archived. Pending
+does not advance `activity` and leaves archived threads archived. Pending synchronous
 requests, queued or active work, deliverable messages and background work defer the countdown. After four hours
 without session events, background work alone stops deferring it.
 
@@ -225,11 +277,11 @@ messages and requests keep the tree visible.
 `search` covers all threads on this machine, including archived and stopped
 threads. Supply `thread` to search just that conversation. Each hit is
 `{thread, seq, message?, role, sender?, at, snippet}`. The sequence identifies
-the event in the receiving thread. Roles are `user`,
-`assistant` (each completed message, including interim messages) and `agent`
-(one hit per delivered message from another thread). An agent hit carries
-the sending thread in `sender` and the Lumi message id in `message`. User
-input also carries `message` when available. Only message bodies are searched.
+the event in that thread. Roles are `user`, `assistant` (including interim
+messages and explicit sends) and `agent`. Inbound agent deliveries carry
+`sender` and `message`. User input also carries `message` when available.
+A question and its answer are indexed at the decision event, with `sender`
+for a delegated answer. Secret fields are excluded.
 Several deliveries can share a sequence. Use `thread.around` with the hit's
 `thread` and `seq` to open any result.
 
@@ -263,8 +315,8 @@ inclusive `first` and `seq` of its array. An empty snapshot has `seq:0`.
 
 `thread.page` returns events strictly before `before`. Use the earliest
 loaded `first` as the next cursor. `thread.around` centers on the input
-event for `message` or the event at a positive `seq` in this thread. Supply
-exactly one. Its `anchor` is that event's seq. A missing event or a
+for `message`, the card or decision for a full inbox `request` id, or the
+event at a positive `seq` in this thread. Supply exactly one. Its `anchor` is that event's seq. A missing event or a
 message still awaiting confirmation returns an error.
 Both commands take a positive `limit`, return chronological `events` with
 inclusive `first` and `seq`, and may return fewer entries to fit one frame.

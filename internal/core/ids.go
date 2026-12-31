@@ -26,7 +26,7 @@ func NewThreadID() ThreadID   { return ThreadID("thr_" + newULID()) }
 func NewMessageID() MessageID { return MessageID("msg_" + newULID()) }
 func NewMachineID() MachineID { return MachineID("mch_" + newULID()) }
 
-// ThreadRef finds thread references in free text, for "a reference is a grant".
+// ThreadRef finds thread references in the user’s message.
 var ThreadRef = regexp.MustCompile(`\bthr_[0-9A-HJKMNP-TV-Z]{26}\b`)
 
 // MessageRef finds message markers in free text and transcripts.

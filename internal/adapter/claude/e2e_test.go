@@ -225,6 +225,26 @@ func TestClaudeRequests(t *testing.T) {
 	h.close()
 }
 
+func TestClaudeDelegatedAnswer(t *testing.T) {
+	h := setup(t)
+	var attributed atomic.Bool
+	h.observe = func(body string) {
+		if strings.Contains(body, "Blue") && strings.Contains(body, "Answered by your parent agent, Codex (thr_dispatcher).") {
+			attributed.Store(true)
+		}
+	}
+	h.open()
+	h.submit(core.Input{Origin: core.OriginUser, Text: "Use the AskUserQuestion tool to ask which color."})
+	q := h.wait(core.EvRequest).Request
+	if err := h.Resolve(t.Context(), q.ID, core.Resolution{By: "thr_dispatcher", Attribution: "Answered by your parent agent, Codex (thr_dispatcher).", Answers: map[string]string{q.Questions[0].ID: "Blue"}}); err != nil {
+		t.Fatal(err)
+	}
+	if text := h.finish(); text != "Blue" || !attributed.Load() {
+		t.Fatalf("delegated answer missing attribution: %q", text)
+	}
+	h.close()
+}
+
 func TestClaudeInterrupt(t *testing.T) {
 	h := setup(t)
 	h.open()

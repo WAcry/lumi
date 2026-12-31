@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -39,12 +38,22 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			p.lastEvent = c.now
 			p.idleSince = time.Time{}
 		}
+		if e.Agent != nil {
+			c.agentEvent(id, l, e)
+			return
+		}
 		if e.Kind == core.EvBackground {
 			return
 		}
-		t := c.Threads[id]
+		t := c.thread(id)
 		if (e.Kind == core.EvReady || e.Kind == core.EvTurnStarted) && e.Settings != nil {
 			t.Effective = *e.Settings
+		}
+		if e.Kind == core.EvReady && t.NativeID != l.session.NativeID() {
+			t.NativePath = ""
+		}
+		if e.NativePath != "" {
+			t.NativePath = e.NativePath
 		}
 		switch e.Kind {
 		case core.EvReady:
@@ -58,7 +67,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 				if t.Model == old.Model {
 					t.Model = next.Model
 				}
-				if t.Permission == old.Permission {
+				if t.Permission != "" && t.Permission == old.Permission {
 					t.Permission = next.Permission
 				}
 				if t.Effort == old.Effort {
@@ -72,20 +81,31 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			t.State = ledger.Running
 			t.Turn++
 			p.active = true
-			p.repliedToParent = false
 		case core.EvRequest:
 			if e.Request != nil {
-				t.Requests = append(slices.Clone(t.Requests), *e.Request)
+				q := c.ask(t, *e.Request)
+				e.Request = &q
+				t.Requests = append(slices.Clone(t.Requests), q)
 			}
 		case core.EvRequestResolved:
 			if e.Request != nil {
-				t.Requests = slices.DeleteFunc(slices.Clone(t.Requests), func(q core.Request) bool { return q.ID == e.Request.ID })
+				e.Request = removeRequest(&t, e.Request)
+				if e.Resolution != nil {
+					for _, q := range e.Request.Questions {
+						if q.Secret && e.Resolution.Answers != nil {
+							redacted := *e.Resolution
+							redacted.Answers = maps.Clone(redacted.Answers)
+							redacted.Answers[q.ID] = "[private]"
+							e.Resolution = &redacted
+						}
+					}
+				}
 				c.after = append(c.after, func() { delete(l.resolving, e.Request.ID) })
 			}
 		case core.EvInput:
 			for i, m := range c.Pending {
 				if m.To == id && m.State == ledger.Delivering && slices.Contains(e.Markers, m.ID) {
-					c.ack(i, &e)
+					c.ack(i, &e, &t)
 				}
 			}
 			if e.Origin == core.OriginUser {
@@ -96,25 +116,29 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			p.active = false
 			p.nativeBusy = false
 			switch e.Outcome {
+			case core.OutcomeDone:
+				t.CanFork = e.ForkPoint != "" && t.NativeID != ""
+				if t.CanFork {
+					e.ForkSession = t.NativeID
+				}
 			case core.OutcomeInterrupted:
 				t.Held = true
 			case core.OutcomeFailed:
-				t.State = ledger.Failed
-				t.Problem = e.Error
-				if t.Problem == "" {
-					t.Problem = "turn failed"
+				if e.Error == "" {
+					e.Error = "turn failed"
 				}
+				c.fail(&t, e.Error)
 			}
 			unread, _ := c.batch(t)
-			p.flush = len(unread) > 0 && (c.Pending[unread[0]].From == User || c.Threads[t.Root].Wakes < b.cfg.Budget)
+			p.flush = len(unread) > 0 && (c.Pending[unread[0]].From == User || c.thread(t.Root).Wakes < b.cfg.Budget)
 		}
 		c.record(id, e)
-		c.Threads[id] = t
+		c.put(t)
 		if e.Kind == core.EvInput && len(e.Delivered) > 0 {
 			c.chargeWake(t.Root)
 		}
 		if e.Kind == core.EvTurnCompleted {
-			c.complete(t, e, p)
+			c.complete(id, e.Outcome)
 		}
 	})
 }
@@ -129,41 +153,4 @@ func (b *Bus) Interrupt(ctx context.Context, id ID, turn int) error {
 	s := l.session
 	b.mu.Unlock()
 	return s.Interrupt(ctx)
-}
-
-// Native request ids are only unique within their own session.
-func (b *Bus) Resolve(ctx context.Context, key string, r core.Resolution, answers []string) error {
-	thread, qid, _ := strings.Cut(key, "/")
-	id := ID(thread)
-	b.mu.Lock()
-	l := b.live[id]
-	qs := b.state.Threads[id].Requests
-	i := slices.IndexFunc(qs, func(q core.Request) bool { return q.ID == qid })
-	if b.ctx.Err() != nil || l == nil || i < 0 || l.resolving[qid] {
-		b.mu.Unlock()
-		return errors.New("request not pending")
-	}
-	q := qs[i]
-	if q.Kind == core.RequestQuestion && r.Answers == nil {
-		if len(answers) != len(q.Questions) {
-			b.mu.Unlock()
-			return errors.New("provide one answer per question")
-		}
-		r.Answers = map[string]string{}
-		for i, a := range answers {
-			r.Answers[q.Questions[i].ID] = a
-		}
-	} else {
-		// The adapter can publish the accepted answer after Resolve returns.
-		r.Answers = maps.Clone(r.Answers)
-	}
-	l.resolving[qid] = true
-	b.mu.Unlock()
-	err := l.session.Resolve(ctx, qid, r)
-	if err != nil {
-		b.mu.Lock()
-		delete(l.resolving, qid)
-		b.mu.Unlock()
-	}
-	return err
 }

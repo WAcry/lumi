@@ -34,6 +34,7 @@ func read[T any](t *testing.T, db *sql.DB, query string, args ...any) []T {
 type trace struct {
 	starts        []core.Origin
 	ends          []core.Event
+	sent          []core.MessageID
 	spawned, diff bool
 }
 
@@ -42,6 +43,8 @@ func (g *gate) inspect(db *sql.DB, t ledger.Thread, delivered map[core.MessageID
 	diffCalls := map[string]bool{}
 	for _, e := range read[core.Event](g.T, db, "SELECT data FROM events WHERE topic=? ORDER BY seq", "thread/"+string(t.ID)) {
 		switch e.Kind {
+		case core.EvSent:
+			tr.sent = append(tr.sent, core.MessageID(e.ItemID))
 		case core.EvInput:
 			for _, id := range e.Markers {
 				delivered[id] = append(delivered[id], t.ID)
@@ -146,7 +149,7 @@ func (g *gate) verify(root, harness, model string, crash bool) {
 	user, task, reply := messages[0], messages[1], messages[want-1]
 	if user.From != "user" || user.To != parent.ID || user.Outcome != "done" ||
 		task.Kind != "task" || !task.NeedsReply || task.From != parent.ID || task.To != child.ID || task.Outcome != "replied" ||
-		reply.Kind != "reply" || reply.From != child.ID || reply.To != parent.ID || reply.ReplyTo != task.ID || reply.Outcome != "done" {
+		!slices.Equal(c.sent, []core.MessageID{reply.ID}) || reply.Kind != "reply" || reply.From != child.ID || reply.To != parent.ID || reply.ReplyTo != task.ID || reply.Outcome != "done" {
 		g.Error("incorrect task/reply chain")
 	}
 	g.Logf("parent ended %s, reply stored %s, acknowledged %s", user.SettledAt, reply.StoredAt, reply.ContextAt)

@@ -8,13 +8,14 @@ import (
 
 func TestLiveBudget(t *testing.T) {
 	run(t, func(r *rig) {
-		id, parent, _ := r.begin(User, "")
-		_, child, _ := r.begin(id, "")
+		id, parent, _ := r.begin(User)
+		a, child, task := r.begin(id)
 		budget := func(n int) {
 			check(r.T, r.Reconfigure(func(c *Config, _ map[string]int) error { c.Budget = n; return nil }))
 		}
 		budget(1)
 		done(parent, "")
+		r.reply(a, id, task, "result")
 		done(child, "result")
 		time.Sleep(debounce)
 		r.quiet(parent)
@@ -34,7 +35,7 @@ func TestLiveIdleDeadline(t *testing.T) {
 			check(r.T, r.Reconfigure(func(c *Config, _ map[string]int) error { c.IdleUnload = d; return nil }))
 		}
 		set(time.Minute)
-		id, s, _ := r.begin(User, "")
+		id, s, _ := r.begin(User)
 		done(s, "")
 		r.after(10*time.Second, id, true)
 		set(0)

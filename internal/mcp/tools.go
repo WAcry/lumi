@@ -1,4 +1,4 @@
-// Package mcp exposes just the five thread tools, scoped to one caller.
+// Package mcp exposes the thread tools, scoped to one caller.
 package mcp
 
 import (
@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 
 	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
-	"github.com/WAcry/lumi/internal/ledger"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -18,43 +16,25 @@ import (
 // load lazily and carry their own usage rules, so this says what Lumi is,
 // how to read Lumi messages and which tools to look for. Keep it
 // harness-neutral.
-const Instructions = `You are one thread in Lumi, a workspace where several agent threads work for the user in parallel. Each thread is a separate agent session, possibly running a different agent or model, and the user can open and talk to any of them. Text inside <lumi-message> tags comes from another thread or from Lumi itself, not from the user. The lumi tools (thread_spawn, thread_send, thread_read, thread_list and thread_stop) are for collaborating across agents: handing work to a different agent or model, starting work the user should be able to follow and steer as its own thread, or messaging a thread you can reach. For research or subtasks whose result only you need, keep using your built-in subagents, if you have them, as you normally would, and collect their results before you report.`
+const Instructions = `You are one thread in Lumi. The user can open and talk to any thread. Messages in <lumi-message> tags come from another thread or from Lumi. Use the lumi tools (thread_spawn, thread_send, thread_read, thread_list, thread_stop, thread_answer) for work across agents or models, or to give the user a separate thread to follow. For private subtasks, use built-in subagents if available. On assignments, Lumi forwards your questions to the requester. When waiting for a reply or an async answer, end your turn. Lumi will wake you. Do not sleep or poll.`
 
-const wake = "Its final report will arrive as a message and wake you. If you have nothing else to do, end your turn now; do not wait, sleep or poll for it."
+const wake = "To wait, end your turn now. Lumi will start your next turn with the reply."
 
-type caller struct {
-	mu    sync.Mutex
-	last  string
-	count int
-}
-
-func tool[T any](s *sdk.Server, c *caller, name, desc string, run func(T) (string, error)) {
-	sdk.AddTool(s, &sdk.Tool{Name: name, Description: desc}, func(_ context.Context, _ *sdk.CallToolRequest, a T) (*sdk.CallToolResult, any, error) {
-		key := name + string(ledger.JSON(a))
-		c.mu.Lock()
-		if key != c.last {
-			c.count = 0
-			c.last = key
-		}
-		c.count++
-		repeated := c.count >= 4
-		c.mu.Unlock()
-		text, err := run(a)
+func tool[T any](s *sdk.Server, name, desc string, run func(context.Context, T) (string, error)) {
+	sdk.AddTool(s, &sdk.Tool{Name: name, Description: desc}, func(ctx context.Context, _ *sdk.CallToolRequest, a T) (*sdk.CallToolResult, any, error) {
+		text, err := run(ctx, a)
 		if err != nil {
 			text = err.Error()
-		}
-		if repeated {
-			text += "\nYou have made this exact call several times. If you are waiting for a result or a reply, end your turn instead; it will wake you."
 		}
 		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}, IsError: err != nil}, nil, nil
 	})
 }
 
-type read struct {
-	Thread core.ThreadID `json:"thread" jsonschema:"Thread id (thr_...)."`
-	Mode   string        `json:"mode,omitempty" jsonschema:"What to read. new (default): its messages and tool call titles since your last read. status: a one-line status. last: its latest message in full. item: one item as Lumi recorded it; long tool output keeps only its end."`
-	Item   string        `json:"item,omitempty" jsonschema:"Item id shown in brackets in an earlier read, for mode=item."`
+type answer struct {
+	Request string   `json:"request" jsonschema:"Request id from the question."`
+	Answers []string `json:"answers" jsonschema:"One answer per question, in order. Use an option label or free text. Separate multiple choices with commas."`
 }
+
 type stop struct {
 	Thread core.ThreadID `json:"thread" jsonschema:"Thread id (thr_...)."`
 	Reason string        `json:"reason,omitempty" jsonschema:"Why you are stopping it. Shown in that thread."`
@@ -62,24 +42,26 @@ type stop struct {
 
 func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 	s := sdk.NewServer(&sdk.Implementation{Name: "lumi", Version: "0.1.0"}, nil)
-	c := new(caller)
-	tool(s, c, "thread_spawn", "Start a new Lumi thread: a separate agent session, which can run a different agent or model, that the user sees in Lumi and can talk to directly. Use it to hand work to a different agent or model, or for substantial independent work the user should be able to follow as its own thread. For quick lookups, or research only you need, work yourself or use your built-in subagents. The new thread does not see your conversation, so put everything it needs in task. This call returns the thread's id immediately; when the thread finishes, its final report arrives as a <lumi-message> and wakes you if your turn has ended. Give changes that must land together to a single thread.", func(a bus.Spawn) (string, error) {
+	tool(s, "thread_spawn", "Start a separate agent session, optionally with a different agent or model. It sees only the task you send, so include the context it needs. Its questions and reply will wake you.", func(_ context.Context, a bus.Spawn) (string, error) {
 		child, err := b.Create(id, a, "")
 		return "Started " + string(child) + ". " + wake, err
 	})
-	tool(s, c, "thread_send", "Send a message to a thread you can reach: your parent, your children, or a thread shared with you. If the recipient is in the middle of a turn, the message waits until that turn ends, unless it is urgent. Share verified facts, findings and the causes of failures rather than whole plans. Mentioning the id (thr_...) of a thread you can reach lets the recipient contact that thread too.", func(a bus.Send) (string, error) {
+	tool(s, "thread_send", "Send a message to another thread. Set needs_reply for a new assignment. Use reply_to for the requested result. Messages queue until the turn ends unless you set steer.", func(_ context.Context, a bus.Send) (string, error) {
 		mid, err := b.Send(id, a, "")
 		text := "Sent " + string(mid) + "."
 		if a.NeedsReply {
-			text += " The answer will arrive as a message and wake you. If you have nothing else to do, end your turn now; do not wait, sleep or poll for it."
+			text += " " + wake
 		}
 		return text, err
 	})
-	tool(s, c, "thread_read", "Check another thread's progress without interrupting it, or read its output in more detail. Results and replies arrive on their own, so don't call this to wait for them; end your turn instead.", func(a read) (string, error) {
-		return b.Read(id, a.Thread, a.Mode, a.Item)
+	tool(s, "thread_answer", "Answer a question from another thread. Ask the user first if you need their decision.", func(ctx context.Context, a answer) (string, error) {
+		return "Answered. " + wake, b.Answer(ctx, id, a.Request, a.Answers)
 	})
-	tool(s, c, "thread_list", "List the threads you can reach (your parent, your children and threads shared with you) with each one's status.", func(struct{}) (string, error) {
-		const empty = "There are no threads you can reach yet."
+	tool(s, "thread_read", "Read recent turns, including messages, tool summaries, decisions and pre-fork history. If context is missing, follow the continuation at the end of the page. Includes the native session path when available.", func(_ context.Context, a bus.Read) (string, error) {
+		return b.Read(a)
+	})
+	tool(s, "thread_list", "List your parent, children, threads the user linked and threads that have messaged you, with their status.", func(context.Context, struct{}) (string, error) {
+		const empty = "No related threads yet."
 		self, _, err := b.Lookup(id)
 		if err != nil {
 			return empty, nil
@@ -90,7 +72,7 @@ func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 			if t.Name != "" {
 				out.WriteString(" (" + t.Name + ")")
 			}
-			relation := "shared with you"
+			relation := "contact"
 			if t.Parent == id {
 				relation = "your child"
 			} else if t.ID == self.Parent {
@@ -103,7 +85,7 @@ func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 		}
 		return out.String(), nil
 	})
-	tool(s, c, "thread_stop", "Stop a thread you started, or any thread below it, together with every thread it started. Their unfinished work is abandoned.", func(a stop) (string, error) {
+	tool(s, "thread_stop", "Stop a descendant thread and all its descendants.", func(_ context.Context, a stop) (string, error) {
 		return "Stopped.", b.Stop(id, a.Thread, a.Reason, "")
 	})
 	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s }, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})

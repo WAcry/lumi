@@ -91,7 +91,10 @@ func openSession(t *testing.T, ctx context.Context, a core.Adapter, spec core.Se
 		// Drain the instance loop through shutdown before removing temp dirs.
 		s.(*session).instance.do(ctx, func() error { return nil })
 	})
-	expect(t, ctx, s, core.EvReady)
+	ready := expect(t, ctx, s, core.EvReady)
+	if !filepath.IsAbs(ready.NativePath) || !strings.Contains(ready.NativePath, s.NativeID()) {
+		t.Fatalf("missing native session path for %s: %q", s.NativeID(), ready.NativePath)
+	}
 	return s.(*session)
 }
 
@@ -412,7 +415,7 @@ func testLumiTools(t *testing.T, model string) {
 				t.Errorf("request %d: incomplete deferred namespace listing: %s", n, deferred)
 			}
 			if direct {
-				return object{"type": "tool_search_call", "execution": "client", "call_id": fmt.Sprint("find", n), "arguments": object{"query": "lumi", "limit": 5}}
+				return object{"type": "tool_search_call", "execution": "client", "call_id": fmt.Sprint("find", n), "arguments": object{"query": "lumi", "limit": 6}}
 			}
 			return object{"type": "custom_tool_call", "name": "exec", "call_id": fmt.Sprint("find", n),
 				"input": "text(ALL_TOOLS.filter(t => t.name.startsWith('mcp__lumi__')))"}
@@ -439,7 +442,7 @@ func testLumiTools(t *testing.T, model string) {
 				names = append(names, strings.TrimPrefix(f.Name, "mcp__lumi__"))
 			}
 			slices.Sort(names)
-			if !slices.Equal(names, []string{"thread_list", "thread_read", "thread_send", "thread_spawn", "thread_stop"}) {
+			if !slices.Equal(names, []string{"thread_answer", "thread_list", "thread_read", "thread_send", "thread_spawn", "thread_stop"}) {
 				t.Errorf("request %d: discovered %v", n, names)
 			}
 			if direct {
@@ -453,7 +456,7 @@ func testLumiTools(t *testing.T, model string) {
 			want = "function_call_output"
 		}
 		if last.Type != want || !slices.ContainsFunc(output, func(part struct{ Text string }) bool {
-			return strings.Contains(part.Text, "There are no threads you can reach yet.")
+			return strings.Contains(part.Text, "No related threads yet.")
 		}) {
 			t.Errorf("request %d: thread_list output: %s %v", n, last.Type, output)
 		}
@@ -600,6 +603,44 @@ func TestCLIBackgroundCommand(t *testing.T) {
 	expect(t, ctx, s, core.EvToolCompleted)
 	if s.Busy() {
 		t.Fatal("background command retained after exit")
+	}
+}
+
+func TestCLIAsyncQuestion(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var answered atomic.Bool
+	spec, _, _ := responsesStub(t, func(n int, body string) object {
+		if n == 1 {
+			return object{"type": "function_call", "call_id": "ask", "name": "request_user_input_async", "namespace": "functions",
+				"arguments": `{"questions":[{"title":"Destination?","options":["Zürich","Kyoto"]},{"title":"Departure?"}]}`}
+		}
+		if strings.Contains(body, "send_user_message_question_reply") && strings.Contains(body, "Kyoto") && strings.Contains(body, "Friday") && strings.Contains(body, "questionItemId") {
+			answered.Store(true)
+		}
+		return object{"type": "message", "id": fmt.Sprintf("answer%d", n), "role": "assistant", "content": []object{{"type": "output_text", "text": "OK"}}}
+	})
+	s := openSession(t, ctx, New(), spec)
+	submit(t, ctx, s, core.OriginUser, "Plan the trip.", false)
+	q := expect(t, ctx, s, core.EvRequest).Request
+	if q == nil || !q.Async || len(q.Questions) != 2 || len(q.Questions[0].Options) != 2 || q.Questions[1].Text != "Departure?" {
+		t.Fatalf("async question: %+v", q)
+	}
+	if e := expect(t, ctx, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || e.Text != "OK" {
+		t.Fatal(e)
+	}
+	in := core.Input{Origin: core.OriginUser, Text: "Trip details", Settings: spec.Settings, Markers: []core.MessageID{core.NewMessageID()}}
+	for i, answer := range []string{"Kyoto", "Friday"} {
+		field := q.Questions[i]
+		in.Answers = append(in.Answers, core.Answer{ID: field.ID, Question: field.Text, Answer: answer})
+	}
+	if err := s.Submit(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, ctx, s, core.EvTurnStarted)
+	expect(t, ctx, s, core.EvInput)
+	if e := expect(t, ctx, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || !answered.Load() {
+		t.Fatal("answer missing from model input", e)
 	}
 }
 
@@ -1058,4 +1099,12 @@ func TestCLIComposer(t *testing.T) {
 		t.Logf("/%s %s: %s", name, end.Outcome, end.Error)
 		checkContains(t, ctx, s, id)
 	}
+}
+
+func TestCLIDelegatedAsk(t *testing.T) {
+	spec, _, _ := responsesStub(t, func(int, string) object {
+		return object{"type": "message", "id": "answer", "role": "assistant", "content": []object{{"type": "output_text", "text": "OK"}}}
+	})
+	spec.Instance.Args = append(spec.Instance.Args, `sandbox_mode="workspace-write"`)
+	adaptertest.CheckDelegatedAsk(t, New(), spec)
 }

@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/WAcry/lumi/internal/adapter/fake"
 	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
@@ -23,6 +25,58 @@ type Thread struct {
 	path string
 	spec core.SessionSpec
 	idle time.Duration
+}
+
+// CheckDelegatedAsk exercises the same Create -> Open -> Submit path as
+// thread_spawn. The target client is configured with a wider default.
+func CheckDelegatedAsk(t *testing.T, a core.Adapter, spec core.SessionSpec) {
+	t.Helper()
+	h := &Thread{T: t}
+	db, err := ledger.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	h.db = db
+	h.Bus, err = bus.Open(db, bus.Config{
+		Instances: map[string]core.Instance{"parent": {Harness: fake.Harness}, "child": {Harness: a.Harness()}},
+		Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
+			if th.Instance == "parent" {
+				s, err := (&fake.Adapter{Echo: true}).Open(ctx, core.SessionSpec{Thread: th.ID, Settings: th.Settings})
+				return s, nil, err
+			}
+			child := spec
+			child.Thread, child.Settings = th.ID, th.Settings
+			s, err := a.Open(ctx, child)
+			return s, nil, err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	parent, err := h.CreateUser(bus.UserSpawn{Spawn: bus.Spawn{Task: "parent", Harness: "parent", Cwd: spec.Cwd}, Permission: core.PermissionAsk}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ID, err = h.Create(parent, bus.Spawn{Task: "LUMI_DELEGATED", Harness: "child", Model: spec.Settings.Model, Effort: spec.Settings.Effort}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Idle(1)
+	var ready, started bool
+	for _, e := range h.History() {
+		if e.Kind == core.EvReady || e.Kind == core.EvTurnStarted {
+			if e.Settings == nil || e.Settings.Permission != core.PermissionAsk {
+				t.Fatalf("%s inherited %+v, want ask", e.Kind, e.Settings)
+			}
+			ready = ready || e.Kind == core.EvReady
+			started = started || e.Kind == core.EvTurnStarted
+		}
+	}
+	if !ready || !started {
+		t.Fatal("missing session or turn settings")
+	}
 }
 
 func Start(t *testing.T, a core.Adapter, spec core.SessionSpec, text string) *Thread {
@@ -165,4 +219,27 @@ func (h *Thread) History() []core.Event {
 		}
 	}
 	return events
+}
+
+// Native work is viewable in its own transcript without becoming a
+// schedulable Lumi delegate or adding turns to the owner.
+func (h *Thread) CheckAgent(result string) {
+	h.Helper()
+	var id core.ThreadID
+	h.Wait(func(bus.Thread) bool {
+		for _, t := range h.Index().Threads {
+			if t.NativeAgent && t.Parent == h.ID && t.State == ledger.Idle {
+				id = t.ID
+				return true
+			}
+		}
+		return false
+	})
+	body, err := h.Read(bus.Read{Thread: id, Limit: 10})
+	if err != nil || !strings.Contains(body, result) || strings.Contains(body, "PARENT_TEXT") {
+		h.Fatalf("native history %q: %v", body, err)
+	}
+	if _, err = h.Send(bus.User, bus.Send{To: id, Message: "no"}, ""); err == nil {
+		h.Fatal("accepted input for a native agent")
+	}
 }

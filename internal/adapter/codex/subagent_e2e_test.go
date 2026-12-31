@@ -212,6 +212,7 @@ func TestCLISubagent(t *testing.T) {
 				if !slices.Equal(titles, want) || !slices.Equal(messages, []string{"PARENT_TEXT"}) || !slices.Equal(results, messages) {
 					t.Fatalf("tools %q, messages %q, results %q", titles, messages, results)
 				}
+				r.CheckAgent("CHILD_TEXT")
 				r.Wait(func(th bus.Thread) bool { return !th.Loaded })
 				// Unsubscribe returns before eviction finishes. Keep the
 				// sibling alive until both parent and child have gone.

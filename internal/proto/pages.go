@@ -34,15 +34,17 @@ func (s *Server) history(op string, a CommandArgs) (History, error) {
 	var err error
 	if op == "thread.around" {
 		switch {
-		case a.Seq > 0 && a.Message == "":
+		case a.Seq > 0 && a.Message == "" && a.Request == "":
 			page.Anchor = a.Seq
-		case a.Seq == 0 && a.Message != "":
+		case a.Seq == 0 && a.Message != "" && a.Request == "":
 			page.Anchor, err = s.DB.ContextSeq(a.Thread, a.Message)
-			if err != nil {
-				return page, err
-			}
+		case a.Seq == 0 && a.Message == "" && a.Request != "":
+			page.Anchor, err = s.DB.RequestSeq(a.Thread, a.Request)
 		default:
-			return page, errors.New("specify message or a positive seq")
+			return page, errors.New("specify a message, request or positive seq")
+		}
+		if err != nil {
+			return page, err
 		}
 		cursor = page.Anchor + 1
 		newer, err = s.DB.After(topic, page.Anchor, a.Limit-1)

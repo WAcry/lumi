@@ -284,3 +284,46 @@ func TestSubscriptionErrorGeneration(t *testing.T) {
 		}
 	}
 }
+
+func TestAroundQuestionAndFork(t *testing.T) {
+	s, start := sessions(t)
+	sess := start()
+	id := sess.Spec.Thread
+	c := connect(t, s)
+	var fork core.ThreadID
+	if err := c.Call("thread.fork", CommandArgs{Thread: id}, &fork); err == nil {
+		t.Fatal("forked running turn")
+	}
+	q := &core.Request{ID: "test/1", Kind: core.RequestQuestion, Questions: []core.Question{{ID: "1", Text: "Which box?"}}}
+	sess.Emit(core.Event{Kind: core.EvRequest, Request: q})
+	waitFor(t, func() bool { return len(s.Bus.Index().Inbox) > 0 })
+	args := CommandArgs{Thread: id, Request: string(id) + "/test/1", Limit: 1}
+	var page History
+	must(t, c.Call("thread.around", args, &page))
+	if len(page.Events) != 1 || !bytes.Contains(page.Events[0], []byte(`"kind":"request"`)) {
+		t.Fatal(page)
+	}
+	first := page.Anchor
+	args.Request = "other/test/1"
+	if err := c.Call("thread.around", args, nil); err == nil {
+		t.Fatal("looked up another thread's question")
+	}
+	args.Request = string(id) + "/test/1"
+	sess.Emit(core.Event{Kind: core.EvRequestResolved, Request: q, Resolution: &core.Resolution{Answers: map[string]string{"1": "blue"}}})
+	sess.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})
+	waitFor(t, func() bool { return s.Bus.Index().Threads[0].CanFork })
+	must(t, c.Call("thread.around", args, &page))
+	if page.Anchor <= first || len(page.Events) != 1 || !bytes.Contains(page.Events[0], []byte("blue")) {
+		t.Fatal(page)
+	}
+	_, end, err := s.DB.Bounds("thread/" + string(id))
+	must(t, err)
+	must(t, c.CallID("fork", "thread.fork", CommandArgs{Thread: id, Seq: end}, &fork))
+	var again core.ThreadID
+	must(t, c.CallID("fork", "thread.fork", CommandArgs{Thread: id, Seq: end}, &again))
+	th, live, err := s.Bus.Lookup(fork)
+	must(t, err)
+	if again != fork || live != nil || th.Fork == nil || th.Fork.Through != end || th.Fork.Source != id || len(s.Bus.Index().Threads) != 2 {
+		t.Fatal(th)
+	}
+}

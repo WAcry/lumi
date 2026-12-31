@@ -60,6 +60,15 @@ func (s *session) Resolve(ctx context.Context, id string, r core.Resolution) err
 				return err
 			}
 			input["answers"], _ = json.Marshal(answers)
+			// Preserve the selected labels and identify the actual responder
+			// in the native question tool's per-answer notes.
+			if r.Attribution != "" {
+				annotations := object{}
+				for _, q := range a.request.Questions {
+					annotations[q.Text] = object{"notes": r.Attribution}
+				}
+				input["annotations"], _ = json.Marshal(annotations)
+			}
 			result["updatedInput"] = input
 		} else if !r.Allow {
 			result = object{"behavior": "deny", "message": cmp.Or(r.Message, "Declined by the user.")}

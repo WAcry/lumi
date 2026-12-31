@@ -88,6 +88,7 @@ func TestClaudeSubagent(t *testing.T) {
 			if r.Idle(len(want)) != s || s.(core.BackgroundWork).Busy() {
 				t.Fatal("unexpected session or stale background agent")
 			}
+			r.CheckAgent("CHILD_TEXT")
 			var starts, ends int
 			var messages, results []string
 			for _, e := range r.History() {

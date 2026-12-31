@@ -21,6 +21,7 @@ import (
 const usage = `lumid serve [--detach] | attach | remote install HOST
 lumid [--host HOST] status | ls | inbox
 lumid [--host HOST] new [-H INSTANCE] [-C DIR] [-m MODEL] [-e EFFORT] TASK
+lumid [--host HOST] fork THREAD [-seq N] [-mode branch|side|edit|rollback]
 lumid [--host HOST] configure THREAD [-m MODEL] [-e EFFORT] [-p ask|edits|auto|full]
 lumid [--host HOST] rename THREAD NAME | pin THREAD [-order N] [-off] | archive THREAD [-off]
 lumid [--host HOST] send THREAD TEXT | log THREAD [-f]
@@ -149,6 +150,25 @@ func execute(c *proto.Client, op string, args []string, isRemote bool, out io.Wr
 		a.Task = fs.Arg(0)
 		var id core.ThreadID
 		if err := c.Call("thread.create", a, &id); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, id)
+		return nil
+	case "fork":
+		if len(args) < 1 {
+			break
+		}
+		fs := flag.NewFlagSet(op, flag.ContinueOnError)
+		fs.Int64Var(&arg.Seq, "seq", 0, "completed turn sequence, or original user input for edit")
+		fs.StringVar(&arg.Mode, "mode", "branch", "branch, side, edit or rollback")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			break
+		}
+		var id core.ThreadID
+		if err := c.Call("thread.fork", arg, &id); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, id)

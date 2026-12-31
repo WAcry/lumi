@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 
 	"github.com/WAcry/lumi/internal/core"
 )
@@ -13,18 +14,25 @@ import (
 // (auto_review_mode).
 // Use the built-in profiles, never combine permissions with sandboxPolicy.
 var presets = []struct {
-	name                               core.Permission
-	profile, sandbox, policy, reviewer string
+	name             core.Permission
+	profile, sandbox string
+	policy           any
+	reviewer         string
 }{
 	{core.PermissionAsk, ":read-only", "readOnly", "on-request", "user"},
 	{core.PermissionEdits, ":workspace", "workspaceWrite", "on-request", "user"},
 	{core.PermissionAuto, ":workspace", "workspaceWrite", "on-request", "auto_review"},
-	{core.PermissionFull, ":danger-full-access", "dangerFullAccess", "never", "user"},
+	// Keep app and browser elicitations interactive. "never" denies them
+	// in Codex before Lumi can show the request.
+	{core.PermissionFull, ":danger-full-access", "dangerFullAccess", object{"granular": object{
+		"mcp_elicitations": true, "request_permissions": false, "rules": false,
+		"sandbox_approval": false, "skill_approval": false,
+	}}, "user"},
 }
 
 func permission(sandbox string, policy json.RawMessage, reviewer string) core.Permission {
-	var ask string
-	if len(policy) > 0 && json.Unmarshal(policy, &ask) != nil {
+	var ask any
+	if json.Unmarshal(policy, &ask) != nil {
 		return ""
 	}
 	if reviewer == "guardian_subagent" {
@@ -34,10 +42,10 @@ func permission(sandbox string, policy json.RawMessage, reviewer string) core.Pe
 		if sandbox != p.sandbox && sandbox != p.profile {
 			continue
 		}
-		if ask != "" && ask != p.policy {
+		if !reflect.DeepEqual(ask, p.policy) {
 			continue
 		}
-		if p.name != core.PermissionFull && cmp.Or(reviewer, "user") != p.reviewer {
+		if cmp.Or(reviewer, "user") != p.reviewer {
 			continue
 		}
 		return p.name
@@ -177,7 +185,7 @@ func (s *session) updateSettings(next core.Settings) {
 	if s.spec.Settings.Model == prev.Model {
 		s.spec.Settings.Model = next.Model
 	}
-	if s.spec.Settings.Permission == prev.Permission {
+	if s.spec.Settings.Permission != "" && s.spec.Settings.Permission == prev.Permission {
 		s.spec.Settings.Permission = next.Permission
 	}
 	if s.spec.Settings.Effort == prev.Effort {

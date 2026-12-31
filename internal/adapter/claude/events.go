@@ -29,10 +29,16 @@ type packet struct {
 		Subtype, Error string
 		Response       json.RawMessage
 	}
-	Version  string   `json:"claude_code_version"`
-	Excluded []string `json:"terminal_slash_commands"`
-	Tasks    []json.RawMessage
-	Event    struct {
+	Version              string   `json:"claude_code_version"`
+	Excluded             []string `json:"terminal_slash_commands"`
+	Tasks                []json.RawMessage
+	TaskID               string `json:"task_id"`
+	TaskType             string `json:"task_type"`
+	ToolUseID            string `json:"tool_use_id"`
+	AgentID              string `json:"agent_id"`
+	Status               string
+	Description, Summary string
+	Event                struct {
 		Type    string
 		Message struct{ ID string }
 		Delta   struct{ Type, Text string }
@@ -105,6 +111,7 @@ func (s *session) unread(id string) {
 
 func (s *session) handle(m packet) {
 	if m.Parent != "" && (m.Type == "user" || m.Type == "assistant" || m.Type == "stream_event") {
+		s.agentMessage(m)
 		return
 	}
 	switch m.Type {
@@ -156,6 +163,7 @@ func (s *session) handle(m packet) {
 			s.background.Store(len(m.Tasks) > 0)
 			s.emit(core.Event{Kind: core.EvBackground})
 		case "task_started", "task_progress", "task_notification", "task_updated":
+			s.agentTask(m)
 			s.emit(core.Event{Kind: core.EvBackground})
 		}
 	case "user":
@@ -185,6 +193,7 @@ func (s *session) handle(m packet) {
 			s.offset += len(text)
 		}
 	case "assistant":
+		s.lastAssistant = m.UUID
 		s.begin(m.UUID, core.OriginSelf)
 		var msg message
 		json.Unmarshal(m.Message, &msg)
@@ -195,6 +204,15 @@ func (s *session) handle(m packet) {
 				s.emit(core.Event{Kind: core.EvMessage, TurnID: s.turn, ItemID: msg.ID, Text: b.Text})
 			case "tool_use":
 				call := core.ToolCall{Name: b.Name, Title: title(b.Name, b.Input)}
+				if b.Name == "Agent" || b.Name == "Task" {
+					var in struct{ Prompt string }
+					if json.Unmarshal(b.Input, &in) == nil && in.Prompt != "" {
+						if s.agentPrompts == nil {
+							s.agentPrompts = make(map[string]string)
+						}
+						s.agentPrompts[b.ID] = in.Prompt
+					}
+				}
 				s.tools[b.ID] = call
 				s.emit(core.Event{Kind: core.EvToolStarted, TurnID: s.turn, ItemID: b.ID, Tool: &call})
 			}
@@ -226,7 +244,8 @@ func (s *session) handle(m packet) {
 				s.resolved(id, nil)
 			}
 		}
-		e := core.Event{Kind: core.EvTurnCompleted, TurnID: s.turn, Outcome: core.OutcomeDone, Text: cmp.Or(m.Result, s.last)}
+		e := core.Event{Kind: core.EvTurnCompleted, TurnID: s.turn, Outcome: core.OutcomeDone, Text: cmp.Or(m.Result, s.last), ForkPoint: s.lastAssistant}
+		s.lastAssistant = ""
 		if s.interrupted {
 			e.Outcome = core.OutcomeInterrupted
 			e.Text = s.last
@@ -249,6 +268,7 @@ func (s *session) handle(m packet) {
 		s.interrupted = false
 		s.inputTokens = 0
 		clear(s.tools)
+		clear(s.agentPrompts)
 	}
 }
 
@@ -278,6 +298,10 @@ func (s *session) completed(b block) {
 		return
 	}
 	delete(s.tools, b.ToolID)
+	s.emit(core.Event{Kind: core.EvToolCompleted, TurnID: s.turn, ItemID: b.ToolID, Tool: completedTool(call, b)})
+}
+
+func completedTool(call core.ToolCall, b block) *core.ToolCall {
 	if call.Status == "" {
 		call.Status = "ok"
 		if b.IsError {
@@ -301,5 +325,5 @@ func (s *session) completed(b block) {
 			call.Output = call.Output[1:]
 		}
 	}
-	s.emit(core.Event{Kind: core.EvToolCompleted, TurnID: s.turn, ItemID: b.ToolID, Tool: &call})
+	return &call
 }

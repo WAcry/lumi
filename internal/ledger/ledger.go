@@ -6,10 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"maps"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"time"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -30,16 +28,31 @@ const (
 	Settled    = "settled"
 )
 
+// Fork pins an inherited prefix of the source's local ledger. Parent is
+// independent: it identifies who delegated work, not whose history to read.
+type Fork struct {
+	Mode    string          `json:"mode"`
+	Edit    int64           `json:"edit,omitempty"` // source input copied to the initial draft
+	Native  core.NativeFork `json:"native"`
+	Source  core.ThreadID   `json:"source"`
+	Through int64           `json:"through"` // inclusive event seq at the fork point
+}
+
 type Thread struct {
-	ID            core.ThreadID  `json:"id"`
-	Machine       core.MachineID `json:"machine"`
-	Parent        core.ThreadID  `json:"parent,omitempty"`
-	AnsweredTask  core.MessageID `json:"answered_task,omitempty"`
-	Root          core.ThreadID  `json:"root"`
-	Depth         int            `json:"depth"`
-	Name          string         `json:"name"`
-	Instance      string         `json:"instance"`
-	Harness       core.Harness   `json:"harness"`
+	ID            core.ThreadID   `json:"id"`
+	Machine       core.MachineID  `json:"machine"`
+	Parent        core.ThreadID   `json:"parent,omitempty"`  // delegation and cancellation
+	SideOf        core.ThreadID   `json:"side_of,omitempty"` // current home in the UI, independent of history
+	NativeAgent   bool            `json:"native_agent,omitempty"`
+	CanFork       bool            `json:"can_fork,omitempty"`
+	Fork          *Fork           `json:"fork,omitempty"`
+	Contacts      []core.ThreadID `json:"contacts,omitempty"`
+	Root          core.ThreadID   `json:"root"`
+	Depth         int             `json:"depth"`
+	Name          string          `json:"name"`
+	AutoName      bool            `json:"auto_name,omitempty"`
+	Instance      string          `json:"instance"`
+	Harness       core.Harness    `json:"harness"`
 	core.Settings `json:"settings"`
 	Effective     core.Settings  `json:"effective"`
 	Activity      time.Time      `json:"activity"`
@@ -55,6 +68,7 @@ type Thread struct {
 	Wakes         int            `json:"wakes,omitempty"`
 	Paused        bool           `json:"paused,omitempty"`
 	NativeID      string         `json:"native_id,omitempty"`
+	NativePath    string         `json:"native_path,omitempty"`
 	Turn          int            `json:"turn"`
 	Created       time.Time      `json:"created"`
 }
@@ -68,10 +82,10 @@ type Message struct {
 	ContextSeq   int64          `json:"context_seq,omitempty"`
 	Kind         string         `json:"kind"`
 	NeedsReply   bool           `json:"needs_reply"`
-	BlankNoted   bool           `json:"blank_noted,omitempty"`
-	Urgent       bool           `json:"urgent"`
+	Steer        bool           `json:"steer,omitempty"`
+	Request      string         `json:"request,omitempty"`
+	Answers      []core.Answer  `json:"answers,omitempty"`
 	ReplyTo      core.MessageID `json:"reply_to"`
-	WakeGroup    string         `json:"wake_group"`
 	State        string         `json:"state"`
 	Outcome      string         `json:"outcome"`
 	Error        string         `json:"error,omitempty"`
@@ -81,17 +95,10 @@ type Message struct {
 	SettledAt    time.Time      `json:"settled_at"`
 }
 
-type Grant struct{ Reader, Target core.ThreadID }
 type State struct {
 	Threads map[core.ThreadID]Thread
 	Pending []Message // insertion order
-	Grants  map[Grant]bool
 	Nudges  map[string]core.MessageID
-}
-
-// Values are immutable, including a thread's Requests slice.
-func (s State) Clone() State {
-	return State{maps.Clone(s.Threads), slices.Clone(s.Pending), maps.Clone(s.Grants), maps.Clone(s.Nudges)}
 }
 
 type DB struct {
@@ -119,22 +126,22 @@ func Open(path string) (*DB, error) {
   id TEXT PRIMARY KEY, data TEXT NOT NULL,
   sender AS (data->>'sender'), recipient AS (data->>'recipient'), body AS (data->>'body'),
   state AS (data->>'state'), outcome AS (data->>'outcome'),
-  needs_reply AS (data->>'needs_reply'), reply_to AS (data->>'reply_to'), wake_group AS (data->>'wake_group'),
-  urgent AS (data->>'urgent'), stored_at AS (data->>'stored_at'), delivering_at AS (data->>'delivering_at'),
+  needs_reply AS (data->>'needs_reply'), reply_to AS (data->>'reply_to'),
+  steer AS (data->>'steer'), stored_at AS (data->>'stored_at'), delivering_at AS (data->>'delivering_at'),
   in_context_at AS (data->>'in_context_at'), settled_at AS (data->>'settled_at'));
  CREATE INDEX IF NOT EXISTS pending ON messages(state) WHERE state!='settled';
- CREATE TABLE IF NOT EXISTS grants(reader TEXT,target TEXT,PRIMARY KEY(reader,target));
  CREATE TABLE IF NOT EXISTS nudges(cycle TEXT PRIMARY KEY,message TEXT);
  CREATE TABLE IF NOT EXISTS events(topic TEXT,seq INTEGER,data TEXT,PRIMARY KEY(topic,seq));
+ CREATE INDEX IF NOT EXISTS request_events ON events(topic,(data->>'$.request.id'),seq DESC)
+  WHERE data->>'kind' IN ('request','request.resolved');
  CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
   body, thread, seq UNINDEXED, message UNINDEXED, role UNINDEXED, sender UNINDEXED, at UNINDEXED,
   tokenize='unicode61 remove_diacritics 2');
  CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,result BLOB,expires INTEGER);
  CREATE INDEX IF NOT EXISTS expiry ON commands(expires);
- CREATE TABLE IF NOT EXISTS cursors(reader TEXT,target TEXT,seq INTEGER,PRIMARY KEY(reader,target));
  CREATE TABLE IF NOT EXISTS drafts(thread TEXT PRIMARY KEY,parts TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS prefs(device TEXT,key TEXT,value TEXT NOT NULL,PRIMARY KEY(device,key));
- CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,refs INTEGER DEFAULT 0,expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,expires INTEGER);
  INSERT INTO machine SELECT ? WHERE NOT EXISTS (SELECT 1 FROM machine);
  `, core.NewMachineID())
 	d := &DB{DB: db, BlobDir: filepath.Join(filepath.Dir(path), "blobs")}
@@ -149,7 +156,7 @@ func Open(path string) (*DB, error) {
 }
 
 func (d *DB) Load() (State, error) {
-	s := State{Threads: make(map[core.ThreadID]Thread), Grants: make(map[Grant]bool), Nudges: make(map[string]core.MessageID)}
+	s := State{Threads: make(map[core.ThreadID]Thread), Nudges: make(map[string]core.MessageID)}
 	for _, q := range []struct {
 		query string
 		scan  func(*sql.Rows) error
@@ -159,12 +166,6 @@ func (d *DB) Load() (State, error) {
 			var m Message
 			err := scanJSON(r, &m)
 			s.Pending = append(s.Pending, m)
-			return err
-		}},
-		{"SELECT reader,target FROM grants", func(r *sql.Rows) error {
-			var g Grant
-			err := r.Scan(&g.Reader, &g.Target)
-			s.Grants[g] = true
 			return err
 		}},
 		{"SELECT cycle,message FROM nudges", func(r *sql.Rows) error {
@@ -228,9 +229,13 @@ func (d *DB) Commit(old, next State, changed []Thread, events []Record, cmd stri
 			return err
 		}
 	}
-	for g := range next.Grants {
-		if !old.Grants[g] {
-			if _, err = tx.Exec("INSERT INTO grants VALUES(?,?)", g.Reader, g.Target); err != nil {
+	// A revision is visible as soon as this transaction commits. Seed its
+	// draft here, before a renderer or a retry can observe an empty editor.
+	for _, t := range changed {
+		if t.Fork != nil && t.Fork.Edit > 0 && old.Threads[t.ID].ID == "" {
+			if _, err = tx.Exec(`INSERT INTO drafts(thread,parts)
+				SELECT ?, coalesce(data->'parts',json_array(json_object('kind','text','text',data->>'text')))
+				FROM events WHERE topic=? AND seq=?`, t.ID, "thread/"+string(t.Fork.Source), t.Fork.Edit); err != nil {
 				return err
 			}
 		}
@@ -279,8 +284,8 @@ func (d *DB) Commit(old, next State, changed []Thread, events []Record, cmd stri
 		if _, err = tx.Exec("INSERT INTO messages VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", m.ID, string(JSON(m))); err != nil {
 			return err
 		}
-		if added || m.State == Settled {
-			if err = updateBlobs(tx, m, added); err != nil {
+		if added {
+			if err = retainImages(tx, m.Parts); err != nil {
 				return err
 			}
 		}
@@ -333,6 +338,59 @@ func (d *DB) Bounds(topic string) (first, last int64, err error) {
 	err = d.QueryRow(`SELECT coalesce((SELECT min(seq) FROM events WHERE topic=?),0),
 		coalesce((SELECT max(seq) FROM events WHERE topic=?),0)`, topic, topic).Scan(&first, &last)
 	return
+}
+
+var ErrNoForkPoint = errors.New("choose a completed turn to fork from")
+
+// EditAt selects the boundary before the original user input. Mid-turn
+// steering and answers to questions are not standalone prompts.
+func (d *DB) EditAt(source Thread, seq int64) (*Fork, error) {
+	topic := "thread/" + string(source.ID)
+	var previous int64
+	err := d.QueryRow(`SELECT coalesce((SELECT seq FROM events WHERE topic=? AND seq<?
+		AND data->>'kind'='turn.completed' AND data->>'outcome'='done' ORDER BY seq DESC LIMIT 1),0)
+		FROM events WHERE topic=? AND seq=? AND data->>'kind'='input'
+		AND data->>'origin'='user' AND data->>'answerTo' IS NULL AND NOT coalesce(data->>'steer',0)`, topic, seq, topic, seq).Scan(&previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.New("choose the user message that started a turn")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if previous > 0 {
+		return d.ForkAt(source.ID, previous)
+	}
+	return Beginning(source), nil
+}
+
+// The first local turn of a branch already has an inherited prefix.
+func Beginning(source Thread) *Fork {
+	f := &Fork{Source: source.ID}
+	if source.Fork != nil {
+		f.Native = source.Fork.Native
+	}
+	return f
+}
+
+// ForkAt pins the ledger and the native transcript at the same successful
+// completion. A zero sequence selects the most recent successful turn.
+func (d *DB) ForkAt(source core.ThreadID, seq int64) (*Fork, error) {
+	f := &Fork{Source: source}
+	query := `SELECT seq, coalesce(data->>'forkSession',''), coalesce(data->>'forkPoint','')
+        FROM events WHERE topic=? AND data->>'kind'='turn.completed' AND data->>'outcome'='done'`
+	args := []any{"thread/" + string(source)}
+	if seq != 0 {
+		query += " AND seq=?"
+		args = append(args, seq)
+	}
+	err := d.QueryRow(query+" ORDER BY seq DESC LIMIT 1", args...).Scan(&f.Through, &f.Native.Session, &f.Native.Point)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (f.Native.Session == "" || f.Native.Point == "") {
+		return nil, ErrNoForkPoint
+	}
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 // Page releases the SQLite connection between chunks so a large replay

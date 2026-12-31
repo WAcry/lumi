@@ -16,7 +16,7 @@ import (
 
 func TestPartsAndSettingsSurviveRedelivery(t *testing.T) {
 	run(t, func(r *rig) {
-		other, peer, _ := r.begin(User, "")
+		other, peer, _ := r.begin(User)
 		done(peer, "")
 		file := filepath.Join(filepath.Dir(r.path), "a b.go")
 		parts := []core.Part{
@@ -37,8 +37,8 @@ func TestPartsAndSettingsSurviveRedelivery(t *testing.T) {
 		if !slices.Equal(in.Parts, parts) || in.Text != text || in.Settings != initial || s.Spec.Settings != initial {
 			r.Fatal(in, s.Spec.Settings)
 		}
-		if can(r.state, id, other) {
-			r.Fatal("granted before confirmation")
+		if slices.Contains(r.state.Threads[id].Contacts, other) {
+			r.Fatal("listed before confirmation")
 		}
 		next := core.Settings{Model: "second", Effort: "", Permission: core.PermissionAsk}
 		check(r.T, r.Configure(id, SettingsPatch{&next.Model, &next.Effort, &next.Permission}, ""))
@@ -50,8 +50,8 @@ func TestPartsAndSettingsSurviveRedelivery(t *testing.T) {
 			r.Fatal("wrong redelivery", again)
 		}
 		ack(resumed, again)
-		if !can(r.state, id, other) {
-			r.Fatal("missing thread chip grant")
+		if !slices.Contains(r.state.Threads[id].Contacts, other) {
+			r.Fatal("missing thread chip contact")
 		}
 		seq, err := r.db.ContextSeq(id, again.Markers[0])
 		check(r.T, err)
@@ -71,7 +71,7 @@ func TestPartsAndSettingsSurviveRedelivery(t *testing.T) {
 
 func TestPartsValidationAndSend(t *testing.T) {
 	run(t, func(r *rig) {
-		id, s, _ := r.begin(User, "")
+		id, s, _ := r.begin(User)
 		done(s, "ok")
 		skill := core.Part{Kind: core.PartSkill, Name: "review"}
 		command := core.Part{Kind: core.PartCommand, Name: "compact"}
@@ -106,7 +106,7 @@ func TestPartsValidationAndSend(t *testing.T) {
 
 func TestEffectiveSettingsAndSidebar(t *testing.T) {
 	run(t, func(r *rig) {
-		id := r.create(User, "")
+		id := r.create(User)
 		s := <-r.adapter.Opened
 		actual := core.Settings{Model: "default", Effort: "low", Permission: core.PermissionAsk}
 		s.Emit(core.Event{Kind: core.EvReady, Settings: &actual})
@@ -152,8 +152,9 @@ func TestEffectiveSettingsAndSidebar(t *testing.T) {
 
 func TestArchiveTree(t *testing.T) {
 	run(t, func(r *rig) {
-		root, parent, _ := r.begin(User, "")
-		child, session, _ := r.begin(root, "")
+		root, parent, _ := r.begin(User)
+		child, session, task := r.begin(root)
+		r.reply(child, root, task, "result")
 		done(session, "result")
 		done(parent, "")
 		ack(parent, r.input(parent))
@@ -203,7 +204,7 @@ func TestArchiveTree(t *testing.T) {
 
 func TestResolutionHistory(t *testing.T) {
 	run(t, func(r *rig) {
-		id, s, _ := r.begin(User, "")
+		id, s, _ := r.begin(User)
 		qs := []core.Request{
 			{ID: "allow", Kind: core.RequestPermission},
 			{ID: "deny", Kind: core.RequestPermission},
@@ -258,13 +259,13 @@ func TestResolutionHistory(t *testing.T) {
 
 func TestSteerAttachments(t *testing.T) {
 	for _, kind := range []core.PartKind{core.PartFile, core.PartDirectory, core.PartImage} {
-		msg := Message{From: User, To: "test", State: ledger.Stored, Urgent: true, Parts: []core.Part{{Kind: kind}}}
+		msg := Message{From: User, To: "test", State: ledger.Stored, Steer: true, Parts: []core.Part{{Kind: kind}}}
 		c := change{State: ledger.State{Pending: []Message{msg}}}
 		thread := Thread{ID: "test", Harness: core.HarnessClaude, State: ledger.Running}
 		if batch, _ := c.batch(thread); len(batch) != 1 || !c.input(thread, batch).Steer {
-			t.Fatal("did not steer urgent attachment", kind)
+			t.Fatal("did not steer attachment", kind)
 		}
-		msg.Urgent = false
+		msg.Steer = false
 		c.Pending[0] = msg
 		if batch, _ := c.batch(thread); len(batch) != 0 {
 			t.Fatal("steered queued attachment", kind)
@@ -273,5 +274,56 @@ func TestSteerAttachments(t *testing.T) {
 		if batch, _ := c.batch(thread); len(batch) != 1 || c.input(thread, batch).Steer {
 			t.Fatal("did not send idle attachment normally", kind)
 		}
+	}
+}
+
+func TestSpawnInheritsPermissions(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		selected, effective, want core.Permission
+	}{
+		{"explicit ask", core.PermissionAsk, core.PermissionAsk, core.PermissionAsk},
+		{"parent default", "", core.PermissionEdits, core.PermissionEdits},
+		{"unknown default", "", "", core.PermissionAsk},
+		{"custom parent policy", "", "custom", core.PermissionAsk},
+		{"full", core.PermissionFull, core.PermissionFull, core.PermissionFull},
+		{"auto", core.PermissionAuto, core.PermissionAuto, core.PermissionAuto},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run(t, func(r *rig) {
+				r.cfg.Instances["codex"] = core.Instance{ID: "codex", Harness: core.HarnessCodex}
+				r.cfg.Instances["claude"] = core.Instance{ID: "claude", Harness: core.HarnessClaude}
+				p, err := r.CreateUser(UserSpawn{Spawn: Spawn{Harness: "codex", Task: "parent"}, Permission: tc.selected}, "")
+				check(r.T, err)
+				parent := r.ready(p)
+				ack(parent, r.input(parent))
+				parent.Emit(core.Event{Kind: core.EvReady, Settings: &core.Settings{Permission: tc.effective}})
+				synctest.Wait()
+				spawn := func(from ID, instance string, want core.Permission) ID {
+					r.Helper()
+					id, err := r.Create(from, Spawn{Task: "child", Harness: instance}, "")
+					check(r.T, err)
+					s := r.ready(id)
+					time.Sleep(debounce)
+					in := r.input(s)
+					ack(s, in)
+					if s.Spec.Settings.Permission != want || in.Settings.Permission != want {
+						r.Fatalf("opened with %q, submitted with %q, want %q", s.Spec.Settings.Permission, in.Settings.Permission, want)
+					}
+					return id
+				}
+				child := spawn(p, "claude", tc.want)
+				grandchild := spawn(child, "codex", tc.want)
+				other := core.PermissionAsk
+				if tc.want == other {
+					other = core.PermissionEdits
+				}
+				check(r.T, r.Configure(child, SettingsPatch{Permission: &other}, ""))
+				spawn(child, "", other)
+				if r.state.Threads[grandchild].Permission != tc.want || r.state.Threads[p].Permission != tc.selected {
+					r.Fatal("editing one child changed existing threads")
+				}
+			})
+		})
 	}
 }

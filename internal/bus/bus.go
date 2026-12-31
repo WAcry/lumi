@@ -2,6 +2,7 @@
 package bus
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -53,6 +54,7 @@ type Bus struct {
 // A change is private until Commit succeeds. Effects run after commit.
 type change struct {
 	ledger.State
+	writes   map[ID]Thread
 	events   []ledger.Record
 	after    []func()
 	updates  map[*live]*progress
@@ -77,11 +79,15 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 			clearSession(&t)
 			switch t.State {
 			case ledger.Running, ledger.Starting:
+				if t.NativeAgent {
+					c.interruptAgent(id)
+					continue
+				}
 				t.State = ledger.Idle
 				c.record(id, core.Event{Kind: core.EvNotice, Text: "Interrupted by a lumid restart"})
-				c.note(id, "Lumi restarted and interrupted your last turn. Continue where you left off.", "")
+				c.note(id, "Lumi restarted and interrupted your last turn. Continue where you left off.")
 			}
-			c.Threads[id] = t
+			c.put(t)
 		}
 		c.settleStopped("")
 		return nil
@@ -125,7 +131,9 @@ func (b *Bus) Instance(id string) (core.Instance, bool) {
 func (b *Bus) counts() map[string]int {
 	counts := make(map[string]int)
 	for _, t := range b.state.Threads {
-		counts[t.Instance]++
+		if !t.NativeAgent {
+			counts[t.Instance]++
+		}
 	}
 	return counts
 }
@@ -147,10 +155,10 @@ func (b *Bus) Reconfigure(apply func(*Config, map[string]int) error) error {
 		}
 		b.cfg.Instances, b.cfg.Default = cfg.Instances, cfg.Default
 		b.cfg.Budget, b.cfg.IdleUnload, b.cfg.ArchiveAfterDays = cfg.Budget, cfg.IdleUnload, cfg.ArchiveAfterDays
-		for id, t := range c.Threads {
+		for _, t := range c.Threads {
 			if t.Paused && t.Wakes < cfg.Budget {
 				t.Paused = false
-				c.Threads[id] = t
+				c.put(t)
 			}
 		}
 		if cfg.IdleUnload == 0 {
@@ -178,42 +186,94 @@ func (b *Bus) Close() {
 	b.workers.Wait()
 }
 
+// Thread values (including their slices) are immutable until replaced.
+// Stage only touched records. The library is shared read-only with the
+// previous state until SQLite commits, so errors discard all staged changes.
+func (c *change) lookup(id ID) (Thread, bool) {
+	if t, ok := c.writes[id]; ok {
+		return t, true
+	}
+	t, ok := c.Threads[id]
+	return t, ok
+}
+
+func (c *change) thread(id ID) Thread {
+	t, _ := c.lookup(id)
+	return t
+}
+
+func (c *change) put(t Thread) { c.writes[t.ID] = t }
+
+// A summary also depends on both ends of open requests and the pause flag
+// of its root. Only a change to that flag needs to visit the whole family.
+func (c *change) changes(old ledger.State) []Thread {
+	var changed []Thread
+	check := map[ID]bool{}
+	pause := map[ID]bool{}
+	for id, t := range c.writes {
+		before := old.Threads[id]
+		if !reflect.DeepEqual(before, t) {
+			changed = append(changed, t)
+			check[id] = true
+		}
+		if before.Paused != t.Paused {
+			pause[id] = true
+		}
+	}
+	if len(pause) > 0 {
+		for id, t := range old.Threads {
+			if pause[t.Root] {
+				check[id] = true
+			}
+		}
+	}
+	for _, m := range c.Pending {
+		if m.NeedsReply {
+			check[m.From], check[m.To] = true, true
+		}
+	}
+	for id := range check {
+		before := old.Threads[id]
+		next := summary(c.thread(id), c.Pending, c.thread)
+		if before.ID == "" || !reflect.DeepEqual(next, describe(old, before)) {
+			c.events = append(c.events, ledger.Record{Topic: "index", Data: ledger.JSON(next)})
+		}
+	}
+	return changed
+}
+
 func (b *Bus) update(fn func(*change) error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.ctx.Err() != nil {
 		return b.Err()
 	}
-	c := &change{State: b.state.Clone(), now: time.Now().UTC()}
+	c := &change{State: ledger.State{
+		Threads: b.state.Threads, Pending: slices.Clone(b.state.Pending), Nudges: maps.Clone(b.state.Nudges),
+	}, writes: make(map[ID]Thread), now: time.Now().UTC()}
 	if err := fn(c); err != nil {
 		return err
 	}
+	c.cancelStaleQuestions()
 	c.checkCycles()
 	next := b.plan(c)
 	if b.cfg.IdleUnload > 0 {
 		next = b.planIdle(c, next)
 	}
 	for id, at := range c.activity {
-		t := c.Threads[id]
+		t := c.thread(id)
 		if !at.IsZero() {
 			t.Activity = at
-			c.Threads[id] = t
+			c.put(t)
 		}
 		c.reveal(id)
 	}
-	var changed []Thread
-	for id, t := range c.Threads {
-		old := b.state.Threads[id]
-		if !reflect.DeepEqual(old, t) {
-			changed = append(changed, t)
-		}
-		summary := describe(c.State, t)
-		if old.ID == "" || !reflect.DeepEqual(summary, describe(b.state, old)) {
-			c.events = append(c.events, ledger.Record{Topic: "index", Data: ledger.JSON(summary)})
-		}
-	}
+	changed := c.changes(b.state)
 	if err := b.db.Commit(b.state, c.State, changed, c.events, c.cmd, ledger.JSON(map[string]any{"result": c.result})); err != nil {
 		return b.fatal(err)
+	}
+	for _, t := range changed {
+		b.state.Threads[t.ID] = t
 	}
 	c.Pending = slices.DeleteFunc(c.Pending, func(m Message) bool { return m.State == ledger.Settled })
 	b.state = c.State
@@ -272,7 +332,6 @@ type Spawn struct {
 	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, such as low or high, where the model supports it. Defaults to the harness's configured effort."`
 	Cwd     string `json:"cwd,omitempty" jsonschema:"Working directory for the thread. Defaults to yours."`
 	Name    string `json:"name,omitempty" jsonschema:"A short name shown to the user and to other threads, such as reviewer."`
-	Wake    string `json:"wake,omitempty" jsonschema:"When its result wakes you. each (default): as soon as this thread finishes. all: once, with all results together, after every thread you start with wake=all in this turn has finished."`
 }
 
 func (b *Bus) Create(from ID, a Spawn, cmd string) (ID, error) {
@@ -300,23 +359,23 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 		if err = permission(a.Permission); err != nil {
 			return err
 		}
-		if a.Wake != "" && a.Wake != "each" && a.Wake != "all" {
-			return errors.New("wake must be each or all")
-		}
 		t := Thread{ID: id, Root: id, Machine: b.db.Machine, Name: a.Name, Cwd: a.Cwd, Instance: a.Harness, State: ledger.Idle, Created: c.now, Activity: c.now,
 			Settings: core.Settings{Model: a.Model, Effort: a.Effort, Permission: a.Permission}}
 		m.To = id
 		if from != User {
-			p, ok := c.Threads[from]
-			if !ok || p.State == ledger.Stopped {
+			p, ok := c.lookup(from)
+			if !ok || p.NativeAgent || p.State == ledger.Stopped {
 				return errors.New("inactive parent")
-			}
-			if p.Depth >= 2 {
-				return errors.New("Threads at this depth cannot start more threads. Do the work yourself, or say in your report what still needs doing.")
 			}
 			t.Root = p.Root
 			t.Parent = from
 			t.Depth = p.Depth + 1
+			// Pin the parent's choice at delegation. An unmapped native mode
+			// must not fall through to a more permissive instance default.
+			t.Permission = cmp.Or(p.Permission, p.Effective.Permission, core.PermissionAsk)
+			if permission(t.Permission) != nil {
+				t.Permission = core.PermissionAsk
+			}
 			if t.Instance == "" {
 				t.Instance = p.Instance
 			}
@@ -324,9 +383,6 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 				t.Cwd = p.Cwd
 			}
 			m.NeedsReply = true
-			if a.Wake == "all" {
-				m.WakeGroup = fmt.Sprintf("%s/%d", from, p.Turn)
-			}
 		}
 		if t.Instance == "" {
 			t.Instance = b.cfg.Default
@@ -338,10 +394,10 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 		}
 		t.Harness = inst.Harness
 		if t.Name == "" {
-			t.Name = t.Harness.DisplayName()
+			t.Name, t.AutoName = messageTitle(m, t.Harness.DisplayName()), true
 		}
 		t.Name = shorten(t.Name, 100)
-		c.Threads[id] = t
+		c.put(t)
 		c.store(m)
 		c.cmd = cmd
 		c.result = id
@@ -353,9 +409,9 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 type Send struct {
 	To         ID             `json:"to" jsonschema:"Thread id (thr_...)."`
 	Message    string         `json:"message"`
-	NeedsReply bool           `json:"needs_reply,omitempty" jsonschema:"Ask the recipient to answer. Its answer is delivered to you and wakes you."`
-	Urgent     bool           `json:"urgent,omitempty" jsonschema:"Deliver at the recipient's next tool call instead of after its current turn. Use it when the message should change what the recipient is doing right now. Replies to a task started with wake=all still wait for the rest of the group."`
-	ReplyTo    core.MessageID `json:"reply_to,omitempty" jsonschema:"Only for your final answer to a message marked needs-reply, when you want to give it before your turn ends. It settles that message, so your final message is no longer sent back for it. Leave it empty for progress updates or early warnings."`
+	NeedsReply bool           `json:"needs_reply,omitempty" jsonschema:"Ask for a reply. It will wake you."`
+	Steer      bool           `json:"steer,omitempty" jsonschema:"Deliver at the next tool boundary to change what the recipient is doing now."`
+	ReplyTo    core.MessageID `json:"reply_to,omitempty" jsonschema:"Message id (msg_...) you are answering. Omit for progress updates."`
 }
 
 func (b *Bus) Send(from ID, a Send, cmd string) (core.MessageID, error) {
@@ -374,40 +430,44 @@ func (b *Bus) SendUser(a UserSend, cmd string) (core.MessageID, error) {
 func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 	var id core.MessageID
 	err := b.update(func(c *change) error {
-		if !can(c.State, from, a.To) || c.Threads[from].State == ledger.Stopped {
-			return errUnreachable
+		if _, ok := c.lookup(a.To); !ok {
+			return errors.New("unknown thread")
+		}
+		if sender, ok := c.lookup(from); from != User && (!ok || sender.NativeAgent || sender.State == ledger.Stopped) {
+			return errors.New("inactive sender")
 		}
 		m, err := b.message(c, from, a.Message, a.Parts, "message")
 		if err != nil {
 			return err
 		}
-		t := c.Threads[a.To]
+		t := c.thread(a.To)
+		if t.NativeAgent {
+			return errNativeAgent
+		}
 		if t.State == ledger.Stopped {
 			return errors.New("That thread has been stopped and can no longer receive messages.")
 		}
-		m.To, m.NeedsReply, m.Urgent, m.ReplyTo = a.To, a.NeedsReply, a.Urgent, a.ReplyTo
+		m.To, m.NeedsReply, m.Steer, m.ReplyTo = a.To, a.NeedsReply, a.Steer, a.ReplyTo
 		if from == User {
 			if a.NeedsReply || a.ReplyTo != "" {
 				return errors.New("user input cannot set reply fields")
 			}
+			if t.Name == "" {
+				t.Name, t.AutoName = messageTitle(m, t.Harness.DisplayName()), true
+			}
 			c.userInput(&t)
-			c.Threads[t.ID] = t
+			c.put(t)
 		}
 		if a.ReplyTo != "" {
-			i := slices.IndexFunc(c.Pending, func(q Message) bool {
-				return q.ID == a.ReplyTo && q.NeedsReply && q.To == from && q.From == a.To && q.State == ledger.InContext
-			})
-			if i < 0 {
-				return errors.New("reply_to must be the id of a message from that thread that is still waiting for your answer.")
+			if err := b.reply(c, from, a.To, a.ReplyTo); err != nil {
+				return err
 			}
 			m.Kind = "reply"
-			m.WakeGroup = c.Pending[i].WakeGroup
-			c.replied(i)
-			if l := b.live[from]; l != nil && a.To == c.Threads[from].Parent {
-				c.edit(l).repliedToParent = true
-			}
 		}
 		id = c.store(m)
+		if from != User {
+			c.record(from, core.Event{Kind: core.EvSent, To: m.To, Text: m.Text, ItemID: string(id)})
+		}
 		c.cmd = cmd
 		c.result = id
 		return nil
@@ -422,8 +482,8 @@ func (c *change) store(m Message) core.MessageID {
 	c.Pending = append(c.Pending, m)
 	return m.ID
 }
-func (c *change) note(to ID, text, group string) core.MessageID {
-	return c.store(Message{From: lumi, To: to, Text: text, Kind: "note", WakeGroup: group})
+func (c *change) note(to ID, text string) core.MessageID {
+	return c.store(Message{From: lumi, To: to, Text: text, Kind: "note"})
 }
 func (c *change) settle(i int, outcome string) {
 	m := &c.Pending[i]
@@ -432,25 +492,39 @@ func (c *change) settle(i int, outcome string) {
 	m.SettledAt = c.now
 }
 
-func (c *change) replied(i int) {
-	c.settle(i, "replied")
-	m := c.Pending[i]
-	t := c.Threads[m.To]
-	if t.Problem == noReplyProblem {
-		t.Problem = ""
+// Only a delivered message from this recipient can be answered. A second
+// reply is a follow-up, even after the original left the working set.
+func (b *Bus) reply(c *change, from, to ID, id core.MessageID) error {
+	var owed []string
+	for i, m := range c.Pending {
+		if m.From != to || m.To != from || m.State != ledger.InContext {
+			continue
+		}
+		if m.ID == id {
+			if m.NeedsReply {
+				c.settle(i, "replied")
+			}
+			return nil
+		}
+		if m.NeedsReply {
+			owed = append(owed, string(m.ID))
+		}
 	}
-	// Settled messages leave Pending. Keep the task ID for later updates.
-	if m.Kind == "task" {
-		t.AnsweredTask = m.ID
+	var received bool
+	err := b.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND sender=? AND recipient=? AND state='settled' AND data->>'context_seq'>0)`, id, to, from).Scan(&received)
+	if err != nil || received {
+		return err
 	}
-	c.Threads[m.To] = t
+	hint := "Omit reply_to to send a new message."
+	if len(owed) != 0 {
+		hint = "Waiting for your reply: " + strings.Join(owed, ", ") + "."
+	}
+	return fmt.Errorf("%s isn't a message you received from %s. %s", id, to, hint)
 }
 
 func (c *change) userInput(t *Thread) {
 	t.Held = false
-	if t.Problem != noReplyProblem {
-		t.Problem = ""
-	}
+	t.Problem = ""
 	if t.State == ledger.Failed {
 		t.State = ledger.Idle
 	}
@@ -461,14 +535,14 @@ func (c *change) userInput(t *Thread) {
 	}
 }
 func (c *change) reset(root ID) {
-	r := c.Threads[root]
+	r := c.thread(root)
 	r.Wakes = 0
 	r.Paused = false
-	c.Threads[root] = r
+	c.put(r)
 }
 func (b *Bus) Reset(id ID, cmd string) error {
 	return b.update(func(c *change) error {
-		t, ok := c.Threads[id]
+		t, ok := c.lookup(id)
 		if !ok {
 			return errors.New("unknown thread")
 		}
@@ -488,17 +562,20 @@ func descendant(s ledger.State, id, parent ID) bool {
 }
 func (b *Bus) Stop(from, id ID, reason, cmd string) error {
 	return b.update(func(c *change) error {
-		if _, ok := c.Threads[id]; !ok || from != User && !descendant(c.State, id, from) {
+		if _, ok := c.lookup(id); !ok || from != User && !descendant(c.State, id, from) {
 			return errors.New("You can only stop threads you started, or threads they started.")
 		}
+		if c.thread(id).NativeAgent {
+			return errNativeAgent
+		}
 		for key, t := range c.Threads {
-			if key != id && !descendant(c.State, key, id) {
+			if t.NativeAgent || key != id && !descendant(c.State, key, id) {
 				continue
 			}
 			t.State = ledger.Stopped
 			b.scheduleUnload(c, &t)
 			t.Problem = ""
-			c.Threads[key] = t
+			c.put(t)
 			c.record(key, core.Event{Kind: core.EvNotice, Text: strings.TrimSpace("Stopped. " + reason)})
 		}
 		c.settleStopped(from)
@@ -510,115 +587,82 @@ func (b *Bus) Stop(from, id ID, reason, cmd string) error {
 
 func (c *change) settleStopped(by ID) {
 	for i, m := range c.Pending {
-		if c.Threads[m.To].State != ledger.Stopped || m.State == ledger.Settled {
+		if m.State == ledger.Settled {
+			continue
+		}
+		if m.NeedsReply && c.thread(m.From).State == ledger.Stopped {
+			c.settle(i, "stopped")
+			continue
+		}
+		if c.thread(m.To).State != ledger.Stopped {
 			continue
 		}
 		c.settle(i, "stopped")
-		if m.NeedsReply && m.From != by && c.Threads[m.From].State != ledger.Stopped {
-			c.note(m.From, label(c.Threads[m.To])+" was stopped before it answered your message.", m.WakeGroup)
+		if m.NeedsReply && m.From != by && c.thread(m.From).State != ledger.Stopped {
+			c.note(m.From, label(c.thread(m.To))+" was stopped before it answered your message.")
 		}
 	}
 }
 
-var errUnreachable = errors.New("No thread you can reach has this id. Call thread_list to see the threads you can reach.")
-
-func can(s ledger.State, from, to ID) bool {
-	t, ok := s.Threads[to]
-	if !ok {
-		return false
-	}
-	return from == User || from == to || t.Parent == from || s.Threads[from].Parent == to || s.Grants[ledger.Grant{Reader: from, Target: to}]
-}
-
-func (c *change) grant(from, to ID, text string) {
-	if from == lumi {
-		return
-	}
-	if from != User {
-		c.Grants[ledger.Grant{Reader: to, Target: from}] = true
-	}
-	for _, ref := range core.ThreadRef.FindAllString(text, -1) {
-		if can(c.State, from, ID(ref)) {
-			c.Grants[ledger.Grant{Reader: to, Target: ID(ref)}] = true
-		}
+// Contacts affect discovery only. Knowing an id is enough to send or read.
+func (c *change) remember(t *Thread, id ID) {
+	if _, ok := c.lookup(id); ok && id != t.ID && id != t.Parent && !slices.Contains(t.Contacts, id) {
+		t.Contacts = append(slices.Clip(t.Contacts), id)
 	}
 }
-func (c *change) ack(i int, e *core.Event) {
+
+func (c *change) ack(i int, e *core.Event, t *Thread) {
 	m := &c.Pending[i]
 	if m.From == User {
-		e.Text, e.Parts = m.Text, m.Parts
+		e.Text, e.Parts, e.Steer = m.Text, m.Parts, m.Steer
+		for _, ref := range core.ThreadRef.FindAllString(m.Text, -1) {
+			c.remember(t, ID(ref))
+		}
+		for _, part := range m.Parts {
+			if part.Kind == core.PartThread {
+				c.remember(t, ID(part.ID))
+			}
+		}
 	} else {
+		c.remember(t, m.From)
 		e.Delivered = append(e.Delivered, core.Delivered{
-			ID: m.ID, From: m.From, Kind: m.Kind, ReplyTo: m.ReplyTo, Text: m.Text,
+			ID: m.ID, From: m.From, Kind: m.Kind, ReplyTo: m.ReplyTo, Text: m.Text, Request: m.Request,
 		})
+	}
+	if m.Kind == "answer" {
+		e.AnswerTo = m.Request
 	}
 	m.State = ledger.InContext
 	m.ContextAt = c.now
-	c.grant(m.From, m.To, m.Text)
-	for _, p := range m.Parts {
-		if p.Kind == core.PartThread {
-			c.Grants[ledger.Grant{Reader: m.To, Target: ID(p.ID)}] = true
-		}
-	}
 }
 
-const noReplyProblem = "没有产生答复"
-
-func (c *change) requestLabel(m Message) string {
-	return fmt.Sprintf("%s from %s", m.ID, label(c.Threads[m.From]))
-}
-
-func (c *change) complete(t Thread, e core.Event, p *progress) {
-	waiting := p.flush || slices.ContainsFunc(c.Pending, func(m Message) bool { return m.From == t.ID && open(m) })
-	blank := strings.TrimSpace(e.Text) == ""
-	update := t.AnsweredTask != "" && c.Threads[t.Parent].State != ledger.Stopped && !p.repliedToParent &&
-		e.Outcome == core.OutcomeDone && !blank
-	var owed []string
+// Turn completion acknowledges ordinary input. Only thread_send(reply_to=…)
+// can report the result of a task or answer a request for a reply.
+func (c *change) complete(id ID, outcome core.Outcome) {
 	for i, m := range c.Pending {
-		if m.To != t.ID {
-			continue
+		if m.To == id && m.State == ledger.InContext && !m.NeedsReply {
+			c.settle(i, string(outcome))
 		}
-		// An open request from the parent will get its own reply, either
-		// below or in a later turn. This includes messages still in transit.
-		if m.From == t.Parent && open(m) {
-			update = false
-		}
-		if m.State != ledger.InContext {
-			continue
-		}
-		if !m.NeedsReply {
-			c.settle(i, string(e.Outcome))
-			continue
-		}
-		if waiting || e.Outcome != core.OutcomeDone {
-			continue
-		}
-		if blank {
-			if m.BlankNoted {
-				t.Problem = noReplyProblem
-				c.Threads[t.ID] = t
-			} else {
-				c.Pending[i].BlankNoted = true
-				owed = append(owed, c.requestLabel(m))
-			}
-			continue
-		}
-		c.replied(i)
-		if c.Threads[m.From].State != ledger.Stopped {
-			c.store(Message{From: t.ID, To: m.From, Text: e.Text, Kind: "reply", ReplyTo: m.ID, WakeGroup: m.WakeGroup})
-		}
-	}
-	if len(owed) > 0 {
-		c.note(t.ID, fmt.Sprintf("A turn ended without a final message, so nothing was sent to %s.", strings.Join(owed, "; ")), "")
-	}
-	if update {
-		c.store(Message{From: t.ID, To: t.Parent, Text: e.Text, Kind: "update", ReplyTo: t.AnsweredTask})
 	}
 }
+
+func (c *change) fail(t *Thread, problem string) {
+	if t.State != ledger.Failed {
+		notified := map[ID]bool{}
+		for _, m := range c.Pending {
+			if m.To == t.ID && open(m) && m.From != t.ID && !notified[m.From] && c.thread(m.From).State != ledger.Stopped {
+				c.note(m.From, fmt.Sprintf("%s failed before replying: %s", label(*t), problem))
+				notified[m.From] = true
+			}
+		}
+	}
+	t.State, t.Problem = ledger.Failed, problem
+}
+
 func open(m Message) bool { return m.NeedsReply && m.State != ledger.Settled }
 
-func ordered(s ledger.State) []Thread {
-	all := slices.Collect(maps.Values(s.Threads))
+func ordered(threads map[ID]Thread) []Thread {
+	all := slices.Collect(maps.Values(threads))
 	slices.SortFunc(all, func(a, b Thread) int {
 		if x := a.Created.Compare(b.Created); x != 0 {
 			return x

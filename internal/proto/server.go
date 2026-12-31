@@ -231,6 +231,7 @@ type Status struct {
 	Default     string         `json:"default"`
 }
 type CommandArgs struct {
+	Mode       string                `json:"mode,omitempty"`
 	Thread     core.ThreadID         `json:"thread"`
 	Before     int64                 `json:"before,omitempty"`
 	Seq        int64                 `json:"seq,omitempty"`
@@ -389,6 +390,10 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		return result(s.history(m.Op, a))
 	case "search":
 		return result(s.DB.Search(ctx, a.Query, a.Thread, a.Cursor, a.Limit))
+	case "thread.fork":
+		return committed(b.Fork(a.Thread, a.Seq, a.Mode, m.ID))
+	case "thread.promote":
+		return committed(true, b.Promote(a.Thread, m.ID))
 	case "thread.configure":
 		if a.Settings == nil {
 			return result(nil, errors.New("settings required"))

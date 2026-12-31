@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -23,9 +24,12 @@ type request struct {
 	wireID                                       json.RawMessage
 	ThreadID, TurnID, ItemID                     string
 	Command, Permissions, NetworkApprovalContext json.RawMessage
+	ProposedNetworkPolicyAmendments              []json.RawMessage
+	AvailableDecisions                           []any
 	Reason, Cwd, GrantRoot                       string
 	Questions                                    []struct {
 		ID, Header, Question string
+		IsSecret             bool
 		Options              []core.Option
 	}
 	ServerName, Message, URL string
@@ -50,12 +54,36 @@ func (i *instance) handleRequest(msg packet) {
 		_ = i.proc.send(object{"id": msg.ID, "error": object{"code": -32601, "message": "unsupported request: " + msg.Method}})
 		return
 	}
+	if s.autoApprove(r) {
+		if err := i.proc.send(object{"id": msg.ID, "result": r.reply(core.Resolution{Allow: true})}); err == nil {
+			return
+		}
+	}
 	// The server can reuse JSON-RPC ids after a restart. A stale answer
 	// from a client must never approve a different action.
 	r.id = "codex-" + rand.Text()
 	q.ID = r.id
 	s.requests[string(msg.ID)] = r
 	s.emit(core.Event{Kind: core.EvRequest, TurnID: r.TurnID, ItemID: r.ItemID, Request: q})
+}
+
+// The user's Full setting applies to individual actions in this turn.
+// Session grants, managed network policy and account consent stay separate.
+func (s *session) autoApprove(r *request) bool {
+	if s.spec.Settings.Permission != core.PermissionFull || s.effective.Permission != core.PermissionFull ||
+		r.ThreadID != s.NativeID() || r.TurnID == "" || r.TurnID != s.currentTurn() {
+		return false
+	}
+	switch r.method {
+	case commandApproval:
+		return (len(r.NetworkApprovalContext) == 0 || string(r.NetworkApprovalContext) == "null") &&
+			len(r.ProposedNetworkPolicyAmendments) == 0 &&
+			(r.AvailableDecisions == nil || slices.Contains(r.AvailableDecisions, "accept"))
+	case fileApproval:
+		return r.GrantRoot == ""
+	default:
+		return false
+	}
 }
 
 func (r *request) prompt() *core.Request {
@@ -85,7 +113,7 @@ func (r *request) prompt() *core.Request {
 		q.Kind, q.Tool, q.Title = core.RequestQuestion, "request_user_input", "Codex has a question"
 		for _, question := range r.Questions {
 			q.Questions = append(q.Questions, core.Question{
-				ID: question.ID, Header: question.Header, Text: question.Question, Options: question.Options,
+				ID: question.ID, Header: question.Header, Text: question.Question, Options: question.Options, Secret: question.IsSecret,
 			})
 		}
 	case elicitation:
@@ -107,6 +135,11 @@ func (r *request) reply(answer core.Resolution) object {
 		answers := object{}
 		for _, question := range r.Questions {
 			if a, ok := answer.Answers[question.ID]; ok {
+				// The native RPC only has a list of answer strings, with
+				// no separate attribution field.
+				if answer.Attribution != "" {
+					a += "\n[" + answer.Attribution + "]"
+				}
 				answers[question.ID] = object{"answers": []string{a}}
 			}
 		}
@@ -159,4 +192,22 @@ func (s *session) resolved(key string, answer *core.Resolution) {
 		s.emit(core.Event{Kind: core.EvRequestResolved, TurnID: r.TurnID, ItemID: r.ItemID,
 			Request: &core.Request{ID: r.id}, Resolution: answer})
 	}
+}
+
+// Async questions arrive as completed agent messages. They own no server
+// request; the native client identifies each field by [tool, item, index].
+func (it item) asyncQuestion() *core.Request {
+	if it.Delivery != "async" || len(it.Questions) == 0 {
+		return nil
+	}
+	q := &core.Request{ID: "codex-async-" + rand.Text(), Kind: core.RequestQuestion, Tool: "request_user_input_async", Title: "Codex has a question", Async: true}
+	for i, field := range it.Questions {
+		id, _ := json.Marshal([]any{q.Tool, it.ID, i})
+		question := core.Question{ID: string(id), Text: field.Title}
+		for _, option := range field.Options {
+			question.Options = append(question.Options, core.Option{Label: option})
+		}
+		q.Questions = append(q.Questions, question)
+	}
+	return q
 }

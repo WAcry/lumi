@@ -93,7 +93,7 @@ func local(t *testing.T, low bool) *gate {
 	git("-c", "user.name=Gate", "-c", "user.email=gate@example.org", "commit", "--no-gpg-sign", "-qm", "baseline")
 	check(t, os.WriteFile(file, []byte(changed), 0600))
 	if low {
-		// The CLI has a model flag but no effort flag. Scope this to the cheap run.
+		// Keep the default effort low for both coordinator and worker.
 		config := `{"instances":[{"id":"codex","harness":"codex","args":["model_reasoning_effort=low"]}]}`
 		check(t, os.WriteFile(filepath.Join(g.home, "config.json"), []byte(config), 0600))
 	}
@@ -157,7 +157,7 @@ func (g *gate) run(harness, model, reviewer string, crash bool) {
 			last = ls
 		}
 		lines := strings.Split(ls, "\n")
-		if strings.Contains(ls, "needs approval") {
+		if strings.Contains(ls, "waiting for user approval") {
 			g.approve()
 			continue
 		}
@@ -194,7 +194,7 @@ func (g *gate) approve() {
 	inbox := g.cli("inbox")
 	lines := strings.Split(inbox, "\n")
 	for i, line := range lines {
-		if !strings.Contains(line, "needs approval: ") || i+1 >= len(lines) {
+		if !strings.Contains(line, "waiting for user approval: ") || i+1 >= len(lines) {
 			continue
 		}
 		id, _, _ := strings.Cut(strings.TrimSpace(lines[i+1]), " ")
@@ -203,7 +203,7 @@ func (g *gate) approve() {
 		}
 		g.Log(inbox)
 		switch {
-		case strings.HasSuffix(line, "mcp__lumi__thread_spawn"):
+		case strings.HasSuffix(line, "mcp__lumi__thread_spawn"), strings.HasSuffix(line, "mcp__lumi__thread_send"):
 		case strings.HasSuffix(line, "Bash: git diff"):
 		default:
 			g.Fatal("unexpected approval", line)

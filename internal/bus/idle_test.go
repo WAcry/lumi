@@ -44,7 +44,7 @@ func (r *rig) deliveredOnce(s *fake.Session, marker core.MessageID) {
 func TestIdleUnloadResume(t *testing.T) {
 	run(t, func(r *rig) {
 		r.cfg.IdleUnload = idleDelay
-		id, first, _ := r.begin(User, "")
+		id, first, _ := r.begin(User)
 		done(first, "first")
 		activity := r.after(0, id, true).Activity
 		check(r.T, r.Archive(id, true, ""))
@@ -70,7 +70,7 @@ func TestIdleUnloadResume(t *testing.T) {
 func TestIdleUnloadDisabled(t *testing.T) {
 	run(t, func(r *rig) {
 		r.cfg.IdleUnload = 0
-		id, s, _ := r.begin(User, "")
+		id, s, _ := r.begin(User)
 		done(s, "")
 		r.after(24*time.Hour, id, true)
 	})
@@ -79,7 +79,7 @@ func TestIdleUnloadDisabled(t *testing.T) {
 func TestIdleUnloadQuota(t *testing.T) {
 	run(t, func(r *rig) {
 		r.cfg.IdleUnload = idleDelay
-		id, s, _ := r.begin(User, "")
+		id, s, _ := r.begin(User)
 		done(s, "")
 		r.after(time.Minute, id, true)
 		s.Emit(core.Event{Kind: core.EvUsage, InstanceWide: true})
@@ -90,7 +90,7 @@ func TestIdleUnloadQuota(t *testing.T) {
 func TestIdleUnloadGuards(t *testing.T) {
 	run(t, func(r *rig) {
 		r.cfg.IdleUnload = idleDelay
-		id := r.create(User, "")
+		id := r.create(User)
 		r.after(5*time.Hour, id, true) // starting
 		s := r.ready(id)
 		in := r.input(s)
@@ -119,11 +119,11 @@ func TestIdleUnloadGuards(t *testing.T) {
 func TestIdleUnloadQueued(t *testing.T) {
 	run(t, func(r *rig) {
 		r.cfg.IdleUnload = idleDelay
-		root, s, _ := r.begin(User, "")
+		root, s, _ := r.begin(User)
 		done(s, "")
 		var child ID
 		for range concurrency {
-			child, _, _ = r.begin(root, "")
+			child, _, _ = r.begin(root)
 		}
 		marker := r.send(User, root, "queued")
 		if th := r.after(2*idleDelay, root, true); th.State != ledger.Queued {
@@ -139,7 +139,7 @@ func TestIdleUnloadQueued(t *testing.T) {
 func TestIdleUnloadDuringDebounce(t *testing.T) {
 	run(t, func(r *rig) {
 		r.cfg.IdleUnload = time.Second
-		id, s, _ := r.begin(User, "")
+		id, s, _ := r.begin(User)
 		done(s, "")
 		marker := r.send(id, id, "wait for debounce")
 		r.after(debounce, id, true)
@@ -185,7 +185,7 @@ func TestIdleUnloadBackground(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			run(t, func(r *rig) {
 				busy := r.idleProbe(nil, nil)
-				id, s, _ := r.begin(User, "")
+				id, s, _ := r.begin(User)
 				busy.Store(true)
 				done(s, "")
 				r.after(3*time.Hour, id, true)
@@ -207,7 +207,7 @@ func TestIdleUnloadBackground(t *testing.T) {
 func TestIdleUnloadAtSend(t *testing.T) {
 	run(t, func(r *rig) {
 		r.cfg.IdleUnload = idleDelay
-		id, s, _ := r.begin(User, "")
+		id, s, _ := r.begin(User)
 		done(s, "")
 		var marker core.MessageID
 		var err error
@@ -227,7 +227,7 @@ func TestWorkDuringIdleClose(t *testing.T) {
 	run(t, func(r *rig) {
 		closing, release := make(chan struct{}), make(chan struct{})
 		r.idleProbe(closing, release)
-		id, old, _ := r.begin(User, "")
+		id, old, _ := r.begin(User)
 		done(old, "")
 		r.after(idleDelay, id, false)
 		<-closing

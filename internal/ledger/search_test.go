@@ -189,3 +189,23 @@ func TestSearchRollback(t *testing.T) {
 		t.Fatal("indexed uncommitted event", p)
 	}
 }
+
+func TestSearchDelegationAndAsyncAnswers(t *testing.T) {
+	d := searchDB(t)
+	q := &core.Request{ID: "q", Kind: core.RequestQuestion, Async: true, Questions: []core.Question{{ID: "color", Text: "Color?"}, {ID: "private", Text: "Token?", Secret: true}}}
+	appendEvents(t, d, "c",
+		core.Event{Kind: core.EvSent, Text: "sending label", To: "p"},
+		core.Event{Kind: core.EvRequestResolved, Request: q, Resolution: &core.Resolution{By: "p", Answers: map[string]string{"color": "purple", "private": "private-example"}}},
+		core.Event{Kind: core.EvInput, Origin: core.OriginAgent, Delivered: []core.Delivered{{Kind: "answer", From: "p", Text: "purple"}, {Kind: "message", From: "p", ID: "m", Text: "fresh"}}},
+		core.Event{Kind: core.EvRequestResolved, Request: q, Resolution: &core.Resolution{Answers: map[string]string{"color": "orchid"}}},
+		core.Event{Kind: core.EvInput, Origin: core.OriginUser, AnswerTo: "c/q", Text: "orchid"})
+	for i, word := range []string{"label", "purple", "fresh", "orchid"} {
+		hits := search(t, d, word, "c", 0, 0).Hits
+		if len(hits) != 1 || hits[0].Seq != int64(i+1) || word == "purple" && hits[0].Sender != "p" {
+			t.Fatal(word, hits)
+		}
+	}
+	if hits := search(t, d, "private-example", "", 0, 0).Hits; len(hits) != 0 {
+		t.Fatal(hits)
+	}
+}

@@ -116,6 +116,32 @@ func TestStopDuringFollowup(t *testing.T) {
 	}
 }
 
+func TestInterruptWithdrawsChildRequestBeforeParentEnds(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"parent"}`)
+	next(t, s, core.EvTurnStarted)
+	s.children["child"] = childTurn{id: "first", active: true}
+	s.requests["1"] = &request{id: "approval", ThreadID: "child", TurnID: "first"}
+	s.requests["2"] = &request{id: "other", ThreadID: "child", TurnID: "other"}
+	p := &process{wire: make(chan packet, 3)}
+	p.writeJSON = func(msg any) error {
+		m := msg.(object)
+		if m["params"].(object)["threadId"] == "s" {
+			p.wire <- packet{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"s","turn":{"id":"parent","status":"interrupted"}}`)}
+		}
+		p.wire <- packet{ID: json.RawMessage(fmt.Sprint(m["id"])), Result: json.RawMessage(`{}`)}
+		return nil
+	}
+	if err := s.stop(t.Context(), p, false); err != nil {
+		t.Fatal(err)
+	}
+	withdrawn := next(t, s, core.EvRequestResolved)
+	if withdrawn.Request.ID != "approval" || withdrawn.Resolution != nil || s.requests["2"] == nil {
+		t.Fatal(withdrawn, s.requests)
+	}
+	next(t, s, core.EvTurnCompleted)
+}
+
 func TestInterruptDuringSecondBatch(t *testing.T) {
 	s := testSession()
 	feed(s, "turn/started", `"turn":{"id":"parent"}`)

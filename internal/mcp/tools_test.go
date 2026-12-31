@@ -52,17 +52,28 @@ func TestScopedTools(t *testing.T) {
 	if got := session.InitializeResult().Instructions; got != "" {
 		t.Errorf("unexpected MCP instructions: %q", got)
 	}
-	if len(tools.Tools) != 5 {
+	if len(tools.Tools) != 6 {
 		t.Fatal(tools)
 	}
-	rules := map[string]string{
-		"thread_spawn": "Give changes that must land together to a single thread.",
-		"thread_send":  "Share verified facts, findings and the causes of failures",
-		"thread_read":  "don't call this to wait for them",
+	fields := map[string][]string{
+		"thread_spawn":  {"task", "harness", "model", "effort", "cwd", "name"},
+		"thread_send":   {"to", "message", "needs_reply", "steer", "reply_to"},
+		"thread_read":   {"thread", "before", "limit", "include_tools"},
+		"thread_stop":   {"thread", "reason"},
+		"thread_answer": {"request", "answers"},
+		"thread_list":   {},
 	}
 	for _, tool := range tools.Tools {
-		if rule, ok := rules[tool.Name]; ok && !strings.Contains(tool.Description, rule) {
-			t.Errorf("missing %s guidance: %q", tool.Name, tool.Description)
+		schema := tool.InputSchema.(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		names, ok := fields[tool.Name]
+		if !ok || tool.Description == "" || len(props) != len(names) {
+			t.Errorf("unexpected tool %s: %v", tool.Name, props)
+		}
+		for _, name := range names {
+			if props[name] == nil {
+				t.Errorf("missing %s.%s", tool.Name, name)
+			}
 		}
 	}
 	call := func(name string, args map[string]any, fail bool) string {
@@ -74,7 +85,10 @@ func TestScopedTools(t *testing.T) {
 		}
 		return text
 	}
-	call("thread_read", map[string]any{"thread": other}, true)
+	call("thread_read", map[string]any{"thread": other}, false)
+	call("thread_read", map[string]any{"thread": "missing"}, true)
+	call("thread_read", map[string]any{"thread": other, "mode": "new"}, true)
+	call("thread_answer", map[string]any{"request": "missing", "answers": []string{"ok"}}, true)
 	text := call("thread_spawn", map[string]any{"task": "work"}, false)
 	child := core.ThreadRef.FindString(text)
 	if !strings.Contains(text, wake) {
@@ -82,7 +96,7 @@ func TestScopedTools(t *testing.T) {
 	}
 	for i := 1; i <= 4; i++ {
 		text = call("thread_list", map[string]any{}, false)
-		if !strings.Contains(text, child) || !strings.Contains(text, ": your child, fake") || strings.Contains(text, string(other)) || strings.Contains(text, "this exact call several times") != (i == 4) {
+		if !strings.Contains(text, child) || !strings.Contains(text, ": your child, fake") || strings.Contains(text, string(other)) || strings.Contains(text, "this exact call several times") {
 			t.Fatal(text)
 		}
 	}
@@ -104,7 +118,7 @@ func TestScopedTools(t *testing.T) {
 	defer unknown.Close()
 	list, err := unknown.CallTool(ctx, &sdk.CallToolParams{Name: "thread_list"})
 	check(err)
-	if got := list.Content[0].(*sdk.TextContent).Text; list.IsError || got != "There are no threads you can reach yet." {
+	if got := list.Content[0].(*sdk.TextContent).Text; list.IsError || got != "No related threads yet." {
 		t.Fatal(got)
 	}
 }

@@ -223,7 +223,7 @@ func TestOversizeEventOnWire(t *testing.T) {
 			break
 		}
 	}
-	full, err := s.Bus.Read(bus.User, v.Spec.Thread, "last", "")
+	full, err := s.Bus.Read(bus.Read{Thread: v.Spec.Thread})
 	must(t, err)
 	if !strings.Contains(full, large) {
 		t.Fatal("ledger was truncated")

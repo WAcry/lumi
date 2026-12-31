@@ -42,7 +42,7 @@ func TestPermissionProfiles(t *testing.T) {
 		params := object{}
 		next := core.Settings{Model: "x", Effort: "low", Permission: p.name}
 		got, err := s.overrides(t.Context(), params, next, false)
-		if err != nil || got != next || params["permissions"] != p.profile || params["approvalPolicy"] != p.policy || params["approvalsReviewer"] != p.reviewer {
+		if err != nil || got != next || params["permissions"] != p.profile || !reflect.DeepEqual(params["approvalPolicy"], p.policy) || params["approvalsReviewer"] != p.reviewer {
 			t.Fatal(got, err, params)
 		}
 		s.spec.Settings, s.effective = next, got
@@ -54,6 +54,19 @@ func TestPermissionProfiles(t *testing.T) {
 		if got := permission(p.sandbox, policy, p.reviewer); got != p.name {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestUnknownPolicyIsNotAFullAccessSelection(t *testing.T) {
+	for _, policy := range []string{"", "null", `"never"`, `{"granular":{"sandbox_approval":false}}`} {
+		if got := permission("dangerFullAccess", json.RawMessage(policy), "user"); got != "" {
+			t.Errorf("%q mapped to %q", policy, got)
+		}
+	}
+	s := testSession()
+	s.updateSettings(core.Settings{Permission: core.PermissionFull})
+	if s.spec.Settings.Permission != "" {
+		t.Fatal("native settings changed the user's choice")
 	}
 }
 

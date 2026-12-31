@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -17,7 +18,7 @@ import (
 
 func TestCommitFailureStopsBus(t *testing.T) {
 	run(t, func(r *rig) {
-		id := r.create(User, "")
+		id := r.create(User)
 		s := <-r.adapter.Opened
 		synctest.Wait()
 		l := r.live[id]
@@ -42,260 +43,74 @@ func TestCommitFailureStopsBus(t *testing.T) {
 	})
 }
 
-func TestChildUpdates(t *testing.T) {
+func TestPrivateTurnsNeverReportOrRemind(t *testing.T) {
 	run(t, func(r *rig) {
-		r.cfg.Budget = 3 // task, reply and one update
-		a, parent, _ := r.begin(User, "")
-		b, child, task := r.begin(a, "all")
+		p, parent, _ := r.begin(User)
+		id, child, task := r.begin(p)
 		done(parent, "")
-		receive := func(kind, text string) core.MessageID {
-			r.Helper()
-			in := r.input(parent)
-			if in.Steer || len(in.Markers) != 1 || !strings.Contains(in.Text, fmt.Sprintf(`kind="%s" reply-to="%s"`, kind, task.Markers[0])) {
-				r.Fatal(in)
-			}
-			ack(parent, in)
-			want := core.Delivered{ID: in.Markers[0], From: b, Kind: kind, ReplyTo: task.Markers[0], Text: text}
-			if got := r.delivered(a, want.ID); !slices.Equal(got, []core.Delivered{want}) {
-				r.Fatal(got)
-			}
-			return want.ID
+		done(child, "still working")
+		for _, text := range []string{"", "autonomous final", ""} {
+			child.Emit(core.Event{Kind: core.EvTurnStarted, Origin: core.OriginSelf})
+			done(child, text)
+			time.Sleep(maxDelay)
+			r.quiet(parent)
+			r.quiet(child)
 		}
-		done(child, "waiting for my subagent")
-		time.Sleep(debounce)
-		receive("reply", "waiting for my subagent")
-		child.Emit(core.Event{Kind: core.EvTurnStarted, Origin: core.OriginSelf})
-		done(child, "final summary")
-		time.Sleep(debounce)
-		r.quiet(parent)
-		done(parent, "")
-		id := receive("update", "final summary")
-		if r.field(id, "wake_group") != "" || r.state.Threads[a].Wakes != 3 {
-			r.Fatal("update inherited a wake group or missed the budget")
+		if len(r.Index().Inbox) != 0 || r.field(task.Markers[0], "state") != ledger.InContext ||
+			!strings.Contains(r.List(p)[0].Status, "owes a reply to "+string(p)) {
+			r.Fatal(r.Index())
 		}
-		page, err := r.db.Search(r.Context(), "summary", a, 0, 10)
-		check(r.T, err)
-		if len(page.Hits) != 1 || page.Hits[0].Message != id || page.Hits[0].Sender != b || page.Hits[0].Role != "agent" {
-			r.Fatal(page)
-		}
-		done(parent, "")
-		child.Emit(core.Event{Kind: core.EvTurnStarted, Origin: core.OriginSelf})
-		done(child, "over budget")
-		time.Sleep(debounce)
-		r.quiet(parent)
-		if !r.state.Threads[a].Paused {
-			r.Fatal("update bypassed the wake budget")
-		}
-	})
-}
-
-func TestUserTurnUpdatesParentAfterRestart(t *testing.T) {
-	run(t, func(r *rig) {
-		a, parent, _ := r.begin(User, "")
-		b, child, task := r.begin(a, "")
-		_, err := r.Send(b, Send{To: a, Message: "first", ReplyTo: task.Markers[0]}, "")
-		check(r.T, err)
-		done(child, "already replied")
-		done(parent, "")
-		first := r.input(parent)
-		if len(first.Markers) != 1 || strings.Contains(first.Text, "already replied") {
-			r.Fatal(first)
-		}
-		ack(parent, first)
-		done(parent, "")
 		r.restart()
-
-		r.send(User, b, "please elaborate")
-		child = r.ready(b)
-		ack(child, r.input(child))
-		done(child, "more detail")
-		parent = r.ready(a)
-		time.Sleep(debounce)
-		in := r.input(parent)
-		ack(parent, in)
-		want := core.Delivered{ID: in.Markers[0], From: b, Kind: "update", ReplyTo: task.Markers[0], Text: "more detail"}
-		if got := r.delivered(a, want.ID); !slices.Equal(got, []core.Delivered{want}) {
-			r.Fatal(got)
-		}
-		done(parent, "")
-		question, err := r.Send(a, Send{To: b, Message: "one last question", NeedsReply: true}, "")
-		check(r.T, err)
-		time.Sleep(debounce)
-		ack(child, r.input(child))
-		done(child, "answer")
-		time.Sleep(debounce)
-		answer := r.input(parent)
-		if len(answer.Markers) != 1 || r.field(answer.Markers[0], "reply_to") != string(question) {
-			r.Fatal(answer)
-		}
-	})
-}
-
-func TestNoChildUpdate(t *testing.T) {
-	child := Thread{ID: "child", Parent: "parent", AnsweredTask: "task"}
-	for _, tc := range []struct {
-		parent, pending string
-		outcome         core.Outcome
-		text            string
-	}{
-		{ledger.Stopped, "", core.OutcomeDone, "late"},
-		{ledger.Idle, "", core.OutcomeDone, ""},
-		{ledger.Idle, "", core.OutcomeFailed, "failed"},
-		{ledger.Idle, "", core.OutcomeInterrupted, "interrupted"},
-		{ledger.Idle, ledger.Stored, core.OutcomeDone, "waiting"},
-		{ledger.Idle, ledger.Delivering, core.OutcomeDone, "waiting"},
-		{ledger.Idle, ledger.InContext, core.OutcomeDone, "waiting"},
-	} {
-		c := change{State: ledger.State{Threads: map[ID]Thread{"parent": {State: tc.parent}}}}
-		if tc.pending != "" {
-			c.Pending = []Message{{From: "parent", To: "child", State: tc.pending, NeedsReply: true}}
-		}
-		c.complete(child, core.Event{Outcome: tc.outcome, Text: tc.text}, &progress{flush: true})
-		if slices.ContainsFunc(c.Pending, func(m Message) bool { return m.To == "parent" }) {
-			t.Fatal(tc, c.Pending)
-		}
-	}
-}
-
-func TestBlankTurnRetriesOwedReplies(t *testing.T) {
-	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		a, child, task := r.begin(p, "")
-		q, err := r.Send(p, Send{To: a, Message: "question", NeedsReply: true, Urgent: true}, "")
-		check(r.T, err)
-		ack(child, r.input(child))
-		done(root, "")
-		wakes := r.wakes(p)
-		done(child, " \n\t")
-		time.Sleep(debounce)
-		r.quiet(root)
-		if th := r.state.Threads[a]; th.AnsweredTask != "" || th.Problem != "" ||
-			r.field(task.Markers[0], "state") != ledger.InContext || r.field(q, "state") != ledger.InContext {
-			r.Fatal(th, r.state.Pending)
-		}
+		r.send(User, id, "private question")
+		child = r.ready(id)
 		in := r.input(child)
-		if in.Origin != core.OriginLumi || len(in.Markers) != 1 {
+		if in.Text != "private question" {
 			r.Fatal(in)
 		}
 		ack(child, in)
-		text := fmt.Sprintf("A turn ended without a final message, so nothing was sent to %s from %s (worker); %s from %s (worker).", task.Markers[0], p, q, p)
-		want := core.Delivered{ID: in.Markers[0], From: lumi, Kind: "note", Text: text}
-		if got := r.delivered(a, want.ID); !slices.Equal(got, []core.Delivered{want}) || r.wakes(p) != wakes+1 {
-			r.Fatal(got, r.wakes(p))
-		}
-		done(child, "answer")
+		r.reply(id, p, task, "report")
+		parent = r.ready(p)
 		time.Sleep(debounce)
-		in = r.input(root)
-		if len(in.Markers) != 2 || r.state.Threads[a].AnsweredTask != task.Markers[0] {
-			r.Fatal(in, r.state.Threads[a])
+		report := r.input(parent)
+		if len(report.Markers) != 1 || !strings.Contains(report.Text, "report") {
+			r.Fatal(report)
 		}
-		for i, id := range []core.MessageID{task.Markers[0], q} {
-			if r.field(id, "outcome") != "replied" || r.field(in.Markers[i], "reply_to") != string(id) || r.field(in.Markers[i], "body") != "answer" {
-				r.Fatal(id, in)
-			}
+		ack(parent, report)
+		done(parent, "thanks")
+		done(child, "final")
+		for range 20 {
+			r.send(User, id, "direct")
+			ack(child, r.input(child))
+			done(child, "user only")
 		}
-	})
-}
-
-func TestRepeatedBlankTurnNeedsUser(t *testing.T) {
-	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		a, child, task := r.begin(p, "")
-		done(root, "")
-		done(child, "")
-		r.restart() // The note and its per-request guard must survive together.
-		child = r.ready(a)
-		time.Sleep(debounce)
-		ack(child, r.input(child))
-		done(child, "")
 		time.Sleep(maxDelay)
+		r.quiet(parent)
 		r.quiet(child)
-		if th := r.state.Threads[a]; th.State != ledger.Idle || th.AnsweredTask != "" || th.Problem != "没有产生答复" ||
-			r.field(task.Markers[0], "state") != ledger.InContext || !slices.Equal(r.Index().Inbox, []Attention{{Thread: a, Title: th.Problem}}) {
-			r.Fatal(r.Index(), r.state.Pending)
+		if len(r.state.Pending) != 0 {
+			r.Fatal(r.state.Pending)
 		}
-		r.send(User, a, "continue")
+	})
+}
+
+func TestFailureNotifiesRequesterWithoutSettling(t *testing.T) {
+	run(t, func(r *rig) {
+		p, parent, _ := r.begin(User)
+		a, child, task := r.begin(p)
+		done(parent, "")
+		child.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeFailed, Error: "broken"})
+		time.Sleep(debounce)
+		note := r.input(parent)
+		if !strings.Contains(note.Text, "broken") || note.Origin != core.OriginLumi || r.field(task.Markers[0], "state") != ledger.InContext {
+			r.Fatal(note)
+		}
+		ack(parent, note)
+		done(parent, "")
+		r.send(User, a, "resume")
 		ack(child, r.input(child))
-		if r.state.Threads[a].Problem == "" {
-			r.Fatal("problem cleared before reply")
-		}
-		done(child, "answer")
-		if len(r.Index().Inbox) != 0 || r.field(task.Markers[0], "outcome") != "replied" {
-			r.Fatal(r.Index())
-		}
-	})
-}
-
-func TestBlankTurnHoldsWakeAll(t *testing.T) {
-	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		_, first, _ := r.begin(p, "all")
-		_, second, _ := r.begin(p, "all")
-		done(root, "")
-		done(first, "one")
-		done(second, "")
-		time.Sleep(maxDelay)
-		r.quiet(root)
-		ack(second, r.input(second))
-		done(second, "two")
+		r.reply(a, p, task, "recovered")
 		time.Sleep(debounce)
-		if in := r.input(root); len(in.Markers) != 2 || !strings.Contains(in.Text, "one") || !strings.Contains(in.Text, "two") {
-			r.Fatal(in)
-		}
-	})
-}
-
-func TestUnreadReplyDelaysCompletion(t *testing.T) {
-	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		a, sa, task := r.begin(p, "")
-		_, sb, _ := r.begin(a, "")
-		done(root, "")
-		done(sb, "result")
-		done(sa, "waiting")
-		if r.field(task.Markers[0], "state") != ledger.InContext {
-			r.Fatal("returned waiting as the final result")
-		}
-		in := r.input(sa)
-		want := fmt.Sprintf("</lumi-message>\nYou still owe an answer to %s from %s (worker). Your final message will be sent as that answer once nothing is pending, so make it the complete report, not only a response to the messages above.", task.Markers[0], p)
-		if !strings.Contains(in.Text, "result") || !strings.HasSuffix(in.Text, want) {
-			r.Fatal(in)
-		}
-		ack(sa, in)
-		done(sa, "final")
-		time.Sleep(debounce)
-		in = r.input(root)
-		if !strings.Contains(in.Text, "final") || strings.Contains(in.Text, "waiting") {
-			r.Fatal(in)
-		}
-	})
-}
-
-func TestOwedAnswersOnLumiAndUserInput(t *testing.T) {
-	run(t, func(r *rig) {
-		p, _, _ := r.begin(User, "")
-		a, sa, task := r.begin(p, "")
-		b, _, _ := r.begin(a, "")
-		q, err := r.Send(b, Send{To: a, Message: "question", NeedsReply: true, Urgent: true}, "")
-		check(r.T, err)
-		in := r.input(sa)
-		if !strings.HasSuffix(in.Text, replyHint) || strings.Contains(in.Text, "You still owe") {
-			r.Fatal(in.Text)
-		}
-		ack(sa, in)
-		r.send(User, a, "user input")
-		r.apply(func(c *change) { c.note(a, "notice", "") })
-		done(sa, "waiting")
-		in = r.input(sa)
-		if in.Origin != core.OriginUser || in.Text != "user input" {
-			r.Fatal(in)
-		}
-		ack(sa, in)
-		done(sa, "waiting")
-		in = r.input(sa)
-		want := fmt.Sprintf("</lumi-message>\nYou still owe an answer to %s from %s (worker); %s from %s (worker).", task.Markers[0], p, q, b)
-		if in.Origin != core.OriginLumi || !strings.Contains(in.Text, want) || strings.Contains(in.Text, replyHint) {
-			r.Fatal(in)
+		if !strings.Contains(r.input(parent).Text, "recovered") {
+			r.Fatal("result missing after retry")
 		}
 	})
 }
@@ -332,7 +147,7 @@ func (r *rig) submitResults() chan<- error {
 func TestSubmitFailureUnloadsRequests(t *testing.T) {
 	run(t, func(r *rig) {
 		fail := r.submitResults()
-		id := r.create(User, "")
+		id := r.create(User)
 		s := r.ready(id)
 		r.input(s)
 		s.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "approve", Kind: core.RequestPermission}})
@@ -352,9 +167,9 @@ func TestSubmitFailureUnloadsRequests(t *testing.T) {
 func TestBusySteerQueuesCommand(t *testing.T) {
 	run(t, func(r *rig) {
 		results := r.submitResults()
-		id, s, _ := r.begin(User, "")
+		id, s, _ := r.begin(User)
 		results <- nil
-		marker, err := r.SendUser(UserSend{Send: Send{To: id, Urgent: true}, Parts: []core.Part{{Kind: core.PartCommand, Name: "review"}}}, "")
+		marker, err := r.SendUser(UserSend{Send: Send{To: id, Steer: true}, Parts: []core.Part{{Kind: core.PartCommand, Name: "review"}}}, "")
 		check(r.T, err)
 		if in := r.input(s); !in.Steer || in.Text != "/review" {
 			r.Fatal(in)
@@ -378,10 +193,10 @@ func TestBusySteerQueuesCommand(t *testing.T) {
 
 func TestRejectedSubmission(t *testing.T) {
 	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
+		p, root, _ := r.begin(User)
 		done(root, "")
 		results := r.submitResults()
-		id := r.create(p, "")
+		id := r.create(p)
 		s := r.ready(id)
 		time.Sleep(debounce)
 		task := r.input(s).Markers[0]
@@ -398,7 +213,7 @@ func TestRejectedSubmission(t *testing.T) {
 		if note := r.input(root); !strings.Contains(note.Text, "bad input") || !strings.Contains(note.Text, string(task)) {
 			r.Fatal(note)
 		}
-		mid, err := r.Send(User, Send{To: id, Message: "bad steer", Urgent: true}, "")
+		mid, err := r.Send(User, Send{To: id, Message: "bad steer", Steer: true}, "")
 		check(r.T, err)
 		if !r.input(s).Steer {
 			r.Fatal("expected steer")
@@ -419,7 +234,7 @@ func TestRecoveryDuringAutonomousTurn(t *testing.T) {
 	for _, when := range []string{"before-ready", "during-check"} {
 		t.Run(when, func(t *testing.T) {
 			run(t, func(r *rig) {
-				id := r.create(User, "")
+				id := r.create(User)
 				s := r.ready(id)
 				m := r.input(s).Markers[0]
 				release := make(chan struct{})
@@ -455,9 +270,9 @@ func TestRecoveryDuringAutonomousTurn(t *testing.T) {
 func TestWakeChargedOnConfirmation(t *testing.T) {
 	run(t, func(r *rig) {
 		r.cfg.Budget = 1
-		p, root, _ := r.begin(User, "")
+		p, root, _ := r.begin(User)
 		done(root, "")
-		a := r.create(p, "")
+		a := r.create(p)
 		child := r.ready(a)
 		time.Sleep(debounce)
 		in := r.input(child)
@@ -480,16 +295,16 @@ func TestWakeChargedOnConfirmation(t *testing.T) {
 	})
 }
 
-func TestRecoveredUpdatesChargeOneWake(t *testing.T) {
+func TestRecoveredMessagesChargeOneWake(t *testing.T) {
 	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		_, child, _ := r.begin(p, "")
-		done(child, "answer")
+		p, root, _ := r.begin(User)
+		id, child, task := r.begin(p)
+		r.reply(id, p, task, "answer")
+		done(child, "")
 		done(root, "")
 		ack(root, r.input(root))
 		for _, text := range []string{"first", "second"} {
-			child.Emit(core.Event{Kind: core.EvTurnStarted, Origin: core.OriginSelf})
-			done(child, text)
+			r.send(id, p, text)
 		}
 		done(root, "")
 		batch := r.input(root)
@@ -501,7 +316,7 @@ func TestRecoveredUpdatesChargeOneWake(t *testing.T) {
 		r.restart()
 		r.ready(p)
 		for _, id := range batch.Markers {
-			if got := r.delivered(p, id); len(got) != 1 || got[0].Kind != "update" {
+			if got := r.delivered(p, id); len(got) != 1 || got[0].Kind != "message" {
 				r.Fatal(got)
 			}
 		}
@@ -513,10 +328,11 @@ func TestRecoveredUpdatesChargeOneWake(t *testing.T) {
 
 func TestSiblingNoteReusedOnRetry(t *testing.T) {
 	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		_, sa, _ := r.begin(p, "")
-		r.begin(p, "")
+		p, root, _ := r.begin(User)
+		a, sa, task := r.begin(p)
+		r.begin(p)
 		done(root, "")
+		r.reply(a, p, task, "result")
 		done(sa, "result")
 		time.Sleep(debounce)
 		in := r.input(root)
@@ -527,7 +343,7 @@ func TestSiblingNoteReusedOnRetry(t *testing.T) {
 		ack(root, r.input(root))
 		done(root, "")
 		retry := r.input(root)
-		if !slices.Equal(in.Markers, retry.Markers) || strings.Count(retry.Text, "Threads you started that are still working:") != 1 {
+		if !slices.Equal(in.Markers, retry.Markers) || strings.Count(retry.Text, "Other outstanding tasks:") != 1 {
 			r.Fatal(retry)
 		}
 	})
@@ -535,14 +351,10 @@ func TestSiblingNoteReusedOnRetry(t *testing.T) {
 
 func TestIdleCycleBehindBusyPath(t *testing.T) {
 	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
+		p, root, _ := r.begin(User)
 		time.Sleep(time.Millisecond) // DFS used to visit the root first, then the busy child.
-		b, sb, _ := r.begin(p, "")
-		c, sc, _ := r.begin(p, "")
-		_, grantErr := r.Send(User, Send{To: b, Message: string(c), Urgent: true}, "")
-		check(r.T, grantErr)
-		ack(sb, r.input(sb))
-		synctest.Wait()
+		b, sb, _ := r.begin(p)
+		c, sc, _ := r.begin(p)
 		_, err := r.Send(b, Send{To: c, Message: "busy path", NeedsReply: true}, "")
 		check(r.T, err)
 		owed, err := r.Send(c, Send{To: p, Message: "idle cycle", NeedsReply: true}, "")
@@ -562,53 +374,11 @@ func TestIdleCycleBehindBusyPath(t *testing.T) {
 	})
 }
 
-func TestWakeAllWaitsForParentTurn(t *testing.T) {
-	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		a, _, task := r.begin(p, "all")
-		_, err := r.Send(a, Send{To: p, ReplyTo: task.Markers[0], Message: "first", Urgent: true}, "")
-		check(r.T, err)
-		r.quiet(root)
-		_, sb, _ := r.begin(p, "all")
-		done(root, "")
-		time.Sleep(debounce)
-		r.quiet(root)
-		done(sb, "second")
-		r.quiet(root)
-		time.Sleep(debounce)
-		in := r.input(root)
-		if !strings.Contains(in.Text, "first") || !strings.Contains(in.Text, "second") || in.Steer {
-			r.Fatal(in)
-		}
-	})
-}
-
-func TestWakeAllDuringLaterTurn(t *testing.T) {
-	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		a, _, task := r.begin(p, "all")
-		_, sb, _ := r.begin(p, "all")
-		done(root, "")
-		r.send(User, p, "turn two")
-		ack(root, r.input(root))
-		_, err := r.Send(a, Send{To: p, ReplyTo: task.Markers[0], Message: "first", Urgent: true}, "")
-		check(r.T, err)
-		done(sb, "second")
-		time.Sleep(maxDelay)
-		r.quiet(root)
-		done(root, "")
-		in := r.input(root)
-		if in.Steer || len(in.Markers) != 2 || !strings.Contains(in.Text, "first") || !strings.Contains(in.Text, "second") {
-			r.Fatal(in)
-		}
-	})
-}
-
 func TestOneNudgePerComponent(t *testing.T) {
 	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		a, sa, _ := r.begin(p, "")
-		b, sb, _ := r.begin(p, "")
+		p, root, _ := r.begin(User)
+		a, sa, _ := r.begin(p)
+		b, sb, _ := r.begin(p)
 		for _, child := range []ID{a, b} {
 			_, err := r.Send(child, Send{To: p, Message: "question", NeedsReply: true}, "")
 			check(r.T, err)
@@ -635,7 +405,7 @@ func TestOneNudgePerComponent(t *testing.T) {
 
 func TestThreadInputLimits(t *testing.T) {
 	run(t, func(r *rig) {
-		p, _, _ := r.begin(User, "")
+		p, _, _ := r.begin(User)
 		a, err := r.Create(p, Spawn{Task: "task", Name: strings.Repeat("字", 101)}, "")
 		check(r.T, err)
 		if r.List(p)[0].Name != strings.Repeat("字", 100) {
@@ -662,7 +432,7 @@ func TestStopRecordsCloseError(t *testing.T) {
 			s, cleanup, err := open(ctx, t)
 			return failedClose{s}, cleanup, err
 		}
-		id, _, _ := r.begin(User, "")
+		id, _, _ := r.begin(User)
 		check(r.T, r.Stop(User, id, "", ""))
 		synctest.Wait()
 		rows, err := r.db.After("thread/"+string(id), 0, 100)
@@ -675,7 +445,7 @@ func TestStopRecordsCloseError(t *testing.T) {
 
 func TestDropLateDelta(t *testing.T) {
 	run(t, func(r *rig) {
-		id, _, _ := r.begin(User, "")
+		id, _, _ := r.begin(User)
 		l := r.live[id]
 		r.cfg.Delta = func(ID, core.Event) { r.Error("late delta published") }
 		check(r.T, r.Stop(User, id, "", ""))
@@ -685,7 +455,7 @@ func TestDropLateDelta(t *testing.T) {
 
 func TestRetryClearsFailure(t *testing.T) {
 	run(t, func(r *rig) {
-		id, s, _ := r.begin(User, "")
+		id, s, _ := r.begin(User)
 		s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeFailed, Error: "bad"})
 		synctest.Wait()
 		r.send(User, id, "retry")
@@ -703,7 +473,7 @@ func TestRetryClearsFailure(t *testing.T) {
 
 func TestNoInterruptBetweenTurns(t *testing.T) {
 	run(t, func(r *rig) {
-		id, s, _ := r.begin(User, "")
+		id, s, _ := r.begin(User)
 		r.send(User, id, "next")
 		done(s, "")
 		in := r.input(s)
@@ -718,13 +488,127 @@ func TestNoInterruptBetweenTurns(t *testing.T) {
 func TestPausedUnreadAllowsCompletion(t *testing.T) {
 	run(t, func(r *rig) {
 		r.cfg.Budget = 1
-		p, _, _ := r.begin(User, "")
-		a, s, task := r.begin(p, "")
+		p, _, _ := r.begin(User)
+		a, s, task := r.begin(p)
 		r.send(p, a, "budget blocked")
+		r.reply(a, p, task, "final")
 		done(s, "final")
 		r.quiet(s)
 		if r.field(task.Markers[0], "outcome") != "replied" {
 			r.Fatal("blocked message prevented completion")
+		}
+	})
+}
+
+// Replay just the incremental events as a long-lived desktop client would.
+// No full snapshot is sent when a related thread changes its name or state.
+func TestIndexEventsMatchSnapshot(t *testing.T) {
+	run(t, func(r *rig) {
+		var after int64
+		got := map[ID]Summary{}
+		verify := func(stage string) {
+			r.Helper()
+			synctest.Wait()
+			_, end, err := r.db.Bounds("index")
+			check(r.T, err)
+			for after < end {
+				rows, err := r.db.Page("index", after, end)
+				check(r.T, err)
+				for _, row := range rows {
+					var t Summary
+					check(r.T, json.Unmarshal(row.Data, &t))
+					got[t.ID], after = t, row.Seq
+				}
+			}
+			all := r.Index().Threads
+			if len(got) != len(all) {
+				r.Fatalf("%s: have %d, want %d", stage, len(got), len(all))
+			}
+			for _, t := range all {
+				if string(ledger.JSON(t)) != string(ledger.JSON(got[t.ID])) {
+					r.Fatalf("%s: index event for %s diverged\n%s\n%s", stage, t.ID, ledger.JSON(got[t.ID]), ledger.JSON(t))
+				}
+			}
+		}
+		id, parent, _ := r.begin(User)
+		verify("start")
+		childID, child, task := r.begin(id)
+		done(parent, "waiting")
+		verify("delegated")
+		check(r.T, r.Rename(childID, "review", ""))
+		verify("renamed the target")
+		key := ask(child, false)
+		ack(parent, r.input(parent))
+		verify("asked")
+		check(r.T, r.Answer(r.Context(), id, key, []string{"Local", "quick"}))
+		done(parent, "waiting")
+		done(child, "prepared")
+		verify("answered")
+		check(r.T, r.Rename(id, "dispatcher", ""))
+		verify("renamed the requester")
+		check(r.T, r.editThread(id, "", func(t *Thread) error {
+			t.Paused = true
+			return nil
+		}))
+		verify("whole family paused")
+		check(r.T, r.Reset(id, ""))
+		verify("reset")
+		r.reply(childID, id, task, "result")
+		verify("replied")
+		time.Sleep(debounce)
+		ack(parent, r.input(parent))
+		done(parent, "done")
+		verify("settled")
+		check(r.T, r.Archive(id, true, ""))
+		verify("archived")
+	})
+}
+
+func TestNativeTranscriptLifecycle(t *testing.T) {
+	run(t, func(r *rig) {
+		owner, harness, _ := r.begin(User)
+		a := &core.Agent{ID: "worker-1", Model: "reader", Name: "audit"}
+		harness.Emit(core.Event{Agent: a, Kind: core.EvTurnStarted})
+		harness.Emit(core.Event{Agent: a, Kind: core.EvInput, Text: "audit this"})
+		harness.Emit(core.Event{Agent: a, Kind: core.EvMessage, Text: "found the issue"})
+		synctest.Wait()
+		index := r.Index()
+		if len(index.Threads) != 2 || len(r.List(owner)) != 0 {
+			r.Fatal(index)
+		}
+		var id ID
+		for _, summary := range index.Threads {
+			if summary.NativeAgent && summary.Parent == owner && summary.Name == "audit" {
+				id = summary.ID
+			}
+		}
+		if id == "" {
+			r.Fatal(index)
+		}
+		if _, err := r.Send(User, Send{To: id, Message: "extra"}, ""); !errors.Is(err, errNativeAgent) {
+			r.Fatal("input to a native transcript", err)
+		}
+		if _, err := r.Create(id, Spawn{Task: "extra"}, ""); err == nil {
+			r.Fatal("spawned from a native transcript")
+		}
+		if err := r.Configure(id, SettingsPatch{}, ""); !errors.Is(err, errNativeAgent) {
+			r.Fatal("configured native transcript", err)
+		}
+		if _, err := r.Fork(id, 0, "side", ""); !errors.Is(err, errNativeAgent) {
+			r.Fatal("forked native transcript", err)
+		}
+		if err := r.Stop(User, id, "", ""); !errors.Is(err, errNativeAgent) {
+			r.Fatal("stopped just the native transcript", err)
+		}
+		check(r.T, r.Stop(User, owner, "cancel", ""))
+		r.restart()
+		got := r.page(Read{Thread: id})
+		if !strings.Contains(got, "audit this") || !strings.Contains(got, "found the issue") ||
+			!strings.Contains(got, "interrupted") || !strings.Contains(got, "read-only") || r.state.Threads[id].State != ledger.Stopped {
+			r.Fatal(got)
+		}
+		if strings.Contains(r.page(Read{Thread: owner}), "found the issue") {
+			r.Fatal("subagent output leaked into the owner's transcript")
 		}
 	})
 }

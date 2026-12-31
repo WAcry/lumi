@@ -206,16 +206,21 @@ func (s *session) open(ctx context.Context) error {
 		method = "thread/resume"
 		params["threadId"] = spec.NativeID
 		params["excludeTurns"] = true
+	} else if spec.Fork != nil {
+		method = "thread/fork"
+		params["threadId"] = spec.Fork.Session
+		params["lastTurnId"] = spec.Fork.Point
+		params["excludeTurns"] = true
 	}
 	var result struct {
 		nativeSettings
-		Thread struct{ ID, HistoryMode string }
+		Thread struct{ ID, HistoryMode, Path string }
 	}
 	if err := s.instance.proc.call(ctx, method, params, &result); err != nil {
 		return err
 	}
 	id := result.Thread.ID
-	if id == "" || (spec.NativeID != "" && id != spec.NativeID) {
+	if id == "" || (spec.NativeID != "" && id != spec.NativeID) || (method == "thread/fork" && id == spec.Fork.Session) {
 		return fmt.Errorf("codex %s: unexpected thread id %q", method, id)
 	}
 	if spec.NativeID != "" {
@@ -244,7 +249,7 @@ func (s *session) open(ctx context.Context) error {
 	s.background.Store(false)
 	s.servers = make(map[string]string)
 	s.effective = result.settings()
-	s.emit(core.Event{Kind: core.EvReady})
+	s.emit(core.Event{Kind: core.EvReady, NativePath: result.Thread.Path})
 	return nil
 }
 
@@ -253,7 +258,7 @@ func (s *session) Busy() bool                { return s.background.Load() }
 func (s *session) Events() <-chan core.Event { return s.events }
 
 func (s *session) emit(e core.Event) {
-	if e.Kind == core.EvReady || e.Kind == core.EvTurnStarted {
+	if e.Agent == nil && (e.Kind == core.EvReady || e.Kind == core.EvTurnStarted) {
 		settings := s.effective
 		e.Settings = &settings
 	}
@@ -424,6 +429,15 @@ func (s *session) stop(ctx context.Context, p *process, closing bool) error {
 func (s *session) interruptBatch(ctx context.Context, p *process, calls []rpc) error {
 	// Write every interrupt before waiting, even if the parent is in wait_agent.
 	p.batch(ctx, "turn/interrupt", calls)
+	// The server can return the parent's completion before the child's
+	// cancellation. Withdraw already-confirmed approvals before publishing
+	// that completion. Never touch another turn or a failed interrupt.
+	for _, call := range calls {
+		thread, turn := call.params["threadId"].(string), call.params["turnId"].(string)
+		if call.err == nil && thread != s.NativeID() && turn != "" {
+			s.clearRequests(thread, turn)
+		}
+	}
 	s.drain(p)
 	var err error
 	for _, call := range calls {

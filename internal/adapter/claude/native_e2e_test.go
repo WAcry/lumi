@@ -96,12 +96,16 @@ func TestClaudeLumiTools(t *testing.T) {
 	}
 	h.open()
 	h.submit(core.Input{Origin: core.OriginUser, Text: "LUMI_LIST_THREADS", Settings: h.spec.Settings})
+	result := h.wait(core.EvToolCompleted).Tool
+	if result == nil || result.Name != "mcp__lumi__thread_list" || result.Status != "ok" || result.Output != "No related threads yet." {
+		t.Fatalf("list: %+v", result)
+	}
 	h.finish()
 	if len(requests) != 2 {
 		t.Fatalf("got %d requests, want one before and one after thread_list", len(requests))
 	}
 	first, second := <-requests, <-requests
-	if !strings.Contains(second, "There are no threads you can reach yet.") {
+	if !strings.Contains(second, result.Output) {
 		t.Error("missing thread_list result")
 	}
 	for i, body := range []string{first, second} {
@@ -184,4 +188,10 @@ func TestClaudeBackground(t *testing.T) {
 	if h.Session.(core.BackgroundWork).Busy() {
 		t.Fatal("stale background work")
 	}
+}
+
+func TestClaudeDelegatedAsk(t *testing.T) {
+	h := setup(t)
+	h.spec.Instance.Args = append(h.spec.Instance.Args, "--permission-mode", "acceptEdits")
+	adaptertest.CheckDelegatedAsk(t, h.adapter, h.spec)
 }

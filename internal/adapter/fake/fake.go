@@ -104,6 +104,9 @@ func (s *Session) Emit(e core.Event) {
 	if s.closed {
 		return
 	}
+	if e.Kind == core.EvTurnCompleted && e.Outcome == core.OutcomeDone && e.ForkPoint == "" {
+		e.ForkPoint = string(core.NewMessageID())
+	}
 	s.events <- e
 	if e.Kind == core.EvExited {
 		s.closed = true

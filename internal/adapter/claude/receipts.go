@@ -104,51 +104,62 @@ func (s *session) Contains(ctx context.Context, marker core.MessageID) (bool, er
 	if len(ids) == 0 {
 		return false, nil
 	}
-	dirs, err := os.ReadDir(s.projects)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	path, err := s.transcript()
+	if err != nil || path == "" {
+		return false, err
 	}
+	file, err := os.Open(path)
 	if err != nil {
 		return false, err
+	}
+	defer file.Close()
+	rd = bufio.NewReader(file)
+	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		line, err := rd.ReadBytes('\n')
+		var entry struct {
+			Type, UUID string
+			Attachment struct {
+				Type   string
+				Source string `json:"source_uuid"`
+			}
+		}
+		// A mid-turn steer is attached beside a tool result. The
+		// queue-operation record alone does not demonstrate delivery.
+		if json.Unmarshal(line, &entry) == nil && ((entry.Type == "user" && slices.Contains(ids, entry.UUID)) ||
+			(entry.Type == "attachment" && entry.Attachment.Type == "queued_command" && slices.Contains(ids, entry.Attachment.Source))) {
+			return true, nil
+		}
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+}
+
+// Look up the exact session file rather than guessing the cwd slug.
+func (s *session) transcript() (string, error) {
+	dirs, err := os.ReadDir(s.projects)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
 	}
 	for _, dir := range dirs {
 		if !dir.IsDir() {
 			continue
 		}
-		file, err := os.Open(filepath.Join(s.projects, dir.Name(), s.NativeID()+".jsonl"))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		defer file.Close()
-		rd := bufio.NewReader(file)
-		for {
-			if err := ctx.Err(); err != nil {
-				return false, err
-			}
-			line, err := rd.ReadBytes('\n')
-			var entry struct {
-				Type, UUID string
-				Attachment struct {
-					Type   string
-					Source string `json:"source_uuid"`
-				}
-			}
-			// A mid-turn steer is attached beside a tool result. The
-			// queue-operation record alone does not demonstrate delivery.
-			if json.Unmarshal(line, &entry) == nil && ((entry.Type == "user" && slices.Contains(ids, entry.UUID)) ||
-				(entry.Type == "attachment" && entry.Attachment.Type == "queued_command" && slices.Contains(ids, entry.Attachment.Source))) {
-				return true, nil
-			}
-			if err == io.EOF {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
+		path := filepath.Join(s.projects, dir.Name(), s.NativeID()+".jsonl")
+		if _, err := os.Stat(path); err == nil {
+			return path, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
 		}
 	}
-	return false, nil
+	return "", nil
 }

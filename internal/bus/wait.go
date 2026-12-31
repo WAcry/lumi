@@ -11,24 +11,31 @@ import (
 )
 
 type Summary struct {
-	ID        ID            `json:"id"`
-	Parent    ID            `json:"parent,omitempty"`
-	Name      string        `json:"name"`
-	Harness   core.Harness  `json:"harness"`
-	Model     string        `json:"model"`
-	Instance  string        `json:"instance"`
-	Cwd       string        `json:"cwd"`
-	Activity  time.Time     `json:"activity"`
-	Settings  core.Settings `json:"settings"`
-	Effective core.Settings `json:"effective"`
-	Pinned    bool          `json:"pinned"`
-	Order     int           `json:"order"`
-	Archived  bool          `json:"archived"`
-	State     string        `json:"state"`
-	Turn      int           `json:"turn"`
-	Loaded    bool          `json:"loaded"`
-	Status    string        `json:"status"`
-	Inbox     []Attention   `json:"inbox,omitempty"`
+	NativeAgent bool          `json:"nativeAgent,omitempty"`
+	ID          ID            `json:"id"`
+	Parent      ID            `json:"parent,omitempty"`
+	SideOf      ID            `json:"sideOf,omitempty"`
+	CanRevise   bool          `json:"canRevise,omitempty"`
+	CanFork     bool          `json:"canFork,omitempty"`
+	ForkedFrom  ID            `json:"forkedFrom,omitempty"`
+	ForkMode    string        `json:"forkMode,omitempty"`
+	ForkSeq     int64         `json:"forkSeq,omitempty"`
+	Name        string        `json:"name"`
+	Harness     core.Harness  `json:"harness"`
+	Model       string        `json:"model"`
+	Instance    string        `json:"instance"`
+	Cwd         string        `json:"cwd"`
+	Activity    time.Time     `json:"activity"`
+	Settings    core.Settings `json:"settings"`
+	Effective   core.Settings `json:"effective"`
+	Pinned      bool          `json:"pinned"`
+	Order       int           `json:"order"`
+	Archived    bool          `json:"archived"`
+	State       string        `json:"state"`
+	Turn        int           `json:"turn"`
+	Loaded      bool          `json:"loaded"`
+	Status      string        `json:"status"`
+	Inbox       []Attention   `json:"inbox,omitempty"`
 }
 type Attention struct {
 	Thread  ID            `json:"thread"`
@@ -64,28 +71,50 @@ func model(t Thread) string {
 }
 
 func describe(s ledger.State, t Thread) Summary {
-	a := Summary{ID: t.ID, Parent: t.Parent, Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
+	return summary(t, s.Pending, func(id ID) Thread { return s.Threads[id] })
+}
+
+func summary(t Thread, pending []Message, get func(ID) Thread) Summary {
+	a := Summary{ID: t.ID, Parent: t.Parent, SideOf: t.SideOf, NativeAgent: t.NativeAgent,
+		CanFork: t.CanFork, CanRevise: canRevise(t, pending), Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
 		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived}
+	if t.Fork != nil {
+		a.ForkedFrom, a.ForkSeq, a.ForkMode = t.Fork.Source, t.Fork.Through, t.Fork.Mode
+		if a.Name == "" {
+			switch {
+			case t.SideOf != "":
+				a.Name = "新侧聊"
+			case t.Fork.Mode == "edit":
+				a.Name = "重新编辑"
+			default:
+				a.Name = "新分支"
+			}
+		}
+	}
 	a.Status = map[string]string{ledger.Starting: "starting", ledger.Queued: "queued", ledger.Idle: "idle", ledger.Running: "running", ledger.Stopped: "stopped", ledger.Failed: "failed: " + t.Problem}[t.State]
 	if t.State == ledger.Stopped {
 		return a
 	}
 	if t.State == ledger.Idle {
-		var targets []string
-		for _, m := range s.Pending {
+		var targets, owed []string
+		for _, m := range pending {
 			if m.From == t.ID && open(m) {
-				targets = append(targets, label(s.Threads[m.To]))
+				targets = append(targets, label(get(m.To)))
+			} else if m.To == t.ID && m.State == ledger.InContext && m.NeedsReply {
+				owed = append(owed, label(get(m.From)))
 			}
 		}
 		if len(targets) > 0 {
 			a.Status = "waiting for " + strings.Join(targets, ", ")
+		} else if len(owed) > 0 {
+			a.Status = "owes a reply to " + strings.Join(owed, ", ")
 		}
 		if t.Held {
 			a.Status = "interrupted by the user"
 		}
 	}
 	alert := func(title string) { a.Status = title; a.Inbox = append(a.Inbox, Attention{Thread: t.ID, Title: title}) }
-	if s.Threads[t.Root].Paused {
+	if get(t.Root).Paused {
 		a.Status = "paused: automatic wake budget used up"
 		if t.ID == t.Root {
 			alert(a.Status)
@@ -102,9 +131,12 @@ func describe(s ledger.State, t Thread) Summary {
 		q.ID = string(t.ID) + "/" + q.ID
 		q.Title = shorten(q.Title, 160)
 		q.Detail = shorten(q.Detail, 1024)
-		title := "needs approval: " + q.Title
+		title := "waiting for user approval: " + q.Title
 		if q.Kind == core.RequestQuestion {
 			title = "needs an answer: " + q.Title
+			if q.Async {
+				title = a.Status + ", open question: " + q.Title
+			}
 		}
 		a.Status = title
 		a.Inbox = append(a.Inbox, Attention{t.ID, title, &q})
@@ -118,7 +150,7 @@ func (b *Bus) Index() Index {
 }
 func index(s ledger.State) Index {
 	x := Index{Threads: []Summary{}, Inbox: []Attention{}}
-	for _, t := range ordered(s) {
+	for _, t := range ordered(s.Threads) {
 		a := describe(s, t)
 		x.Threads = append(x.Threads, a)
 		x.Inbox = append(x.Inbox, a.Inbox...)
@@ -128,13 +160,25 @@ func index(s ledger.State) Index {
 func (b *Bus) List(from ID) []Summary {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out []Summary
-	for _, t := range ordered(b.state) {
-		if t.ID != from && can(b.state, from, t.ID) {
-			a := describe(b.state, t)
-			a.Inbox = nil
-			out = append(out, a)
+	self, ok := b.state.Threads[from]
+	if !ok {
+		return nil
+	}
+	known := make(map[ID]bool, len(self.Contacts))
+	for _, id := range self.Contacts {
+		known[id] = true
+	}
+	related := make(map[ID]Thread, len(known))
+	for id, t := range b.state.Threads {
+		if id != from && (t.Parent == from && !t.NativeAgent || self.Parent == id || known[id]) {
+			related[id] = t
 		}
+	}
+	var out []Summary
+	for _, t := range ordered(related) {
+		a := describe(b.state, t)
+		a.Inbox = nil
+		out = append(out, a)
 	}
 	return out
 }
@@ -143,13 +187,22 @@ const cycleProblem = "threads are waiting on each other"
 
 func (c *change) checkCycles() {
 	idle := map[ID]bool{}
-	for id, t := range c.Threads {
-		if t.Problem == cycleProblem {
-			t.Problem = ""
-			c.Threads[id] = t
+	// A thread can only participate in a cycle while it is an endpoint
+	// of an assignment. Settled messages are retained until commit, so
+	// this also clears the warning on the event that breaks the cycle.
+	for _, m := range c.Pending {
+		if !m.NeedsReply {
+			continue
 		}
-		if t.State == ledger.Idle && !t.Held && len(t.Requests) == 0 {
-			idle[id] = true
+		for _, id := range []ID{m.From, m.To} {
+			t := c.thread(id)
+			if t.Problem == cycleProblem {
+				t.Problem = ""
+				c.put(t)
+			}
+			if t.State == ledger.Idle && !t.Held && !blocking(t) {
+				idle[id] = true
+			}
 		}
 	}
 	cycles := c.components(idle)
@@ -235,7 +288,7 @@ func (c *change) nudge(key string, members map[ID]bool) {
 		if !m.NeedsReply || m.State != ledger.InContext || !members[m.From] || !members[m.To] {
 			continue
 		}
-		if target == "" || c.Threads[m.From].Depth < c.Threads[target].Depth {
+		if target == "" || c.thread(m.From).Depth < c.thread(target).Depth {
 			target = m.From
 		}
 		if owed[m.To].ID == "" {
@@ -246,11 +299,11 @@ func (c *change) nudge(key string, members map[ID]bool) {
 		if slices.ContainsFunc(c.Pending, func(m Message) bool { return m.ID == n && m.State != ledger.Settled }) {
 			return
 		}
-		t := c.Threads[target]
+		t := c.thread(target)
 		t.Problem = cycleProblem
-		c.Threads[target] = t
+		c.put(t)
 		return
 	}
 	q := owed[target]
-	c.Nudges[key] = c.note(target, fmt.Sprintf("Threads are waiting on each other in a cycle. %s is waiting for your answer to %s. Answer it now with thread_send and reply_to=%s, even if your own work is not finished.", label(c.Threads[q.From]), q.ID, q.ID), "")
+	c.Nudges[key] = c.note(target, fmt.Sprintf("Threads are waiting on each other in a cycle. %s is waiting for your answer to %s. Answer it now with thread_send and reply_to=%s, even if your own work is not finished.", label(c.thread(q.From)), q.ID, q.ID))
 }

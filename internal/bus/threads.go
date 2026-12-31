@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,16 +26,110 @@ func (b *Bus) Lookup(id ID) (Thread, core.Session, error) {
 	return t, nil, nil
 }
 
+// A revision replaces the visible conversation. It must not strand an
+// assignment on the previous version. An ordinary fork is always separate.
+func canRevise(t Thread, pending []Message) bool {
+	if t.NativeAgent || len(t.Requests) > 0 || t.State == ledger.Running || t.State == ledger.Starting ||
+		t.State == ledger.Queued || t.State == ledger.Stopped && t.Parent != "" {
+		return false
+	}
+	return !slices.ContainsFunc(pending, func(m Message) bool {
+		return open(m) && (m.From == t.ID || m.To == t.ID)
+	})
+}
+
+// Fork creates an independent session at a durable conversation boundary.
+// A side chat is discoverable from its source. A revision archives the old
+// version, preserving its messages, native session and unsent draft.
+func (b *Bus) Fork(source ID, seq int64, mode, cmd string) (ID, error) {
+	id := core.NewThreadID()
+	err := b.update(func(c *change) error {
+		src, ok := c.lookup(source)
+		if !ok {
+			return errors.New("unknown thread")
+		}
+		if src.NativeAgent {
+			return errNativeAgent
+		}
+		revision := mode == "edit" || mode == "rollback"
+		if revision && (seq <= 0 || !canRevise(src, c.Pending)) {
+			return errors.New("choose a message or turn after the thread has finished")
+		}
+		var f *ledger.Fork
+		var err error
+		switch mode {
+		case "edit":
+			f, err = b.db.EditAt(src, seq)
+		case "", "branch", "side", "rollback":
+			f, err = b.db.ForkAt(source, seq)
+			if mode == "side" {
+				// A conversation can already have an active first turn.
+				if seq == 0 && errors.Is(err, ledger.ErrNoForkPoint) {
+					f, err = ledger.Beginning(src), nil
+				}
+			} else if mode == "" {
+				mode = "branch"
+			}
+		default:
+			return errors.New("unknown fork mode")
+		}
+		if err != nil {
+			return err
+		}
+		f.Mode = mode
+		if mode == "edit" {
+			f.Edit = seq
+		}
+		t := Thread{ID: id, Root: id, Machine: src.Machine, Fork: f, Contacts: []ID{source},
+			Instance: src.Instance, Harness: src.Harness, Settings: src.Settings, Cwd: src.Cwd,
+			State: ledger.Idle, Created: c.now, Activity: c.now}
+		if mode == "side" {
+			t.SideOf = source
+		}
+		if revision {
+			t.SideOf = src.SideOf
+			if t.SideOf != "" {
+				t.Contacts = append(t.Contacts, t.SideOf)
+			}
+			if src.Parent != "" {
+				t.Parent, t.Root, t.Depth = src.Parent, src.Root, src.Depth
+			}
+			t.Pinned, t.Order = src.Pinned, src.Order
+			// Editing the first message also replaces its generated title.
+			if !src.AutoName || f.Through != 0 {
+				t.Name, t.AutoName = src.Name, src.AutoName
+			}
+			src.Pinned, src.Archived = false, true
+			c.put(src)
+		}
+		c.put(t)
+		c.cmd, c.result = cmd, id
+		return nil
+	})
+	return id, err
+}
+
+func (b *Bus) Promote(id ID, cmd string) error {
+	return b.editThread(id, cmd, func(t *Thread) error {
+		if t.SideOf == "" {
+			return errors.New("choose a side chat")
+		}
+		t.SideOf = ""
+		t.Archived = false
+		return nil
+	})
+}
+
 func (b *Bus) editThread(id ID, cmd string, edit func(*Thread) error) error {
 	return b.update(func(c *change) error {
-		t, ok := c.Threads[id]
+		t, ok := c.lookup(id)
 		if !ok {
 			return errors.New("unknown thread")
 		}
 		if err := edit(&t); err != nil {
 			return err
 		}
-		c.Threads[id] = t
+		c.put(t)
 		c.cmd, c.result = cmd, true
 		return nil
 	})
@@ -57,6 +152,9 @@ type SettingsPatch struct {
 
 func (b *Bus) Configure(id ID, s SettingsPatch, cmd string) error {
 	return b.editThread(id, cmd, func(t *Thread) error {
+		if t.NativeAgent {
+			return errNativeAgent
+		}
 		if s.Model != nil {
 			t.Model = *s.Model
 		}
@@ -75,7 +173,7 @@ func (b *Bus) Rename(id ID, name, cmd string) error {
 		if strings.TrimSpace(name) == "" {
 			return errors.New("name required")
 		}
-		t.Name = shorten(name, 100)
+		t.Name, t.AutoName = shorten(name, 100), false
 		return nil
 	})
 }
@@ -89,13 +187,13 @@ func (b *Bus) Pin(id ID, pinned bool, order int, cmd string) error {
 
 func (b *Bus) Archive(id ID, archived bool, cmd string) error {
 	return b.update(func(c *change) error {
-		if _, ok := c.Threads[id]; !ok {
+		if _, ok := c.lookup(id); !ok {
 			return errors.New("unknown thread")
 		}
 		for key, t := range c.Threads {
 			if key == id || descendant(c.State, key, id) {
 				t.Archived = archived
-				c.Threads[key] = t
+				c.put(t)
 			}
 		}
 		if !archived {
@@ -109,10 +207,10 @@ func (b *Bus) Archive(id ID, archived bool, cmd string) error {
 // New input or a durable event must be visible even below archived parents.
 func (c *change) reveal(id ID) {
 	for id != "" {
-		t := c.Threads[id]
+		t := c.thread(id)
 		if t.Archived {
 			t.Archived = false
-			c.Threads[id] = t
+			c.put(t)
 		}
 		id = t.Parent
 	}
@@ -134,12 +232,12 @@ func (b *Bus) AutoArchive() error {
 			}
 		}
 		for _, m := range c.Pending {
-			keep[c.Threads[m.To].Root] = true
+			keep[c.thread(m.To).Root] = true
 		}
-		for id, t := range c.Threads {
+		for _, t := range c.Threads {
 			if !keep[t.Root] {
 				t.Archived = true
-				c.Threads[id] = t
+				c.put(t)
 			}
 		}
 		return nil

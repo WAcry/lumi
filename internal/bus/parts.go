@@ -14,6 +14,26 @@ import (
 
 const MaxMessage = 256 << 10
 
+// Titles use only the first plain-text line. Keep attachment paths and
+// rendered skill instructions out of the conversation list.
+func messageTitle(m Message, fallback string) string {
+	text := m.Text
+	if len(m.Parts) > 0 {
+		text = ""
+		for _, p := range m.Parts {
+			if p.Kind == core.PartText && strings.TrimSpace(p.Text) != "" {
+				text = p.Text
+				break
+			}
+		}
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	if title := strings.Join(strings.Fields(first), " "); title != "" {
+		return shorten(title, 56)
+	}
+	return fallback
+}
+
 func (b *Bus) message(c *change, from ID, text string, parts []core.Part, kind string) (Message, error) {
 	m := Message{From: from, Text: text, Kind: kind}
 	if parts != nil {
@@ -53,7 +73,7 @@ func (b *Bus) render(c *change, parts []core.Part) (string, error) {
 				continue
 			}
 		case core.PartThread:
-			if _, ok := c.Threads[ID(p.ID)]; !ok {
+			if _, ok := c.lookup(ID(p.ID)); !ok {
 				return "", fmt.Errorf("unknown thread reference %q", p.ID)
 			}
 			text.WriteString(p.ID)

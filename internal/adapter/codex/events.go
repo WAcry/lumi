@@ -24,20 +24,25 @@ type turn struct {
 // A subset of the v2 ThreadItem union. Content, Output and Result have
 // different shapes depending on the item type.
 type item struct {
-	Type, ID, Status, Text    string
-	Phase                     string
-	ClientID, Namespace, Kind string
-	AgentThreadID, AgentPath  string
-	ReceiverThreadIDs         []string
-	Content, Output, Result   json.RawMessage
-	Command, AggregatedOutput string
-	Changes                   []struct{ Path string }
-	Server, Tool, Query, Path string
-	Error                     wireError
+	Type, ID, Status, Text string
+	Phase, Delivery        string
+	Questions              []struct {
+		Title   string
+		Options []string
+	}
+	ClientID, Namespace, Kind      string
+	AgentThreadID, AgentPath       string
+	Prompt, Model, ReasoningEffort string
+	ReceiverThreadIDs              []string
+	Content, Output, Result        json.RawMessage
+	Command, AggregatedOutput      string
+	Changes                        []struct{ Path string }
+	Server, Tool, Query, Path      string
+	Error                          wireError
 }
 
 func (it item) finalAnswer() bool {
-	return it.Type == "agentMessage" && (it.Phase == "" || it.Phase == "final_answer") && strings.TrimSpace(it.Text) != ""
+	return it.Type == "agentMessage" && it.Delivery != "async" && (it.Phase == "" || it.Phase == "final_answer") && strings.TrimSpace(it.Text) != ""
 }
 
 func (it item) delegation() (string, bool) {
@@ -168,16 +173,23 @@ func (i *instance) owner(thread, rootTurn string) *session {
 type childTurn struct {
 	id     string // empty until turn/started, retained after completion
 	active bool
+	agent  core.Agent
+	prompt string
 }
 
 // A spawn can arrive before the first turn, or even after it finished.
 // Only a new native thread needs a startup placeholder.
 func (s *session) observeChild(it item, done bool) {
 	register := func(id string, spawning bool) {
-		if _, known := s.children[id]; id != "" && !known && id != s.NativeID() {
-			s.children[id] = childTurn{active: spawning}
-			s.childChanged()
+		if id == "" || id == s.NativeID() {
+			return
 		}
+		if _, known := s.children[id]; known {
+			return
+		}
+		name := strings.TrimPrefix(it.AgentPath, "/root/")
+		s.children[id] = childTurn{active: spawning, agent: core.Agent{ID: id, Name: name, Model: it.Model, Effort: it.ReasoningEffort}, prompt: it.Prompt}
+		s.childChanged()
 	}
 	switch it.Type {
 	case "subAgentActivity":
@@ -194,26 +206,60 @@ func (s *session) observeChild(it item, done bool) {
 }
 
 func (s *session) childEvent(method string, n notification) {
+	id := n.ThreadID
+	child := s.children[id]
+	agent := child.agent
+	agent.ID = id
 	switch method {
 	case "turn/started":
-		s.children[n.ThreadID] = childTurn{id: n.Turn.ID, active: true}
+		child.id, child.active, child.agent = n.Turn.ID, true, agent
+		s.emit(core.Event{Agent: &agent, Kind: core.EvTurnStarted, TurnID: child.id})
+		if child.prompt != "" {
+			s.emit(core.Event{Agent: &agent, Kind: core.EvInput, TurnID: child.id, Text: child.prompt})
+			child.prompt = ""
+		}
+		s.children[id] = child
 		s.childChanged()
+	case "item/started", "item/completed":
+		it, done := n.Item, method == "item/completed"
+		e := core.Event{Agent: &agent, TurnID: n.TurnID, ItemID: it.ID}
+		if done && it.Type == "agentMessage" {
+			e.Kind, e.Text = core.EvMessage, it.Text
+		} else if e.Tool = it.toolCall(done); e.Tool != nil {
+			e.Kind = core.EvToolStarted
+			if done {
+				e.Kind = core.EvToolCompleted
+			}
+		} else {
+			return
+		}
+		s.emit(e)
 	case "serverRequest/resolved":
 		s.resolved(string(n.RequestID), nil)
 	case "turn/completed":
-		s.endChild(n.ThreadID, n.Turn.ID)
+		outcome := core.OutcomeDone
+		if n.Turn.Status == "interrupted" {
+			outcome = core.OutcomeInterrupted
+		} else if n.Turn.Status == "failed" {
+			outcome = core.OutcomeFailed
+		}
+		s.finishChild(id, n.Turn.ID, outcome, n.Turn.Error.Message)
 	case "thread/closed", "thread/status/changed":
 		if method == "thread/closed" || n.Status.Type == "notLoaded" {
-			s.clearRequests(n.ThreadID)
-			delete(s.children, n.ThreadID)
+			s.endChild(id, "")
+			delete(s.children, id)
 			s.childChanged()
 		} else if n.Status.Type == "systemError" {
-			s.endChild(n.ThreadID, "")
+			s.finishChild(id, "", core.OutcomeFailed, "")
 		}
 	}
 }
 
 func (s *session) endChild(thread, turn string) {
+	s.finishChild(thread, turn, core.OutcomeInterrupted, "")
+}
+
+func (s *session) finishChild(thread, turn string, outcome core.Outcome, problem string) {
 	child := s.children[thread]
 	if turn == "" {
 		s.clearRequests(thread)
@@ -223,6 +269,9 @@ func (s *session) endChild(thread, turn string) {
 			return
 		}
 		child.id = turn
+	}
+	if child.active && child.agent.ID != "" {
+		s.emit(core.Event{Agent: &child.agent, Kind: core.EvTurnCompleted, TurnID: child.id, Outcome: outcome, Error: problem})
 	}
 	child.active = false
 	s.children[thread] = child
@@ -318,6 +367,7 @@ func (s *session) notify(method string, n notification) {
 		}
 		switch n.Turn.Status {
 		case "completed":
+			e.ForkPoint = id
 			e.Outcome = core.OutcomeDone
 		case "interrupted":
 			e.Outcome = core.OutcomeInterrupted
@@ -361,6 +411,10 @@ func (s *session) notify(method string, n notification) {
 			return
 		case done && it.Type == "agentMessage":
 			delete(s.offsets, it.ID)
+			if q := it.asyncQuestion(); q != nil {
+				e.Kind, e.Request = core.EvRequest, q
+				break
+			}
 			e.Kind, e.Text = core.EvMessage, it.Text
 			if _, open := s.finals[n.TurnID]; open && it.finalAnswer() {
 				s.finals[n.TurnID] = it.Text
@@ -463,6 +517,9 @@ func (s *session) interrupted(cause error) {
 	e := core.Event{Kind: core.EvTurnCompleted, TurnID: id, Outcome: core.OutcomeInterrupted, Text: s.finals[id]}
 	s.latestTurn = ""
 	clear(s.finals)
+	for thread := range s.children {
+		s.endChild(thread, "")
+	}
 	clear(s.children)
 	s.background.Store(false)
 	s.failInputs("", cause)

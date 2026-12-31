@@ -14,10 +14,10 @@ const backgroundSilence = 4 * time.Hour
 // The scheduler's single timer wakes for the earliest delivery or unload.
 func (b *Bus) planIdle(c *change, next time.Time) time.Time {
 	for id, l := range b.live {
-		t := c.Threads[id]
+		t := c.thread(id)
 		p := c.progress(l)
 		if !t.Loaded || t.State != ledger.Idle ||
-			len(t.Requests) != 0 || !p.ready || p.active ||
+			blocking(t) || !p.ready || p.active ||
 			p.checking || p.submitting || len(p.recover) != 0 || b.hasDelivery(c, t) {
 			if !p.idleSince.IsZero() {
 				c.edit(l).idleSince = time.Time{}
@@ -41,7 +41,7 @@ func (b *Bus) planIdle(c *change, next time.Time) time.Time {
 			due = since.Add(b.cfg.IdleUnload)
 			if !due.After(c.now) {
 				b.scheduleUnload(c, &t)
-				c.Threads[id] = t
+				c.put(t)
 				c.record(id, core.Event{Kind: core.EvUnloaded})
 				continue
 			}
@@ -59,9 +59,9 @@ func (b *Bus) hasDelivery(c *change, t Thread) bool {
 	}) {
 		return true
 	}
-	// A batch waiting for debounce is runnable. Held input, a wake group
-	// still waiting for replies and exhausted budgets can wait on disk.
+	// A batch waiting for debounce is runnable. Held input and exhausted
+	// budgets can wait on disk.
 	batch, _ := c.batch(t)
 	return len(batch) > 0 &&
-		(c.Pending[batch[0]].From == User || c.Threads[t.Root].Wakes < b.cfg.Budget)
+		(c.Pending[batch[0]].From == User || c.thread(t.Root).Wakes < b.cfg.Budget)
 }

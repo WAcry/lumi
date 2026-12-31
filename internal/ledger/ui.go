@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -53,19 +54,12 @@ func (d *DB) BlobPath(id, path string) (string, error) {
 	return stored, err
 }
 
-// Count every occurrence, including a second use while an earlier turn runs.
-func updateBlobs(tx *sql.Tx, m *Message, added bool) error {
-	for _, p := range m.Parts {
-		if p.Kind != core.PartImage {
-			continue
-		}
-		if added {
-			if _, err := tx.Exec("UPDATE blobs SET refs=refs+1 WHERE path=?", p.Path); err != nil {
-				return err
-			}
-		}
-		if m.State == Settled {
-			if _, err := tx.Exec("UPDATE blobs SET refs=refs-1,expires=? WHERE path=?", m.SettledAt.Add(7*24*time.Hour).Unix(), p.Path); err != nil {
+// Message history is durable. A completed turn, an archive or a fork can
+// still point at the original attachment, including through an edit draft.
+func retainImages(tx *sql.Tx, parts []core.Part) error {
+	for _, p := range parts {
+		if p.Kind == core.PartImage {
+			if _, err := tx.Exec("UPDATE blobs SET expires=NULL WHERE path=?", p.Path); err != nil {
 				return err
 			}
 		}
@@ -74,7 +68,17 @@ func updateBlobs(tx *sql.Tx, m *Message, added bool) error {
 }
 
 func (d *DB) ExpiredBlobs(now time.Time) ([]string, error) {
-	rows, err := d.Query("SELECT path FROM blobs WHERE refs=0 AND expires<=?", now.Unix())
+	// Unsent drafts can be edited or discarded. Only their current images
+	// need protection. Remote new-thread drafts mirror just their IDs here.
+	rows, err := d.Query(`WITH saved(parts) AS (
+		SELECT parts FROM drafts
+		UNION ALL SELECT value->'parts' FROM prefs WHERE key IN ('composer.new','composer.uploads')
+	), images AS MATERIALIZED (
+		SELECT p.value->>'id' AS id, p.value->>'path' AS path
+		FROM saved, json_each(saved.parts) p WHERE p.type='object' AND p.value->>'kind'='image'
+	)
+	SELECT b.path FROM blobs b WHERE b.expires<=?
+	AND NOT EXISTS (SELECT 1 FROM images i WHERE i.id=b.id OR i.path=b.path)`, now.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -96,6 +100,24 @@ func (d *DB) ContextSeq(thread core.ThreadID, message core.MessageID) (int64, er
 		WHERE id=? AND recipient=? AND state IN ('in_context','settled') AND data->>'context_seq'>0`, message, thread).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, errors.New("message has not entered this thread")
+	}
+	return seq, err
+}
+
+// RequestSeq finds the most recent card for a request, even if the answer
+// was recorded many pages after the original question.
+func (d *DB) RequestSeq(thread core.ThreadID, key string) (int64, error) {
+	id, ok := strings.CutPrefix(key, string(thread)+"/")
+	if !ok || id == "" {
+		return 0, errors.New("invalid request for this thread")
+	}
+	var seq int64
+	err := d.QueryRow(`SELECT seq FROM events WHERE topic=? AND data->>'$.request.id'=?
+        AND data->>'kind' IN ('request','request.resolved')
+        AND (data->>'kind'='request' OR data->'resolution' IS NOT NULL)
+        ORDER BY seq DESC LIMIT 1`, "thread/"+string(thread), id).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, errors.New("request not found in this thread")
 	}
 	return seq, err
 }

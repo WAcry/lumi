@@ -104,6 +104,9 @@ func command(spec core.SessionSpec, id string) (*exec.Cmd, error) {
 	if spec.NativeID != "" {
 		args = append(args, "--resume", spec.NativeID)
 	} else {
+		if spec.Fork != nil {
+			args = append(args, "--resume", spec.Fork.Session, "--fork-session", "--resume-session-at", spec.Fork.Point)
+		}
 		args = append(args, "--session-id", id)
 	}
 	if spec.MCPURL != "" {
@@ -138,6 +141,7 @@ type session struct {
 	spec       core.SessionSpec
 	proc       *child.Process
 	projects   string
+	nativePath string
 	id         atomic.Value
 	background atomic.Bool
 	events     chan core.Event
@@ -152,6 +156,9 @@ type session struct {
 	pending                     map[string]*submission
 	requests                    map[string]*approval
 	tools                       map[string]core.ToolCall
+	agents                      map[string]*agentTranscript
+	agentPrompts                map[string]string
+	lastAssistant               string
 	turn, last, streamID        string
 	offset                      int
 	model                       string
@@ -205,7 +212,14 @@ func (s *session) Busy() bool                { return s.background.Load() }
 
 func (s *session) emit(e core.Event) {
 	e.At = time.Now()
-	if e.Kind == core.EvReady || e.Kind == core.EvTurnStarted {
+	if e.Kind == core.EvReady {
+		s.nativePath = ""
+	}
+	if s.nativePath == "" && (e.Kind == core.EvInput || e.Kind == core.EvTurnCompleted || e.Kind == core.EvReady && s.spec.NativeID != "") {
+		s.nativePath, _ = s.transcript()
+		e.NativePath = s.nativePath
+	}
+	if e.Agent == nil && (e.Kind == core.EvReady || e.Kind == core.EvTurnStarted) {
 		v := s.effective
 		e.Settings = &v
 	}

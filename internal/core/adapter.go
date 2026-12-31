@@ -15,6 +15,13 @@ type Adapter interface {
 	Open(ctx context.Context, spec SessionSpec) (Session, error)
 }
 
+// NativeFork pins the source session at the provider's inclusive boundary.
+// Only the first Open of a fork uses it. Later opens resume its own NativeID.
+type NativeFork struct {
+	Session string `json:"session"`
+	Point   string `json:"point"`
+}
+
 // SessionSpec is everything an adapter needs to run one thread's session.
 type SessionSpec struct {
 	Thread   ThreadID
@@ -22,6 +29,7 @@ type SessionSpec struct {
 	Cwd      string
 	Settings Settings
 	NativeID string // "" = new session; otherwise resume it
+	Fork     *NativeFork
 
 	// Env is the full child environment, already built by lumid: the
 	// inherited environment minus session-scoped variables of whatever
@@ -65,7 +73,7 @@ type Session interface {
 	// Interrupt stops the running turn, as a person pressing Esc would.
 	Interrupt(ctx context.Context) error
 
-	// Resolve answers a Request previously sent with EvRequest. Include the
+	// Resolve answers a synchronous Request previously sent with EvRequest. Include the
 	// accepted answer in EvRequestResolved. A withdrawal or native action
 	// with no reported decision leaves Resolution nil.
 	Resolve(ctx context.Context, requestID string, r Resolution) error
@@ -93,7 +101,8 @@ type Input struct {
 	Text string
 	// Parts is set only for one person's message sent from the UI. Adapters
 	// deliver its references natively where the harness supports them.
-	Parts []Part
+	Parts   []Part
+	Answers []Answer // a user response to an asynchronous question
 	// Origin decides how the harness is told who is speaking: OriginUser is
 	// the person's own words; anything else is presented as not coming from
 	// the user.

@@ -1,0 +1,429 @@
+package bus
+
+import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/WAcry/lumi/internal/core"
+	"github.com/WAcry/lumi/internal/ledger"
+)
+
+func (r *rig) page(q Read) string {
+	r.Helper()
+	text, err := r.Read(q)
+	check(r.T, err)
+	return text
+}
+
+func cursor(s string) string {
+	m := regexp.MustCompile(`before="([^"]+)"`).FindStringSubmatch(s)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+func TestReadTurns(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		done(s, "first")
+		long := strings.Repeat("detail 界", 2100)
+		r.send(User, id, long)
+		ack(s, r.input(s))
+		s.Emit(core.Event{Kind: core.EvMessage, Text: "checking"})
+		_, err := r.Send(User, Send{To: id, Message: "midturn", Steer: true}, "")
+		check(r.T, err)
+		ack(s, r.input(s))
+		for i := range 135 {
+			s.Emit(core.Event{Kind: core.EvToolStarted, ItemID: fmt.Sprint(i), Tool: &core.ToolCall{Title: "Shell:\n git status", Output: "hidden"}})
+		}
+		s.Emit(core.Event{Kind: core.EvMessage, Text: "second"})
+		done(s, "second")
+		r.send(User, id, "third")
+		ack(s, r.input(s))
+		s.Emit(core.Event{Kind: core.EvMessage, Text: "partial"})
+		synctest.Wait()
+		q := Read{Thread: id, Limit: 2}
+		got := r.page(q)
+		if !strings.Contains(got, "running") || strings.Contains(got, "first") || !strings.Contains(got, long) ||
+			strings.Count(got, "--- Turn") != 2 || strings.Count(got, "Shell: git status") != 135 || strings.Contains(got, "hidden") ||
+			!strings.Contains(got, "checking\nUser: midturn") || strings.Count(got, "second") != 1 ||
+			strings.Index(got, "second") > strings.Index(got, "third") || !strings.Contains(got, "partial") || cursor(got) == "" {
+			r.Fatalf("incorrect page: %.360s ... %s", got, got[len(got)-min(240, len(got)):])
+		}
+		if r.page(q) != got {
+			r.Fatal("read consumed a shared cursor")
+		}
+		no := false
+		q.IncludeTools = &no
+		if strings.Contains(r.page(q), "Shell:") {
+			r.Fatal("tools were not filtered")
+		}
+		done(s, "final")
+		r.send(User, id, "later")
+		ack(s, r.input(s))
+		q.Before = cursor(got)
+		if old := r.page(q); !strings.Contains(old, "first") || strings.Contains(old, "second") || cursor(old) != "" {
+			r.Fatal(old)
+		}
+		if _, err = r.Read(Read{Thread: id, Before: "invalid"}); err == nil {
+			r.Fatal("invalid cursor")
+		}
+	})
+}
+
+func TestReadClaudeInputAndMedia(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		done(s, "previous result")
+		path := filepath.Join(filepath.Dir(r.path), "native.jsonl")
+		media := filepath.Join(filepath.Dir(r.path), "img.png")
+		s.Emit(core.Event{Kind: core.EvInput, TurnID: "claude", Origin: core.OriginUser, Text: "photo", Parts: []core.Part{{Kind: core.PartImage, Path: media}}, NativePath: path})
+		s.Emit(core.Event{Kind: core.EvTurnStarted, TurnID: "claude"})
+		s.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "p", Kind: core.RequestPermission, Title: "run build"}})
+		synctest.Wait()
+		check(r.T, r.Resolve(r.Context(), string(id)+"/p", core.Resolution{Message: "later"}, nil))
+		done(s, "described")
+		r.restart()
+		got := r.page(Read{Thread: id, Limit: 1})
+		for _, want := range []string{"User: photo", media, "User denied run build later", "described", path} {
+			if !strings.Contains(got, want) {
+				r.Fatal(got)
+			}
+		}
+		if strings.Contains(got, "previous result") || strings.Contains(r.page(Read{Thread: id, Before: cursor(got)}), "photo") {
+			r.Fatal(got)
+		}
+	})
+}
+
+func TestReadNestedForksAcrossPages(t *testing.T) {
+	run(t, func(r *rig) {
+		// Source and child each continue after the pinned fork point.
+		source, root, _ := r.begin(User)
+		done(root, "source-A")
+		_, a, err := r.db.Bounds("thread/" + string(source))
+		check(r.T, err)
+		r.send(User, source, "after A")
+		ack(root, r.input(root))
+		done(root, "source-B")
+		fork, err := r.Fork(source, a, "branch", "")
+		check(r.T, err)
+		r.restart()
+		if inherited := r.page(Read{Thread: fork}); !strings.Contains(inherited, "source-A") || strings.Contains(inherited, "source-B") {
+			r.Fatal(inherited)
+		}
+		r.send(User, fork, "branch request")
+		branch := r.ready(fork)
+		ack(branch, r.input(branch))
+		done(branch, "branch-C")
+		leaf, err := r.Fork(fork, 0, "branch", "")
+		check(r.T, err)
+		r.send(User, fork, "after C")
+		ack(branch, r.input(branch))
+		done(branch, "branch-D")
+		r.send(User, leaf, "leaf request")
+		tip := r.ready(leaf)
+		ack(tip, r.input(tip))
+		done(tip, "leaf-E")
+		r.restart()
+		got := r.page(Read{Thread: leaf})
+		if strings.Count(got, "inherited from") != 2 || !strings.Contains(got, "source-A") || !strings.Contains(got, "branch-C") ||
+			!strings.Contains(got, "leaf-E") || strings.Index(got, "source-A") > strings.Index(got, "branch-C") ||
+			strings.Index(got, "branch-C") > strings.Index(got, "leaf-E") || strings.Contains(got, "source-B") || strings.Contains(got, "branch-D") ||
+			strings.Contains(got, "after ") || cursor(got) != "" {
+			r.Fatal(got)
+		}
+		q := Read{Thread: leaf, Limit: 1}
+		for _, want := range []string{"leaf-E", "branch-C", "source-A"} {
+			got := r.page(q)
+			if !strings.Contains(got, want) || strings.Count(got, "--- Turn") != 1 {
+				r.Fatalf("want %s, got %s", want, got)
+			}
+			q.Before = cursor(got)
+			if q.Before != "" {
+				if !strings.Contains(got, fmt.Sprintf("thread_read(thread=%q, before=%q)", leaf, q.Before)) || len(q.Before) > 42 {
+					r.Fatal("missing continuation", got)
+				}
+				if _, err := r.Read(Read{Thread: source, Before: q.Before}); err == nil {
+					r.Fatal("cursor used for wrong thread")
+				}
+			}
+		}
+		if q.Before != "" {
+			r.Fatal("phantom page")
+		}
+		if _, err := r.Read(Read{Thread: leaf, Before: fmt.Sprintf("%s/%d", leaf, 1000000)}); err == nil {
+			r.Fatal("read past fork")
+		}
+		check(r.T, r.editThread(source, "", func(t *Thread) error {
+			t.Fork = &ledger.Fork{Source: leaf, Through: 1}
+			return nil
+		}))
+		if _, err := r.Read(Read{Thread: leaf}); err == nil {
+			r.Fatal("fork cycle")
+		}
+	})
+}
+
+func TestDelegationIsNotAFork(t *testing.T) {
+	run(t, func(r *rig) {
+		p, parent, _ := r.begin(User)
+		done(parent, "private history")
+		a, _, task := r.begin(p)
+		r.reply(a, p, task, "report")
+		got := r.page(Read{Thread: a})
+		if strings.Contains(got, "private history") || strings.Contains(got, "inherited") || !strings.Contains(got, "To "+string(p)) || !strings.Contains(got, "report") || strings.Contains(got, "thread_send(") {
+			r.Fatal(got)
+		}
+	})
+}
+
+func TestForkIsAnIndependentConversation(t *testing.T) {
+	run(t, func(r *rig) {
+		parent, p, _ := r.begin(User)
+		child, s, _ := r.begin(parent)
+		if _, err := r.Fork(child, 0, "branch", ""); err == nil {
+			r.Fatal("forked incomplete turn")
+		}
+		s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone, ForkPoint: "native-A", Text: "A"})
+		synctest.Wait()
+		_, end, err := r.db.Bounds("thread/" + string(child))
+		check(r.T, err)
+		if _, err := r.Fork(child, end-1, "branch", ""); err == nil {
+			r.Fatal("forked at arbitrary event")
+		}
+		r.send(User, child, "private")
+		ack(s, r.input(s))
+		f, err := r.Fork(child, 0, "branch", "")
+		check(r.T, err)
+		branch, live, err := r.Lookup(f)
+		check(r.T, err)
+		if branch.Parent != "" || branch.Root != f || live != nil || branch.NativeID != "" || branch.Loaded || branch.Depth != 0 || len(branch.Requests) != 0 ||
+			branch.Fork.Source != child || branch.Fork.Through != end || branch.Fork.Native.Session != s.NativeID() || branch.Fork.Native.Point != "native-A" {
+			r.Fatalf("bad fork: %+v", branch)
+		}
+		if list := r.List(f); len(list) != 1 || list[0].ID != child {
+			r.Fatal(list)
+		}
+		if got := r.page(Read{Thread: f}); strings.Contains(got, "private") || strings.Contains(got, "owes a reply") {
+			r.Fatal(got)
+		}
+		done(p, "wait for child")
+		check(r.T, r.Stop(User, parent, "closed", ""))
+		r.send(User, f, "independent")
+		fresh := r.ready(f)
+		ack(fresh, r.input(fresh))
+		done(fresh, "branch result")
+		if got := r.page(Read{Thread: f}); !strings.Contains(got, "branch result") || strings.Contains(got, "closed") {
+			r.Fatal(got)
+		}
+	})
+}
+
+func TestReadBetweenClaudeInputAndTurnStart(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		done(s, "previous")
+		s.Emit(core.Event{Kind: core.EvInput, TurnID: "next", Origin: core.OriginUser, Text: "incoming"})
+		synctest.Wait()
+		got := r.page(Read{Thread: id, Limit: 1})
+		if strings.Contains(got, "previous") || !strings.Contains(got, "incoming") || cursor(got) == "" {
+			r.Fatal(got)
+		}
+		s.Emit(core.Event{Kind: core.EvTurnStarted, TurnID: "next"})
+		done(s, "done")
+		if old := r.page(Read{Thread: id, Before: cursor(got)}); strings.Contains(old, "incoming") || !strings.Contains(old, "previous") {
+			r.Fatal(old)
+		}
+	})
+}
+
+func TestReadLateAnswerOncePerPage(t *testing.T) {
+	for _, byUser := range []bool{false, true} {
+		run(t, func(r *rig) {
+			p, parent, _ := r.begin(User)
+			id, s, _ := r.begin(p)
+			key := ask(s, true)
+			ack(parent, r.input(parent))
+			done(s, "still need your choice")
+			if byUser {
+				check(r.T, r.Resolve(r.Context(), key, core.Resolution{}, []string{"Local", "chosen by user"}))
+			} else {
+				check(r.T, r.Answer(r.Context(), p, key, []string{"Local", "chosen by planner"}))
+			}
+			ack(s, r.input(s))
+			done(s, "done")
+			for _, limit := range []int{1, 2} {
+				got := r.page(Read{Thread: id, Limit: limit})
+				if strings.Count(got, "chosen by") != 1 || strings.Contains(got, "still need") != (limit == 2) {
+					r.Fatal(got)
+				}
+			}
+		})
+	}
+}
+
+func TestSideChatsAndRevisions(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, first := r.begin(User)
+		firstInput, err := r.db.ContextSeq(id, first.Markers[0])
+		check(r.T, err)
+		if _, err := r.Fork(id, firstInput, "edit", ""); err == nil {
+			r.Fatal("edited a running turn")
+		}
+		side, err := r.Fork(id, 0, "side", "")
+		check(r.T, err)
+		if f := r.state.Threads[side].Fork; f.Through != 0 || f.Native.Session != "" || f.Mode != "side" || f.Source != id {
+			r.Fatal(f)
+		}
+		done(s, "first answer")
+		point, err := r.db.ForkAt(id, 0)
+		check(r.T, err)
+		check(r.T, r.Pin(id, true, 7, ""))
+		parts := []core.Part{{Kind: core.PartThread, ID: string(side)}, {Kind: core.PartText, Text: " compare this revision"}}
+		_, err = r.SendUser(UserSend{Send: Send{To: id}, Parts: parts}, "")
+		check(r.T, err)
+		in := r.input(s)
+		ack(s, in)
+		input, err := r.db.ContextSeq(id, in.Markers[0])
+		check(r.T, err)
+		steer, err := r.Send(User, Send{To: id, Steer: true, Message: "later steering"}, "")
+		check(r.T, err)
+		ack(s, r.input(s))
+		steered, err := r.db.ContextSeq(id, steer)
+		check(r.T, err)
+		done(s, "discarded answer")
+		check(r.T, r.db.PutDraft("old-draft", id, ledger.JSON([]core.Part{{Kind: core.PartText, Text: "kept draft"}})))
+		if _, err = r.Fork(id, steered, "edit", ""); err == nil {
+			r.Fatal("steer treated as turn start")
+		}
+		if _, err = r.Fork(id, point.Through, "edit", ""); err == nil {
+			r.Fatal("copied assistant as a draft")
+		}
+		if _, err = r.Fork(id, point.Through, "unknown", ""); err == nil {
+			r.Fatal("accepted unknown mode")
+		}
+		edit, err := r.Fork(id, input, "edit", "edit-once")
+		check(r.T, err)
+		if !r.state.Threads[id].Archived || r.state.Threads[id].Pinned || !r.state.Threads[edit].Pinned || r.state.Threads[edit].Order != 7 {
+			r.Fatal("revision lost pin or archived wrong version")
+		}
+		if got := r.state.Threads[edit].Fork; got.Through != point.Through || got.Native != point.Native {
+			r.Fatal(got)
+		}
+		if r.state.Threads[edit].Loaded || len(r.adapter.Opened) != 0 {
+			r.Fatal("charged a model turn for editing")
+		}
+		check(r.T, r.Promote(side, ""))
+		if r.state.Threads[side].SideOf != "" || r.state.Threads[side].Fork.Mode != "side" || r.Promote(side, "") == nil {
+			r.Fatal("side chat promotion")
+		}
+		r.restart()
+		if got := r.page(Read{Thread: edit}); !strings.Contains(got, "first answer") || strings.Contains(got, "revision") || strings.Contains(got, "later steering") {
+			r.Fatal(got)
+		}
+		draft, err := r.db.Draft(edit)
+		check(r.T, err)
+		if string(draft) != string(ledger.JSON(parts)) {
+			r.Fatal(string(draft))
+		}
+		old, err := r.db.Draft(id)
+		check(r.T, err)
+		if !strings.Contains(string(old), "kept draft") {
+			r.Fatal(string(old))
+		}
+		if !strings.Contains(r.page(Read{Thread: id}), "discarded answer") {
+			r.Fatal("old history lost")
+		}
+		rolled, err := r.Fork(id, point.Through, "rollback", "")
+		check(r.T, err)
+		if f := r.state.Threads[rolled].Fork; f.Native != point.Native || f.Edit != 0 || f.Through != point.Through {
+			r.Fatal(f)
+		}
+		fresh, err := r.Fork(id, firstInput, "edit", "")
+		check(r.T, err)
+		if got := r.page(Read{Thread: fresh}); strings.Contains(got, "hello") || strings.Contains(got, "first answer") {
+			r.Fatal(got)
+		}
+		plain, err := r.db.Draft(fresh)
+		check(r.T, err)
+		if string(plain) != `[{"kind":"text","text":"hello"}]` {
+			r.Fatal(string(plain))
+		}
+		r.send(User, rolled, "first local")
+		next := r.ready(rolled)
+		start := r.input(next)
+		ack(next, start)
+		done(next, "local answer")
+		seq, err := r.db.ContextSeq(rolled, start.Markers[0])
+		check(r.T, err)
+		redo, err := r.Fork(rolled, seq, "edit", "")
+		check(r.T, err)
+		if page := r.page(Read{Thread: redo}); !strings.Contains(page, "first answer") || strings.Contains(page, "local answer") || r.state.Threads[redo].Fork.Native != point.Native {
+			r.Fatal(page)
+		}
+	})
+}
+
+func TestRevisionPreservesRelationships(t *testing.T) {
+	run(t, func(r *rig) {
+		parent, s, _ := r.begin(User)
+		id, child, task := r.begin(parent)
+		done(s, "waiting")
+		done(child, "draft result")
+		for _, owner := range []ID{parent, id} {
+			point, err := r.db.ForkAt(owner, 0)
+			check(r.T, err)
+			if _, err := r.Fork(owner, point.Through, "rollback", ""); err == nil {
+				r.Fatal("archived a thread with a live assignment")
+			}
+			if describe(r.state, r.state.Threads[owner]).CanRevise {
+				r.Fatal("offered revision of a live assignment")
+			}
+		}
+		r.reply(id, parent, task, "report")
+		time.Sleep(debounce)
+		ack(s, r.input(s))
+		done(s, "received")
+		point, err := r.db.ForkAt(id, 0)
+		check(r.T, err)
+		rev, err := r.Fork(id, point.Through, "rollback", "")
+		check(r.T, err)
+		if got := r.state.Threads[rev]; got.Parent != parent || got.Root != parent || got.Depth != 1 || got.Fork.Source != id {
+			r.Fatal(got)
+		}
+		side, err := r.Fork(parent, 0, "side", "")
+		check(r.T, err)
+		r.send(User, side, "side comment")
+		thread := r.ready(side)
+		in := r.input(thread)
+		ack(thread, in)
+		done(thread, "side result")
+		input, err := r.db.ContextSeq(side, in.Markers[0])
+		check(r.T, err)
+		updated, err := r.Fork(side, input, "edit", "")
+		check(r.T, err)
+		check(r.T, r.Stop(User, parent, "", ""))
+		r.restart()
+		if r.state.Threads[rev].State != ledger.Stopped {
+			r.Fatal("revised child no longer stopped with its parent")
+		}
+		got := r.state.Threads[updated]
+		if got.SideOf != parent || got.Fork.Source != side || got.Fork.Through != 0 || got.State != ledger.Idle || got.Root != updated {
+			r.Fatal(got)
+		}
+		if text := r.page(Read{Thread: updated}); !strings.Contains(text, "received") || strings.Contains(text, "side comment") {
+			r.Fatal(text)
+		}
+		check(r.T, r.Promote(updated, ""))
+		if r.state.Threads[updated].SideOf != "" || r.state.Threads[updated].Fork.Source != side {
+			r.Fatal("promotion corrupted the fork point")
+		}
+	})
+}

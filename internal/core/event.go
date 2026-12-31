@@ -31,6 +31,9 @@ const (
 	// message ids it carried.
 	EvInput EventKind = "input"
 
+	// EvSent: a message sent explicitly by this thread to To.
+	EvSent EventKind = "sent"
+
 	// EvTextDelta: streamed assistant text. Transient: never persisted.
 	// Offset is the byte offset of Text within the message ItemID.
 	EvTextDelta EventKind = "text.delta"
@@ -42,15 +45,15 @@ const (
 	EvToolStarted   EventKind = "tool.started"
 	EvToolCompleted EventKind = "tool.completed"
 
-	// EvRequest: the harness needs a person (Request). The turn is paused
-	// until Resolve is called or the request is resolved natively.
+	// EvRequest: the harness asks a question or requests permission.
+	// Only synchronous requests pause the turn.
 	EvRequest EventKind = "request"
 
 	// EvRequestResolved: a request ended (Request.ID), by Resolve or because the harness withdrew it.
 	EvRequestResolved EventKind = "request.resolved"
 
 	// EvTurnCompleted: the turn ended (Outcome). Text is the last assistant
-	// message of the turn, used as the automatic reply to a request.
+	// message of the turn, when provided by the harness.
 	EvTurnCompleted EventKind = "turn.completed"
 
 	// EvUsage: context and quota figures (Usage).
@@ -68,25 +71,40 @@ const (
 	EvExited EventKind = "exited"
 )
 
+// Agent identifies a native subagent within one harness session. Its
+// activity has a readable transcript but no independent input channel.
+type Agent struct {
+	ID, Name, Model, Effort string
+}
+
 // Event is one normalized harness event. Fields not used by a kind are empty.
 // Text deltas and background notices are transient. The bus adds Parts to
 // user input before storage. The protocol truncates oversized events on the wire.
 type Event struct {
+	Agent *Agent `json:"-"` // routes this event to a native transcript
+	// Set on successful turn completions. A provider may change session
+	// ids later, so record the session alongside the inclusive boundary.
+	ForkPoint   string `json:"forkPoint,omitempty"`
+	ForkSession string `json:"forkSession,omitempty"`
 	// Instance-wide updates (account quota, for example) are not
 	// evidence of work in every session sharing an app-server.
+	NativePath   string    `json:"-"` // persisted on the thread, not in its timeline
 	InstanceWide bool      `json:"-"`
 	Kind         EventKind `json:"kind"`
 	At           time.Time `json:"at"`
 	TurnID       string    `json:"turn,omitempty"`
 	ItemID       string    `json:"item,omitempty"`
 
-	State   State       `json:"state,omitempty"`
-	Origin  Origin      `json:"origin,omitempty"`
-	Text    string      `json:"text,omitempty"`
-	Offset  int         `json:"offset,omitempty"`
-	Markers []MessageID `json:"markers,omitempty"`
-	Tool    *ToolCall   `json:"tool,omitempty"`
-	Request *Request    `json:"request,omitempty"`
+	State    State       `json:"state,omitempty"`
+	To       ThreadID    `json:"to,omitempty"`
+	AnswerTo string      `json:"answerTo,omitempty"`
+	Steer    bool        `json:"steer,omitempty"` // input added to an already running turn
+	Origin   Origin      `json:"origin,omitempty"`
+	Text     string      `json:"text,omitempty"`
+	Offset   int         `json:"offset,omitempty"`
+	Markers  []MessageID `json:"markers,omitempty"`
+	Tool     *ToolCall   `json:"tool,omitempty"`
+	Request  *Request    `json:"request,omitempty"`
 	// Resolution is present on EvRequestResolved only for known decisions.
 	Resolution *Resolution `json:"resolution,omitempty"`
 	Outcome    Outcome     `json:"outcome,omitempty"`
@@ -106,6 +124,7 @@ type Delivered struct {
 	ID      MessageID `json:"id"`
 	From    ThreadID  `json:"from"`
 	Kind    string    `json:"kind"`
+	Request string    `json:"request,omitempty"`
 	ReplyTo MessageID `json:"replyTo,omitempty"`
 	Text    string    `json:"text"`
 }
@@ -154,9 +173,12 @@ const (
 	RequestQuestion   RequestKind = "question"   // the model asked the user (AskUserQuestion, request_user_input)
 )
 
-// Request is something only a person can decide. ID is unique within the
-// session and stable across reconnects.
+// Request IDs are unique within the session. Async questions can be
+// answered by a later delivery, even after unloading the session.
 type Request struct {
+	Async      bool       `json:"async,omitempty"`
+	Responders []ThreadID `json:"responders,omitempty"` // threads invited by the bus
+
 	ID        string      `json:"id"`
 	Kind      RequestKind `json:"kind"`
 	Title     string      `json:"title"`
@@ -166,6 +188,7 @@ type Request struct {
 }
 
 type Question struct {
+	Secret  bool     `json:"secret,omitempty"`
 	ID      string   `json:"id"`
 	Header  string   `json:"header,omitempty"`
 	Text    string   `json:"text"`
@@ -182,9 +205,19 @@ type Option struct {
 // Message gives a reason only where the harness supports it. For questions,
 // Answers maps Question.ID to the chosen label or free text.
 type Resolution struct {
+	By          ThreadID `json:"by,omitempty"` // set by the bus, only for a thread's answer
+	Attribution string   `json:"-"`            // human-readable source for native question tools
+
 	Allow   bool              `json:"allow"`
 	Message string            `json:"message,omitempty"`
 	Answers map[string]string `json:"answers,omitempty"`
+}
+
+// Answer preserves a question's native identity across an asynchronous reply.
+type Answer struct {
+	ID       string `json:"questionItemId"`
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
 }
 
 // Usage is what the harness reports about context and quota. Zero values

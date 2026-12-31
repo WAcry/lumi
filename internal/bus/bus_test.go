@@ -10,7 +10,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-	"unicode/utf8"
 
 	"github.com/WAcry/lumi/internal/adapter/fake"
 	"github.com/WAcry/lumi/internal/core"
@@ -50,8 +49,8 @@ func (r *rig) startBus() {
 	check(r.T, err)
 }
 func (r *rig) restart() { r.Close(); check(r.T, r.db.Close()); r.startBus() }
-func (r *rig) create(from ID, wake string) ID {
-	id, err := r.Create(from, Spawn{Task: "hello", Name: "worker", Wake: wake}, "")
+func (r *rig) create(from ID) ID {
+	id, err := r.Create(from, Spawn{Task: "hello", Name: "worker"}, "")
 	check(r.T, err)
 	return id
 }
@@ -102,9 +101,9 @@ func done(s *fake.Session, text string) {
 	s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone, Text: text})
 	synctest.Wait()
 }
-func (r *rig) begin(from ID, wake string) (ID, *fake.Session, core.Input) {
+func (r *rig) begin(from ID) (ID, *fake.Session, core.Input) {
 	r.Helper()
-	id := r.create(from, wake)
+	id := r.create(from)
 	s := r.ready(id)
 	if from != User {
 		time.Sleep(debounce)
@@ -128,7 +127,7 @@ func (r *rig) field(id core.MessageID, column string) string {
 func TestDelivery(t *testing.T) {
 	run(t, func(r *rig) {
 		t := r.T
-		id := r.create(User, "")
+		id := r.create(User)
 		s := r.ready(id)
 		in := r.input(s)
 		if in.Text != "hello" || in.Origin != core.OriginUser || in.Steer || r.field(in.Markers[0], "state") != "delivering" {
@@ -138,18 +137,18 @@ func TestDelivery(t *testing.T) {
 		if r.field(in.Markers[0], "state") != "in_context" {
 			t.Fatal("missing ack")
 		}
-		child := r.create(id, "")
+		child := r.create(id)
 		r.send(child, id, "normal")
 		r.send(User, id, "new user text")
 		r.quiet(s)
-		_, err := r.Send(child, Send{To: id, Message: "urgent", Urgent: true}, "")
+		_, err := r.Send(child, Send{To: id, Message: "steer", Steer: true}, "")
 		check(t, err)
-		urgent := r.input(s)
-		if !urgent.Steer || urgent.Origin != core.OriginAgent || !strings.Contains(urgent.Text, `from-name="worker" harness="fake"`) ||
-			strings.Contains(urgent.Text, "needs-reply") {
-			t.Fatal(urgent)
+		steer := r.input(s)
+		if !steer.Steer || steer.Origin != core.OriginAgent || !strings.Contains(steer.Text, `from-name="worker" harness="fake"`) ||
+			strings.Contains(steer.Text, "needs-reply") {
+			t.Fatal(steer)
 		}
-		ack(s, urgent)
+		ack(s, steer)
 		done(s, "result")
 		next := r.input(s)
 		if next.Text != "new user text" {
@@ -166,23 +165,35 @@ func TestDelivery(t *testing.T) {
 	})
 }
 
-func TestReplyHint(t *testing.T) {
+func TestOneHintPerRequestedReply(t *testing.T) {
 	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		child, _, task := r.begin(p, "")
-		if !strings.Contains(task.Text, `kind="task" needs-reply="true"`) || !strings.HasSuffix(task.Text, "</lumi-message>\n"+replyHint) {
+		p, parent, _ := r.begin(User)
+		id, child, task := r.begin(p)
+		want := fmt.Sprintf(`thread_send(to="%s", reply_to="%s"`, p, task.Markers[0])
+		if !strings.Contains(task.Text, want) || !strings.Contains(task.Text, "without reply_to") {
 			r.Fatal(task.Text)
 		}
 		for _, body := range []string{"one", "two"} {
-			_, err := r.Send(child, Send{To: p, Message: body, NeedsReply: true}, "")
+			_, err := r.Send(id, Send{To: p, Message: body, NeedsReply: true}, "")
 			check(r.T, err)
 		}
-		r.send(child, p, "FYI")
-		done(root, "")
-		in := r.input(root)
-		if strings.Count(in.Text, `needs-reply="true"`) != 2 || strings.Count(in.Text, replyHint) != 1 ||
-			!strings.HasSuffix(in.Text, "kind=\"message\">\nFYI\n</lumi-message>\n"+replyHint) {
+		r.send(id, p, "FYI")
+		done(parent, "")
+		in := r.input(parent)
+		if strings.Count(in.Text, `needs-reply="true"`) != 2 || strings.Count(in.Text, "Reply with thread_send") != 2 ||
+			!strings.HasSuffix(in.Text, "kind=\"message\">\nFYI\n</lumi-message>") {
 			r.Fatal(in.Text)
+		}
+		for _, marker := range in.Markers[:2] {
+			if !strings.Contains(in.Text, fmt.Sprintf(`reply_to="%s"`, marker)) {
+				r.Fatal(in.Text)
+			}
+		}
+		r.send(p, id, "another detail")
+		done(child, "")
+		next := r.input(child)
+		if strings.Contains(next.Text, "reply_to") || strings.Contains(next.Text, "waiting") {
+			r.Fatal(next)
 		}
 	})
 }
@@ -190,8 +201,8 @@ func TestReplyHint(t *testing.T) {
 func TestDebounceAndInterrupt(t *testing.T) {
 	run(t, func(r *rig) {
 		t := r.T
-		id, s, _ := r.begin(User, "")
-		child := r.create(id, "")
+		id, s, _ := r.begin(User)
+		child := r.create(id)
 		done(s, "")
 		for i := range 5 {
 			r.send(child, id, fmt.Sprint(i))
@@ -205,7 +216,7 @@ func TestDebounceAndInterrupt(t *testing.T) {
 		ack(s, in)
 		check(t, r.Interrupt(t.Context(), id, r.state.Threads[id].Turn))
 		synctest.Wait()
-		_, err := r.Send(child, Send{To: id, Message: "held", Urgent: true}, "")
+		_, err := r.Send(child, Send{To: id, Message: "held", Steer: true}, "")
 		check(t, err)
 		time.Sleep(10 * time.Second)
 		r.quiet(s)
@@ -230,45 +241,69 @@ func TestDebounceAndInterrupt(t *testing.T) {
 	})
 }
 
-func TestWakeAllAndExplicitReply(t *testing.T) {
+func (r *rig) reply(from, to ID, task core.Input, text string) core.MessageID {
+	r.Helper()
+	id, err := r.Send(from, Send{To: to, Message: text, ReplyTo: task.Markers[0]}, "")
+	check(r.T, err)
+	return id
+}
+
+func TestRepliesSettleOnlyTheAddressedMessage(t *testing.T) {
 	run(t, func(r *rig) {
-		t := r.T
-		p, root, _ := r.begin(User, "")
-		a, sa, task := r.begin(p, "all")
-		_, sb, _ := r.begin(p, "all")
+		p, root, _ := r.begin(User)
+		a, sa, task := r.begin(p)
 		done(root, "")
-		_, err := r.Send(a, Send{To: p, Message: "explicit", ReplyTo: task.Markers[0]}, "")
-		check(t, err)
-		done(sa, "must not repeat")
-		time.Sleep(3 * time.Second)
-		r.quiet(root)
-		done(sb, "second")
+		q, err := r.Send(p, Send{To: a, Message: "second", NeedsReply: true}, "")
+		check(r.T, err)
+		if _, err = r.Send(a, Send{To: p, ReplyTo: q, Message: "too early"}, ""); err == nil || !strings.Contains(err.Error(), string(task.Markers[0])) {
+			r.Fatal(err)
+		}
+		r.send(a, p, "milestone")
+		if r.field(task.Markers[0], "state") != ledger.InContext {
+			r.Fatal("a progress message settled the task")
+		}
+		done(sa, "private final")
+		next := r.input(sa)
+		ack(sa, next)
+		mid := r.reply(a, p, task, "explicit")
+		r.reply(a, p, task, "supplement")
+		if r.field(task.Markers[0], "outcome") != "replied" || r.field(q, "state") != ledger.InContext {
+			r.Fatal("wrong request settled")
+		}
+		if _, err = r.Send(a, Send{To: a, ReplyTo: task.Markers[0], Message: "misaddressed"}, ""); err == nil {
+			r.Fatal("answered someone else's message")
+		}
 		time.Sleep(debounce)
 		in := r.input(root)
-		if len(in.Markers) != 2 || strings.Contains(in.Text, "must not repeat") || !strings.Contains(in.Text, `kind="reply" reply-to="`+string(task.Markers[0])) ||
-			!strings.Contains(in.Text, "second") || strings.Contains(in.Text, "needs-reply") {
-			t.Fatal(in)
+		if len(in.Markers) != 3 || in.Markers[1] != mid || strings.Contains(in.Text, "private final") ||
+			!strings.Contains(in.Text, "supplement") || !strings.Contains(in.Text, "milestone") {
+			r.Fatal(in)
+		}
+		r.reply(a, p, next, "second answer")
+		done(sa, "")
+		if r.field(q, "outcome") != "replied" {
+			r.Fatal("second request not settled")
 		}
 	})
 }
+
 func TestNestedWaitAndSibling(t *testing.T) {
 	run(t, func(r *rig) {
 		t := r.T
-		p, root, _ := r.begin(User, "")
-		a, sa, task := r.begin(p, "")
-		b, _, _ := r.begin(p, "")
-		grand, sg, _ := r.begin(a, "")
-		if _, err := r.Create(grand, Spawn{Task: "deep"}, ""); err == nil {
-			t.Fatal("exceeded depth")
-		}
+		p, root, _ := r.begin(User)
+		a, sa, task := r.begin(p)
+		b, _, _ := r.begin(p)
+		grand, sg, grandTask := r.begin(a)
 		done(root, "")
 		done(sa, "waiting")
 		if r.field(task.Markers[0], "state") != "in_context" || !strings.Contains(r.List(p)[0].Status, string(grand)) {
 			t.Fatal("replied while waiting")
 		}
+		r.reply(grand, a, grandTask, "grand")
 		done(sg, "grand")
 		time.Sleep(debounce)
 		ack(sa, r.input(sa))
+		r.reply(a, p, task, "last")
 		done(sa, "last")
 		time.Sleep(debounce)
 		in := r.input(root)
@@ -279,7 +314,7 @@ func TestNestedWaitAndSibling(t *testing.T) {
 		got := r.delivered(p, in.Markers[0])
 		want := core.Delivered{ID: in.Markers[0], From: a, Kind: "reply", ReplyTo: task.Markers[0], Text: "last"}
 		if len(got) != 2 || got[0] != want || got[1].ID != in.Markers[1] || got[1].From != lumi ||
-			got[1].Kind != "note" || !strings.HasPrefix(got[1].Text, "Threads you started that are still working: ") {
+			got[1].Kind != "note" || !strings.HasPrefix(got[1].Text, "Other outstanding tasks: ") {
 			t.Fatal(got)
 		}
 	})
@@ -305,11 +340,11 @@ func (r *rig) wakes(id ID) int {
 
 func TestDeliveredOnRecovery(t *testing.T) {
 	run(t, func(r *rig) {
-		p, root, user := r.begin(User, "")
+		p, root, user := r.begin(User)
 		if len(r.delivered(p, user.Markers[0])) != 0 {
 			r.Fatal("user input marked as delivered")
 		}
-		child := r.create(p, "")
+		child := r.create(p)
 		done(root, "")
 		s := r.ready(child)
 		time.Sleep(debounce)
@@ -329,8 +364,8 @@ func TestDeliveredOnRecovery(t *testing.T) {
 func TestFailureAndStop(t *testing.T) {
 	run(t, func(r *rig) {
 		t := r.T
-		p, root, _ := r.begin(User, "")
-		a, sa, task := r.begin(p, "")
+		p, root, _ := r.begin(User)
+		a, sa, task := r.begin(p)
 		done(root, "")
 		sa.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeFailed, Error: "bad"})
 		synctest.Wait()
@@ -339,7 +374,13 @@ func TestFailureAndStop(t *testing.T) {
 		}
 		r.send(User, a, "retry")
 		ack(sa, r.input(sa))
-		_, _, grand := r.begin(a, "")
+		_, _, grand := r.begin(a)
+		failure := r.input(root)
+		if !strings.Contains(failure.Text, "failed before replying") {
+			r.Fatal(failure)
+		}
+		ack(root, failure)
+		done(root, "")
 		if r.Stop(a, p, "", "") == nil {
 			t.Fatal("stopped parent")
 		}
@@ -350,49 +391,53 @@ func TestFailureAndStop(t *testing.T) {
 		}
 	})
 }
-func TestGrants(t *testing.T) {
+func TestListIsFocusedButIDsWorkAcrossTrees(t *testing.T) {
 	run(t, func(r *rig) {
-		t := r.T
-		p, _, _ := r.begin(User, "")
-		a, sa, _ := r.begin(p, "")
-		b, sb, _ := r.begin(p, "")
-		outsider, _, _ := r.begin(User, "")
-		deny := func(from, to ID) {
-			if _, err := r.Send(from, Send{To: to, Message: "no"}, ""); err == nil {
-				t.Fatal("unexpected grant")
-			}
-			if _, err := r.Read(from, to, "status", ""); err == nil {
-				t.Fatal("unexpected read")
-			}
-		}
+		p, _, _ := r.begin(User)
+		a, sa, _ := r.begin(p)
+		b, sb, _ := r.begin(p)
+		other, _, _ := r.begin(User)
 		if len(r.List(a)) != 1 {
-			t.Fatal("sibling leak")
+			r.Fatal("sibling leaked")
 		}
-		r.send(p, a, string(b)+" "+string(outsider))
-		done(sa, "")
-		in := r.input(sa)
-		deny(a, b)
-		ack(sa, in)
-		deny(a, outsider)
-		r.send(a, b, "hello")
+		if _, err := r.Read(Read{Thread: other}); err != nil {
+			r.Fatal(err)
+		}
+		r.send(a, b, "mention "+string(other))
 		done(sb, "")
-		deny(b, a)
+		if len(r.List(b)) != 1 {
+			r.Fatal("contact before delivery")
+		}
 		ack(sb, r.input(sb))
+		if len(r.List(b)) != 2 {
+			r.Fatal("expected parent and sender only", r.List(b))
+		}
 		r.send(b, a, "reply")
-		r.send(User, a, string(outsider))
 		done(sa, "")
 		ack(sa, r.input(sa))
-		r.send(a, outsider, "ok")
+		r.send(User, a, string(other))
+		done(sa, "")
+		ack(sa, r.input(sa))
 		if len(r.List(a)) != 3 {
-			t.Fatal(r.List(a))
+			r.Fatal(r.List(a))
+		}
+		if _, err := r.Send(b, Send{To: "missing", Message: "invalid"}, ""); err == nil {
+			r.Fatal("unknown thread")
+		}
+		if err := r.Stop(b, a, "", ""); err == nil {
+			r.Fatal("sibling was allowed to stop a peer")
+		}
+		r.restart()
+		if len(r.List(a)) != 3 {
+			r.Fatal("lost contacts on restart")
 		}
 	})
 }
 func TestDeadlock(t *testing.T) {
 	run(t, func(r *rig) {
 		t := r.T
-		p, root, _ := r.begin(User, "")
-		a, sa, _ := r.begin(p, "")
+		p, root, _ := r.begin(User)
+		a, sa, _ := r.begin(p)
 		id, err := r.Send(a, Send{To: p, Message: "question", NeedsReply: true}, "")
 		check(t, err)
 		done(root, "")
@@ -417,8 +462,8 @@ func TestRequestAndBudget(t *testing.T) {
 	run(t, func(r *rig) {
 		t := r.T
 		r.cfg.Budget = 1
-		p, root, _ := r.begin(User, "")
-		a, child, _ := r.begin(p, "")
+		p, root, _ := r.begin(User)
+		a, child, task := r.begin(p)
 		root.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{ID: "1", Kind: core.RequestQuestion, Questions: []core.Question{{ID: "place", Text: "where?"}}}})
 		synctest.Wait()
 		key := r.Index().Inbox[0].Request.ID
@@ -427,6 +472,7 @@ func TestRequestAndBudget(t *testing.T) {
 			t.Fatal("resolution")
 		}
 		done(root, "")
+		r.reply(a, p, task, "result")
 		done(child, "result")
 		time.Sleep(debounce)
 		r.quiet(root)
@@ -443,15 +489,15 @@ func TestRequestAndBudget(t *testing.T) {
 func TestQueue(t *testing.T) {
 	run(t, func(r *rig) {
 		t := r.T
-		p, _, _ := r.begin(User, "")
+		p, _, _ := r.begin(User)
 		var first *fake.Session
 		for i := range 5 {
-			_, s, _ := r.begin(p, "")
+			_, s, _ := r.begin(p)
 			if i == 0 {
 				first = s
 			}
 		}
-		id := r.create(p, "")
+		id := r.create(p)
 		if r.List(p)[5].State != ledger.Queued {
 			t.Fatal(r.List(p))
 		}
@@ -470,9 +516,9 @@ func TestRecovery(t *testing.T) {
 		t.Run(fmt.Sprint(found), func(t *testing.T) {
 			run(t, func(r *rig) {
 				t := r.T
-				idle, old, _ := r.begin(User, "")
+				idle, old, _ := r.begin(User)
 				done(old, "")
-				id, s, _ := r.begin(User, "")
+				id, s, _ := r.begin(User)
 				m := r.send(User, id, "retry me")
 				done(s, "")
 				r.input(s)
@@ -513,8 +559,8 @@ func TestRecovery(t *testing.T) {
 func TestRecoveryStartingAndPending(t *testing.T) {
 	run(t, func(r *rig) {
 		t := r.T
-		p, _, _ := r.begin(User, "")
-		a := r.create(p, "")
+		p, _, _ := r.begin(User)
+		a := r.create(p)
 		synctest.Wait()
 		<-r.adapter.Opened
 		r.send(a, p, "unread")
@@ -531,62 +577,14 @@ func TestRecoveryStartingAndPending(t *testing.T) {
 		}
 	})
 }
-func TestRead(t *testing.T) {
-	run(t, func(r *rig) {
-		t := r.T
-		p, _, _ := r.begin(User, "")
-		a, s, _ := r.begin(p, "")
-		s.Emit(core.Event{Kind: core.EvToolStarted, ItemID: "1", Tool: &core.ToolCall{Title: "test", Output: "private tail"}})
-		s.Emit(core.Event{Kind: core.EvMessage, ItemID: "2", Text: "message"})
-		synctest.Wait()
-		read := func(mode, item string) string { v, err := r.Read(p, a, mode, item); check(t, err); return v }
-		if x := read("", ""); !strings.Contains(x, "test") || strings.Contains(x, "private tail") || !strings.Contains(x, "still running") {
-			t.Fatal(x)
-		}
-		if strings.Contains(read("new", ""), "message") || !strings.Contains(read("item", "1"), "private tail") || !strings.Contains(read("last", ""), "message") {
-			t.Fatal("read modes")
-		}
-		const suffix = "\nThe thread is still running."
-		const truncated = "\n[Truncated at 8 KB. Read again for the rest.]"
-		first := strings.Repeat("x", 8192-len(truncated)-len(suffix))
-		long := strings.Repeat("字", 4000)
-		s.Emit(core.Event{Kind: core.EvMessage, Text: first})
-		s.Emit(core.Event{Kind: core.EvMessage, ItemID: "3", Text: long})
-		s.Emit(core.Event{Kind: core.EvMessage, Text: long})
-		s.Emit(core.Event{Kind: core.EvMessage, Text: "after"})
-		synctest.Wait()
-		if x := read("new", ""); x != first+truncated+suffix || len(x) > 8192 {
-			t.Fatal("stopped before item", len(x))
-		}
-		for _, tc := range []struct{ prefix, trailer string }{
-			{"[3] 字", "\n[Item 3 is cut off at 8 KB. Read it in full with mode=item and item=3. Read again for anything after it.]"},
-			{"字", "\n[This message is cut off at 8 KB. Read again for anything after it.]"},
-		} {
-			x := read("new", "")
-			if len(x) > 8192 || len(x) < 8192-2 || !utf8.ValidString(x) ||
-				!strings.HasPrefix(x, tc.prefix) || !strings.HasSuffix(x, tc.trailer+suffix) {
-				t.Fatalf("cut off %q: %d bytes", tc.prefix, len(x))
-			}
-		}
-		if !strings.Contains(read("item", "3"), long) || read("new", "") != "after"+suffix {
-			t.Fatal("lost full item or cursor after truncation")
-		}
-		s.Emit(core.Event{Kind: core.EvMessage, ItemID: strings.Repeat("x", 4096), Text: long})
-		synctest.Wait()
-		if x := read("new", ""); len(x) > 8192 || !strings.HasSuffix(x, cutText+suffix) {
-			t.Fatal("oversized item id", len(x))
-		}
-	})
-}
-
 func TestBurstKeepsStartingSlots(t *testing.T) {
 	run(t, func(r *rig) {
-		p, _, _ := r.begin(User, "")
+		p, _, _ := r.begin(User)
 		for range concurrency - 1 {
-			id := r.create(p, "")
+			id := r.create(p)
 			r.ready(id)
 		}
-		queued := r.create(p, "")
+		queued := r.create(p)
 		synctest.Wait()
 		if len(r.adapter.Opened) != 0 || r.state.Threads[queued].State != ledger.Queued {
 			r.Fatal("newly ready sessions lost their slot before first submit")
@@ -596,17 +594,8 @@ func TestBurstKeepsStartingSlots(t *testing.T) {
 
 func TestPeerCycleUsesOldestRequest(t *testing.T) {
 	run(t, func(r *rig) {
-		a, sa, _ := r.begin(User, "")
-		b, sb, _ := r.begin(User, "")
-		for _, ref := range []struct {
-			from, to ID
-			session  *fake.Session
-		}{{a, b, sa}, {b, a, sb}} {
-			_, err := r.Send(User, Send{To: ref.from, Message: string(ref.to), Urgent: true}, "")
-			check(r.T, err)
-			ack(ref.session, r.input(ref.session))
-		}
-		synctest.Wait()
+		a, sa, _ := r.begin(User)
+		b, sb, _ := r.begin(User)
 		_, err := r.Send(a, Send{To: b, Message: "one", NeedsReply: true}, "")
 		check(r.T, err)
 		time.Sleep(time.Millisecond)
@@ -628,7 +617,7 @@ func TestPeerCycleUsesOldestRequest(t *testing.T) {
 
 func TestSessionDeathAndLookupFailure(t *testing.T) {
 	run(t, func(r *rig) {
-		p, s, _ := r.begin(User, "")
+		p, s, _ := r.begin(User)
 		m := r.send(User, p, "uncertain")
 		done(s, "")
 		r.input(s)
@@ -654,8 +643,8 @@ func TestSessionDeathAndLookupFailure(t *testing.T) {
 
 func TestStopByParentAndRestartSettlement(t *testing.T) {
 	run(t, func(r *rig) {
-		p, root, _ := r.begin(User, "")
-		a, _, task := r.begin(p, "")
+		p, root, _ := r.begin(User)
+		a, _, task := r.begin(p)
 		done(root, "")
 		check(r.T, r.Stop(p, a, "enough", ""))
 		time.Sleep(2 * debounce)
@@ -671,6 +660,33 @@ func TestStopByParentAndRestartSettlement(t *testing.T) {
 		time.Sleep(debounce)
 		if !strings.Contains(r.input(resumed).Text, "was stopped") || r.field(task.Markers[0], "outcome") != "stopped" {
 			r.Fatal("missing recovery notice")
+		}
+	})
+}
+
+func TestDeepDelegationSharesLimitsAndStopsAtTheRightAncestor(t *testing.T) {
+	run(t, func(r *rig) {
+		root, parent, _ := r.begin(User)
+		done(parent, "")
+		ids := []ID{root}
+		for i := 1; i <= 12; i++ {
+			id, s, _ := r.begin(ids[i-1])
+			done(s, "waiting")
+			th := r.state.Threads[id]
+			if th.Root != root || th.Depth != i || th.Permission != core.PermissionAsk {
+				r.Fatal(th)
+			}
+			ids = append(ids, id)
+		}
+		if r.state.Threads[root].Wakes != 12 {
+			r.Fatal("independent wake budget")
+		}
+		check(r.T, r.Stop(ids[4], ids[5], "closed", ""))
+		synctest.Wait()
+		for i, id := range ids {
+			if (r.state.Threads[id].State == ledger.Stopped) != (i >= 5) {
+				r.Fatalf("depth %d: %v", i, r.state.Threads[id])
+			}
 		}
 	})
 }
