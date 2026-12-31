@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { key, type Layout } from './layout'
+import { readingPane, resizeScroll, type Viewport } from './viewport'
 
 export function useViewport(layout: Layout, scroll: number) {
   const strip = useRef<HTMLDivElement>(null)
   const indicator = useRef<HTMLDivElement>(null)
   const previous = useRef<Layout>(undefined)
   const [mounted, setMounted] = useState(new Set<string>())
+  const [current, setCurrent] = useState<number>()
   const visible = useRef(new Set<string>())
   const left = useRef(new Map<string, number>())
 
@@ -23,18 +25,39 @@ export function useViewport(layout: Layout, scroll: number) {
       tiles[focused].scrollIntoView({ inline: 'nearest', block: 'nearest' })
     }
 
+    // The wrapper excludes the shadow padding and drives the CSS column
+    // breakpoints. A browser scroll clamp can fire before ResizeObserver,
+    // so both events must use the same pre-resize snapshot.
+    const frame = box.parentElement!
+    let view: Viewport | undefined
     let timer: number
     function measure() {
+      const width = frame.getBoundingClientRect().width
+      if (!width) return
+      if (!view || view.width !== width) {
+        const origin = tiles[0].getBoundingClientRect().left
+        const columns = tiles.map(tile => {
+          const { left, right } = tile.getBoundingClientRect()
+          return { left: left - origin, right: right - origin }
+        })
+        const next = { width, columns, scroll: box.scrollLeft }
+        if (view) box.scrollLeft = resizeScroll(view, next, focused)
+        view = next
+      }
       const { scrollWidth, scrollLeft, clientWidth } = box
-      bar.hidden = scrollWidth <= clientWidth
+      view.scroll = scrollLeft
+      bar.hidden = scrollWidth <= clientWidth || view.columns.at(-1)!.right <= width + .5
       bar.style.width = clientWidth / scrollWidth * 100 + '%'
       bar.style.left = scrollLeft / scrollWidth * 100 + '%'
+      // Follow the reader without moving keyboard focus during a swipe.
+      const active = view.columns[focused]
+      setCurrent(bar.hidden ? undefined : readingPane(view, focused, (active.right - active.left) / 2))
 
       const now = performance.now()
       const next = new Set<string>()
-      for (const [i, tile] of tiles.entries()) {
+      for (const [i, column] of view.columns.entries()) {
         const id = key(panes[i])
-        if (tile.offsetLeft + tile.offsetWidth > scrollLeft && tile.offsetLeft < scrollLeft + clientWidth) {
+        if (column.right > scrollLeft && column.left < scrollLeft + width) {
           next.add(id)
           left.current.delete(id)
         } else if (visible.current.has(id)) left.current.set(id, now)
@@ -60,17 +83,8 @@ export function useViewport(layout: Layout, scroll: number) {
     const open = new Set(panes.map(key))
     for (const id of left.current.keys()) if (!open.has(id)) left.current.delete(id)
     measure()
-    // Keep a visible selection in view when a sidebar or window resize
-    // changes the number of columns. Respect a reader who scrolled away.
-    let width = box.clientWidth
-    const observer = new ResizeObserver(() => {
-      if (box.clientWidth !== width && visible.current.has(key(panes[focused]))) {
-        tiles[focused].scrollIntoView({ inline: 'nearest', block: 'nearest' })
-      }
-      width = box.clientWidth
-      measure()
-    })
-    observer.observe(box)
+    const observer = new ResizeObserver(measure)
+    observer.observe(frame)
     box.addEventListener('scroll', measure)
     return () => {
       clearTimeout(timer)
@@ -78,5 +92,5 @@ export function useViewport(layout: Layout, scroll: number) {
       box.removeEventListener('scroll', measure)
     }
   }, [layout])
-  return { strip, indicator, mounted }
+  return { strip, indicator, mounted, current }
 }

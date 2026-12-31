@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { ArrowLeftRight, Columns2, Replace, X } from 'lucide-react'
 import { color, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -12,6 +12,7 @@ import { close, focus, key, minWidth, replace, resetWidths, resize, type Address
 import type { useLayout } from './useLayout'
 import { useDrop } from './useDrop'
 import { ResizeHandle } from './ResizeHandle'
+import { StripNavigation } from './StripNavigation'
 import { useViewport } from './useViewport'
 import './strip.css'
 
@@ -54,12 +55,25 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
   useEffect(() => {
     if (created && key(panes[focused]) !== created) setCreated(undefined)
   }, [created, panes, focused])
-  const { strip, indicator, mounted } = useViewport(layout, scroll)
+  const { strip, indicator, mounted, current } = useViewport(layout, scroll)
+  const navigating = useRef(false)
+  useLayoutEffect(() => {
+    if (!navigating.current) return
+    navigating.current = false
+    const pane = strip.current!.children[focused].querySelector<HTMLElement>('.pane')
+    const target = pane?.querySelector<HTMLElement>('.cm-content') ?? pane
+    target?.focus({ preventScroll: true })
+  }, [layout])
   const { hint, handlers } = useDrop(strip, store, setLayout)
   const origin = machines.find(m => m.host === source?.host)
   const tint = source && origin ? color(origin.threads.get(source.thread), origin.status) : 'var(--accent)'
 
   return <div className="strip-wrap">
+    {current !== undefined && current < panes.length && <StripNavigation layout={layout}
+      current={current} machines={machines} choose={i => {
+        navigating.current = true
+        setLayout(state => focus(state, i))
+      }} />}
     {machines.map(index => <OpenSessions key={index.host} store={store} index={index}
       ids={panes.flatMap(p => p.host === index.host && p.thread ? [p.thread] : []).sort().join(' ')} />)}
     <div className="strip" ref={strip} {...handlers} style={{ '--drop': tint } as CSSProperties}

@@ -49,6 +49,65 @@
   background: color-mix(in srgb, var(--ink) 36%, transparent);
   pointer-events: none;
 }
+/* The leading edge of the workspace stays clear of the Windows caption
+   buttons. Leave the rest of the title bar available for window dragging. */
+.strip-nav {
+  position: absolute;
+  z-index: 1;
+  bottom: 100%;
+  left: 0;
+  height: var(--titlebar);
+  display: flex;
+  align-items: center;
+  color: color-mix(in srgb, var(--ink) 72%, transparent);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.frame[data-collapsed=true] .strip-nav { left: 44px; }
+.frame[data-mac=true][data-collapsed=true] .strip-nav { left: 114px; }
+.frame[data-mac=true][data-collapsed=false] .strip-wrap:has(.strip-nav) { margin-top: calc(var(--titlebar) - 6px); }
+.strip-nav > button { app-region: no-drag; height: 24px; min-width: 26px; transition: background-color var(--t-hover); }
+.strip-nav > .strip-counter { anchor-name: --pane-counter; min-width: 46px; padding: 0 5px; gap: 4px; }
+.strip-counter[aria-expanded=true] { background: var(--hover); }
+.strip-counter b { font-weight: 600; color: var(--ink); }
+.strip-menu {
+  --menu-width: min(280px, 100vw - 16px);
+  position: fixed;
+  position-anchor: --pane-counter;
+  inset: calc(var(--titlebar) + 5px) auto auto;
+  left: clamp(8px, calc(anchor(left, 34px) - 26px), 100vw - var(--menu-width) - 8px);
+  margin: 0;
+  width: var(--menu-width);
+  max-height: min(360px, 100dvh - var(--titlebar) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: none;
+  border-radius: var(--r-card);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--modal-shadow);
+  font-size: 13px;
+}
+.strip-menu:popover-open { animation: pop 140ms var(--ease); transform-origin: top left; }
+.strip-menu button {
+  width: 100%;
+  height: var(--row);
+  padding: 0 9px;
+  gap: 8px;
+  border-radius: var(--r-row);
+  text-align: left;
+  outline-offset: -2px;
+}
+.strip-menu button[aria-checked=true] { background: var(--hover); font-weight: 500; }
+.strip-menu button > span { min-width: 2ch; text-align: right; font-size: 12px; color: var(--muted); }
+.strip-menu bdi, .strip-menu small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.strip-menu bdi { flex: 1; }
+.strip-menu small { max-width: 30%; color: var(--muted); }
+.strip-menu svg { color: var(--accent); }
+@media (max-width: 1160px) {
+  .frame:has(.strip-nav) .zoom-hint { top: calc(var(--titlebar) + 20px); }
+}
 :is(.gap, .resize)::after {
   content: "";
   position: absolute;
