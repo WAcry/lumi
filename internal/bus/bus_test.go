@@ -144,7 +144,7 @@ func TestDelivery(t *testing.T) {
 		_, err := r.Send(child, Send{To: id, Message: "steer", Steer: true}, "")
 		check(t, err)
 		steer := r.input(s)
-		if !steer.Steer || steer.Origin != core.OriginAgent || !strings.Contains(steer.Text, `from-name="worker" harness="fake"`) ||
+		if !steer.Steer || steer.Origin != core.OriginAgent || !strings.Contains(steer.Text, fmt.Sprintf(`from="%s" kind="message"`, child)) || strings.Contains(steer.Text, "worker") ||
 			strings.Contains(steer.Text, "needs-reply") {
 			t.Fatal(steer)
 		}
@@ -170,7 +170,7 @@ func TestOneHintPerRequestedReply(t *testing.T) {
 		p, parent, _ := r.begin(User)
 		id, child, task := r.begin(p)
 		want := fmt.Sprintf(`thread_send(to="%s", reply_to="%s"`, p, task.Markers[0])
-		if !strings.Contains(task.Text, want) || !strings.Contains(task.Text, "without reply_to") {
+		if !strings.Contains(task.Text, "Your parent thread "+string(p)+" created you") || !strings.Contains(task.Text, want) || !strings.Contains(task.Text, "without reply_to") {
 			r.Fatal(task.Text)
 		}
 		for _, body := range []string{"one", "two"} {
@@ -192,7 +192,7 @@ func TestOneHintPerRequestedReply(t *testing.T) {
 		r.send(p, id, "another detail")
 		done(child, "")
 		next := r.input(child)
-		if strings.Contains(next.Text, "reply_to") || strings.Contains(next.Text, "waiting") {
+		if strings.Contains(next.Text, "parent") || strings.Contains(next.Text, "reply_to") || strings.Contains(next.Text, "waiting") {
 			r.Fatal(next)
 		}
 	})
@@ -542,9 +542,13 @@ func TestRecovery(t *testing.T) {
 					done(resumed, "")
 				}
 				time.Sleep(debounce)
-				note := r.input(resumed)
-				if !strings.Contains(note.Text, "Lumi restarted") || len(note.Markers) != 1 {
-					t.Fatal(note)
+				if found {
+					note := r.input(resumed)
+					if !strings.Contains(note.Text, "Lumi restarted") || len(note.Markers) != 1 {
+						t.Fatal(note)
+					}
+				} else {
+					r.quiet(resumed)
 				}
 				if r.state.Threads[idle].Loaded || len(r.adapter.Opened) != 0 {
 					t.Fatal("opened idle session")
@@ -571,7 +575,12 @@ func TestRecoveryStartingAndPending(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(debounce)
 		for _, session := range []*fake.Session{root, child} {
-			if in := r.input(session); len(in.Markers) != 2 || !strings.Contains(in.Text, "Lumi restarted") {
+			in := r.input(session)
+			if session.Spec.Thread == p {
+				if len(in.Markers) != 2 || !strings.Contains(in.Text, "Lumi restarted") {
+					t.Fatal(in)
+				}
+			} else if len(in.Markers) != 1 || strings.Contains(in.Text, "Lumi restarted") {
 				t.Fatal(in)
 			}
 		}

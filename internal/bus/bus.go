@@ -78,14 +78,18 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 		for id, t := range c.Threads {
 			clearSession(&t)
 			switch t.State {
-			case ledger.Running, ledger.Starting:
+			case ledger.Starting:
+				// The session never accepted work. Its queued messages will
+				// start it as usual, without a second recovery turn.
+				t.State = ledger.Idle
+			case ledger.Running:
 				if t.NativeAgent {
 					c.interruptAgent(id)
 					continue
 				}
 				t.State = ledger.Idle
 				c.record(id, core.Event{Kind: core.EvNotice, Text: "Interrupted by a lumid restart"})
-				c.note(id, "Lumi restarted and interrupted your last turn. Continue where you left off.")
+				c.store(Message{From: lumi, To: id, Kind: "resume", Text: "Lumi restarted and interrupted your last turn. Continue where you left off."})
 			}
 			c.put(t)
 		}
@@ -474,6 +478,13 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 			}
 			if t.Name == "" {
 				t.Name, t.AutoName = messageTitle(m, t.Harness.DisplayName()), true
+			}
+			if t.CatchUp {
+				m.SideContext, err = b.sideContext(t.Fork)
+				if err != nil {
+					return err
+				}
+				t.CatchUp = false
 			}
 			c.userInput(&t)
 			c.put(t)

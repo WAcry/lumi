@@ -24,6 +24,9 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			if !l.idleSince.IsZero() {
 				l.idleSince = l.lastEvent
 			}
+			if e.Kind == core.EvTextDelta && e.Agent == nil {
+				l.partial.append(e)
+			}
 			if delta && b.cfg.Delta != nil {
 				b.cfg.Delta(id, e)
 			}
@@ -106,6 +109,10 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 				}
 				c.after = append(c.after, func() { delete(l.resolving, e.Request.ID) })
 			}
+		case core.EvMessage:
+			if e.ItemID == l.partial.item {
+				l.partial = partialAnswer{}
+			}
 		case core.EvInput:
 			for i, m := range c.Pending {
 				if m.To == id && m.State == ledger.Delivering && slices.Contains(e.Markers, m.ID) {
@@ -116,6 +123,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 				t.Held = false
 			}
 		case core.EvTurnCompleted:
+			l.partial = partialAnswer{}
 			t.State = ledger.Idle
 			p.active, p.turnID = false, ""
 			p.nativeBusy = false

@@ -80,6 +80,9 @@ func (b *Bus) Fork(source ID, seq int64, mode, cmd string) (ID, error) {
 			State: ledger.Idle, Created: c.now, Activity: c.now}
 		if mode == "side" {
 			t.SideOf = source
+			t.CatchUp = seq == 0
+		} else if mode == "branch" && src.Name != "" {
+			t.Name = shorten(src.Name, 97) + "的分叉"
 		}
 		if revision {
 			t.SideOf = src.SideOf

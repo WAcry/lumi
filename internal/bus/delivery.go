@@ -25,6 +25,7 @@ type live struct {
 	cancel    context.CancelFunc
 	session   core.Session
 	resolving map[string]bool
+	partial   partialAnswer
 	progress
 }
 
@@ -254,7 +255,7 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 	return batch, due
 }
 
-const taskHint = `Your final response stays here. Deliver your result with thread_send(to="%s", reply_to="%s", message=…). Send earlier messages without reply_to only for major milestones, blockers, questions or findings that change the plan.`
+const taskHint = `Your parent thread %[1]s created you for this task. Your final response stays here. Deliver your result with thread_send(to="%[1]s", reply_to="%[2]s", message=…). Send earlier messages without reply_to only for major milestones, blockers, questions or findings that change the plan.`
 
 func (c *change) input(t Thread, batch []int) core.Input {
 	in := core.Input{Steer: t.State == ledger.Running, Origin: core.OriginLumi, Settings: t.Settings}
@@ -283,17 +284,25 @@ func (c *change) input(t Thread, batch []int) core.Input {
 		m.DeliveringAt = c.now
 		in.Markers = append(in.Markers, m.ID)
 		if m.From == User {
+			// A replayed or newly queued user question already resumes this
+			// session. Do not wake the model again once it has answered.
+			for j, pending := range c.Pending {
+				if pending.To == t.ID && pending.Kind == "resume" && pending.State == ledger.Stored {
+					c.settle(j, "superseded")
+				}
+			}
 			in.Origin = core.OriginUser
 			in.Text = m.Text
 			in.Parts = slices.Clone(m.Parts)
 			in.Answers = slices.Clone(m.Answers)
+			if m.SideContext != "" {
+				attachSideContext(&in, m.SideContext)
+			}
 			return in
 		}
 		attrs := fmt.Sprintf(`id="%s" from="%s"`, m.ID, m.From)
 		if m.From != lumi {
 			in.Origin = core.OriginAgent
-			p := c.thread(m.From)
-			attrs += fmt.Sprintf(` from-name="%s" harness="%s" model="%s"`, html.EscapeString(p.Name), p.Harness, html.EscapeString(model(p)))
 		}
 		attrs += fmt.Sprintf(` kind="%s"`, m.Kind)
 		if m.ReplyTo != "" {

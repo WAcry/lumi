@@ -45,6 +45,7 @@ type Thread struct {
 	Parent        core.ThreadID   `json:"parent,omitempty"`  // delegation and cancellation
 	SideOf        core.ThreadID   `json:"side_of,omitempty"` // current home in the UI, independent of history
 	NativeAgent   bool            `json:"native_agent,omitempty"`
+	CatchUp       bool            `json:"catch_up,omitempty"` // gather activity at the first side-chat submission
 	ActiveAgents  int             `json:"active_agents,omitempty"`
 	CanFork       bool            `json:"can_fork,omitempty"`
 	Fork          *Fork           `json:"fork,omitempty"`
@@ -81,6 +82,7 @@ type Message struct {
 	To           core.ThreadID  `json:"recipient"`
 	Text         string         `json:"body"`
 	Parts        []core.Part    `json:"parts,omitempty"`
+	SideContext  string         `json:"side_context,omitempty"` // frozen at enqueue, never part of the user-visible text
 	ContextSeq   int64          `json:"context_seq,omitempty"`
 	Kind         string         `json:"kind"`
 	NeedsReply   bool           `json:"needs_reply"`
