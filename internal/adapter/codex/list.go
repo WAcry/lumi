@@ -46,10 +46,30 @@ func (c configuration) permission() core.Permission {
 	// The native combination is displayed as unrestricted access. This
 	// discovery result never grants approvals: only an explicit Lumi
 	// selection configures the granular Full preset for a session.
-	if sandbox == ":danger-full-access" && string(c.Approval) == `"never"` {
+	if (sandbox == ":danger-full-access" || sandbox == "dangerFullAccess") && string(c.Approval) == `"never"` {
 		return core.PermissionFull
 	}
 	return permission(sandbox, c.Approval, c.Reviewer)
+}
+
+// config/read leaves implicit settings null on a fresh install. Resolve
+// them with the same isolated, turn-free probe used for a settings reset.
+func (p *process) resolveImplicit(ctx context.Context, cwd string, cfg *configuration) error {
+	if (cfg.Profile != "" || cfg.Sandbox != "") && len(cfg.Approval) > 0 && string(cfg.Approval) != "null" {
+		return nil
+	}
+	d, err := p.probeDefaults(ctx, cwd, cfg.Model)
+	if err != nil {
+		return err
+	}
+	var sandbox struct{ Type string }
+	if err := json.Unmarshal(d.Sandbox, &sandbox); err != nil {
+		return err
+	}
+	cfg.Profile, cfg.Sandbox = d.ActivePermissionProfile.ID, sandbox.Type
+	cfg.Approval, cfg.Reviewer = d.ApprovalPolicy, d.ApprovalsReviewer
+	cfg.Model, cfg.Effort = cmp.Or(cfg.Model, d.Model), cmp.Or(cfg.Effort, d.ReasoningEffort)
+	return nil
 }
 
 func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, error) {
@@ -101,8 +121,12 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 			}
 		}
 		if want(core.CapPermission) {
+			if err := i.proc.resolveImplicit(ctx, q.Cwd, &cfg); err != nil {
+				return err
+			}
+			selected := cfg.permission()
 			for _, p := range presets {
-				out.Items = append(out.Items, core.Capability{Kind: core.CapPermission, Name: string(p.name), Default: p.name == cfg.permission()})
+				out.Items = append(out.Items, core.Capability{Kind: core.CapPermission, Name: string(p.name), Default: p.name == selected})
 			}
 		}
 		if want(core.CapModel) {

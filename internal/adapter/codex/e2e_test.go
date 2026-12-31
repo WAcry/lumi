@@ -809,6 +809,38 @@ func TestCLIRecovery(t *testing.T) {
 	checkContains(t, ctx, resumed, x)
 }
 
+func TestCLIImplicitPermissionCatalog(t *testing.T) {
+	spec, connections := responsesServer(t, func(int, string) object {
+		t.Error("catalog lookup submitted a prompt")
+		return nil
+	})
+	path := filepath.Join(spec.Instance.ConfigDir, "config.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := strings.NewReplacer(`sandbox_mode = "read-only"`, "", `approval_policy = "on-request"`, "", `approvals_reviewer = "user"`, "").Replace(string(data))
+	if err = os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	caps, err := New().(core.Lister).List(t.Context(), core.ListQuery{Instance: spec.Instance, Cwd: spec.Cwd, Env: spec.Env,
+		Kinds: []core.CapabilityKind{core.CapModel, core.CapPermission}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var permission, model string
+	for _, c := range caps.Items {
+		if c.Default && c.Kind == core.CapPermission {
+			permission = c.Name
+		} else if c.Default && c.Kind == core.CapModel {
+			model = c.Name
+		}
+	}
+	if permission != "ask" || model == "" || connections.Load() != 0 {
+		t.Fatalf("fresh untrusted workspace: permission=%q model=%q MCP connections=%d", permission, model, connections.Load())
+	}
+}
+
 func TestCLIDefaultsProbe(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

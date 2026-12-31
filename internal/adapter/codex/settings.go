@@ -82,7 +82,7 @@ func (s *session) overrides(ctx context.Context, params object, next core.Settin
 			model = cmp.Or(model, actual.Model)
 		}
 		var err error
-		defaults, err = s.probeDefaults(ctx, model)
+		defaults, err = s.instance.proc.probeDefaults(ctx, s.spec.Cwd, model)
 		if err != nil {
 			return actual, err
 		}
@@ -158,17 +158,16 @@ type threadDefaults struct {
 
 // Let Codex resolve project and runtime defaults without starting a turn,
 // opening MCP connections or saving a rollout.
-func (s *session) probeDefaults(ctx context.Context, model string) (threadDefaults, error) {
+func (p *process) probeDefaults(ctx context.Context, cwd, model string) (threadDefaults, error) {
 	probe := object{"ephemeral": true, "environments": []string{}, "isolatedDynamicTools": true,
 		"baseInstructions": "", "developerInstructions": "", "config": object{"thread_unload_delay_secs": 0}}
-	if s.spec.Cwd != "" {
-		probe["cwd"] = s.spec.Cwd
+	if cwd != "" {
+		probe["cwd"] = cwd
 	}
 	if model != "" {
 		probe["model"] = model
 	}
 	var r threadDefaults
-	p := s.instance.proc
 	if err := p.call(ctx, "thread/start", probe, &r); err != nil {
 		return r, err
 	}
