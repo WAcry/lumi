@@ -252,8 +252,17 @@ func TestManualArchiveAndUndoAreLocal(t *testing.T) {
 				r.Fatal("changed child reminder", got)
 			}
 		}
-		version := r.summary(root).ReminderVersion
+		prior := r.summary(root)
+		version := prior.ReminderVersion
 		check(r.T, r.Archive(root, true, &version, ""))
+		when := r.summary(root).ArchivedAt
+		if got := r.summary(root); when.IsZero() || got.Activity != prior.Activity || got.Turn != prior.Turn {
+			r.Fatal("archive changed session activity", got)
+		}
+		check(r.T, r.Archive(root, true, nil, ""))
+		if r.summary(root).ArchivedAt != when {
+			r.Fatal("repeated archive moved a thread")
+		}
 		if got := r.summary(root); !got.Archived || got.SnoozedUntil != "" || got.ReminderVersion != version+1 {
 			r.Fatal(got)
 		}
@@ -264,6 +273,9 @@ func TestManualArchiveAndUndoAreLocal(t *testing.T) {
 		r.snooze(root, "")
 		version++
 		check(r.T, r.Archive(root, false, &version, ""))
+		if !r.summary(root).ArchivedAt.IsZero() {
+			r.Fatal("restore kept the old archive date")
+		}
 		childrenUnchanged()
 		if got := r.summary(root); got.Archived || got.ReminderVersion != version+1 {
 			r.Fatal(got)

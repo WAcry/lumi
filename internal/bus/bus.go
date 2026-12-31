@@ -214,6 +214,14 @@ func (c *change) put(t Thread) { c.writes[t.ID] = t }
 // Compare the final state once per commit. Progress may reassert an
 // existing pause or rebuild the same warning while a menu is open.
 func (c *change) updateReminder(t *Thread, before Thread) {
+	// Archiving is local organization. Keep the original activity and
+	// provider session intact, but put a newly archived thread first.
+	if t.Archived != before.Archived {
+		t.ArchivedAt = time.Time{}
+		if t.Archived {
+			t.ArchivedAt = c.now
+		}
+	}
 	failed := t.State == ledger.Failed && before.State != ledger.Failed
 	if failed && t.NativeAgent && t.Problem == "" && before.SnoozedUntil != "" {
 		// Native transcripts have no separate failure alert. Make the

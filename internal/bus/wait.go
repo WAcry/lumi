@@ -41,6 +41,7 @@ type Summary struct {
 	Pinned      bool          `json:"pinned"`
 	Order       int           `json:"order"`
 	Archived    bool          `json:"archived"`
+	ArchivedAt  time.Time     `json:"archivedAt,omitzero"`
 	State       string        `json:"state"`
 	Turn        int           `json:"turn"`
 	Loaded      bool          `json:"loaded"`
@@ -133,7 +134,7 @@ func summary(t Thread, work threadWork, get func(ID) Thread) Summary {
 	a := Summary{ID: t.ID, Parent: t.Parent, SideOf: t.SideOf, NativeAgent: t.NativeAgent,
 		SnoozedUntil: t.SnoozedUntil, ReminderVersion: t.ReminderVersion,
 		CanFork: t.CanFork, CanRevise: canRevise(t, work), Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
-		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived}
+		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived, ArchivedAt: t.ArchivedAt}
 	if m := work.first; m != nil {
 		a.Queue = &QueuePreview{ID: m.ID, Count: work.queued, Text: shorten(strings.TrimSpace(m.Text), 100),
 			Steering: m.Steer && m.TargetTurn == t.Turn}
