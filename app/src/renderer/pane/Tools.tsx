@@ -23,7 +23,7 @@ export function Diff({ code, change, cwd }: { code: string, change?: FileChange,
       {(added > 0 || removed > 0) && <><b>+{added}</b><b>−{removed}</b></>}
     </button>
     {open && <>
-      {code && <Output text={code} diff />}
+      {code && <Output text={code} diff truncated={change?.truncated} />}
       {change?.truncated ? <small>改动较大，预览已截短</small>
         : !code && <small>{change?.moveTo ? '文件已移动' : '操作已完成，未返回差异内容'}</small>}
     </>}
@@ -72,6 +72,7 @@ function Call({ tool, cwd }: { tool: Tool, cwd?: string }) {
     <Diff key={i} change={file} code={file.diff ?? ''} cwd={cwd} />)}
     {tool.truncated && <small>部分文件改动未显示</small>}</>
   const running = !tool.status
+  const partialCommand = tool.commandTruncated || tool.truncated
   const title = tool.command ? commandPreview(tool.command) : tool.title || tool.name
   const canExpand = !!(tool.output || tool.command || tool.title)
   return <div className="tool">
@@ -84,8 +85,12 @@ function Call({ tool, cwd }: { tool: Tool, cwd?: string }) {
       {tool.status === 'unknown' && <small>未收到结果</small>}
     </button>
     {open && <div className="tool-details">
-      {tool.command && <div className="tool-command"><code>{tool.command}</code><CopyButton label="复制命令" text={tool.command} /></div>}
-      {tool.output ? <Output text={tool.output} tail={tool.outputTail} omitted={tool.omitted} />
+      {tool.command && <div className="tool-command">
+        <code>{tool.command}</code>
+        {!partialCommand && <CopyButton label="复制命令" text={tool.command} />}
+      </div>}
+      {tool.commandTruncated && <small>命令过长，已截短</small>}
+      {tool.output ? <Output text={tool.output} tail={tool.outputTail} omitted={tool.omitted} truncated={tool.truncated} />
         : <small>{running ? '运行中…' : tool.status === 'denied' ? '未执行' : tool.status === 'error' ? '执行失败'
           : tool.status === 'unknown' ? '未收到结果' : tool.exitCode != null ? '已完成 · 退出码 ' + tool.exitCode : '已完成'}</small>}
       {tool.truncated && <small>内容过长，已截短</small>}

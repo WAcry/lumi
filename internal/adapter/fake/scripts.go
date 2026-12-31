@@ -42,6 +42,8 @@ func (s *Session) script(ctx context.Context, prompt string) bool {
 	case "script:inspect":
 		s.Emit(usage)
 		s.Emit(core.Event{Kind: core.EvReasoning, ItemID: "plan", Text: "验证订单门槛与运费的关系。\n\n" + strings.Repeat("核对临界金额。\n\n", 48)})
+		long := core.ToolCall{Name: "commandExecution", Title: "Shell: echo", Command: "echo " + strings.Repeat("界", 7000), Status: "ok"}
+		s.Emit(core.Event{Kind: core.EvToolCompleted, ItemID: "long", Tool: long.Preview()})
 		cmd := `"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command "Get-Content shipping.ts"`
 		tool := core.ToolCall{Name: "commandExecution", Title: "Shell: " + cmd, Command: cmd, Output: "first\n" + strings.Repeat("log data\n", 5000) + "最后一行", Status: "ok"}
 		s.Emit(core.Event{Kind: core.EvToolCompleted, ItemID: "log", Tool: tool.Preview()})

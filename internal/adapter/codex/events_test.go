@@ -675,7 +675,14 @@ func TestPatchKindsAndCommandPreview(t *testing.T) {
 		t.Fatal(c)
 	}
 	out := "error: " + strings.Repeat("界", 18000) + "done"
-	tool := item{Type: "commandExecution", AggregatedOutput: out}.toolCall(true)
+	tool := item{Type: "commandExecution", Command: strings.Repeat("界", 7000), AggregatedOutput: out}.toolCall(true)
+	if !tool.CommandTruncated || !utf8.ValidString(tool.Command) || !strings.HasSuffix(tool.Command, "…") {
+		t.Fatal("partial command was not marked or split unicode")
+	}
+	short := item{Type: "commandExecution", Command: "echo …"}.toolCall(true)
+	if short.CommandTruncated {
+		t.Fatal("a literal ellipsis is not a truncation marker")
+	}
 	if !strings.HasPrefix(tool.Output, "error: ") || !strings.HasSuffix(tool.OutputTail, "done") || tool.Omitted+len(tool.Output)+len(tool.OutputTail) != len(out) || tool.Omitted == 0 || !utf8.ValidString(tool.Output+tool.OutputTail) {
 		t.Fatal("lost either end or split unicode")
 	}

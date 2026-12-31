@@ -184,6 +184,7 @@
 .diff .tool-head span { direction: rtl; text-align: left; }
 .tool .tool-head b { font-weight: 500; font-size: 12px; }
 .tool-details { margin-left: 16px; }
+.tool-details > small { display: block; }
 .tool-command { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; color: var(--ink); }
 .tool-command code { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
 .tool-output { position: relative; margin: 4px 0; }

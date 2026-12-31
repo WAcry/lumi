@@ -41,7 +41,9 @@ function Patch({ lines, page, folded }: { lines: Line[], page: number, folded?: 
 
 // Keep both the beginning and end visible. For command logs the exception
 // and the process exit message are often at opposite ends.
-export function Output({ text, tail, omitted, diff }: { text: string, tail?: string, omitted?: number, diff?: boolean }) {
+export function Output({ text, tail, omitted, diff, truncated }: {
+  text: string, tail?: string, omitted?: number, diff?: boolean, truncated?: boolean
+}) {
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState(0)
   const gap = omitted ? '\n⋯ 已省略 ' + Math.ceil(omitted / 1024) + ' KiB ⋯\n' : ''
@@ -50,6 +52,7 @@ export function Output({ text, tail, omitted, diff }: { text: string, tail?: str
   const log = useMemo(() => diff ? [] : full.replace(/\r?\n$/, '').split(/\r?\n/), [diff, full])
   const count = patch?.length ?? log.length
   const folded = !open && (count > 16 || !diff && full.length > 2200)
+  const preview = !!omitted || truncated
   const chunked = open && diff && count > pageSize
   const piece = (part?: 'head' | 'tail') => {
     if (patch) return <Patch lines={patch} page={page} folded={part} />
@@ -61,7 +64,7 @@ export function Output({ text, tail, omitted, diff }: { text: string, tail?: str
     <pre tabIndex={0} key={page}>{folded ? <>
       {piece('head')}
       <button className="output-gap" onClick={() => setOpen(true)}>
-        {count > 16 ? '展开更多 · ' + count + ' 行' : '展开完整预览'}{omitted ? ' · 已截短' : ''}
+        {count > 16 ? '展开更多 · ' + count + ' 行' : '展开完整预览'}{preview ? ' · 已截短' : ''}
       </button>
       {piece('tail')}
     </> : piece()}</pre>
@@ -73,6 +76,6 @@ export function Output({ text, tail, omitted, diff }: { text: string, tail?: str
       </>}
       <button className="output-less" onClick={() => { setPage(0); setOpen(false) }}>收起</button>
     </div>}
-    <CopyButton label={diff ? '复制改动' : '复制输出'} text={full} />
+    <CopyButton label={(diff ? '复制改动' : '复制输出') + (preview ? '预览' : '')} text={full} />
   </div>
 }

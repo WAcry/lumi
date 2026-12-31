@@ -9,15 +9,16 @@ import (
 // ToolCall keeps the command and file changes distinct from stdout. Title
 // is a short label for history, search results and thread_read.
 type ToolCall struct {
-	Name       string       `json:"name"`
-	Title      string       `json:"title"`
-	Status     string       `json:"status,omitempty"` // ok, error or denied
-	Command    string       `json:"command,omitempty"`
-	ExitCode   *int         `json:"exitCode,omitempty"`
-	Output     string       `json:"output,omitempty"`
-	OutputTail string       `json:"outputTail,omitempty"`
-	Omitted    int          `json:"omitted,omitempty"`
-	Changes    []FileChange `json:"changes,omitempty"`
+	Name             string       `json:"name"`
+	Title            string       `json:"title"`
+	Status           string       `json:"status,omitempty"` // ok, error or denied
+	Command          string       `json:"command,omitempty"`
+	CommandTruncated bool         `json:"commandTruncated,omitempty"`
+	ExitCode         *int         `json:"exitCode,omitempty"`
+	Output           string       `json:"output,omitempty"`
+	OutputTail       string       `json:"outputTail,omitempty"`
+	Omitted          int          `json:"omitted,omitempty"`
+	Changes          []FileChange `json:"changes,omitempty"`
 }
 
 type FileChange struct {
@@ -93,6 +94,7 @@ func (c *ToolCall) Preview() *ToolCall {
 	}
 	if len(c.Command) > 16<<10 {
 		c.Command = prefix(c.Command, 16<<10) + "…"
+		c.CommandTruncated = true
 	}
 	room := 96 << 10
 	for i := range c.Changes {

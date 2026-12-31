@@ -28,7 +28,9 @@ export function Fold({ children, preview, reveal, live, limit = 340 }: {
   const [tall, setTall] = useState(false)
   const lazy = preview !== undefined
   const long = lazy || tall
-  const [open, setOpen] = useState(!!reveal)
+  // Keep the reader's place when the last streaming delta becomes a saved
+  // answer. A later visit starts folded, like any other historical reply.
+  const [open, setOpen] = useState(!!reveal || !!live)
   useLayoutEffect(() => {
     if (live || lazy) return
     const element = content.current!

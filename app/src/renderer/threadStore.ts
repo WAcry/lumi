@@ -61,6 +61,7 @@ export interface Tool {
   title: string
   status?: string
   command?: string
+  commandTruncated?: boolean
   exitCode?: number
   output?: string
   outputTail?: string

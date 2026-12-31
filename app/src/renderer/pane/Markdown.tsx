@@ -122,7 +122,7 @@ export function Answer({ text, writing, bridge, reveal, truncated }: Props) {
   return <div className="assistant-record">
     {writing || longText(text) ? <Fold live={writing} reveal={reveal} preview={preview}>{content}</Fold> : content}
     {truncated && <small>内容过长，已截短</small>}
-    {!writing && !!text && <CopyButton text={text} label="复制回复" />}
+    {!writing && !!text && <CopyButton text={text} label={truncated ? '复制回复预览' : '复制回复'} />}
   </div>
 }
 
