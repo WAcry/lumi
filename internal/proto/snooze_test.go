@@ -31,7 +31,7 @@ func TestThreadSnooze(t *testing.T) {
 		version++
 		var summary bus.Summary
 		must(t, json.Unmarshal(ev.Ev, &summary))
-		if ev.T != "ev" || ev.Topic != "index" || ev.Seq != seq || summary.ID != id || summary.ReminderVersion != version ||
+		if ev.T != "ev" || ev.Topic != "index" || ev.Seq != seq || summary.ID != id || summary.TriageVersion != version ||
 			!summary.Activity.Equal(before.Threads[0].Activity) || summary.SnoozedUntil != want ||
 			bytes.Contains(ev.Ev, []byte(`"snoozedUntil"`)) != (want != "") {
 			t.Fatalf("unexpected index event %d: %s", ev.Seq, ev.Ev)
@@ -57,7 +57,7 @@ func TestThreadSnooze(t *testing.T) {
 	reconnected := connect(t, s)
 	snap, err := reconnected.Index()
 	must(t, err)
-	if snap.Threads[0].SnoozedUntil != "forever" || snap.Threads[0].ReminderVersion != version {
+	if snap.Threads[0].SnoozedUntil != "forever" || snap.Threads[0].TriageVersion != version {
 		t.Fatal(snap)
 	}
 	must(t, writer.Call(op, args, nil))
@@ -66,7 +66,7 @@ func TestThreadSnooze(t *testing.T) {
 	const later = "2099-01-01T01:00:00Z"
 	must(t, writer.Call(op, map[string]any{"thread": id, "until": later, "expected": version}, nil))
 	expect(later)
-	stale := map[string]any{"thread": id, "until": "", "expected": snap.Threads[0].ReminderVersion}
+	stale := map[string]any{"thread": id, "until": "", "expected": snap.Threads[0].TriageVersion}
 	must(t, reconnected.CallID("stale", op, stale, nil))
 	if got := s.Bus.Index().Threads[0].SnoozedUntil; got != later {
 		t.Fatal("dismissed newer reminder", got)
@@ -105,7 +105,7 @@ func TestConcurrentReminderAndArchive(t *testing.T) {
 	a, b := connect(t, s), connect(t, s)
 	changed := func(err error) {
 		t.Helper()
-		if e, ok := err.(*Error); !ok || e.Message != "reminder changed" {
+		if e, ok := err.(*Error); !ok || e.Message != "thread triage changed" {
 			t.Fatalf("expected version conflict, got %v", err)
 		}
 	}
@@ -127,7 +127,7 @@ func TestConcurrentReminderAndArchive(t *testing.T) {
 		changed(second)
 	}
 	got := s.Bus.Index().Threads[0]
-	if got.ReminderVersion != 1 || got.Archived == (got.SnoozedUntil == "forever") {
+	if got.TriageVersion != 1 || got.Archived == (got.SnoozedUntil == "forever") {
 		t.Fatal(got)
 	}
 	changed(a.Call("thread.snooze", snooze, nil))
@@ -135,22 +135,22 @@ func TestConcurrentReminderAndArchive(t *testing.T) {
 
 	// A new request reveals the thread and invalidates both open menus
 	// in the same commit, regardless of which device won.
-	expected = got.ReminderVersion
+	expected = got.TriageVersion
 	session.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{Kind: core.RequestQuestion, Async: true, ID: "new"}})
 	waitFor(t, func() bool { return len(s.Bus.Index().Inbox) == 1 })
 	changed(a.Call("thread.snooze", snooze, nil))
 	changed(b.Call("thread.archive", archive, nil))
 	got = s.Bus.Index().Threads[0]
-	if got.Archived || got.SnoozedUntil != "" || got.ReminderVersion != 2 {
+	if got.Archived || got.SnoozedUntil != "" || got.TriageVersion != 2 {
 		t.Fatal(got)
 	}
-	expected = got.ReminderVersion
+	expected = got.TriageVersion
 	must(t, a.Call("thread.archive", archive, nil))
 	archive.Archived = false
 	changed(b.Call("thread.archive", archive, nil))
 	expected++
 	must(t, b.Call("thread.archive", archive, nil))
-	if got := s.Bus.Index().Threads[0]; got.Archived || got.ReminderVersion != 4 {
+	if got := s.Bus.Index().Threads[0]; got.Archived || got.TriageVersion != 4 {
 		t.Fatal(got)
 	}
 }

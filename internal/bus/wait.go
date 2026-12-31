@@ -48,8 +48,8 @@ type Summary struct {
 	Status      string        `json:"status"`
 	Inbox       []Attention   `json:"inbox,omitempty"`
 	// Expired reminders stay visible until the user dismisses them.
-	SnoozedUntil    string `json:"snoozedUntil,omitempty"`
-	ReminderVersion uint64 `json:"reminderVersion,omitempty"`
+	SnoozedUntil  string `json:"snoozedUntil,omitempty"`
+	TriageVersion uint64 `json:"triageVersion,omitempty"`
 }
 type Attention struct {
 	Truncated bool          `json:"truncated,omitempty"`
@@ -132,9 +132,12 @@ func describe(s ledger.State, t Thread) Summary {
 
 func summary(t Thread, work threadWork, get func(ID) Thread) Summary {
 	a := Summary{ID: t.ID, Parent: t.Parent, SideOf: t.SideOf, NativeAgent: t.NativeAgent,
-		SnoozedUntil: t.SnoozedUntil, ReminderVersion: t.ReminderVersion,
+		SnoozedUntil: t.SnoozedUntil, TriageVersion: t.TriageVersion,
 		CanFork: t.CanFork, CanRevise: canRevise(t, work), Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
-		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived, ArchivedAt: t.ArchivedAt}
+		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived}
+	if t.Archived {
+		a.ArchivedAt = t.ArchiveChangedAt
+	}
 	if m := work.first; m != nil {
 		a.Queue = &QueuePreview{ID: m.ID, Count: work.queued, Text: shorten(strings.TrimSpace(m.Text), 100),
 			Steering: m.Steer && m.TargetTurn == t.Turn}

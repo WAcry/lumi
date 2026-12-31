@@ -213,14 +213,11 @@ func (c *change) put(t Thread) { c.writes[t.ID] = t }
 
 // Compare the final state once per commit. Progress may reassert an
 // existing pause or rebuild the same warning while a menu is open.
-func (c *change) updateReminder(t *Thread, before Thread) {
-	// Archiving is local organization. Keep the original activity and
-	// provider session intact, but put a newly archived thread first.
+func (c *change) updateTriage(t *Thread, before Thread) {
+	// On archive, sort by the time it was put away. On restore, start a
+	// fresh idle interval. Neither transition changes session activity.
 	if t.Archived != before.Archived {
-		t.ArchivedAt = time.Time{}
-		if t.Archived {
-			t.ArchivedAt = c.now
-		}
+		t.ArchiveChangedAt = c.now
 	}
 	failed := t.State == ledger.Failed && before.State != ledger.Failed
 	if failed && t.NativeAgent && t.Problem == "" && before.SnoozedUntil != "" {
@@ -233,8 +230,8 @@ func (c *change) updateReminder(t *Thread, before Thread) {
 	requestsChanged := len(t.Requests) != len(before.Requests) ||
 		len(t.Requests) > 0 && !reflect.DeepEqual(t.Requests, before.Requests)
 	if failed || requestsChanged || t.Paused != before.Paused || t.Problem != before.Problem ||
-		t.SnoozedUntil != before.SnoozedUntil || t.Archived != before.Archived {
-		t.ReminderVersion = before.ReminderVersion + 1
+		t.SnoozedUntil != before.SnoozedUntil || t.Archived != before.Archived || t.Pinned != before.Pinned || t.Order != before.Order {
+		t.TriageVersion = before.TriageVersion + 1
 		c.put(*t)
 	}
 }
@@ -248,7 +245,7 @@ func (c *change) changes(old ledger.State) []Thread {
 	renamed := map[ID]bool{}
 	for id, t := range c.writes {
 		before := old.Threads[id]
-		c.updateReminder(&t, before)
+		c.updateTriage(&t, before)
 		if !reflect.DeepEqual(before, t) {
 			changed = append(changed, t)
 			check[id] = true

@@ -422,7 +422,7 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	case "thread.rename":
 		return committed(true, b.Rename(a.Thread, a.Name, m.ID))
 	case "thread.pin":
-		return committed(true, b.Pin(a.Thread, a.Pinned, a.Order, m.ID))
+		return committed(true, b.Pin(a.Thread, a.Pinned, a.Order, a.Expected, m.ID))
 	case "thread.archive":
 		return committed(true, b.Archive(a.Thread, a.Archived, a.Expected, m.ID))
 	case "thread.snooze":

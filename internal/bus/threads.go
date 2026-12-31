@@ -189,8 +189,11 @@ func (b *Bus) Rename(id ID, name, cmd string) error {
 	})
 }
 
-func (b *Bus) Pin(id ID, pinned bool, order int, cmd string) error {
+func (b *Bus) Pin(id ID, pinned bool, order int, expected *uint64, cmd string) error {
 	return b.editThread(id, cmd, func(t *Thread) error {
+		if expected != nil && *expected != t.TriageVersion {
+			return errTriageChanged
+		}
 		t.Pinned, t.Order = pinned, order
 		if pinned {
 			t.Archived = false
@@ -204,17 +207,17 @@ func (b *Bus) Pin(id ID, pinned bool, order int, cmd string) error {
 // such as +24:00. Keep the wire format readable by the desktop's Date parser.
 var snoozeTime = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
 
-var errReminderChanged = errors.New("reminder changed")
+var errTriageChanged = errors.New("thread triage changed")
 
 // A stale visit may quietly acknowledge an obsolete reminder. A stale menu
 // must never hide a newer request or overwrite another device's deadline.
 func (b *Bus) Snooze(id ID, until string, expected *uint64, cmd string) error {
 	return b.editThread(id, cmd, func(t *Thread) error {
-		if expected != nil && *expected != t.ReminderVersion {
+		if expected != nil && *expected != t.TriageVersion {
 			if until == "" {
 				return nil
 			}
-			return errReminderChanged
+			return errTriageChanged
 		}
 		if until == "" {
 			t.SnoozedUntil = ""
@@ -242,8 +245,8 @@ func (b *Bus) Snooze(id ID, until string, expected *uint64, cmd string) error {
 
 func (b *Bus) Archive(id ID, archived bool, expected *uint64, cmd string) error {
 	return b.editThread(id, cmd, func(t *Thread) error {
-		if expected != nil && *expected != t.ReminderVersion {
-			return errReminderChanged
+		if expected != nil && *expected != t.TriageVersion {
+			return errTriageChanged
 		}
 		t.Archived = archived
 		if archived {
@@ -276,7 +279,8 @@ func (b *Bus) AutoArchive() error {
 		for _, t := range c.Threads {
 			idle := t.State == ledger.Idle || t.Parent != "" && t.State == ledger.Stopped
 			attention := t.Paused || len(t.Requests) > 0 || t.Problem != "" || t.SnoozedUntil != ""
-			if b.views[t.ID] > 0 || t.Pinned || !idle || attention || !t.Activity.Before(cutoff) {
+			recentlyRestored := !t.Archived && !t.ArchiveChangedAt.Before(cutoff)
+			if b.views[t.ID] > 0 || t.Pinned || !idle || attention || recentlyRestored || !t.Activity.Before(cutoff) {
 				keep[t.Root] = true
 			}
 		}
@@ -284,7 +288,7 @@ func (b *Bus) AutoArchive() error {
 			keep[c.thread(m.To).Root] = true
 		}
 		for _, t := range c.Threads {
-			if !keep[t.Root] {
+			if !t.Archived && !keep[t.Root] {
 				t.Archived = true
 				c.put(t)
 			}

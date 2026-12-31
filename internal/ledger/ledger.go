@@ -47,39 +47,39 @@ type Thread struct {
 	NativeAgent bool           `json:"native_agent,omitempty"`
 	// Non-nil until the first side question is acknowledged. Empty means
 	// capture activity when the user first submits, otherwise replay it.
-	PendingIntro  *string         `json:"pending_intro,omitempty"`
-	ActiveAgents  int             `json:"active_agents,omitempty"`
-	CanFork       bool            `json:"can_fork,omitempty"`
-	Fork          *Fork           `json:"fork,omitempty"`
-	Contacts      []core.ThreadID `json:"contacts,omitempty"`
-	Root          core.ThreadID   `json:"root"`
-	Depth         int             `json:"depth"`
-	Name          string          `json:"name"`
-	AutoName      bool            `json:"auto_name,omitempty"`
-	Instance      string          `json:"instance"`
-	Harness       core.Harness    `json:"harness"`
-	core.Settings `json:"settings"`
-	Effective     core.Settings  `json:"effective"`
-	Activity      time.Time      `json:"activity"`
-	Pinned        bool           `json:"pinned"`
-	Order         int            `json:"order"`
-	Archived      bool           `json:"archived"`
-	ArchivedAt    time.Time      `json:"archived_at,omitzero"`
-	Cwd           string         `json:"cwd"`
-	State         string         `json:"state"`
-	Loaded        bool           `json:"loaded"`
-	Problem       string         `json:"problem,omitempty"`
-	Requests      []core.Request `json:"requests,omitempty"`
-	Held          bool           `json:"held,omitempty"`
-	Wakes         int            `json:"wakes,omitempty"`
-	Paused        bool           `json:"paused,omitempty"`
-	NativeID      string         `json:"native_id,omitempty"`
-	NativePath    string         `json:"native_path,omitempty"`
-	Turn          int            `json:"turn"`
-	Created       time.Time      `json:"created"`
+	PendingIntro     *string         `json:"pending_intro,omitempty"`
+	ActiveAgents     int             `json:"active_agents,omitempty"`
+	CanFork          bool            `json:"can_fork,omitempty"`
+	Fork             *Fork           `json:"fork,omitempty"`
+	Contacts         []core.ThreadID `json:"contacts,omitempty"`
+	Root             core.ThreadID   `json:"root"`
+	Depth            int             `json:"depth"`
+	Name             string          `json:"name"`
+	AutoName         bool            `json:"auto_name,omitempty"`
+	Instance         string          `json:"instance"`
+	Harness          core.Harness    `json:"harness"`
+	core.Settings    `json:"settings"`
+	Effective        core.Settings  `json:"effective"`
+	Activity         time.Time      `json:"activity"`
+	Pinned           bool           `json:"pinned"`
+	Order            int            `json:"order"`
+	Archived         bool           `json:"archived"`
+	ArchiveChangedAt time.Time      `json:"archive_changed_at,omitzero"`
+	Cwd              string         `json:"cwd"`
+	State            string         `json:"state"`
+	Loaded           bool           `json:"loaded"`
+	Problem          string         `json:"problem,omitempty"`
+	Requests         []core.Request `json:"requests,omitempty"`
+	Held             bool           `json:"held,omitempty"`
+	Wakes            int            `json:"wakes,omitempty"`
+	Paused           bool           `json:"paused,omitempty"`
+	NativeID         string         `json:"native_id,omitempty"`
+	NativePath       string         `json:"native_path,omitempty"`
+	Turn             int            `json:"turn"`
+	Created          time.Time      `json:"created"`
 
-	SnoozedUntil    string `json:"snoozed_until,omitempty"`
-	ReminderVersion uint64 `json:"reminder_version,omitempty"`
+	SnoozedUntil  string `json:"snoozed_until,omitempty"`
+	TriageVersion uint64 `json:"triage_version,omitempty"`
 }
 
 type Message struct {

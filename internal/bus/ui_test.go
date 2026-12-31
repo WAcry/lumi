@@ -144,7 +144,7 @@ func TestEffectiveSettingsAndSidebar(t *testing.T) {
 		}
 		s.Emit(core.Event{Kind: core.EvInput, Markers: in.Markers, Origin: core.OriginUser})
 		done(s, "")
-		check(r.T, r.Pin(id, true, 3, ""))
+		check(r.T, r.Pin(id, true, 3, nil, ""))
 		check(r.T, r.Rename(id, "renamed", ""))
 		check(r.T, r.Archive(id, true, nil, ""))
 		r.restart()
@@ -188,22 +188,22 @@ func TestArchiveTree(t *testing.T) {
 				r.Fatal("archived open tree")
 			}
 			r.SetViews([]ID{id}, nil)
-			check(r.T, r.Pin(id, true, 0, ""))
+			check(r.T, r.Pin(id, true, 0, nil, ""))
 			check(r.T, archive(7))
 			if r.state.Threads[root].Archived || r.state.Threads[child].Archived {
 				r.Fatal("archived pinned tree")
 			}
-			check(r.T, r.Pin(id, false, 0, ""))
+			check(r.T, r.Pin(id, false, 0, nil, ""))
 		}
 		check(r.T, archive(7))
 		if !r.state.Threads[root].Archived || !r.state.Threads[child].Archived {
 			r.Fatal("tree still visible", r.Index())
 		}
-		check(r.T, r.Pin(child, true, 9, ""))
+		check(r.T, r.Pin(child, true, 9, nil, ""))
 		if item := r.state.Threads[child]; !item.Pinned || item.Archived || !r.state.Threads[root].Archived {
 			r.Fatal("pin should reveal only the archived child", r.Index())
 		}
-		check(r.T, r.Pin(child, false, 0, ""))
+		check(r.T, r.Pin(child, false, 0, nil, ""))
 		check(r.T, r.Archive(child, true, nil, ""))
 		session.Emit(core.Event{Kind: core.EvNotice, Text: "activity"})
 		synctest.Wait()
