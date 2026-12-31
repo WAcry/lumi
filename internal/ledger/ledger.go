@@ -40,12 +40,14 @@ type Fork struct {
 }
 
 type Thread struct {
-	ID            core.ThreadID   `json:"id"`
-	Machine       core.MachineID  `json:"machine"`
-	Parent        core.ThreadID   `json:"parent,omitempty"`  // delegation and cancellation
-	SideOf        core.ThreadID   `json:"side_of,omitempty"` // current home in the UI, independent of history
-	NativeAgent   bool            `json:"native_agent,omitempty"`
-	CatchUp       bool            `json:"catch_up,omitempty"` // gather activity at the first side-chat submission
+	ID          core.ThreadID  `json:"id"`
+	Machine     core.MachineID `json:"machine"`
+	Parent      core.ThreadID  `json:"parent,omitempty"`  // delegation and cancellation
+	SideOf      core.ThreadID  `json:"side_of,omitempty"` // current home in the UI, independent of history
+	NativeAgent bool           `json:"native_agent,omitempty"`
+	// Non-nil until the first side question is acknowledged. Empty means
+	// capture activity when the user first submits, otherwise replay it.
+	PendingIntro  *string         `json:"pending_intro,omitempty"`
 	ActiveAgents  int             `json:"active_agents,omitempty"`
 	CanFork       bool            `json:"can_fork,omitempty"`
 	Fork          *Fork           `json:"fork,omitempty"`
@@ -82,7 +84,7 @@ type Message struct {
 	To           core.ThreadID  `json:"recipient"`
 	Text         string         `json:"body"`
 	Parts        []core.Part    `json:"parts,omitempty"`
-	SideContext  string         `json:"side_context,omitempty"` // frozen at enqueue, never part of the user-visible text
+	SideContext  string         `json:"side_context,omitempty"` // intro acknowledged with the first side question, reused on edit
 	ContextSeq   int64          `json:"context_seq,omitempty"`
 	Kind         string         `json:"kind"`
 	NeedsReply   bool           `json:"needs_reply"`
@@ -368,23 +370,30 @@ var ErrNoForkPoint = errors.New("choose a completed turn to fork from")
 
 // EditAt selects the boundary before the original user input. Mid-turn
 // steering and answers to questions are not standalone prompts.
-func (d *DB) EditAt(source Thread, seq int64) (*Fork, error) {
+func (d *DB) EditAt(source Thread, seq int64) (*Fork, *string, error) {
 	topic := "thread/" + string(source.ID)
 	var previous int64
+	var intro *string
+	// A live side question can contain activity newer than the pinned
+	// native fork. Restore that exact snapshot when editing its prompt.
 	err := d.QueryRow(`SELECT coalesce((SELECT seq FROM events WHERE topic=? AND seq<?
-		AND data->>'kind'='turn.completed' AND data->>'outcome'='done' ORDER BY seq DESC LIMIT 1),0)
-		FROM events WHERE topic=? AND seq=? AND data->>'kind'='input'
-		AND data->>'origin'='user' AND data->>'answerTo' IS NULL AND NOT coalesce(data->>'steer',0)`, topic, seq, topic, seq).Scan(&previous)
+		AND data->>'kind'='turn.completed' AND data->>'outcome'='done' ORDER BY seq DESC LIMIT 1),0),
+		(SELECT m.data->>'side_context' FROM messages m WHERE m.id=e.data->>'$.markers[0]'
+		 AND m.data->>'context_seq'=e.seq AND m.data->>'recipient'=?)
+		FROM events e WHERE topic=? AND seq=? AND data->>'kind'='input'
+		AND data->>'origin'='user' AND data->>'answerTo' IS NULL AND NOT coalesce(data->>'steer',0)`,
+		topic, seq, source.ID, topic, seq).Scan(&previous, &intro)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errors.New("choose the user message that started a turn")
+		return nil, nil, errors.New("choose the user message that started a turn")
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if previous > 0 {
-		return d.ForkAt(source.ID, previous)
+		f, err := d.ForkAt(source.ID, previous)
+		return f, intro, err
 	}
-	return Beginning(source), nil
+	return Beginning(source), intro, nil
 }
 
 // The first local turn of a branch already has an inherited prefix.

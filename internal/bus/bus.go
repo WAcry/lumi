@@ -527,12 +527,12 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 			if t.Name == "" {
 				b.nameThread(c, &t, m)
 			}
-			if t.CatchUp {
-				m.SideContext, err = b.sideContext(t.Fork)
+			if t.PendingIntro != nil && *t.PendingIntro == "" {
+				intro, err := b.sideContext(t.Fork)
 				if err != nil {
 					return err
 				}
-				t.CatchUp = false
+				t.PendingIntro = &intro
 			}
 			c.userInput(&t)
 			c.put(t)
@@ -699,6 +699,9 @@ func (c *change) ack(i int, e *core.Event, t *Thread) {
 	m := &c.Pending[i]
 	if m.From == User {
 		e.Text, e.Parts, e.Steer = m.Text, m.Parts, m.Steer
+		if t.PendingIntro != nil && m.Kind == "message" {
+			m.SideContext, t.PendingIntro = *t.PendingIntro, nil
+		}
 		for _, ref := range core.ThreadRef.FindAllString(m.Text, -1) {
 			c.remember(t, ID(ref))
 		}

@@ -298,8 +298,8 @@ func (c *change) input(t Thread, batch []int) core.Input {
 			in.Text = m.Text
 			in.Parts = slices.Clone(m.Parts)
 			in.Answers = slices.Clone(m.Answers)
-			if m.SideContext != "" {
-				attachSideContext(&in, m.SideContext)
+			if t.PendingIntro != nil && m.Kind == "message" {
+				attachSideContext(&in, *t.PendingIntro)
 			}
 			return in
 		}
@@ -567,19 +567,19 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 			if !in.Steer && !p.active && t.State == ledger.Running {
 				c.status(id, ledger.Idle)
 			}
+			e := core.Event{Kind: core.EvNotice, Origin: in.Origin, Markers: in.Markers, Error: err.Error()}
 			for i, m := range c.Pending {
 				if m.State != ledger.Delivering || !slices.Contains(in.Markers, m.ID) {
 					continue
 				}
 				c.settle(i, string(core.OutcomeFailed))
 				c.Pending[i].Error = err.Error()
+				if m.From == User {
+					e.Text, e.Parts = m.Text, m.Parts
+				}
 				if (m.NeedsReply || m.ReplyTo != "") && c.thread(m.From).State != ledger.Stopped {
 					c.note(m.From, fmt.Sprintf("Your message %s could not be delivered to %s: %s", m.ID, label(t), err))
 				}
-			}
-			e := core.Event{Kind: core.EvNotice, Origin: in.Origin, Markers: in.Markers, Error: err.Error()}
-			if in.Origin == core.OriginUser {
-				e.Text, e.Parts = in.Text, in.Parts
 			}
 			c.record(id, e)
 			return

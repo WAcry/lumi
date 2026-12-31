@@ -72,6 +72,17 @@ func (b *Bus) sideContext(f *ledger.Fork) (string, error) {
 			if e.Origin == core.OriginUser && e.AnswerTo == "" {
 				notes.add(intent, "User", e.Text)
 			}
+			for _, msg := range e.Delivered {
+				if msg.From == lumi || msg.From == "" {
+					continue
+				}
+				switch msg.Kind {
+				case "task":
+					notes.add(intent, "Task from "+string(msg.From), msg.Text)
+				case "reply", "message":
+					notes.add(progressNote, "Received from "+string(msg.From), msg.Text)
+				}
+			}
 		case core.EvMessage:
 			notes.add(progressNote, "Assistant", e.Text)
 			last = e.Text
@@ -144,10 +155,15 @@ func (notes *sideNotes) add(priority int, label, text string) {
 func (notes sideNotes) render() string {
 	var out []string
 	room := sideBudget
+	// Keep the task even after a long burst of follow-up decisions.
+	first := slices.IndexFunc(notes, func(n sideNote) bool { return n.priority == intent })
+	if first >= 0 {
+		room -= utf8.RuneCountInString(notes[first].line) + 1
+	}
 	for priority := intent; priority <= toolNote; priority++ {
 		for i := len(notes) - 1; i >= 0; i-- {
 			n := &notes[i]
-			if n.priority != priority {
+			if i == first || n.priority != priority {
 				continue
 			}
 			size := utf8.RuneCountInString(n.line) + 1

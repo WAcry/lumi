@@ -52,10 +52,11 @@ func (b *Bus) Fork(source ID, seq int64, mode, cmd string) (ID, error) {
 			return errors.New("choose a message after the thread has finished")
 		}
 		var f *ledger.Fork
+		var intro *string
 		var err error
 		switch mode {
 		case "edit":
-			f, err = b.db.EditAt(src, seq)
+			f, intro, err = b.db.EditAt(src, seq)
 		case "", "branch", "side":
 			f, err = b.db.ForkAt(source, seq)
 			if mode == "side" {
@@ -76,12 +77,14 @@ func (b *Bus) Fork(source ID, seq int64, mode, cmd string) (ID, error) {
 		if mode == "edit" {
 			f.Edit = seq
 		}
-		t := Thread{ID: id, Root: id, Machine: src.Machine, Fork: f, Contacts: []ID{source},
+		t := Thread{ID: id, Root: id, Machine: src.Machine, Fork: f, PendingIntro: intro, Contacts: []ID{source},
 			Instance: src.Instance, Harness: src.Harness, Settings: src.Settings, Cwd: src.Cwd,
 			State: ledger.Idle, Created: c.now, Activity: c.now}
 		if mode == "side" {
 			t.SideOf = source
-			t.CatchUp = seq == 0
+			if seq == 0 {
+				t.PendingIntro = new(string)
+			}
 		} else if mode == "branch" && src.Name != "" {
 			t.Name = shorten(src.Name, 97) + "的分叉"
 		}

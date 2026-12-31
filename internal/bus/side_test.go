@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 	"unicode/utf8"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -122,4 +123,117 @@ func TestSideContextBudgetAndSkill(t *testing.T) {
 	if in.Parts[0].Kind != core.PartSkill || in.Parts[1].Text != "\n"+text {
 		t.Fatal("lost leading skill")
 	}
+}
+
+func TestEditFirstSideQuestionReusesOnlyOriginalActivity(t *testing.T) {
+	run(t, func(r *rig) {
+		id, main, _ := r.begin(User)
+		side, err := r.Fork(id, 0, "side", "")
+		check(t, err)
+		main.Emit(core.Event{Kind: core.EvMessage, Text: "first clue"})
+		synctest.Wait()
+		question := r.send(User, side, "meaning?")
+		s := r.ready(side)
+		first := r.input(s)
+		ack(s, first)
+		done(s, "answered")
+		prefix := strings.TrimSuffix(first.Text, "meaning?")
+		if !strings.Contains(prefix, "first clue") {
+			t.Fatal(prefix)
+		}
+		done(main, "future secret")
+		for _, word := range []string{"reworded", "revised again"} {
+			seq, err := r.db.ContextSeq(side, question)
+			check(t, err)
+			side, err = r.Fork(side, seq, "edit", "")
+			check(t, err)
+			r.restart()
+			question = r.send(User, side, word)
+			s = r.ready(side)
+			in := r.input(s)
+			if in.Text != prefix+word {
+				t.Fatalf("bad replay: %s", in.Text)
+			}
+			ack(s, in)
+			done(s, "answer")
+			actual := r.page(Read{Thread: side})
+			if strings.Contains(actual, "first clue") || strings.Contains(actual, "future secret") || !strings.Contains(actual, word) {
+				t.Fatal(actual)
+			}
+		}
+	})
+}
+
+func TestRejectedSideQuestionKeepsIntroUntilReceipt(t *testing.T) {
+	run(t, func(r *rig) {
+		id, main, _ := r.begin(User)
+		side, err := r.Fork(id, 0, "side", "")
+		check(t, err)
+		results := r.submitResults()
+		parts := []core.Part{{Kind: core.PartSkill, Name: "missing"}, {Kind: core.PartText, Text: " first"}}
+		_, err = r.SendUser(UserSend{Send: Send{To: side}, Parts: parts}, "")
+		check(t, err)
+		s := r.ready(side)
+		bad := r.input(s)
+		done(main, "after first question")
+		r.send(User, side, "second")
+		r.send(User, side, "third")
+		results <- core.ErrRejected
+		second := r.input(s)
+		if second.Text != strings.TrimSuffix(bad.Text, "$missing first")+"second" || !strings.Contains(second.Text, "User: hello") {
+			t.Fatal(second.Text)
+		}
+		if r.state.Threads[side].PendingIntro == nil {
+			t.Fatal("lost the intro before a receipt")
+		}
+		results <- nil
+		ack(s, second)
+		done(s, "answer")
+		third := r.input(s)
+		if third.Text != "third" || r.state.Threads[side].PendingIntro != nil {
+			t.Fatal(third)
+		}
+		results <- nil
+		ack(s, third)
+		done(s, "next")
+		rows, err := r.db.After("thread/"+string(side), 0, 100)
+		check(t, err)
+		var notice bool
+		for _, row := range rows {
+			if data := string(row.Data); strings.Contains(data, "lumi-side-chat") || strings.Contains(data, "User: hello") {
+				t.Fatalf("leaked intro: %s", data)
+			} else if strings.Contains(data, "missing") {
+				notice = true
+			}
+		}
+		if !notice {
+			t.Fatal("missing rejection")
+		}
+	})
+}
+
+func TestSideSeesDeliveredAssignmentAndResultWithoutInstructions(t *testing.T) {
+	run(t, func(r *rig) {
+		parent, p, _ := r.begin(User)
+		child, s, task := r.begin(parent)
+		done(p, "waiting")
+		side, err := r.Fork(child, 0, "side", "")
+		check(t, err)
+		r.send(User, side, "what is the child doing?")
+		in := r.input(r.ready(side))
+		if !strings.Contains(in.Text, "Task from "+string(parent)+": hello") || strings.Contains(in.Text, "thread_send") || strings.Contains(in.Text, "lumi-message") {
+			t.Fatal(in.Text)
+		}
+		r.reply(child, parent, task, "delivered result")
+		done(s, "done")
+		time.Sleep(debounce)
+		ack(p, r.input(p))
+		side, err = r.Fork(parent, 0, "side", "")
+		check(t, err)
+		r.send(User, side, "what came back?")
+		in = r.input(r.ready(side))
+		if !strings.Contains(in.Text, "Received from "+string(child)+": delivered result") || strings.Contains(in.Text, "reply-to") {
+			t.Fatal(in.Text)
+		}
+	})
 }
