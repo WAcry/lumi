@@ -36,6 +36,7 @@ type Summary struct {
 	Instance    string        `json:"instance"`
 	Cwd         string        `json:"cwd"`
 	Activity    time.Time     `json:"activity"`
+	ReplyAt     time.Time     `json:"replyAt,omitzero"`
 	Settings    core.Settings `json:"settings"`
 	Effective   core.Settings `json:"effective"`
 	Pinned      bool          `json:"pinned"`
@@ -134,7 +135,7 @@ func summary(t Thread, work threadWork, get func(ID) Thread) Summary {
 	a := Summary{ID: t.ID, Parent: t.Parent, SideOf: t.SideOf, NativeAgent: t.NativeAgent,
 		SnoozedUntil: t.SnoozedUntil, TriageVersion: t.TriageVersion,
 		CanFork: t.CanFork, CanRevise: canRevise(t, work), Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
-		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived}
+		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, ReplyAt: t.ReplyAt, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived}
 	if t.Archived {
 		a.ArchivedAt = t.ArchiveChangedAt
 	}

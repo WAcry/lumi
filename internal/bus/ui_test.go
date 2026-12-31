@@ -419,6 +419,24 @@ func TestAliasesAndEffortAcrossInstanceChoices(t *testing.T) {
 	})
 }
 
+func TestReplyTimeMatchesTheVisibleAssistantMessage(t *testing.T) {
+	run(t, func(r *rig) {
+		id, session, _ := r.begin(User)
+		if !r.summary(id).ReplyAt.IsZero() {
+			r.Fatal("a user message has no reply")
+		}
+		reply := time.Now().UTC().Add(123 * time.Millisecond)
+		session.Emit(core.Event{Kind: core.EvMessage, Text: "answer", At: reply})
+		session.Emit(core.Event{Kind: core.EvMessage, Text: "  "})
+		session.Emit(core.Event{Kind: core.EvToolStarted, ItemID: "cmd", Tool: &core.ToolCall{Title: "verify"}})
+		done(session, "")
+		check(t, r.Rename(id, "new name", ""))
+		if got := r.summary(id).ReplyAt; !got.Equal(reply) {
+			r.Fatalf("unrelated activity changed reply time to %v, want %v", got, reply)
+		}
+	})
+}
+
 func TestCompactIsAnActionOnAnIdleTurn(t *testing.T) {
 	run(t, func(r *rig) {
 		id, s, _ := r.begin(User)

@@ -61,6 +61,7 @@ type Thread struct {
 	core.Settings    `json:"settings"`
 	Effective        core.Settings  `json:"effective"`
 	Activity         time.Time      `json:"activity"`
+	ReplyAt          time.Time      `json:"reply_at,omitzero"`
 	Pinned           bool           `json:"pinned"`
 	Order            int            `json:"order"`
 	Archived         bool           `json:"archived"`

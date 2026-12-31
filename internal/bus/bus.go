@@ -362,6 +362,13 @@ func (c *change) record(id ID, e core.Event) {
 		}
 	}
 	at := c.appendEvent(id, e)
+	// Pair the index with the exact message a reader can see. Usage,
+	// tool activity, settings changes and passive restore do not count.
+	if e.Kind == core.EvMessage && strings.TrimSpace(e.Text) != "" {
+		t := c.thread(id)
+		t.ReplyAt = at
+		c.put(t)
+	}
 	if e.Kind != core.EvUnloaded && !e.InstanceWide {
 		c.touch(id, at)
 	}
