@@ -117,6 +117,14 @@ func (h *harness) stub() {
 			w.(http.Flusher).Flush()
 		}
 		send("message_start", object{"message": msg})
+		index := 0
+		if strings.Contains(last, "LUMI_PUBLIC_SUMMARY") {
+			send("content_block_start", object{"index": 0, "content_block": object{"type": "thinking", "thinking": ""}})
+			send("content_block_delta", object{"index": 0, "delta": object{"type": "thinking_delta", "thinking": "Checking the result."}})
+			send("content_block_delta", object{"index": 0, "delta": object{"type": "signature_delta", "signature": "private-signature"}})
+			send("content_block_stop", object{"index": 0})
+			index++
+		}
 		block := object{"type": "text", "text": ""}
 		delta := object{"type": "text_delta", "text": answer}
 		stop := "end_turn"
@@ -130,8 +138,8 @@ func (h *harness) stub() {
 			data, _ := json.Marshal(input)
 			delta = object{"type": "input_json_delta", "partial_json": string(data)}
 		}
-		send("content_block_start", object{"index": 0, "content_block": block})
-		send("content_block_delta", object{"index": 0, "delta": delta})
+		send("content_block_start", object{"index": index, "content_block": block})
+		send("content_block_delta", object{"index": index, "delta": delta})
 		if answer == "CHILD_TEXT" && h.childStream != nil {
 			h.childStream(r.Context())
 		}
@@ -142,7 +150,7 @@ func (h *harness) stub() {
 			case <-time.After(5 * time.Second):
 			}
 		}
-		send("content_block_stop", object{"index": 0})
+		send("content_block_stop", object{"index": index})
 		send("message_delta", object{"delta": object{"stop_reason": stop, "stop_sequence": nil}, "usage": object{"output_tokens": 5}})
 		send("message_stop", object{})
 	}))

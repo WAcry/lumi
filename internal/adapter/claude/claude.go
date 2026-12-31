@@ -100,7 +100,7 @@ func command(spec core.SessionSpec, id string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	env = append(env, "CLAUDE_CONFIG_DIR="+dir)
-	args := []string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--include-partial-messages", "--replay-user-messages"}
+	args := []string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--include-partial-messages", "--replay-user-messages", "--thinking-display", "summarized"}
 	if spec.NativeID != "" {
 		args = append(args, "--resume", spec.NativeID)
 	} else {
@@ -161,10 +161,10 @@ type session struct {
 	agentPrompts                map[string]string
 	lastAssistant               string
 	turn, last, streamID        string
-	offset                      int
+	offset, summaryOffset       int
 	model                       string
 	usage                       core.Usage
-	inputTokens                 int64
+	lastUsage                   tokens
 	interrupted                 bool
 }
 

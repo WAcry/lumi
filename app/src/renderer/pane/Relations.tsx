@@ -37,7 +37,7 @@ function Connections({ thread, index, menu, close, store }: Props & {
   const needle = query.toLowerCase().trim()
   const filtered = links.filter(t => !needle || [t.name, t.id, model(t)].some(s => s.toLowerCase().includes(needle)))
   filtered.sort((a, b) => priority(b) - priority(a) || Date.parse(b.activity) - Date.parse(a.activity))
-  const revision = (t: Summary) => t.forkedFrom === thread.id && (t.forkMode === 'edit' || t.forkMode === 'rollback')
+  const revision = (t: Summary) => t.forkedFrom === thread.id && t.forkMode === 'edit'
   const groups = [
     ['子线程', filtered.filter(t => t.parent === thread.id && !t.nativeAgent)],
     ['原生子代理', filtered.filter(t => t.nativeAgent)],
@@ -100,7 +100,7 @@ function Connections({ thread, index, menu, close, store }: Props & {
     <div className="relation-list">
       {owner && !needle && link(owner, thread.parent ? '父会话' : '主会话')}
       {source && source !== owner && !needle && link(source,
-        thread.forkMode === 'edit' ? '编辑前' : thread.forkMode === 'rollback' ? '回退前' : '来源')}
+        thread.forkMode === 'edit' ? '编辑前' : '来源')}
       {groups.map(([category, items]) => {
         if (!items.length) return null
         const n = limits[category] ?? 5

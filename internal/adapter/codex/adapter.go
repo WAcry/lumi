@@ -126,20 +126,22 @@ type session struct {
 	spec     core.SessionSpec
 	events   chan core.Event
 
-	path       string
-	latestTurn string            // retained even after completion
-	finals     map[string]string // unfinished turns, including those with no answer yet
-	reviewID   string            // interrupt target: outer review until the delegate starts
-	active     bool
-	children   map[string]childTurn // owned until closed or unloaded, including idle children
-	commands   map[string]bool      // running commandExecution items, across turn boundaries
-	background atomic.Bool
-	offsets    map[string]int
-	inputs     []*submission
-	requests   map[string]*request
-	usage      core.Usage
-	effective  core.Settings
-	servers    map[string]string
+	path        string
+	latestTurn  string            // retained even after completion
+	finals      map[string]string // unfinished turns, including those with no answer yet
+	reviewID    string            // interrupt target: outer review until the delegate starts
+	active      bool
+	children    map[string]childTurn // owned until closed or unloaded, including idle children
+	commands    map[string]bool      // running commandExecution items, across turn boundaries
+	background  atomic.Bool
+	offsets     map[string]int
+	summaries   map[string]*summaryStream
+	summaryMode string
+	inputs      []*submission
+	requests    map[string]*request
+	usage       core.Usage
+	effective   core.Settings
+	servers     map[string]string
 }
 
 func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session, error) {
@@ -182,6 +184,7 @@ func (a *adapter) Open(ctx context.Context, spec core.SessionSpec) (core.Session
 
 func (s *session) open(ctx context.Context) error {
 	spec := s.spec
+	s.summaryMode = ""
 	// Lumi already waited for idleness. Drop the native runtime when its
 	// last client unsubscribes, even if sibling sessions keep Codex alive.
 	config := object{"thread_unload_delay_secs": 0}
@@ -349,6 +352,18 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 			}
 			sub.turn = result.TurnID
 		} else {
+			if !in.Steer {
+				// Some models do not request summaries unless the client opts in.
+				// Honor a user's preference, including an explicit "none".
+				if s.summaryMode == "" {
+					if cfg, err := p.configuration(ctx, s.spec.Cwd); err == nil {
+						s.summaryMode = cmp.Or(cfg.Summary, "auto")
+					}
+				}
+				if s.summaryMode != "" {
+					params["summary"] = s.summaryMode
+				}
+			}
 			var result struct{ Turn struct{ ID string } }
 			if err := p.call(ctx, "turn/start", params, &result); err != nil {
 				return err

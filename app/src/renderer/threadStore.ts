@@ -2,6 +2,18 @@ import type { Summary, ThreadEvent, Update } from '../shared/messages'
 import type { Bridge } from './bridge'
 import type { Part } from './composer/parts'
 
+// Pace only transient text. Progress and the virtual list share one paint
+// cycle so a growing last paragraph cannot move away from the bottom.
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+export function streamFrame(previous: string, text: string, elapsed: number) {
+  const rest = text.length - previous.length
+  if (rest <= 1 || rest > 512 || elapsed >= 38 || !text.startsWith(previous)) return text
+  const portion = text.slice(previous.length)
+  const step = Math.ceil(rest * Math.max(8, elapsed) / 38)
+  const cluster = graphemes.segment(portion).containing(step - 1)
+  return cluster ? previous + portion.slice(0, cluster.index + cluster.segment.length) : text
+}
+
 export interface Question {
   id: string
   text: string
@@ -34,17 +46,38 @@ interface Delivered {
   text: string
 }
 
+export interface FileChange {
+  path: string
+  moveTo?: string
+  kind: 'add' | 'delete' | 'update'
+  added: number
+  removed: number
+  diff?: string
+  truncated?: boolean
+}
+
 export interface Tool {
   name: string
   title: string
   status?: string
+  command?: string
+  exitCode?: number
   output?: string
+  outputTail?: string
+  omitted?: number
+  changes?: FileChange[]
+  truncated?: boolean
 }
 
-export interface Usage { contextTokens?: number, contextWindow?: number }
+export interface Usage {
+  contextTokens?: number
+  contextWindow?: number
+  last?: { input: number, cached: number, cacheWrite?: number, output: number, reasoning?: number }
+}
 
 interface Wire extends ThreadEvent {
   truncated?: boolean
+  reasoning?: boolean
   at?: string
   to?: string
   answerTo?: string
@@ -68,11 +101,10 @@ export type Row = { id: string, seq: number } & (
   | { kind: 'agent', message: Delivered }
   | { kind: 'sent', to: string, text: string }
   | { kind: 'notice', text: string }
-  | { kind: 'text', text: string, streaming?: string }
+  | { kind: 'text' | 'reasoning', text: string, streaming?: string, truncated?: boolean }
   | { kind: 'tools', tools: Tool[] }
-  | { kind: 'diff', tool: Tool }
   | { kind: 'request', prompt: Prompt, resolved?: boolean, resolutionSeq?: number, resolution?: Resolution }
-  | { kind: 'turn', canFork?: boolean, ms?: number, tokens?: number, outcome?: string }
+  | { kind: 'turn', canFork?: boolean, ms?: number, at?: string, outcome?: string }
 )
 
 type Entry = { seq: number, ev: Wire }
@@ -125,7 +157,6 @@ class History {
   calls = new Map<string, [number, number]>()
   usage?: Usage
   start?: number
-  tokens?: number
   dirty = true
   boundaries: Set<number>
 
@@ -137,7 +168,7 @@ class History {
       this.drafts.clear()
       this.requests.clear()
       this.calls.clear()
-      this.usage = this.start = this.tokens = undefined
+      this.usage = this.start = undefined
     }
     this.log.push({ seq, ev })
     this.first ||= seq
@@ -154,6 +185,7 @@ class History {
         break
       case 'input':
         if (ev.origin === 'user') {
+          if (ev.parts?.[0]?.kind === 'command' && ev.parts[0].name === 'compact') break
           if (ev.answerTo) break // the receipt on the question already shows the answer
           rows.push({ id, seq, kind: 'user', text, parts: ev.parts, editable: !ev.steer })
         } else if (ev.delivered) {
@@ -169,6 +201,7 @@ class History {
       case 'compacted':
       case 'exited':
         if (ev.kind === 'exited') drafts.clear()
+        if (ev.kind === 'compacted') this.usage = undefined
         if (ev.kind === 'notice' && ev.origin === 'user' && ev.error) {
           rows.push({ id, seq, kind: 'user', text, parts: ev.parts })
           rows.push({ id: 'error:' + id, seq, kind: 'notice', text: ev.error })
@@ -181,19 +214,23 @@ class History {
       case 'draft':
         // A local placeholder fixes the position even if tools interleave.
         drafts.set(item, rows.length)
-        rows.push({ id: 'draft:' + seq + ':' + item, seq, kind: 'text', streaming: item, text: '' })
+        rows.push({ id: 'draft:' + seq + ':' + item, seq, kind: ev.reasoning ? 'reasoning' : 'text', streaming: item, text: '' })
         break
+      case 'reasoning':
       case 'message': {
         const i = drafts.get(item)
-        if (i === undefined) rows.push({ id, seq, kind: 'text', text })
-        else rows[i] = { id: rows[i].id, seq, kind: 'text', text }
+        if (ev.kind === 'reasoning' && i === undefined && !text.trim()) break
+        const row: Row = { id: i === undefined ? id : rows[i].id, seq,
+          kind: ev.kind === 'reasoning' ? 'reasoning' : 'text', text, truncated: ev.truncated }
+        if (i === undefined) rows.push(row)
+        else rows[i] = row
         drafts.delete(item)
         break
       }
       case 'tool.started':
       case 'tool.completed': {
         if (!ev.tool) break
-        const tool = { ...ev.tool, output: ev.tool.output?.slice(-4096) }
+        const tool = { ...ev.tool, truncated: ev.truncated }
         const slot = calls.get(item)
         const group = slot && rows[slot[0]]
         if (ev.kind === 'tool.completed') calls.delete(item)
@@ -210,15 +247,14 @@ class History {
           else rows.push({ id, seq, kind: 'tools', tools })
           if (ev.kind === 'tool.started') calls.set(item, [rows.length - 1, tools.length - 1])
         }
-        if (ev.kind === 'tool.completed' && /^@@ .*@@/m.test(tool.output ?? '')) {
-          rows.push({ id: 'diff:' + id, seq, kind: 'diff', tool })
-        }
         break
       }
       case 'request':
         if (ev.request) {
-          requests.set(ev.request.id, rows.length)
-          rows.push({ id, seq, kind: 'request', prompt: ev.truncated ? { ...ev.request, truncated: true } : ev.request })
+          const i = drafts.get(item) ?? rows.length
+          drafts.delete(item)
+          requests.set(ev.request.id, i)
+          rows[i] = { id, seq, kind: 'request', prompt: ev.truncated ? { ...ev.request, truncated: true } : ev.request }
         }
         break
       case 'request.resolved': {
@@ -236,22 +272,13 @@ class History {
       }
       case 'turn.started':
         this.start = at
-        this.tokens = undefined
         break
-      case 'usage': {
-        if (!ev.usage?.contextTokens) break
-        this.usage = ev.usage
-        this.tokens = ev.usage.contextTokens
-        // Claude reports context after the completion event.
-        const last = rows.at(-1)
-        if (this.start === undefined && last?.kind === 'turn') {
-          rows[rows.length - 1] = { ...last, tokens: this.tokens }
-        }
+      case 'usage':
+        if (ev.usage?.contextTokens) this.usage = ev.usage
         break
-      }
       case 'turn.completed':
         if (ev.error) rows.push({ id: 'error:' + id, seq, kind: 'notice', text: ev.error })
-        rows.push({ id, seq, kind: 'turn', outcome: ev.outcome, tokens: this.tokens,
+        rows.push({ id, seq, kind: 'turn', outcome: ev.outcome, at: ev.at,
           canFork: ev.outcome === 'done' && !!ev.forkPoint,
           ms: this.start === undefined ? undefined : at - this.start })
         this.start = undefined
@@ -306,9 +333,24 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
       usage: live.usage, ready, restoring, position, epoch }
   }
   let snapshot = read()
-  function publish() {
+  let lastFrame = 0
+  const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
+  function publish(now?: number) {
     frame = 0
-    snapshot = read()
+    const next = read()
+    if (now && view === live && streams.size && !reduced?.matches && !document.hidden) {
+      for (const [key, full] of streams) {
+        const shown = snapshot.streams.get(key)
+        if (shown === undefined || full === shown) continue
+        const display = streamFrame(shown, full, now - lastFrame)
+        if (display !== full) {
+          next.streams.set(key, display)
+          notify()
+        }
+      }
+      lastFrame = now
+    }
+    snapshot = next
     listeners.forEach(fn => fn())
   }
   function notify() {
@@ -357,9 +399,16 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         break
       case 'ev': {
         const event = update.ev as Wire
-        if (event.kind === 'message') streams.delete(event.item ?? '')
+        if (event.kind === 'message' || event.kind === 'reasoning') streams.delete(event.item ?? '')
+        if (event.kind === 'request' && event.item && streams.has(event.item)) {
+          // A streamed async question is replaced by the interactive card.
+          streams.delete(event.item)
+        }
         if (event.kind === 'turn.completed' || event.kind === 'exited') {
-          for (const [item, text] of streams) live.append(live.seq, { kind: 'message', item, text })
+          for (const [item, text] of streams) {
+            const row = live.rows[live.drafts.get(item) ?? -1]
+            live.append(live.seq, { kind: row?.kind === 'reasoning' ? 'reasoning' : 'message', item, text })
+          }
           streams.clear()
         }
         live.append(update.seq + offset, event)
@@ -370,7 +419,8 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
       }
       case 'delta': {
         const { item, text, off } = update
-        if (!streams.has(item)) live.append(live.seq, { kind: 'draft', item })
+        if (update.reasoning && !streams.has(item) && !text.trim()) break
+        if (!streams.has(item)) live.append(live.seq, { kind: 'draft', item, reasoning: update.reasoning })
         // A resumed subscription sends the full unfinished prefix at offset 0.
         streams.set(item, (off ? streams.get(item) ?? '' : '') + text)
         if (view === live) notify()

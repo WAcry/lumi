@@ -256,7 +256,7 @@ func TestLargeDeltaOffsets(t *testing.T) {
 	waitFor(t, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return len(s.partial[deltaKey{topic, "large"}]) == len(text)
+		return len(s.partial[deltaKey{topic, "large", false}]) == len(text)
 	})
 	c := connect(t, s)
 	subscribe(t, c, topic, nil)

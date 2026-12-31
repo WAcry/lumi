@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/WAcry/lumi/internal/core"
 )
@@ -26,6 +25,7 @@ type turn struct {
 type item struct {
 	Type, ID, Status, Text string
 	Phase, Delivery        string
+	Summary                []string
 	Questions              []struct {
 		Title    string
 		IsSecret bool
@@ -37,9 +37,16 @@ type item struct {
 	ReceiverThreadIDs              []string
 	Content, Output, Result        json.RawMessage
 	Command, AggregatedOutput      string
-	Changes                        []struct{ Path string }
-	Server, Tool, Query, Path      string
-	Error                          wireError
+	ExitCode                       *int
+	Changes                        []struct {
+		Path, Diff string
+		Kind       struct {
+			Type     string
+			MovePath string `json:"move_path"`
+		}
+	}
+	Server, Tool, Query, Path string
+	Error                     wireError
 }
 
 func (it item) finalAnswer() bool {
@@ -74,17 +81,26 @@ func (it item) contains(marker core.MessageID) bool {
 	return ok && strings.Contains(text, string(marker))
 }
 
+type summaryStream struct {
+	strings.Builder
+	index int
+}
+
 type notification struct {
 	ThreadID, TurnID, ItemID string
 	Turn                     turn
 	Item                     item
 	Delta, Message           string
+	SummaryIndex             int
 	Error                    wireError
 	Status                   struct{ Type string }
 	RequestID                json.RawMessage
 	ThreadSettings           nativeSettings
 	TokenUsage               struct {
-		Last               struct{ TotalTokens int64 }
+		Last struct {
+			TotalTokens, InputTokens, CachedInputTokens, OutputTokens int64
+			CacheWriteInputTokens, ReasoningOutputTokens              *int64
+		}
 		ModelContextWindow int64
 	}
 	RateLimits struct{ Primary, Secondary *window }
@@ -111,7 +127,7 @@ func (i *instance) dispatch(msg packet) {
 	switch msg.Method {
 	case "turn/started", "turn/completed", "item/started", "item/completed",
 		"item/commandExecution/outputDelta", "item/commandExecution/terminalInteraction",
-		"item/agentMessage/delta", "thread/tokenUsage/updated", "account/rateLimits/updated",
+		"item/agentMessage/delta", "item/reasoning/summaryTextDelta", "thread/tokenUsage/updated", "account/rateLimits/updated",
 		"thread/status/changed", "thread/settings/updated", "thread/closed", "serverRequest/resolved", "error", "warning":
 		if err := json.Unmarshal(msg.Params, &n); err != nil {
 			if s := i.sessions[n.ThreadID]; s != nil {
@@ -200,6 +216,11 @@ func (s *session) childEvent(method string, n notification) {
 				return
 			}
 			e.Kind, e.Text, e.AgentFrom = core.EvInput, text, sender
+		} else if done && it.Type == "reasoning" && len(it.Summary) > 0 {
+			e.Kind, e.Text = core.EvReasoning, strings.TrimSpace(strings.Join(it.Summary, "\n\n"))
+			if e.Text == "" {
+				return
+			}
 		} else if done && it.Type == "agentMessage" {
 			e.Kind, e.Text = core.EvMessage, it.Text
 			if q := it.asyncQuestion(); q != nil {
@@ -393,6 +414,26 @@ func (s *session) notify(method string, n notification) {
 		s.reset()
 		s.emit(e)
 		return
+	case "item/reasoning/summaryTextDelta":
+		// textDelta and reasoning.content may contain non-display data.
+		// Only summary parts belong in the UI or ledger.
+		if n.Delta == "" || (s.summaries[n.ItemID] == nil && strings.TrimSpace(n.Delta) == "") {
+			return
+		}
+		if s.summaries == nil {
+			s.summaries = make(map[string]*summaryStream)
+		}
+		part := s.summaries[n.ItemID]
+		if part == nil {
+			part = &summaryStream{}
+			s.summaries[n.ItemID] = part
+		}
+		e.Kind, e.Text, e.Offset = core.EvReasoningDelta, n.Delta, part.Len()
+		if part.Len() > 0 && n.SummaryIndex != part.index {
+			e.Text = "\n\n" + e.Text
+		}
+		part.index = n.SummaryIndex
+		part.WriteString(e.Text)
 	case "item/agentMessage/delta":
 		e.Kind, e.Text, e.Offset = core.EvTextDelta, n.Delta, s.offsets[n.ItemID]
 		s.offsets[n.ItemID] += len(n.Delta)
@@ -434,7 +475,19 @@ func (s *session) notify(method string, n notification) {
 			if _, open := s.finals[n.TurnID]; open && it.finalAnswer() {
 				s.finals[n.TurnID] = it.Text
 			}
+		case done && it.Type == "reasoning":
+			e.Kind, e.Text = core.EvReasoning, strings.TrimSpace(strings.Join(it.Summary, "\n\n"))
+			if part := s.summaries[it.ID]; part != nil {
+				delete(s.summaries, it.ID)
+				if e.Text == "" {
+					e.Text = part.String()
+				}
+			}
+			if e.Text == "" {
+				return
+			}
 		case done && it.Type == "contextCompaction":
+			s.usage.Last, s.usage.ContextTokens = nil, 0
 			e.Kind = core.EvCompacted
 		default:
 			e.Tool = it.toolCall(done)
@@ -447,7 +500,13 @@ func (s *session) notify(method string, n notification) {
 			}
 		}
 	case "thread/tokenUsage/updated":
-		s.usage.ContextTokens = n.TokenUsage.Last.TotalTokens
+		last := n.TokenUsage.Last
+		s.usage.ContextTokens = last.TotalTokens
+		s.usage.Last = nil
+		if last.InputTokens != 0 || last.OutputTokens != 0 {
+			s.usage.Last = &core.Tokens{Input: last.InputTokens, Cached: last.CachedInputTokens,
+				CacheWrite: last.CacheWriteInputTokens, Output: last.OutputTokens, Reasoning: last.ReasoningOutputTokens}
+		}
 		s.usage.ContextWindow = n.TokenUsage.ModelContextWindow
 		s.usageEvent(n.TurnID, false)
 		return
@@ -521,6 +580,7 @@ func (s *session) failInputs(cause error) {
 func (s *session) reset() {
 	s.reviewID, s.active = "", false
 	clear(s.offsets)
+	clear(s.summaries)
 }
 
 func (s *session) interrupted(cause error) {
@@ -550,11 +610,15 @@ func (it item) toolCall(done bool) *core.ToolCall {
 	switch it.Type {
 	case "commandExecution":
 		c.Title = "Shell: " + it.Command
-		c.Output = it.AggregatedOutput
+		c.Command, c.ExitCode, c.Output = it.Command, it.ExitCode, it.AggregatedOutput
 	case "fileChange":
 		paths := make([]string, len(it.Changes))
 		for i, change := range it.Changes {
 			paths[i] = change.Path
+			// A declined or failed patch is a proposal, not an edit.
+			if done && it.Status == "completed" {
+				c.Changes = append(c.Changes, core.NewChange(change.Path, change.Kind.Type, change.Kind.MovePath, change.Diff))
+			}
 		}
 		c.Title = "Edit: " + strings.Join(paths, ", ")
 	case "mcpToolCall":
@@ -607,14 +671,7 @@ func (it item) toolCall(done bool) *core.ToolCall {
 			c.Status = "ok"
 		}
 	}
-	const tail = 4096
-	if len(c.Output) > tail {
-		c.Output = c.Output[len(c.Output)-tail:]
-		for !utf8.RuneStart(c.Output[0]) {
-			c.Output = c.Output[1:]
-		}
-	}
-	return c
+	return c.Preview()
 }
 
 type window struct {

@@ -39,7 +39,10 @@ func (s *Server) broadcast(m Packet) {
 	}
 }
 
-type deltaKey struct{ topic, item string }
+type deltaKey struct {
+	topic, item string
+	reasoning   bool
+}
 
 func (s *Server) Clear(id core.ThreadID) {
 	s.mu.Lock()
@@ -60,7 +63,7 @@ func (s *Server) Clear(id core.ThreadID) {
 func (s *Server) Delta(id core.ThreadID, e core.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := deltaKey{"thread/" + string(id), e.ItemID}
+	k := deltaKey{"thread/" + string(id), e.ItemID, e.Kind == core.EvReasoningDelta}
 	// Keep only unfinished text in memory. A fresh subscriber needs the
 	// prefix too, otherwise its first nonzero offset would force a reset loop.
 	if len(s.partial[k]) == e.Offset {
@@ -73,7 +76,7 @@ func (s *Server) Delta(id core.ThreadID, e core.Event) {
 		if ok {
 			s.broadcast(p)
 		}
-		p = Packet{T: "delta", Topic: k.topic, Item: k.item, Off: e.Offset, Text: e.Text}
+		p = Packet{T: "delta", Topic: k.topic, Item: k.item, Reasoning: k.reasoning, Off: e.Offset, Text: e.Text}
 	}
 	s.deltas[k] = p
 	if s.timer == nil {
@@ -98,8 +101,8 @@ func (s *Server) Publish(e ledger.Record) {
 		}
 		json.Unmarshal(e.Data, &event)
 		switch event.Kind {
-		case core.EvMessage:
-			delete(s.partial, deltaKey{e.Topic, event.Item})
+		case core.EvMessage, core.EvReasoning, core.EvRequest:
+			delete(s.partial, deltaKey{e.Topic, event.Item, event.Kind == core.EvReasoning})
 		case core.EvTurnCompleted, core.EvExited:
 			for k := range s.partial {
 				if k.topic == e.Topic {
@@ -149,7 +152,7 @@ func (p *peer) subscribe(m Packet) {
 				s.broadcast(pending)
 				delete(s.deltas, k)
 			}
-			partial = append(partial, Packet{T: "delta", Topic: m.Topic, Item: k.item, Text: string(text)})
+			partial = append(partial, Packet{T: "delta", Topic: m.Topic, Item: k.item, Reasoning: k.reasoning, Text: string(text)})
 		}
 		s.subscribers[sub] = true
 		s.mu.Unlock()

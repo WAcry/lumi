@@ -15,7 +15,8 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 	// Output from an existing background command can be as frequent as
 	// text deltas. Move the silence deadline without a ledger transaction.
 	work, _ := l.session.(core.BackgroundWork)
-	if e.Kind == core.EvTextDelta || e.Kind == core.EvBackground && work != nil && work.Busy() {
+	delta := e.Kind == core.EvTextDelta || e.Kind == core.EvReasoningDelta
+	if delta || e.Kind == core.EvBackground && work != nil && work.Busy() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if b.ctx.Err() == nil && b.live[id] == l {
@@ -23,7 +24,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			if !l.idleSince.IsZero() {
 				l.idleSince = l.lastEvent
 			}
-			if e.Kind == core.EvTextDelta && b.cfg.Delta != nil {
+			if delta && b.cfg.Delta != nil {
 				b.cfg.Delta(id, e)
 			}
 		}

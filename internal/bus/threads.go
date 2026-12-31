@@ -46,16 +46,16 @@ func (b *Bus) Fork(source ID, seq int64, mode, cmd string) (ID, error) {
 		if src.NativeAgent {
 			return errNativeAgent
 		}
-		revision := mode == "edit" || mode == "rollback"
+		revision := mode == "edit"
 		if revision && (seq <= 0 || !canRevise(src, pendingWork(c.Pending, map[ID]bool{source: true})[source])) {
-			return errors.New("choose a message or turn after the thread has finished")
+			return errors.New("choose a message after the thread has finished")
 		}
 		var f *ledger.Fork
 		var err error
 		switch mode {
 		case "edit":
 			f, err = b.db.EditAt(src, seq)
-		case "", "branch", "side", "rollback":
+		case "", "branch", "side":
 			f, err = b.db.ForkAt(source, seq)
 			if mode == "side" {
 				// A conversation can already have an active first turn.

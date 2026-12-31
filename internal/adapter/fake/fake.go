@@ -137,6 +137,11 @@ func (s *Session) Submit(ctx context.Context, in core.Input) error {
 		s.Emit(core.Event{Kind: core.EvTurnStarted, Origin: in.Origin, Settings: effective(in.Settings)})
 	}
 	s.Emit(core.Event{Kind: core.EvInput, Markers: in.Markers, Origin: in.Origin, Text: in.Text})
+	if len(in.Parts) == 1 && in.Parts[0].Kind == core.PartCommand && in.Parts[0].Name == "compact" {
+		s.Emit(core.Event{Kind: core.EvCompacted})
+		s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})
+		return nil
+	}
 	if strings.HasPrefix(in.Text, "script:") && s.script(ctx, in.Text) {
 		return nil
 	}

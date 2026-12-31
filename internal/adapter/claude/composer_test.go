@@ -170,7 +170,7 @@ func TestStreamAndTools(t *testing.T) {
 	}
 	feed(`{"type":"system","subtype":"permission_denied","message":"declined"}`)
 	feed(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":"` + strings.Repeat("好", 1500) + `"}]}}`)
-	if a, b := <-s.events, <-s.events; a.Tool.Title != "Bash: echo ok" || a.Tool.Status != "" || b.Tool.Status != "ok" || len(b.Tool.Output) != 4095 {
+	if a, b := <-s.events, <-s.events; a.Tool.Title != "Bash: echo ok" || a.Tool.Status != "" || b.Tool.Status != "ok" || len(b.Tool.Output) != 4500 {
 		t.Fatal(a, b)
 	}
 }
@@ -217,5 +217,40 @@ func TestMissingBackgroundTaskNotification(t *testing.T) {
 		if ends != 1 {
 			t.Fatal(ends)
 		}
+	}
+}
+
+func TestSummaryPatchAndLastRequest(t *testing.T) {
+	s := &session{events: make(chan core.Event, 14), tools: map[string]core.ToolCall{}, turn: "turn"}
+	feed := func(input string) {
+		var m packet
+		if err := json.Unmarshal([]byte(input), &m); err != nil {
+			t.Fatal(err)
+		}
+		s.handle(m)
+	}
+	feed(`{"type":"stream_event","event":{"type":"message_start","message":{"id":"m"}}}`)
+	feed(`{"type":"stream_event","event":{"delta":{"type":"thinking_delta","thinking":" \n"}}}`)
+	feed(`{"type":"assistant","message":{"id":"empty","content":[{"type":"thinking","thinking":"  ","signature":"private"}]}}`)
+	feed(`{"type":"stream_event","event":{"delta":{"type":"thinking_delta","thinking":"界"}}}`)
+	feed(`{"type":"stream_event","event":{"delta":{"type":"thinking_delta","thinking":"面"}}}`)
+	feed(`{"type":"assistant","message":{"id":"m","content":[{"type":"redacted_thinking","data":"private"},{"type":"thinking","thinking":"界面","signature":"private"}]}}`)
+	feed(`{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"答复"}}}`)
+	if a, b, c, d := <-s.events, <-s.events, <-s.events, <-s.events; a.Kind != core.EvReasoningDelta || a.Offset != 0 || b.Offset != 3 || c.Kind != core.EvReasoning || c.Text != "界面" || c.ItemID != b.ItemID || d.ItemID == a.ItemID || d.Offset != 0 {
+		t.Fatal(a, b, c, d)
+	}
+	feed(`{"type":"assistant","message":{"id":"m","model":"test","content":[{"type":"tool_use","id":"e","name":"Edit","input":{"file_path":"sample"}}],"usage":{"input_tokens":7,"cache_creation_input_tokens":3,"cache_read_input_tokens":90,"output_tokens":1}}}`)
+	feed(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e","content":"ok"}]},"tool_use_result":{"filePath":"sample","originalFile":"not copied","structuredPatch":[{"oldStart":8,"newStart":8,"oldLines":1,"newLines":1,"lines":["-before","+after"]}]}}`)
+	<-s.events
+	patch := (<-s.events).Tool.Changes
+	if len(patch) != 1 || patch[0].Added != 1 || patch[0].Removed != 1 || patch[0].Diff != "@@ -8,1 +8,1 @@\n-before\n+after\n" {
+		t.Fatal(patch)
+	}
+	feed(`{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":42}}}`)
+	feed(`{"type":"result","subtype":"success","usage":{"input_tokens":23000},"modelUsage":{"test":{"contextWindow":1200}}}`)
+	<-s.events
+	u := (<-s.events).Usage
+	if u.ContextTokens != 142 || u.ContextWindow != 1200 || u.Last.Input != 100 || u.Last.Cached != 90 || *u.Last.CacheWrite != 3 || u.Last.Reasoning != nil {
+		t.Fatal(u)
 	}
 }

@@ -24,7 +24,7 @@ export interface Settings {
   permission?: string
 }
 
-export type ForkMode = 'branch' | 'side' | 'edit' | 'rollback'
+export type ForkMode = 'branch' | 'side' | 'edit'
 
 export interface Summary {
   id: string
@@ -82,7 +82,7 @@ export type Snapshot = {
 export type Update = Snapshot
   | { t: 'status', topic: 'index', data: Status }
   | { t: 'ev', topic: string, seq: number, ev: Summary | ThreadEvent }
-  | { t: 'delta', topic: string, item: string, off: number, text: string }
+  | { t: 'delta', topic: string, item: string, off: number, text: string, reasoning?: boolean }
   | { t: 'reset', topic: string }
   | { t: 'connection', state: 'connecting' | 'online' | 'reconnecting', machine?: Machine, error?: string }
 

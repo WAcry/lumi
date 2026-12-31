@@ -76,27 +76,28 @@ type Error struct {
 func (e *Error) Error() string { return e.Layer + ": " + e.Message }
 
 type Packet struct {
-	blob   []byte          // assembled binary payload, never encoded into JSON
-	Turn   int             `json:"turn,omitempty"`
-	More   bool            `json:"more,omitempty"`
-	T      string          `json:"t"`
-	ID     string          `json:"id,omitempty"`
-	Op     string          `json:"op,omitempty"`
-	Args   json.RawMessage `json:"args,omitempty"`
-	OK     bool            `json:"ok"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  *Error          `json:"error,omitempty"`
-	Topic  string          `json:"topic,omitempty"`
-	Gen    *int64          `json:"gen,omitempty"`
-	Since  *int64          `json:"since,omitempty"`
-	Tail   int64           `json:"tail,omitempty"`
-	First  int64           `json:"first,omitempty"`
-	Seq    int64           `json:"seq"`
-	Ev     json.RawMessage `json:"ev,omitempty"`
-	Data   json.RawMessage `json:"data,omitempty"`
-	Item   string          `json:"item,omitempty"`
-	Off    int             `json:"off"`
-	Text   string          `json:"text,omitempty"`
+	blob      []byte          // assembled binary payload, never encoded into JSON
+	Turn      int             `json:"turn,omitempty"`
+	More      bool            `json:"more,omitempty"`
+	T         string          `json:"t"`
+	ID        string          `json:"id,omitempty"`
+	Op        string          `json:"op,omitempty"`
+	Args      json.RawMessage `json:"args,omitempty"`
+	OK        bool            `json:"ok"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Error     *Error          `json:"error,omitempty"`
+	Topic     string          `json:"topic,omitempty"`
+	Gen       *int64          `json:"gen,omitempty"`
+	Since     *int64          `json:"since,omitempty"`
+	Tail      int64           `json:"tail,omitempty"`
+	First     int64           `json:"first,omitempty"`
+	Seq       int64           `json:"seq"`
+	Ev        json.RawMessage `json:"ev,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
+	Item      string          `json:"item,omitempty"`
+	Off       int             `json:"off"`
+	Reasoning bool            `json:"reasoning,omitempty"`
+	Text      string          `json:"text,omitempty"`
 }
 type Welcome struct {
 	T        string  `json:"t"`

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/WAcry/lumi/internal/core"
 )
@@ -43,7 +42,7 @@ type packet struct {
 	Event                struct {
 		Type    string
 		Message struct{ ID string }
-		Delta   struct{ Type, Text string }
+		Delta   struct{ Type, Text, Thinking string }
 		Usage   tokens
 	}
 	Rate struct {
@@ -55,7 +54,8 @@ type packet struct {
 	// User and assistant messages are objects. Other messages, such
 	// as system/permission_denied, can carry a plain string here.
 	Message    json.RawMessage
-	IsError    bool `json:"is_error"`
+	ToolResult json.RawMessage `json:"tool_use_result"`
+	IsError    bool            `json:"is_error"`
 	Result     string
 	Errors     []string
 	Usage      tokens
@@ -72,11 +72,15 @@ type tokens struct {
 
 func (u tokens) total() int64 { return u.Input + u.Created + u.Cached + u.Output }
 
+func (u tokens) breakdown() *core.Tokens {
+	return &core.Tokens{Input: u.Input + u.Created + u.Cached, Cached: u.Cached, CacheWrite: &u.Created, Output: u.Output}
+}
+
 type block struct {
-	Type, Text, ID, Name string
-	Input, Content       json.RawMessage
-	ToolID               string `json:"tool_use_id"`
-	IsError              bool   `json:"is_error"`
+	Type, Text, ID, Name, Thinking string
+	Input, Content                 json.RawMessage
+	ToolID                         string `json:"tool_use_id"`
+	IsError                        bool   `json:"is_error"`
 }
 
 type message struct {
@@ -158,6 +162,8 @@ func (s *session) handle(m packet) {
 				s.emit(core.Event{Kind: core.EvReady})
 			}
 		case "compact_boundary":
+			s.lastUsage = tokens{}
+			s.usage.Last, s.usage.ContextTokens = nil, 0
 			s.emit(core.Event{Kind: core.EvCompacted, TurnID: s.turn})
 		case "background_tasks_changed":
 			// The CLI publishes the full live set, including jobs that disappear
@@ -178,18 +184,25 @@ func (s *session) handle(m packet) {
 		json.Unmarshal(m.Message, &msg)
 		for _, b := range msg.Content {
 			if b.Type == "tool_result" {
-				s.completed(b)
+				s.completed(b, m.ToolResult)
 			}
 		}
 	case "stream_event":
 		if m.Event.Type == "message_start" {
 			s.streamID = m.Event.Message.ID
-			s.offset = 0
+			s.offset, s.summaryOffset = 0, 0
 		}
 		if m.Event.Type == "message_delta" && m.Event.Usage.Output > 0 {
-			s.usage.ContextTokens = s.inputTokens + m.Event.Usage.Output
+			s.lastUsage.Output = m.Event.Usage.Output
 		}
-		if m.Event.Delta.Type == "text_delta" {
+		switch m.Event.Delta.Type {
+		case "thinking_delta":
+			if text := m.Event.Delta.Thinking; text != "" && (s.summaryOffset > 0 || strings.TrimSpace(text) != "") {
+				s.begin(m.UUID, core.OriginSelf)
+				s.emit(core.Event{Kind: core.EvReasoningDelta, TurnID: s.turn, ItemID: s.streamID + ":summary", Text: text, Offset: s.summaryOffset})
+				s.summaryOffset += len(text)
+			}
+		case "text_delta":
 			s.begin(m.UUID, core.OriginSelf)
 			text := m.Event.Delta.Text
 			s.emit(core.Event{Kind: core.EvTextDelta, TurnID: s.turn, ItemID: s.streamID, Text: text, Offset: s.offset})
@@ -202,11 +215,17 @@ func (s *session) handle(m packet) {
 		json.Unmarshal(m.Message, &msg)
 		for _, b := range msg.Content {
 			switch b.Type {
+			case "thinking":
+				if strings.TrimSpace(b.Thinking) != "" {
+					s.emit(core.Event{Kind: core.EvReasoning, TurnID: s.turn, ItemID: msg.ID + ":summary", Text: b.Thinking})
+				}
+				s.summaryOffset = 0
 			case "text":
+				s.offset = 0
 				s.last = b.Text
 				s.emit(core.Event{Kind: core.EvMessage, TurnID: s.turn, ItemID: msg.ID, Text: b.Text})
 			case "tool_use":
-				call := core.ToolCall{Name: b.Name, Title: title(b.Name, b.Input)}
+				call := startedTool(b)
 				if b.Name == "Agent" || b.Name == "Task" {
 					var in struct{ Prompt string }
 					if json.Unmarshal(b.Input, &in) == nil && in.Prompt != "" {
@@ -221,8 +240,9 @@ func (s *session) handle(m packet) {
 			}
 		}
 		s.model = msg.Model
-		s.inputTokens = msg.Usage.total() - msg.Usage.Output
-		s.usage.ContextTokens = msg.Usage.total()
+		if msg.Usage.total() > 0 {
+			s.lastUsage = msg.Usage
+		}
 	case "result":
 		for _, id := range m.UserIDs {
 			s.confirm(id)
@@ -259,17 +279,18 @@ func (s *session) handle(m packet) {
 		s.emit(e)
 		// Turn totals include repeated input across tool calls. Use the last
 		// API message's footprint and the CLI's model-specific window.
-		if m.Usage.total() != 0 {
-			if s.inputTokens == 0 {
-				s.usage.ContextTokens = m.Usage.total()
+		if s.lastUsage.total() > 0 {
+			s.usage.ContextTokens = s.lastUsage.total()
+			s.usage.Last = s.lastUsage.breakdown()
+			if window := m.ModelUsage[s.model].ContextWindow; window != 0 {
+				s.usage.ContextWindow = window
 			}
-			s.usage.ContextWindow = m.ModelUsage[s.model].ContextWindow
 			u := s.usage
 			s.emit(core.Event{Kind: core.EvUsage, TurnID: s.turn, Usage: &u})
 		}
 		s.turn, s.last, s.streamID, s.model = "", "", "", ""
 		s.interrupted = false
-		s.inputTokens = 0
+		s.lastUsage = tokens{}
 		clear(s.tools)
 		clear(s.agentPrompts)
 	}
@@ -295,16 +316,27 @@ func title(tool string, input json.RawMessage) string {
 	return tool + ": " + detail
 }
 
-func (s *session) completed(b block) {
+func startedTool(b block) core.ToolCall {
+	c := core.ToolCall{Name: b.Name, Title: title(b.Name, b.Input)}
+	if b.Name == "Bash" || b.Name == "PowerShell" {
+		var args struct{ Command string }
+		if json.Unmarshal(b.Input, &args) == nil {
+			c.Command = args.Command
+		}
+	}
+	return *c.Preview()
+}
+
+func (s *session) completed(b block, result json.RawMessage) {
 	call, ok := s.tools[b.ToolID]
 	if !ok {
 		return
 	}
 	delete(s.tools, b.ToolID)
-	s.emit(core.Event{Kind: core.EvToolCompleted, TurnID: s.turn, ItemID: b.ToolID, Tool: completedTool(call, b)})
+	s.emit(core.Event{Kind: core.EvToolCompleted, TurnID: s.turn, ItemID: b.ToolID, Tool: completedTool(call, b, result)})
 }
 
-func completedTool(call core.ToolCall, b block) *core.ToolCall {
+func completedTool(call core.ToolCall, b block, result json.RawMessage) *core.ToolCall {
 	if call.Status == "" {
 		call.Status = "ok"
 		if b.IsError {
@@ -322,11 +354,51 @@ func completedTool(call core.ToolCall, b block) *core.ToolCall {
 		}
 		call.Output = strings.Join(lines, "\n")
 	}
-	if len(call.Output) > 4096 {
-		call.Output = call.Output[len(call.Output)-4096:]
-		for !utf8.RuneStart(call.Output[0]) {
-			call.Output = call.Output[1:]
+	switch call.Name {
+	case "Edit", "MultiEdit", "Write", "NotebookEdit":
+		var edit struct {
+			Type, FilePath, Content string
+			StructuredPatch         []struct {
+				OldStart, OldLines, NewStart, NewLines int
+				Lines                                  []string
+			}
+		}
+		if call.Status == "ok" && json.Unmarshal(result, &edit) == nil && edit.FilePath != "" {
+			var patch strings.Builder
+			for _, h := range edit.StructuredPatch {
+				fmt.Fprintf(&patch, "@@ -%d,%d +%d,%d @@\n", h.OldStart, h.OldLines, h.NewStart, h.NewLines)
+				for _, line := range h.Lines {
+					patch.WriteString(line)
+					patch.WriteByte('\n')
+				}
+			}
+			c := core.NewChange(edit.FilePath, "update", "", patch.String())
+			if edit.Type == "create" {
+				if patch.Len() == 0 {
+					c = core.NewChange(edit.FilePath, "add", "", edit.Content)
+				} else {
+					c.Kind = "add"
+				}
+			}
+			call.Changes = []core.FileChange{c}
+		}
+	case "Bash", "PowerShell":
+		var command struct {
+			Stdout, Stderr string
+			ExitCode       *int
+		}
+		if json.Unmarshal(result, &command) == nil {
+			call.ExitCode = command.ExitCode
+			if call.Output == "" {
+				call.Output = strings.TrimSuffix(command.Stdout, "\n")
+				if command.Stderr != "" {
+					if call.Output != "" {
+						call.Output += "\n"
+					}
+					call.Output += command.Stderr
+				}
+			}
 		}
 	}
-	return &call
+	return call.Preview()
 }

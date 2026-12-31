@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/WAcry/lumi/internal/core"
 )
@@ -86,11 +87,13 @@ func (s *session) agentMessage(m packet) {
 	for _, b := range msg.Content {
 		e := core.Event{Agent: &info, TurnID: info.ID}
 		switch {
+		case b.Type == "thinking" && m.Type == "assistant" && strings.TrimSpace(b.Thinking) != "":
+			e.Kind, e.ItemID, e.Text = core.EvReasoning, msg.ID+":summary", b.Thinking
 		case b.Type == "text" && m.Type == "assistant":
 			e.Kind, e.ItemID, e.Text = core.EvMessage, msg.ID, b.Text
 			a.answered = true
 		case b.Type == "tool_use":
-			call := core.ToolCall{Name: b.Name, Title: title(b.Name, b.Input)}
+			call := startedTool(b)
 			a.tools[b.ID] = call
 			e.Kind, e.ItemID, e.Tool = core.EvToolStarted, b.ID, &call
 		case b.Type == "tool_result":
@@ -99,7 +102,7 @@ func (s *session) agentMessage(m packet) {
 				continue
 			}
 			delete(a.tools, b.ToolID)
-			e.Kind, e.ItemID, e.Tool = core.EvToolCompleted, b.ToolID, completedTool(call, b)
+			e.Kind, e.ItemID, e.Tool = core.EvToolCompleted, b.ToolID, completedTool(call, b, m.ToolResult)
 		default:
 			continue
 		}

@@ -201,7 +201,7 @@ test('a revised side chat stays attached to its main conversation and links the 
   assert.deepEqual(errors, [])
 })
 
-test('re-edit preserves structured parts and original drafts, rollback moves the pin and keeps the old history', async t => {
+test('re-edit preserves structured parts and original drafts, moves the pin and keeps the old history', async t => {
   const f = await fixture(t)
   const { page, cli, errors } = f
   const source = cli('new', '-H', 'fake', '-C', process.cwd(), 'first')
@@ -238,16 +238,18 @@ test('re-edit preserves structured parts and original drafts, rollback moves the
   await active(page).locator('.turn').waitFor()
   cli('send', edited, 'later message')
   await active(page).locator('.turn').nth(1).waitFor()
-  await button(active(page), '回到此处').first().click()
-  await button(page.getByRole('dialog', { name: '回到这个回合结束时？' }), '回到此处').click()
+  assert.equal(await button(active(page), '回到此处').count(), 0)
+  await button(active(page), '重新编辑').last().click()
+  await button(confirm, '放入草稿').click()
   await pane(page, edited).waitFor({ state: 'detached' })
   await active(page).locator('.cm-content').waitFor()
-  const rollback = await active(page).getAttribute('data-thread')
-  assert.equal(await page.locator('[data-kind=pinned] + .row').getAttribute('data-thread'), rollback)
+  const newest = await active(page).getAttribute('data-thread')
+  assert.equal(await page.locator('[data-kind=pinned] + .row').getAttribute('data-thread'), newest)
   await active(page).locator('.user-message').getByText('first').waitFor()
   await active(page).locator('.user-message').filter({ hasText: 'recheck' }).waitFor()
   assert.equal(await active(page).locator('.inherited-turn button').count(), 2)
-  assert.doesNotMatch(await active(page).innerText(), /later message/)
+  assert.doesNotMatch(await active(page).locator('.transcript').innerText(), /later message/)
+  assert.match(await active(page).locator('.cm-content').innerText(), /later message/)
   await page.locator('[data-kind=archive]').click()
   await row(page, source).click()
   await first.locator('.cm-content').getByText('original unsent draft').waitFor()

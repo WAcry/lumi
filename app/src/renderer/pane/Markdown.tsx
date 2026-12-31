@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import MarkdownIt, { type Token } from 'markdown-it'
-import { Check, Copy } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
+import { CopyButton, Fold, longText } from './Content'
 import type { Bridge } from '../bridge'
 import { Diff } from './Tools'
 
@@ -33,26 +34,17 @@ function parse(source: string, previous?: Blocks): Blocks {
 
 function Code({ code, lang, writing }: { code: string, lang: string, writing: boolean }) {
   const [html, setHtml] = useState<string>()
-  const [copied, setCopied] = useState(false)
   useEffect(() => {
-    if (writing || !lang) return
+    if (writing || !lang || code.length > 64000) return
     let mounted = true
     import('./highlight').then(m => m.highlight(lang, code)).then(result => {
       if (mounted) setHtml(result)
     }).catch(() => {}) // Unknown grammars and unsupported regexes stay plain.
     return () => { mounted = false }
   }, [code, lang, writing])
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 1500)
-    return () => clearTimeout(timer)
-  }, [copied])
   return <div className="code-block">
     <div className="code-bar">{lang}
-      <button aria-label={copied ? '已复制' : '复制代码'} title="复制代码" onClick={async () => {
-        await navigator.clipboard.writeText(code)
-        setCopied(true)
-      }}>{copied ? <Check size={14} /> : <Copy size={14} />}</button>
+      <CopyButton label="复制代码" text={code} />
     </div>
     {html && !writing
       ? <div dangerouslySetInnerHTML={{ __html: html }} />
@@ -70,7 +62,7 @@ const Block = memo(function Block({ tokens, writing }: { tokens: Token[], writin
   return <div className="md-block" dangerouslySetInnerHTML={{ __html: md.renderer.render(tokens, md.options) }} />
 })
 
-export const Markdown = memo(function Markdown({ text, writing, bridge }: {
+const Markdown = memo(function Markdown({ text, writing, bridge }: {
   text: string, writing: boolean, bridge: Bridge
 }) {
   const previous = useRef<Blocks>(undefined)
@@ -88,3 +80,32 @@ export const Markdown = memo(function Markdown({ text, writing, bridge }: {
       <Block key={i} tokens={tokens} writing={writing && tokens === blocks.last} />)}
   </div>
 })
+
+interface Props { text: string, writing: boolean, bridge: Bridge, reveal?: boolean, truncated?: boolean }
+
+export function Answer({ text, writing, bridge, reveal, truncated }: Props) {
+  const content = <Markdown text={text} writing={writing} bridge={bridge} />
+  return <div className="assistant-record">
+    {writing || longText(text) ? <Fold live={writing} reveal={reveal}>{content}</Fold> : content}
+    {truncated && <small>内容过长，已截短</small>}
+    {!writing && !!text && <CopyButton text={text} label="复制回复" />}
+  </div>
+}
+
+export function Reasoning({ text, writing, bridge, truncated }: Props) {
+  const [expanded, setExpanded] = useState<boolean>()
+  if (!text.trim()) return null
+  const open = expanded ?? writing
+  const preview = text.slice(0, 180).replace(/^[\s#*>-]+/, '').replace(/[*_`]+/g, '').split('\n')[0]
+  return <div className="reasoning" data-live={writing}>
+    <button aria-expanded={open} onClick={() => setExpanded(!open)}>
+      <ChevronRight size={13} />{writing ? '正在思考' : '思考摘要'}
+      {!open && <span>{preview}</span>}
+    </button>
+    {open && <div className="reasoning-body" data-follow={writing && expanded === undefined}>
+      <div><Markdown text={text} writing={writing} bridge={bridge} />
+        {truncated && <small>摘要过长，已截短</small>}
+      </div>
+    </div>}
+  </div>
+}

@@ -228,8 +228,8 @@ func TestToolEvents(t *testing.T) {
 		}
 	}
 	c := item{Type: "commandExecution", AggregatedOutput: strings.Repeat("好", 2000) + "ok"}.toolCall(true)
-	if len(c.Output) > 4096 || !utf8.ValidString(c.Output) || !strings.HasSuffix(c.Output, "ok") {
-		t.Fatal("invalid output tail")
+	if len(c.Output) != 6002 || !utf8.ValidString(c.Output) || !strings.HasSuffix(c.Output, "ok") {
+		t.Fatal("output cut before projection")
 	}
 }
 
@@ -644,5 +644,39 @@ func TestNativeSendInputConcurrentCalls(t *testing.T) {
 	}
 	if len(child.sending) != 0 {
 		t.Fatal("stale sendInput calls", child.sending)
+	}
+}
+
+func TestOnlyPublicSummaryAndModelFootprint(t *testing.T) {
+	s := testSession()
+	feed(s, "item/reasoning/textDelta", `"itemId":"r","delta":"private"`)
+	feed(s, "item/reasoning/summaryTextDelta", `"itemId":"none","delta":"  \n"`)
+	feed(s, "item/completed", `"item":{"id":"none","type":"reasoning","summary":["","\n"],"content":["private"]}`)
+
+	feed(s, "item/reasoning/summaryTextDelta", `"itemId":"r","summaryIndex":0,"delta":"分"`)
+	feed(s, "item/reasoning/summaryTextDelta", `"itemId":"r","summaryIndex":1,"delta":"步"`)
+	feed(s, "item/completed", `"item":{"id":"r","type":"reasoning","summary":["分","步"],"content":["private"]}`)
+	a, b, c := next(t, s, core.EvReasoningDelta), next(t, s, core.EvReasoningDelta), next(t, s, core.EvReasoning)
+	if a.Text != "分" || b.Offset != 3 || b.Text != "\n\n步" || c.Text != a.Text+b.Text || len(s.summaries) != 0 {
+		t.Fatal(a, b, c)
+	}
+	feed(s, "thread/tokenUsage/updated", `"tokenUsage":{"modelContextWindow":1000,"total":{"totalTokens":45000},"last":{"inputTokens":100,"cachedInputTokens":80,"outputTokens":32,"reasoningOutputTokens":21,"totalTokens":132}}`)
+	u := next(t, s, core.EvUsage).Usage
+	if u.ContextTokens != 132 || u.Last.Input != 100 || u.Last.Cached != 80 || u.Last.CacheWrite != nil || *u.Last.Reasoning != 21 {
+		t.Fatal(u)
+	}
+}
+
+func TestPatchKindsAndCommandPreview(t *testing.T) {
+	s := testSession()
+	feed(s, "item/completed", `"item":{"id":"p","type":"fileChange","status":"completed","changes":[{"kind":{"type":"add"},"path":"a","diff":"first\nsecond\n"},{"kind":{"type":"update","move_path":"b"},"path":"a","diff":"@@ -1 +1 @@\n-first\n+updated\n"},{"kind":{"type":"delete"},"path":"c","diff":"line"}]}`)
+	c := next(t, s, core.EvToolCompleted).Tool.Changes
+	if len(c) != 3 || c[0].Added != 2 || !strings.Contains(c[0].Diff, "+second") || c[1].MoveTo != "b" || c[1].Added != 1 || c[1].Removed != 1 || c[2].Removed != 1 {
+		t.Fatal(c)
+	}
+	out := "error: " + strings.Repeat("界", 18000) + "done"
+	tool := item{Type: "commandExecution", AggregatedOutput: out}.toolCall(true)
+	if !strings.HasPrefix(tool.Output, "error: ") || !strings.HasSuffix(tool.OutputTail, "done") || tool.Omitted+len(tool.Output)+len(tool.OutputTail) != len(out) || tool.Omitted == 0 || !utf8.ValidString(tool.Output+tool.OutputTail) {
+		t.Fatal("lost either end or split unicode")
 	}
 }

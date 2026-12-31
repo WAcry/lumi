@@ -106,7 +106,7 @@ func main() {
 	if err := db.Commit(ledger.State{}, ledger.State{}, threads, events, "", nil); err != nil {
 		panic(err)
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(threads[:5]); err != nil {
+	if err := json.NewEncoder(os.Stdout).Encode(threads[:min(5, len(threads))]); err != nil {
 		panic(err)
 	}
 }

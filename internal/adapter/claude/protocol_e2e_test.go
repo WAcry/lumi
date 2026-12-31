@@ -227,3 +227,22 @@ func TestUnreadSteer(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudePublicSummary(t *testing.T) {
+	h := setup(t)
+	h.open()
+	h.submit(core.Input{Origin: core.OriginUser, Text: "LUMI_PUBLIC_SUMMARY"})
+	delta := h.wait(core.EvReasoningDelta)
+	summary := h.wait(core.EvReasoning)
+	if delta.Text != "Checking the result." || summary.Text != delta.Text || summary.ItemID != delta.ItemID {
+		t.Fatal(delta, summary)
+	}
+	if body := h.finish(); body != "OK" {
+		t.Fatal(body)
+	}
+	u := h.wait(core.EvUsage).Usage
+	if u.Last == nil || u.Last.Input != 100 || u.Last.Output != 5 || u.ContextTokens != 105 {
+		t.Fatalf("usage %+v last %+v", u, u.Last)
+	}
+	h.close()
+}

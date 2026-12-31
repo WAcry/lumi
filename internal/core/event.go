@@ -41,6 +41,11 @@ const (
 	// Offset is the byte offset of Text within the message ItemID.
 	EvTextDelta EventKind = "text.delta"
 
+	// Only the provider's public thinking summary belongs in the timeline.
+	// Deltas are ephemeral, the completed summary survives a reload.
+	EvReasoningDelta EventKind = "reasoning.delta"
+	EvReasoning      EventKind = "reasoning"
+
 	// EvMessage: a completed assistant message (ItemID, Text).
 	EvMessage EventKind = "message"
 
@@ -160,15 +165,6 @@ const (
 	OutcomeFailed      Outcome = "failed"      // API or harness error (Error)
 )
 
-// ToolCall describes one tool call. Title is a one-line summary a person can
-// read ("Bash: go test ./..."). Output keeps only the tail.
-type ToolCall struct {
-	Name   string `json:"name"`
-	Title  string `json:"title"`
-	Status string `json:"status,omitempty"` // "ok" | "error" | "denied"
-	Output string `json:"output,omitempty"`
-}
-
 // RequestKind is what a person is asked for.
 type RequestKind string
 
@@ -225,9 +221,20 @@ type Answer struct {
 	Answer   string `json:"answer"`
 }
 
-// Usage is what the harness reports about context and quota. Zero values
-// mean "not reported".
+// Tokens describes the most recent model request, not the sum of the
+// calls in a turn. Input includes cache reads and writes. Reasoning is
+// part of output. Missing optional counters are different from a known zero.
+type Tokens struct {
+	Input      int64  `json:"input"`
+	Cached     int64  `json:"cached"`
+	CacheWrite *int64 `json:"cacheWrite,omitempty"`
+	Output     int64  `json:"output"`
+	Reasoning  *int64 `json:"reasoning,omitempty"`
+}
+
+// Usage reports the context footprint and any known model limits.
 type Usage struct {
+	Last          *Tokens     `json:"last,omitempty"`
 	ContextTokens int64       `json:"contextTokens,omitempty"`
 	ContextWindow int64       `json:"contextWindow,omitempty"`
 	Limits        []RateLimit `json:"limits,omitempty"`

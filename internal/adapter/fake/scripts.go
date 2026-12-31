@@ -25,15 +25,29 @@ func (s *Session) finish(text string) {
 }
 
 func (s *Session) script(ctx context.Context, prompt string) bool {
-	usage := core.Event{Kind: core.EvUsage, Usage: &core.Usage{ContextTokens: 38720, ContextWindow: 128000}}
+	usage := core.Event{Kind: core.EvUsage, Usage: &core.Usage{ContextTokens: 38720, ContextWindow: 128000,
+		Last: &core.Tokens{Input: 36000, Cached: 27000, CacheWrite: new(int64(1000)), Output: 2720, Reasoning: new(int64(1050))}}}
 	call := func(name, title, output string) {
 		tool := core.ToolCall{Name: name, Title: title}
 		s.Emit(core.Event{Kind: core.EvToolStarted, ItemID: title, Tool: &tool})
 		result := core.ToolCall{Name: name, Title: title, Status: "ok", Output: output}
-		s.Emit(core.Event{Kind: core.EvToolCompleted, ItemID: title, Tool: &result})
+		if name == "fileChange" {
+			result.Changes = []core.FileChange{core.NewChange("src/shipping.ts", "update", "", output)}
+			result.Output = ""
+		}
+		s.Emit(core.Event{Kind: core.EvToolCompleted, ItemID: title, Tool: result.Preview()})
 	}
 	q := core.Request{ID: "script-" + string(core.NewMessageID())}
 	switch prompt {
+	case "script:inspect":
+		s.Emit(usage)
+		s.Emit(core.Event{Kind: core.EvReasoning, ItemID: "plan", Text: "验证订单门槛与运费的关系。\n\n" + strings.Repeat("核对临界金额。\n\n", 48)})
+		cmd := `"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command "Get-Content shipping.ts"`
+		tool := core.ToolCall{Name: "commandExecution", Title: "Shell: " + cmd, Command: cmd, Output: "first\n" + strings.Repeat("log data\n", 5000) + "最后一行", Status: "ok"}
+		s.Emit(core.Event{Kind: core.EvToolCompleted, ItemID: "log", Tool: tool.Preview()})
+		call("fileChange", "Edit: src/shipping.ts", "@@ -1 +1 @@\n-before\n+after\n"+strings.Repeat(" context\n", 50))
+		call("fileChange", "Edit: src/shipping.ts", "@@ -1 +1 @@\n-after\n+final\n")
+		s.finish("处理完成。\n\n" + strings.Repeat("检查通过。\n\n", 50) + "最后一条说明")
 	case "script:markdown":
 		s.Emit(usage)
 		s.finish(markdown)

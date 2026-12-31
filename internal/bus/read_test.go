@@ -389,10 +389,8 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		if !strings.Contains(r.page(Read{Thread: id}), "discarded answer") {
 			r.Fatal("old history lost")
 		}
-		rolled, err := r.Fork(id, point.Through, "rollback", "")
-		check(r.T, err)
-		if f := r.state.Threads[rolled].Fork; f.Native != point.Native || f.Edit != 0 || f.Through != point.Through {
-			r.Fatal(f)
+		if _, err := r.Fork(id, point.Through, "rollback", ""); err == nil {
+			r.Fatal("accepted an unknown revision mode")
 		}
 		fresh, err := r.Fork(id, firstInput, "edit", "")
 		check(r.T, err)
@@ -404,14 +402,16 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		if string(plain.Parts) != `[{"kind":"text","text":"hello"}]` {
 			r.Fatal(string(plain.Parts))
 		}
-		r.send(User, rolled, "first local")
-		next := r.ready(rolled)
+		forked, err := r.Fork(id, point.Through, "branch", "")
+		check(r.T, err)
+		r.send(User, forked, "first local")
+		next := r.ready(forked)
 		start := r.input(next)
 		ack(next, start)
 		done(next, "local answer")
-		seq, err := r.db.ContextSeq(rolled, start.Markers[0])
+		seq, err := r.db.ContextSeq(forked, start.Markers[0])
 		check(r.T, err)
-		redo, err := r.Fork(rolled, seq, "edit", "")
+		redo, err := r.Fork(forked, seq, "edit", "")
 		check(r.T, err)
 		if page := r.page(Read{Thread: redo}); !strings.Contains(page, "first answer") || strings.Contains(page, "local answer") || r.state.Threads[redo].Fork.Native != point.Native {
 			r.Fatal(page)
@@ -441,7 +441,7 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 		for _, owner := range []ID{parent, id} {
 			point, err := r.db.ForkAt(owner, 0)
 			check(r.T, err)
-			if _, err := r.Fork(owner, point.Through, "rollback", ""); err == nil {
+			if _, err := r.Fork(owner, point.Through, "edit", ""); err == nil {
 				r.Fatal("archived a thread with a live assignment")
 			}
 			if r.summary(owner).CanRevise {
@@ -451,15 +451,18 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 		r.reply(id, parent, task, "report")
 		last, err := r.db.ForkAt(parent, 0)
 		check(r.T, err)
-		if _, err := r.Fork(parent, last.Through, "rollback", ""); err == nil || r.summary(parent).CanRevise {
+		if _, err := r.Fork(parent, last.Through, "edit", ""); err == nil || r.summary(parent).CanRevise {
 			r.Fatal("allowed revision before a queued reply arrived")
 		}
 		time.Sleep(debounce)
 		ack(s, r.input(s))
 		done(s, "received")
-		point, err := r.db.ForkAt(id, 0)
+		msg := r.send(User, id, "refine")
+		ack(child, r.input(child))
+		done(child, "revised")
+		point, err := r.db.ContextSeq(id, msg)
 		check(r.T, err)
-		rev, err := r.Fork(id, point.Through, "rollback", "")
+		rev, err := r.Fork(id, point, "edit", "")
 		check(r.T, err)
 		if got := r.state.Threads[rev]; got.Parent != parent || got.Root != parent || got.Depth != 1 || got.Fork.Source != id {
 			r.Fatal(got)
@@ -496,16 +499,16 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 
 func TestRevisionRequiresNativeAgentsToFinish(t *testing.T) {
 	run(t, func(r *rig) {
-		p, s, _ := r.begin(User)
+		p, s, first := r.begin(User)
 		a, b := &core.Agent{ID: "a"}, &core.Agent{ID: "b"}
 		for _, agent := range []*core.Agent{a, b} {
 			s.Emit(core.Event{Kind: core.EvTurnStarted, Agent: agent})
 		}
 		done(s, "waiting")
-		point, err := r.db.ForkAt(p, 0)
+		point, err := r.db.ContextSeq(p, first.Markers[0])
 		check(r.T, err)
 		for _, agent := range []*core.Agent{a, b} {
-			if _, err := r.Fork(p, point.Through, "rollback", ""); err == nil || r.summary(p).CanRevise {
+			if _, err := r.Fork(p, point, "edit", ""); err == nil || r.summary(p).CanRevise {
 				r.Fatal("revised while agent active")
 			}
 			s.Emit(core.Event{Kind: core.EvTurnCompleted, Agent: agent, Outcome: core.OutcomeDone})
@@ -514,7 +517,7 @@ func TestRevisionRequiresNativeAgentsToFinish(t *testing.T) {
 		if !r.summary(p).CanRevise {
 			r.Fatal("agent did not unblock revision")
 		}
-		_, err = r.Fork(p, point.Through, "rollback", "")
+		_, err = r.Fork(p, point, "edit", "")
 		check(r.T, err)
 	})
 }

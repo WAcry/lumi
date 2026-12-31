@@ -92,7 +92,7 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
     async fork(host: string, thread: string, seq?: number, mode: ForkMode = 'branch') {
       try {
         const branch = await bridge.command<string>(host, 'thread.fork', { thread, seq, mode })
-        const revise = mode === 'edit' || mode === 'rollback'
+        const revise = mode === 'edit'
         window.dispatchEvent(new CustomEvent('lumi-open', {
           detail: { host, thread: branch, newPane: !revise, replace: revise ? thread : undefined },
         }))

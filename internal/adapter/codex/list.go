@@ -15,6 +15,7 @@ var _ core.Lister = (*adapter)(nil)
 
 type configuration struct {
 	Model    string
+	Summary  string                             `json:"model_reasoning_summary"`
 	Provider string                             `json:"model_provider"`
 	Effort   string                             `json:"model_reasoning_effort"`
 	Approval json.RawMessage                    `json:"approval_policy"`
@@ -22,6 +23,16 @@ type configuration struct {
 	Sandbox  string                             `json:"sandbox_mode"`
 	Profile  string                             `json:"default_permissions"`
 	Servers  map[string]struct{ Enabled *bool } `json:"mcp_servers"`
+}
+
+func (p *process) configuration(ctx context.Context, cwd string) (configuration, error) {
+	var r struct{ Config configuration }
+	params := object{"includeLayers": false, "excludeOrigins": true}
+	if cwd != "" {
+		params["cwd"] = cwd
+	}
+	err := p.call(ctx, "config/read", params, &r)
+	return r.Config, err
 }
 
 func (c configuration) permission() core.Permission {
@@ -78,17 +89,14 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 			}
 			i.proc = p
 		}
-		var r struct{ Config configuration }
+		var cfg configuration
 		if config {
-			params := object{"includeLayers": false, "excludeOrigins": true}
-			if q.Cwd != "" {
-				params["cwd"] = q.Cwd
-			}
-			if err := i.proc.call(ctx, "config/read", params, &r); err != nil {
+			var err error
+			cfg, err = i.proc.configuration(ctx, q.Cwd)
+			if err != nil {
 				return err
 			}
 		}
-		cfg := r.Config
 		if want(core.CapPermission) {
 			for _, p := range presets {
 				out.Items = append(out.Items, core.Capability{Kind: core.CapPermission, Name: string(p.name), Default: p.name == cfg.permission()})

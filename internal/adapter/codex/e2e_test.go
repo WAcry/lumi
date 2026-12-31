@@ -251,6 +251,15 @@ func responsesEndpoint(t *testing.T, respond func(context.Context, int, string) 
 			item = object{"type": "message", "id": fmt.Sprintf("delay_%d", id), "role": "assistant",
 				"content": []object{{"type": "output_text", "text": "delayed"}}}
 		}
+		if summary, ok := item["testSummary"].(string); ok {
+			delete(item, "testSummary")
+			reasoning := object{"type": "reasoning", "id": "rs_1", "summary": []object{}}
+			event("output_item.added", object{"item": reasoning})
+			event("reasoning_summary_part.added", object{"item_id": "rs_1", "summary_index": 0, "part": object{"type": "summary_text", "text": ""}})
+			event("reasoning_summary_text.delta", object{"item_id": "rs_1", "summary_index": 0, "delta": summary})
+			reasoning["summary"] = []object{{"type": "summary_text", "text": summary}}
+			event("output_item.done", object{"item": reasoning})
+		}
 		if item["type"] == "message" {
 			event("output_item.added", object{"item": object{"type": "message", "role": "assistant", "id": item["id"], "content": []object{}}})
 			event("output_text.delta", object{"delta": item["content"].([]object)[0]["text"], "item_id": item["id"]})
@@ -1107,4 +1116,33 @@ func TestCLIDelegatedAsk(t *testing.T) {
 	})
 	spec.Instance.Args = append(spec.Instance.Args, `sandbox_mode="workspace-write"`)
 	adaptertest.CheckDelegatedAsk(t, New(), spec)
+}
+
+func TestCLIPublicSummary(t *testing.T) {
+	spec, _ := responsesServer(t, func(n int, body string) object {
+		var r struct{ Reasoning struct{ Summary string } }
+		if err := json.Unmarshal([]byte(body), &r); err != nil {
+			t.Error(err)
+		}
+		if r.Reasoning.Summary != "auto" {
+			t.Errorf("requested summary %q", r.Reasoning.Summary)
+		}
+		return object{"type": "message", "id": "answer", "role": "assistant", "testSummary": "Checking the result.", "content": []object{{"type": "output_text", "text": "OK"}}}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	s := openSession(t, ctx, New(), spec)
+	submit(t, ctx, s, core.OriginUser, "Check.", false)
+	delta := expect(t, ctx, s, core.EvReasoningDelta)
+	summary := expect(t, ctx, s, core.EvReasoning)
+	if delta.Text != "Checking the result." || summary.Text != delta.Text || summary.ItemID != delta.ItemID {
+		t.Fatal(delta, summary)
+	}
+	u := expect(t, ctx, s, core.EvUsage).Usage
+	if u.Last == nil || u.Last.Input != 50 || u.Last.Output != 10 || u.ContextTokens != 60 {
+		t.Fatalf("usage %+v last %+v", u, u.Last)
+	}
+	if e := expect(t, ctx, s, core.EvTurnCompleted); e.Text != "OK" {
+		t.Fatal(e)
+	}
 }

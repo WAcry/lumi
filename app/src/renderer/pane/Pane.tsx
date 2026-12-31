@@ -1,14 +1,16 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowUpRight, GitFork, History, MessageSquarePlus, PencilLine, X } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, GitFork, MessageSquarePlus, PencilLine, X } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
 import { color, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadStore, type Anchor, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
 import { useDensityAnchor, useSizes } from '../density'
 import { dragThread } from '../strip/drag'
-import { Markdown } from './Markdown'
-import { Tools, Diff } from './Tools'
+import { Answer, Reasoning } from './Markdown'
+import { Fold, longText } from './Content'
+import { ContextUsage } from './ContextUsage'
+import { Tools } from './Tools'
 import { PendingRequest, RequestCard } from './RequestCard'
 import { Relations, openThread } from './Relations'
 import { ChildApprovals } from './ChildApprovals'
@@ -52,9 +54,6 @@ export function Header({ thread, usage, store, index, close }: {
   }, [])
   const { host, connection } = index
   const current = connection.state === 'online' ? status(thread, now) : { text: '状态未知', icon: '' }
-  const used = usage?.contextTokens ?? 0
-  const max = usage?.contextWindow
-  const label = used ? '上下文 · ' + used.toLocaleString() + (max ? ' / ' + max.toLocaleString() : '') + ' tokens' : '尚无上下文用量'
   return <div ref={bar} className="pane-header" draggable={!editing}
     onDragStart={e => dragThread(e.dataTransfer, host, thread.id, thread.name, color(thread, index.status))}>
     <span className="dot" style={{ backgroundColor: color(thread, index.status) }} />
@@ -74,30 +73,22 @@ export function Header({ thread, usage, store, index, close }: {
         detail: { host, thread: thread.forkedFrom, seq: thread.forkSeq ?? 0, newPane: true },
       }))}><GitFork size={14} /></button>}
     <span className="pane-status" data-icon={current.icon}>{current.text}</span>
-    <div className="usage" title={label} aria-label={label}>
-      <div style={{ width: (max ? Math.min(100, used / max * 100) : 0) + '%' }} />
-    </div>
+    <ContextUsage thread={thread} usage={usage} store={store} index={index} />
     <Relations index={index} thread={thread} store={store} />
     <button title="关闭" aria-label="关闭窗格" onClick={close}><X size={15} /></button>
   </div>
 }
 
-interface Revision { seq: number, mode: 'edit' | 'rollback' }
-
-function RevisionDialog({ revision, cancel, confirm }: {
-  revision: Revision, cancel(): void, confirm(): void
-}) {
+function EditDialog({ cancel, confirm }: { cancel(): void, confirm(): void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { dialog.current!.showModal() }, [])
-  const editing = revision.mode === 'edit'
-  const title = editing ? '重新编辑这条消息？' : '回到这个回合结束时？'
+  const title = '重新编辑这条消息？'
   return <dialog className="revision" ref={dialog} aria-label={title} onClose={cancel}>
     <strong>{title}</strong>
-    <p>{editing ? '这条消息会放进草稿，你可以修改后再发送。' : '你可以从这里继续对话。'}
-      原会话会归档，可从会话关系打开。工作区文件保持现状。</p>
+    <p>消息会放入新草稿。原会话归档后仍可从会话关系打开，工作区文件保持现状。</p>
     <div>
       <button autoFocus onClick={cancel}>取消</button>
-      <button onClick={confirm}>{editing ? '放入草稿' : '回到此处'}</button>
+      <button onClick={confirm}>放入草稿</button>
     </div>
   </dialog>
 }
@@ -107,7 +98,7 @@ interface Context {
   index: MachineIndex
   thread: Thread
   outcomes: Map<string, string>
-  revise(revision: Revision): void
+  revise(seq: number): void
   locate: ThreadStore['locate']
   resolve(id: string, answer: Resolution, outcome: string): Promise<void>
 }
@@ -125,7 +116,7 @@ function Chip({ part, ctx }: { part: Part, ctx: Context }) {
   return <span className="chip" data-kind={part.kind} title={'path' in part ? part.path : undefined}>{content}</span>
 }
 
-const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, partial?: string, ctx: Context }) {
+const RecordView = memo(function RecordView({ row, partial, ctx, reveal }: { row: Row, partial?: string, ctx: Context, reveal: boolean }) {
   const { thread, index, store } = ctx
   const segment = ctx.locate(row.seq)
   const inherited = segment.thread !== thread.id
@@ -133,15 +124,16 @@ const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, p
   const offline = index.connection.state !== 'online'
   const busy = !thread.canRevise
   switch (row.kind) {
-    case 'user':
+    case 'user': {
+      const body = row.parts?.length ? row.parts.map((part, i) => <Chip key={i} part={part} ctx={ctx} />) : row.text
       return <div className="user-record">
         {row.editable && !inherited && !thread.nativeAgent && <button title={busy ? '等当前任务结束后编辑' : '重新编辑'}
-          aria-label="重新编辑" disabled={offline || busy} onClick={() => ctx.revise({ seq, mode: 'edit' })}>
+          aria-label="重新编辑" disabled={offline || busy} onClick={() => ctx.revise(seq)}>
           <PencilLine size={13} />
         </button>}
-        <div className="user-message">{row.parts?.length
-          ? row.parts.map((part, i) => <Chip key={i} part={part} ctx={ctx} />) : row.text}</div>
+        <div className="user-message">{longText(row.text) ? <Fold limit={240} reveal={reveal}>{body}</Fold> : body}</div>
       </div>
+    }
     case 'sent':
     case 'agent': {
       const sent = row.kind === 'sent'
@@ -154,13 +146,16 @@ const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, p
         <button style={{ color: accent }} onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
           detail: { host: index.host, thread: peer, ...target },
         }))}>{sent ? '发给' : '来自'} {contact?.name || peer}{harness && '（' + harness + '）'}<ArrowUpRight size={13} /></button>
-        {sent ? row.text : row.message.text}
+        <Fold limit={280} reveal={reveal}>{sent ? row.text : row.message.text}</Fold>
       </div>
     }
-    case 'text':
-      return <Markdown bridge={store.bridge} text={partial ?? row.text} writing={partial !== undefined} />
-    case 'tools': return <Tools tools={row.tools} />
-    case 'diff': return <Diff code={row.tool.output!} title={row.tool.title} />
+    case 'reasoning':
+    case 'text': {
+      const Content = row.kind === 'reasoning' ? Reasoning : Answer
+      return <Content bridge={store.bridge} text={partial ?? row.text} writing={partial !== undefined}
+        truncated={row.truncated} reveal={reveal} />
+    }
+    case 'tools': return <Tools tools={row.tools} cwd={thread.cwd} />
     case 'notice': return <div className="notice" title={row.text}>{row.text}</div>
     case 'turn':
       if (inherited) return <div className="inherited-turn">
@@ -170,11 +165,11 @@ const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, p
           <ArrowUpRight size={12} />
         </button>}
       </div>
-      return <div className="turn">{[
-        row.outcome === 'interrupted' ? '已打断' : row.outcome === 'failed' ? '出错' : '',
-        row.ms !== undefined && (row.ms < 1000 ? row.ms + ' 毫秒' : (row.ms / 1000).toFixed(1) + ' 秒'),
-        row.tokens && row.tokens.toLocaleString() + ' tokens',
-      ].filter(Boolean).join(' · ')}
+      return <div className="turn" title={row.at && new Date(row.at).toLocaleString()}>
+        {[row.outcome === 'interrupted' ? '已打断' : row.outcome === 'failed' ? '出错' : '',
+          row.at && new Date(row.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+          row.ms != null && row.ms >= 1000 && (row.ms / 1000).toFixed(1) + ' 秒',
+        ].filter(Boolean).join(' · ')}
         {row.canFork && !thread.nativeAgent && <>
           <button className="fork-turn" title="从此处分叉" aria-label="从此处分叉"
             disabled={offline} onClick={() => void store.fork(index.host, thread.id, seq)}>
@@ -183,10 +178,6 @@ const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, p
           <button className="side-turn" title="从此处侧聊" aria-label="从此处侧聊"
             disabled={offline} onClick={() => void store.fork(index.host, thread.id, seq, 'side')}>
             <MessageSquarePlus size={13} />
-          </button>
-          <button className="rollback-turn" title={busy ? '等当前任务结束后回退' : '回到此处'} aria-label="回到此处"
-            disabled={offline || busy} onClick={() => ctx.revise({ seq, mode: 'rollback' })}>
-            <History size={13} />
           </button>
         </>}
       </div>
@@ -389,13 +380,26 @@ function Conversation({ history, data, ctx, remember, terms }: {
           e.currentTarget.scrollTop = 0
         } else if (['ArrowUp', 'PageUp'].includes(e.key)) leave(e.currentTarget)
       }}
-      onPointerDown={() => v.cancelScroll()}>
+      onClickCapture={e => {
+        if ((e.target as Element).closest('button[aria-expanded=false], .output-gap')) {
+          v.cancelScroll()
+          setReading(true)
+        }
+      }}
+      onPointerDown={e => {
+        v.cancelScroll()
+        // Browser focus/scrollIntoView can move the viewport before its
+        // scroll event. A pane focus render must not undo that interaction.
+        const el = e.currentTarget
+        if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) setReading(true)
+      }}>
       <div className="timeline" style={{ height: v.getTotalSize() }}>
         {visible.map(item => {
           const row = rows[item.index]
           return <div className="record" key={item.key} data-id={row.id} data-record={row.kind}
             data-index={item.index} ref={v.measureElement} style={{ transform: 'translateY(' + item.start + 'px)' }}>
-            <RecordView row={row} ctx={ctx} partial={row.kind === 'text' && row.streaming !== undefined
+            <RecordView row={row} ctx={ctx} reveal={!!position.terms && position.id === row.id}
+              partial={'streaming' in row && row.streaming !== undefined
               ? streams.get(row.streaming) : undefined} />
           </div>
         })}
@@ -414,7 +418,7 @@ export function Pane({ host, threadId, store, target, autoFocus, close, anchor, 
   const history = useMemo(() => threadStore(store.bridge, host, threadId, fail, () => saved.current,
     store.getSnapshot().find(m => m.host === host)?.threads), [store, host, threadId])
   const data = useSyncExternalStore(history.subscribe, history.getSnapshot)
-  const [revision, setRevision] = useState<Revision>()
+  const [revision, setRevision] = useState<number>()
   const [outcomes, setOutcomes] = useState(new Map<string, string>())
   const ctx = useMemo((): Context => ({
     index, thread: thread!, store, outcomes, revise: setRevision, locate: history.locate,
@@ -436,9 +440,9 @@ export function Pane({ host, threadId, store, target, autoFocus, close, anchor, 
         saved.current = value
         remember(value)
       }} />}
-    {revision && <RevisionDialog revision={revision} cancel={() => setRevision(undefined)} confirm={() => {
+    {revision !== undefined && <EditDialog cancel={() => setRevision(undefined)} confirm={() => {
       setRevision(undefined)
-      void store.fork(host, threadId, revision.seq, revision.mode)
+      void store.fork(host, threadId, revision, 'edit')
     }} />}
     {!thread.nativeAgent && <ChildApprovals thread={threadId} index={index} store={store} resolve={ctx.resolve} />}
     {thread.nativeAgent

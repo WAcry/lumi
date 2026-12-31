@@ -253,7 +253,7 @@ export class Client {
         if (m.seq <= sub.seq) return
         sub.seq = m.seq
         if ('kind' in m.ev) {
-          if (m.ev.kind === 'message' && m.ev.item) sub.offsets.delete(m.ev.item)
+          if ((m.ev.kind === 'message' || m.ev.kind === 'reasoning' || m.ev.kind === 'request') && m.ev.item) sub.offsets.delete(m.ev.item)
           if (m.ev.kind === 'turn.completed' || m.ev.kind === 'exited') sub.offsets.clear()
         }
         this.emit(m)
