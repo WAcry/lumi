@@ -232,7 +232,9 @@ func (turn readTurn) write(out *strings.Builder, tools bool, answers map[string]
 				}
 			} else if len(e.Delivered) > 0 {
 				for _, m := range e.Delivered {
-					if m.Kind != "answer" || !answers[m.Request] {
+					if m.ID == "" {
+						fmt.Fprintf(out, "From %s: %s\n", m.From, m.Text)
+					} else if m.Kind != "answer" || !answers[m.Request] {
 						fmt.Fprintf(out, "From %s [%s]: %s\n", m.From, m.ID, m.Text)
 					}
 				}

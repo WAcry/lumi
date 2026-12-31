@@ -19,6 +19,7 @@ func (c *change) agentEvent(owner ID, l *live, e core.Event) {
 		return
 	}
 	t, exists := c.lookup(l.agents[a.ID])
+	wasRunning := exists && t.State == ledger.Running
 	if !exists {
 		parent := c.thread(owner)
 		t = Thread{ID: core.NewThreadID(), Parent: owner, NativeAgent: true, NativeID: a.ID,
@@ -51,11 +52,22 @@ func (c *change) agentEvent(owner ID, l *live, e core.Event) {
 		}
 	case core.EvInput:
 		e.Origin = core.OriginAgent
-		e.Delivered = []core.Delivered{{ID: core.NewMessageID(), From: owner, Kind: "task", Text: e.Text}}
+		e.Delivered = []core.Delivered{{From: owner, Kind: "task", Text: e.Text}}
+	}
+	if running := t.State == ledger.Running; running != wasRunning {
+		parent := c.thread(owner)
+		if running {
+			parent.ActiveAgents++
+		} else {
+			parent.ActiveAgents--
+		}
+		c.put(parent)
 	}
 	e.Agent = nil
 	c.put(t)
-	c.record(t.ID, e)
+	if e.Kind != core.EvAgentInfo {
+		c.record(t.ID, e)
+	}
 }
 
 func (c *change) interruptAgent(id ID) {

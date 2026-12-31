@@ -203,7 +203,7 @@ func (it item) asyncQuestion() *core.Request {
 	q := &core.Request{ID: "codex-async-" + rand.Text(), Kind: core.RequestQuestion, Tool: "request_user_input_async", Title: "Codex has a question", Async: true}
 	for i, field := range it.Questions {
 		id, _ := json.Marshal([]any{q.Tool, it.ID, i})
-		question := core.Question{ID: string(id), Text: field.Title}
+		question := core.Question{ID: string(id), Text: field.Title, Secret: field.IsSecret}
 		for _, option := range field.Options {
 			question.Options = append(question.Options, core.Option{Label: option})
 		}

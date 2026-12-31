@@ -446,7 +446,7 @@ func TestDeadlock(t *testing.T) {
 		done(root, "waiting")
 		time.Sleep(debounce)
 		n := r.input(root)
-		if !strings.Contains(n.Text, "reply_to="+string(id)) || n.Origin != core.OriginLumi || len(r.Index().Inbox) != 0 {
+		if !strings.Contains(n.Text, string(id)) || strings.Contains(n.Text, "thread_send") || n.Origin != core.OriginLumi || len(r.Index().Inbox) != 0 {
 			t.Fatal(n, r.Index())
 		}
 		ack(root, n)

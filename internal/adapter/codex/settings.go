@@ -135,7 +135,7 @@ func (s *session) overrides(ctx context.Context, params object, next core.Settin
 			params["sandboxPolicy"] = defaults.Sandbox
 		}
 		actual.Permission = permission(sandbox.Type, defaults.ApprovalPolicy, defaults.ApprovalsReviewer)
-	} else if next.Permission != prev.Permission {
+	} else if next.Permission != "" && (next.Permission != prev.Permission || next.Permission != actual.Permission) {
 		for _, p := range presets {
 			if p.name == next.Permission {
 				params["approvalPolicy"] = p.policy
@@ -185,9 +185,8 @@ func (s *session) updateSettings(next core.Settings) {
 	if s.spec.Settings.Model == prev.Model {
 		s.spec.Settings.Model = next.Model
 	}
-	if s.spec.Settings.Permission != "" && s.spec.Settings.Permission == prev.Permission {
-		s.spec.Settings.Permission = next.Permission
-	}
+	// A native report describes the effective policy. Only an explicit
+	// choice by the user can authorize automatic approvals.
 	if s.spec.Settings.Effort == prev.Effort {
 		s.spec.Settings.Effort = next.Effort
 	}

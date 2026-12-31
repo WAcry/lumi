@@ -70,13 +70,46 @@ func model(t Thread) string {
 	return t.Model
 }
 
-func describe(s ledger.State, t Thread) Summary {
-	return summary(t, s.Pending, func(id ID) Thread { return s.Threads[id] })
+// Pending deliveries block a revision. Only assignments contribute
+// waiting labels, and only after receipt does the recipient owe a reply.
+type threadWork struct {
+	pending       bool
+	waiting, owed []ID
 }
 
-func summary(t Thread, pending []Message, get func(ID) Thread) Summary {
+func pendingWork(messages []Message, only map[ID]bool) map[ID]threadWork {
+	out := make(map[ID]threadWork)
+	for i := range messages {
+		m := &messages[i]
+		if m.State == ledger.Settled {
+			continue
+		}
+		if m.NeedsReply && (only == nil || only[m.From]) {
+			w := out[m.From]
+			w.pending = true
+			w.waiting = append(w.waiting, m.To)
+			out[m.From] = w
+		}
+		if (m.NeedsReply || m.State != ledger.InContext) && (only == nil || only[m.To]) {
+			w := out[m.To]
+			w.pending = true
+			if m.State == ledger.InContext {
+				w.owed = append(w.owed, m.From)
+			}
+			out[m.To] = w
+		}
+	}
+	return out
+}
+
+func describe(s ledger.State, t Thread) Summary {
+	work := pendingWork(s.Pending, map[ID]bool{t.ID: true})
+	return summary(t, work[t.ID], func(id ID) Thread { return s.Threads[id] })
+}
+
+func summary(t Thread, work threadWork, get func(ID) Thread) Summary {
 	a := Summary{ID: t.ID, Parent: t.Parent, SideOf: t.SideOf, NativeAgent: t.NativeAgent,
-		CanFork: t.CanFork, CanRevise: canRevise(t, pending), Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
+		CanFork: t.CanFork, CanRevise: canRevise(t, work), Name: t.Name, Harness: t.Harness, Model: model(t), State: t.State, Turn: t.Turn, Loaded: t.Loaded,
 		Instance: t.Instance, Cwd: t.Cwd, Activity: t.Activity, Settings: t.Settings, Effective: t.Effective, Pinned: t.Pinned, Order: t.Order, Archived: t.Archived}
 	if t.Fork != nil {
 		a.ForkedFrom, a.ForkSeq, a.ForkMode = t.Fork.Source, t.Fork.Through, t.Fork.Mode
@@ -96,18 +129,17 @@ func summary(t Thread, pending []Message, get func(ID) Thread) Summary {
 		return a
 	}
 	if t.State == ledger.Idle {
-		var targets, owed []string
-		for _, m := range pending {
-			if m.From == t.ID && open(m) {
-				targets = append(targets, label(get(m.To)))
-			} else if m.To == t.ID && m.State == ledger.InContext && m.NeedsReply {
-				owed = append(owed, label(get(m.From)))
+		labels := func(ids []ID) string {
+			names := make([]string, len(ids))
+			for i, id := range ids {
+				names[i] = label(get(id))
 			}
+			return strings.Join(names, ", ")
 		}
-		if len(targets) > 0 {
-			a.Status = "waiting for " + strings.Join(targets, ", ")
-		} else if len(owed) > 0 {
-			a.Status = "owes a reply to " + strings.Join(owed, ", ")
+		if len(work.waiting) > 0 {
+			a.Status = "waiting for " + labels(work.waiting)
+		} else if len(work.owed) > 0 {
+			a.Status = "owes a reply to " + labels(work.owed)
 		}
 		if t.Held {
 			a.Status = "interrupted by the user"
@@ -150,8 +182,9 @@ func (b *Bus) Index() Index {
 }
 func index(s ledger.State) Index {
 	x := Index{Threads: []Summary{}, Inbox: []Attention{}}
+	work := pendingWork(s.Pending, nil)
 	for _, t := range ordered(s.Threads) {
-		a := describe(s, t)
+		a := summary(t, work[t.ID], func(id ID) Thread { return s.Threads[id] })
 		x.Threads = append(x.Threads, a)
 		x.Inbox = append(x.Inbox, a.Inbox...)
 	}
@@ -175,8 +208,9 @@ func (b *Bus) List(from ID) []Summary {
 		}
 	}
 	var out []Summary
+	work := pendingWork(b.state.Pending, nil)
 	for _, t := range ordered(related) {
-		a := describe(b.state, t)
+		a := summary(t, work[t.ID], func(id ID) Thread { return b.state.Threads[id] })
 		a.Inbox = nil
 		out = append(out, a)
 	}
@@ -200,7 +234,7 @@ func (c *change) checkCycles() {
 				t.Problem = ""
 				c.put(t)
 			}
-			if t.State == ledger.Idle && !t.Held && !blocking(t) {
+			if t.State == ledger.Idle && !t.Held && len(t.Requests) == 0 && t.ActiveAgents == 0 {
 				idle[id] = true
 			}
 		}
@@ -305,5 +339,5 @@ func (c *change) nudge(key string, members map[ID]bool) {
 		return
 	}
 	q := owed[target]
-	c.Nudges[key] = c.note(target, fmt.Sprintf("Threads are waiting on each other in a cycle. %s is waiting for your answer to %s. Answer it now with thread_send and reply_to=%s, even if your own work is not finished.", label(c.thread(q.From)), q.ID, q.ID))
+	c.Nudges[key] = c.note(target, fmt.Sprintf("Circular wait. %s is waiting for your answer to %s.", label(c.thread(q.From)), q.ID))
 }

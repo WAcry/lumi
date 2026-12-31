@@ -29,9 +29,11 @@ type packet struct {
 		Subtype, Error string
 		Response       json.RawMessage
 	}
-	Version              string   `json:"claude_code_version"`
-	Excluded             []string `json:"terminal_slash_commands"`
-	Tasks                []json.RawMessage
+	Version  string   `json:"claude_code_version"`
+	Excluded []string `json:"terminal_slash_commands"`
+	Tasks    []struct {
+		ID string `json:"task_id"`
+	}
 	TaskID               string `json:"task_id"`
 	TaskType             string `json:"task_type"`
 	ToolUseID            string `json:"tool_use_id"`
@@ -160,6 +162,7 @@ func (s *session) handle(m packet) {
 		case "background_tasks_changed":
 			// The CLI publishes the full live set, including jobs that disappear
 			// without a matching task_notification.
+			s.reconcileAgents(m)
 			s.background.Store(len(m.Tasks) > 0)
 			s.emit(core.Event{Kind: core.EvBackground})
 		case "task_started", "task_progress", "task_notification", "task_updated":

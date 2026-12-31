@@ -388,6 +388,11 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 			}
 		}
 		r.reply(id, parent, task, "report")
+		last, err := r.db.ForkAt(parent, 0)
+		check(r.T, err)
+		if _, err := r.Fork(parent, last.Through, "rollback", ""); err == nil || describe(r.state, r.state.Threads[parent]).CanRevise {
+			r.Fatal("allowed revision before a queued reply arrived")
+		}
 		time.Sleep(debounce)
 		ack(s, r.input(s))
 		done(s, "received")
@@ -424,6 +429,62 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 		check(r.T, r.Promote(updated, ""))
 		if r.state.Threads[updated].SideOf != "" || r.state.Threads[updated].Fork.Source != side {
 			r.Fatal("promotion corrupted the fork point")
+		}
+	})
+}
+
+func TestRevisionRequiresNativeAgentsToFinish(t *testing.T) {
+	run(t, func(r *rig) {
+		p, s, _ := r.begin(User)
+		a, b := &core.Agent{ID: "a"}, &core.Agent{ID: "b"}
+		for _, agent := range []*core.Agent{a, b} {
+			s.Emit(core.Event{Kind: core.EvTurnStarted, Agent: agent})
+		}
+		done(s, "waiting")
+		point, err := r.db.ForkAt(p, 0)
+		check(r.T, err)
+		for _, agent := range []*core.Agent{a, b} {
+			if _, err := r.Fork(p, point.Through, "rollback", ""); err == nil || describe(r.state, r.state.Threads[p]).CanRevise {
+				r.Fatal("revised while agent active")
+			}
+			s.Emit(core.Event{Kind: core.EvTurnCompleted, Agent: agent, Outcome: core.OutcomeDone})
+			synctest.Wait()
+		}
+		if !describe(r.state, r.state.Threads[p]).CanRevise {
+			r.Fatal("agent did not unblock revision")
+		}
+		_, err = r.Fork(p, point.Through, "rollback", "")
+		check(r.T, err)
+	})
+}
+
+func TestSideChatPreservesLastUsableNativePoint(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		done(s, "usable")
+		first, err := r.db.ForkAt(id, 0)
+		check(r.T, err)
+		r.send(User, id, "next")
+		ack(s, r.input(s))
+		// Bypass the fake session's automatic fork point.
+		r.event(id, r.live[id], core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone, Text: "no native marker"})
+		if !r.state.Threads[id].CanFork {
+			r.Fatal("lost usable point")
+		}
+		_, last, err := r.db.Bounds("thread/" + string(id))
+		check(r.T, err)
+		if _, err := r.Fork(id, last, "branch", ""); err == nil {
+			r.Fatal("silently moved an explicit boundary")
+		}
+		side, err := r.Fork(id, 0, "side", "")
+		check(r.T, err)
+		if got := r.state.Threads[side].Fork; got.Through != first.Through || got.Native != first.Native {
+			r.Fatal(got)
+		}
+		other, _, _ := r.begin(User)
+		r.event(other, r.live[other], core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone, Text: "no point"})
+		if _, err = r.Fork(other, 0, "side", ""); err == nil {
+			r.Fatal("silently discarded all completed history")
 		}
 	})
 }

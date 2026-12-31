@@ -157,6 +157,7 @@ type session struct {
 	requests                    map[string]*approval
 	tools                       map[string]core.ToolCall
 	agents                      map[string]*agentTranscript
+	backgroundAgents            map[string]bool
 	agentPrompts                map[string]string
 	lastAssistant               string
 	turn, last, streamID        string

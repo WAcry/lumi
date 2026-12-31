@@ -223,7 +223,7 @@ func (h *Thread) History() []core.Event {
 
 // Native work is viewable in its own transcript without becoming a
 // schedulable Lumi delegate or adding turns to the owner.
-func (h *Thread) CheckAgent(result string) {
+func (h *Thread) CheckAgent(result string) string {
 	h.Helper()
 	var id core.ThreadID
 	h.Wait(func(bus.Thread) bool {
@@ -242,4 +242,5 @@ func (h *Thread) CheckAgent(result string) {
 	if _, err = h.Send(bus.User, bus.Send{To: id, Message: "no"}, ""); err == nil {
 		h.Fatal("accepted input for a native agent")
 	}
+	return body
 }

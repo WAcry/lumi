@@ -14,6 +14,25 @@ type agentTranscript struct {
 	answered bool
 }
 
+// A full snapshot can precede task_started. Only close tasks that
+// appeared in a previous snapshot, since foreground tasks never do.
+func (s *session) reconcileAgents(m packet) {
+	live := make(map[string]bool, len(m.Tasks))
+	for _, task := range m.Tasks {
+		if task.ID == "" {
+			return
+		} // incomplete snapshot
+		live[task.ID] = true
+	}
+	for id := range s.backgroundAgents {
+		if a := s.agents[id]; a != nil && !live[id] {
+			delete(s.agents, id)
+			s.emit(core.Event{Agent: &a.info, Kind: core.EvTurnCompleted, TurnID: id, Outcome: core.OutcomeInterrupted})
+		}
+	}
+	s.backgroundAgents = live
+}
+
 func (s *session) agentTask(m packet) {
 	if m.TaskID == "" {
 		return

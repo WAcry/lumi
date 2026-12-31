@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -28,14 +27,10 @@ func (b *Bus) Lookup(id ID) (Thread, core.Session, error) {
 
 // A revision replaces the visible conversation. It must not strand an
 // assignment on the previous version. An ordinary fork is always separate.
-func canRevise(t Thread, pending []Message) bool {
-	if t.NativeAgent || len(t.Requests) > 0 || t.State == ledger.Running || t.State == ledger.Starting ||
-		t.State == ledger.Queued || t.State == ledger.Stopped && t.Parent != "" {
-		return false
-	}
-	return !slices.ContainsFunc(pending, func(m Message) bool {
-		return open(m) && (m.From == t.ID || m.To == t.ID)
-	})
+func canRevise(t Thread, work threadWork) bool {
+	return !t.NativeAgent && t.ActiveAgents == 0 && len(t.Requests) == 0 && !work.pending &&
+		t.State != ledger.Running && t.State != ledger.Starting && t.State != ledger.Queued &&
+		(t.State != ledger.Stopped || t.Parent == "")
 }
 
 // Fork creates an independent session at a durable conversation boundary.
@@ -52,7 +47,7 @@ func (b *Bus) Fork(source ID, seq int64, mode, cmd string) (ID, error) {
 			return errNativeAgent
 		}
 		revision := mode == "edit" || mode == "rollback"
-		if revision && (seq <= 0 || !canRevise(src, c.Pending)) {
+		if revision && (seq <= 0 || !canRevise(src, pendingWork(c.Pending, map[ID]bool{source: true})[source])) {
 			return errors.New("choose a message or turn after the thread has finished")
 		}
 		var f *ledger.Fork
@@ -181,6 +176,9 @@ func (b *Bus) Rename(id ID, name, cmd string) error {
 func (b *Bus) Pin(id ID, pinned bool, order int, cmd string) error {
 	return b.editThread(id, cmd, func(t *Thread) error {
 		t.Pinned, t.Order = pinned, order
+		if pinned {
+			t.Archived = false
+		}
 		return nil
 	})
 }

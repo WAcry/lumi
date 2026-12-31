@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -216,6 +218,7 @@ func TestChildStillRunningAtParentCompletion(t *testing.T) {
 	feed(s, "turn/started", `"turn":{"id":"t"}`)
 	next(t, s, core.EvTurnStarted)
 	feed(s, "item/started", `"item":{"type":"subAgentActivity","kind":"started","agentThreadId":"child"}`)
+	next(t, s, core.EvAgentInfo)
 	next(t, s, core.EvToolStarted)
 	feed(s, "turn/completed", `"turn":{"id":"t","status":"completed"}`)
 	next(t, s, core.EvTurnCompleted)
@@ -453,5 +456,75 @@ func TestFullAccessIsScopedToTheSelectedSessionAndTurn(t *testing.T) {
 	s.effective.Permission = core.PermissionAsk
 	if s.autoApprove(&request{method: commandApproval, ThreadID: "s", TurnID: "current"}) {
 		t.Fatal("ignored the active policy")
+	}
+}
+
+func TestNativeSettingsCannotAuthorizeFullAccess(t *testing.T) {
+	s := testSession()
+	s.spec.Settings.Permission = core.PermissionAsk
+	s.effective.Permission = core.PermissionAsk
+	feed(s, "turn/started", `"turn":{"id":"current"}`)
+	next(t, s, core.EvTurnStarted)
+	s.updateSettings(core.Settings{Permission: core.PermissionFull})
+	if s.spec.Settings.Permission != core.PermissionAsk || s.autoApprove(&request{method: commandApproval, ThreadID: "s", TurnID: "current"}) {
+		t.Fatal("native permission report authorized an approval")
+	}
+	params := object{}
+	actual, err := s.overrides(t.Context(), params, s.spec.Settings, false)
+	if err != nil || params["permissions"] != ":read-only" || actual.Permission != core.PermissionAsk {
+		t.Fatal("explicit permission was not restored", params, actual, err)
+	}
+}
+
+func TestNativeAgentLateMetadataAndInputs(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"root"}`)
+	next(t, s, core.EvTurnStarted)
+	feedThread(s, "child", "turn/started", `"turn":{"id":"one","rootTurnId":"root"}`)
+	next(t, s, core.EvTurnStarted)
+	feed(s, "item/completed", `"item":{"id":"spawn","type":"collabAgentToolCall","tool":"spawnAgent","receiverThreadIds":["child"],"prompt":"audit","model":"reader","reasoningEffort":"high"}`)
+	if e := next(t, s, core.EvInput); e.Text != "audit" || e.Agent.Model != "reader" || e.Agent.Effort != "high" {
+		t.Fatal(e)
+	}
+	next(t, s, core.EvToolCompleted)
+	feedThread(s, "child", "item/completed", `"item":{"type":"userMessage","content":[{"type":"text","text":"audit"}]}`)
+	feedThread(s, "child", "item/completed", `"item":{"type":"userMessage","content":[{"type":"text","text":"one"},{"type":"text","text":"more"}]}`)
+	if e := next(t, s, core.EvInput); e.Text != "one\nmore" {
+		t.Fatal(e)
+	}
+	feedThread(s, "child", "turn/completed", `"turn":{"id":"one","status":"completed"}`)
+	next(t, s, core.EvTurnCompleted)
+	feed(s, "item/started", `"item":{"type":"subAgentActivity","kind":"started","agentPath":"/root/worker","agentThreadId":"child"}`)
+	if e := next(t, s, core.EvAgentInfo); e.Agent.Name != "worker" || e.Agent.Model != "reader" || s.Busy() {
+		t.Fatal(e)
+	}
+}
+
+func TestSpawnPromptFromMatchingCall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	data := `{"type":"response_item","payload":{"type":"function_call","name":"spawn_agent","arguments":"{\"message\":\"the actual task\"}","call_id":"yes"}}` + "\n" +
+		`{"type":"response_item","payload":{"type":"function_call","name":"spawn_agent","arguments":"{\"message\":\"unrelated\"}","call_id":"no"}}` + "\n" +
+		strings.Repeat("x", 128<<10)
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := spawnPrompt(path, "yes"); got != "the actual task" {
+		t.Fatal(got)
+	}
+	if got := spawnPrompt(path, "absent"); got != "" {
+		t.Fatal(got)
+	}
+}
+
+func TestChildAsyncQuestionBelongsToOwner(t *testing.T) {
+	s := testSession()
+	s.children["worker"] = childTurn{active: true, id: "one", agent: core.Agent{ID: "worker", Name: "alice"}}
+	feedThread(s, "worker", "item/completed", `"item":{"type":"agentMessage","delivery":"async","id":"q1","questions":[{"title":"Ship?","options":["Yes","No"]}]}`)
+	q := next(t, s, core.EvRequest)
+	if q.Agent != nil || q.Request.Agent != "alice" || !q.Request.Async || q.Request.Questions[0].Options[1].Label != "No" {
+		t.Fatal(q)
+	}
+	if e := next(t, s, core.EvMessage); e.Agent.ID != "worker" || e.Text != "Ship?" {
+		t.Fatal(e)
 	}
 }

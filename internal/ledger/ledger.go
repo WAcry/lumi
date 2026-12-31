@@ -44,6 +44,7 @@ type Thread struct {
 	Parent        core.ThreadID   `json:"parent,omitempty"`  // delegation and cancellation
 	SideOf        core.ThreadID   `json:"side_of,omitempty"` // current home in the UI, independent of history
 	NativeAgent   bool            `json:"native_agent,omitempty"`
+	ActiveAgents  int             `json:"active_agents,omitempty"`
 	CanFork       bool            `json:"can_fork,omitempty"`
 	Fork          *Fork           `json:"fork,omitempty"`
 	Contacts      []core.ThreadID `json:"contacts,omitempty"`
@@ -373,7 +374,8 @@ func Beginning(source Thread) *Fork {
 }
 
 // ForkAt pins the ledger and the native transcript at the same successful
-// completion. A zero sequence selects the most recent successful turn.
+// completion. A zero sequence selects the most recent usable native point.
+// Missing metadata on a completed turn does not make the history empty.
 func (d *DB) ForkAt(source core.ThreadID, seq int64) (*Fork, error) {
 	f := &Fork{Source: source}
 	query := `SELECT seq, coalesce(data->>'forkSession',''), coalesce(data->>'forkPoint','')
@@ -383,12 +385,27 @@ func (d *DB) ForkAt(source core.ThreadID, seq int64) (*Fork, error) {
 		query += " AND seq=?"
 		args = append(args, seq)
 	}
-	err := d.QueryRow(query+" ORDER BY seq DESC LIMIT 1", args...).Scan(&f.Through, &f.Native.Session, &f.Native.Point)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (f.Native.Session == "" || f.Native.Point == "") {
+	latest := func(q string) error {
+		return d.QueryRow(q+" ORDER BY seq DESC LIMIT 1", args...).Scan(&f.Through, &f.Native.Session, &f.Native.Point)
+	}
+	err := latest(query)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoForkPoint
 	}
 	if err != nil {
 		return nil, err
+	}
+	if f.Native.Session == "" || f.Native.Point == "" {
+		if seq == 0 {
+			err = latest(query + ` AND data->>'forkSession'<>'' AND data->>'forkPoint'<>''`)
+			if err == nil {
+				return f, nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+		}
+		return nil, errors.New("the client did not save a fork point for this turn")
 	}
 	return f, nil
 }

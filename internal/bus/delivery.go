@@ -58,6 +58,7 @@ func (c *change) edit(l *live) *progress {
 
 func clearSession(t *Thread) {
 	t.Loaded = false
+	t.ActiveAgents = 0
 	if t.State == ledger.Stopped {
 		t.Requests = nil
 	} else {
@@ -496,7 +497,10 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 			return
 		}
 		t := c.thread(id)
-		if errors.Is(err, core.ErrBusy) {
+		// An interrupted turn can reject a steer before it has been read.
+		// Keep agent messages and answers in the inbox for the next turn.
+		unread := in.Steer && errors.Is(err, core.ErrRejected) && (in.Origin != core.OriginUser || len(in.Answers) != 0)
+		if errors.Is(err, core.ErrBusy) || unread {
 			for i, m := range c.Pending {
 				if m.State == ledger.Delivering && slices.Contains(in.Markers, m.ID) {
 					c.Pending[i].State = ledger.Stored
@@ -518,7 +522,7 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 				}
 				c.settle(i, string(core.OutcomeFailed))
 				c.Pending[i].Error = err.Error()
-				if m.NeedsReply && c.thread(m.From).State != ledger.Stopped {
+				if (m.NeedsReply || m.ReplyTo != "") && c.thread(m.From).State != ledger.Stopped {
 					c.note(m.From, fmt.Sprintf("Your message %s could not be delivered to %s: %s", m.ID, label(t), err))
 				}
 			}

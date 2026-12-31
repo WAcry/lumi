@@ -61,14 +61,11 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			p.ready = true
 			p.nativeBusy = false
 		case core.EvSettings:
-			// Preserve explicit choices queued for the next delivery.
+			// Permission is a user choice, even when the runtime policy changes.
 			if next := e.Settings; next != nil {
 				old := t.Effective
 				if t.Model == old.Model {
 					t.Model = next.Model
-				}
-				if t.Permission != "" && t.Permission == old.Permission {
-					t.Permission = next.Permission
 				}
 				if t.Effort == old.Effort {
 					t.Effort = next.Effort
@@ -83,6 +80,12 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			p.active = true
 		case core.EvRequest:
 			if e.Request != nil {
+				if e.Request.Async && privateQuestion(*e.Request) {
+					// Async answers become ordinary message text. Only native
+					// synchronous RPCs support private answers.
+					e = core.Event{Kind: core.EvNotice, Error: "Private questions require a synchronous request."}
+					break
+				}
 				q := c.ask(t, *e.Request)
 				e.Request = &q
 				t.Requests = append(slices.Clone(t.Requests), q)
@@ -117,8 +120,8 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			p.nativeBusy = false
 			switch e.Outcome {
 			case core.OutcomeDone:
-				t.CanFork = e.ForkPoint != "" && t.NativeID != ""
-				if t.CanFork {
+				if e.ForkPoint != "" && t.NativeID != "" {
+					t.CanFork = true
 					e.ForkSession = t.NativeID
 				}
 			case core.OutcomeInterrupted:

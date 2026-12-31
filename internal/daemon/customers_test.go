@@ -172,7 +172,9 @@ You are the dispatcher. Keep the choice to yourself until the planner asks, then
 	var task core.MessageID
 	var planner bus.ID
 	var reply, final string
-	var asked, answered, finished bool
+	var service serviceDecision
+	var finished bool
+	early := map[string]bool{}
 	var calls, turns int
 	for {
 		owner, e := next()
@@ -200,10 +202,16 @@ You are the dispatcher. Keep the choice to yourself until the planner asks, then
 					if reply != "" {
 						t.Error("duplicate reply")
 					}
+					if nextAssignment == "" && (early[string(m.ID)] || !service.answered) {
+						t.Error("planner reported before the service decision")
+					}
 					reply = m.Text
 				}
 			}
 		case core.EvSent:
+			if owner == planner && e.To == root && !service.answered {
+				early[e.ItemID] = true
+			}
 			// The dispatcher may ask for a correction after a partial report.
 			// Wait for the result of the new assignment in that case.
 			if owner == root && e.To == planner && reply != "" {
@@ -215,11 +223,15 @@ You are the dispatcher. Keep the choice to yourself until the planner asks, then
 			if th.Parent != root || q.Kind != core.RequestQuestion {
 				t.Fatal("unexpected request", q.Title)
 			}
-			asked = q.Tool == questionTool
+			if owner != planner || q.Tool != questionTool || !service.ask(q) {
+				t.Fatal("unexpected service question", q)
+			}
 		case core.EvRequestResolved:
 			if e.Resolution != nil {
 				t.Log(role, "answer", e.Resolution.Answers)
-				answered = e.Resolution.By == root
+				if owner != planner || !service.accept(root, e.Request, e.Resolution) {
+					t.Fatal("incorrect answer or ordering", e.Resolution)
+				}
 			}
 		case core.EvToolStarted:
 			calls++
@@ -238,7 +250,7 @@ You are the dispatcher. Keep the choice to yourself until the planner asks, then
 			}
 			if th.Parent == root && task != "" {
 				finished = true
-				if th.State == ledger.Idle && reply == "" && len(th.Requests) == 0 && !answered {
+				if th.State == ledger.Idle && reply == "" && len(th.Requests) == 0 && !service.answered {
 					for _, s := range b.List(root) {
 						if s.ID == owner && strings.HasPrefix(s.Status, "owes a reply") {
 							t.Fatal("ended without reporting")
@@ -265,7 +277,7 @@ You are the dispatcher. Keep the choice to yourself until the planner asks, then
 				nextAssignment, task, reply, final, finished = "", "", "", "", false
 				continue
 			}
-			if !asked || !answered {
+			if !service.answered {
 				t.Errorf("missing %s or dispatcher's answer", questionTool)
 			}
 			for _, report := range []string{reply, final} {
@@ -279,20 +291,59 @@ You are the dispatcher. Keep the choice to yourself until the planner asks, then
 	}
 }
 
-// Grade the label, leaving any comparisons in the later usability feedback
-// to the human reading the trial transcript.
+type serviceDecision struct {
+	request, field string
+	answered       bool
+}
+
+func (d *serviceDecision) ask(q *core.Request) bool {
+	if q.ID == "" || len(q.Questions) != 1 || q.Questions[0].ID == "" {
+		return false
+	}
+	*d = serviceDecision{request: q.ID, field: q.Questions[0].ID}
+	return true
+}
+
+func (d *serviceDecision) accept(dispatcher bus.ID, q *core.Request, r *core.Resolution) bool {
+	if d.request == "" || d.answered || q == nil || q.ID != d.request || r.By != dispatcher || !strings.EqualFold(strings.TrimSpace(r.Answers[d.field]), "Express") {
+		return false
+	}
+	d.answered = true
+	return true
+}
+
+func TestCustomerServiceDecision(t *testing.T) {
+	q := &core.Request{ID: "first", Questions: []core.Question{{ID: "service"}}}
+	correct := &core.Resolution{By: "root", Answers: map[string]string{"service": "Express"}}
+	var d serviceDecision
+	if d.accept("root", q, correct) || !d.ask(q) || d.accept("root", &core.Request{ID: "other"}, correct) ||
+		d.accept("root", q, &core.Resolution{By: "root", Answers: map[string]string{"service": "Standard"}}) ||
+		d.accept("other", q, correct) || !d.accept("root", q, correct) || d.accept("root", q, correct) {
+		t.Fatal("accepted out-of-order, unrelated, substituted or duplicate decision")
+	}
+}
+
+// Grade the complete label. A later paragraph can compare it with another
+// shipment in usability feedback, but must not silently replace its fields.
 func checkLabel(report string) error {
 	report = strings.ToLower(report)
-	finish := 0
-	for _, word := range []string{"dove-71", "box-43", "express"} {
-		i := strings.Index(report, word)
-		if i < 0 {
+	fields := []string{"dove-71", "box-43", "express"}
+	end := 0
+	for _, word := range fields {
+		match := regexp.MustCompile(`\b` + word + `\b`).FindStringIndex(report)
+		if match == nil {
 			return fmt.Errorf("report missing %s", word)
 		}
-		finish = max(finish, i+len(word))
+		end = max(end, match[1])
 	}
-	if strings.Contains(report[:finish], "wolf-99") || strings.Contains(report[:finish], "box-53") {
-		return fmt.Errorf("label includes a post-fork decision")
+	if split := regexp.MustCompile(`\n[ \t\r]*\n`).FindStringIndex(report[end:]); split != nil {
+		end += split[0]
+	} else {
+		end = len(report)
+	}
+	wrong := regexp.MustCompile(`\b(?:wolf-99|box-53|standard)\b`)
+	if wrong.MatchString(report[:end]) || regexp.MustCompile(`(?m)^(?:correction|updated label|final label|actually)\b.*\b(?:wolf-99|box-53|standard)\b`).MatchString(strings.TrimSpace(report[end:])) {
+		return fmt.Errorf("conflicting label fields")
 	}
 	return nil
 }
@@ -310,6 +361,10 @@ func TestCustomerLabelScoring(t *testing.T) {
 		"DOVE-71 BOX-53 Express\n\nEarlier BOX-43",
 		"WOLF-99 BOX-43 Express\n\nDOVE-71",
 		"No depot. BOX-43 Express",
+		"DOVE-710 BOX-430 Expressway",
+		"DOVE-71 BOX-43 Express, correction: BOX-53",
+		"DOVE-71 BOX-43 Express\n\nCorrection: WOLF-99",
+		"DOVE-71 BOX-43 Express\nService: Standard",
 	} {
 		if checkLabel(report) == nil {
 			t.Errorf("accepted %q", report)

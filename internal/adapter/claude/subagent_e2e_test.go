@@ -88,7 +88,9 @@ func TestClaudeSubagent(t *testing.T) {
 			if r.Idle(len(want)) != s || s.(core.BackgroundWork).Busy() {
 				t.Fatal("unexpected session or stale background agent")
 			}
-			r.CheckAgent("CHILD_TEXT")
+			if body := r.CheckAgent("CHILD_TEXT"); strings.Count(body, "LUMI_CHILD") != 1 {
+				t.Fatal("missing task in transcript", body)
+			}
 			var starts, ends int
 			var messages, results []string
 			for _, e := range r.History() {

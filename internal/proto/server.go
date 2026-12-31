@@ -447,7 +447,9 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		return result(true, b.Interrupt(ctx, a.Thread, a.Turn))
 	case "request.resolve":
 		layer = "adapter"
-		return result(true, b.Resolve(ctx, a.Request, a.Resolution, a.Answers))
+		saved, err := b.ResolveCommand(ctx, a.Request, a.Resolution, a.Answers, m.ID)
+		r, _ := result(true, err)
+		return r, saved
 	default:
 		return result(nil, fmt.Errorf("unknown command %q", m.Op))
 	}

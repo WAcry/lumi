@@ -210,11 +210,15 @@ func (c *change) changes(old ledger.State) []Thread {
 	var changed []Thread
 	check := map[ID]bool{}
 	pause := map[ID]bool{}
+	renamed := map[ID]bool{}
 	for id, t := range c.writes {
 		before := old.Threads[id]
 		if !reflect.DeepEqual(before, t) {
 			changed = append(changed, t)
 			check[id] = true
+		}
+		if before.Name != t.Name {
+			renamed[id] = true
 		}
 		if before.Paused != t.Paused {
 			pause[id] = true
@@ -227,15 +231,26 @@ func (c *change) changes(old ledger.State) []Thread {
 			}
 		}
 	}
-	for _, m := range c.Pending {
-		if m.NeedsReply {
-			check[m.From], check[m.To] = true, true
+	// Pending is an append-only copy until settled messages are pruned
+	// after commit. An assignment also depends on the other party's name.
+	for i := range c.Pending {
+		m := &c.Pending[i]
+		if i >= len(old.Pending) || m.State != old.Pending[i].State || m.NeedsReply && (renamed[m.From] || renamed[m.To]) {
+			check[m.To] = true
+			if m.NeedsReply {
+				check[m.From] = true
+			}
 		}
 	}
+	if len(check) == 0 {
+		return changed
+	}
+	prevWork, work := pendingWork(old.Pending, check), pendingWork(c.Pending, check)
+	prev := func(id ID) Thread { return old.Threads[id] }
 	for id := range check {
-		before := old.Threads[id]
-		next := summary(c.thread(id), c.Pending, c.thread)
-		if before.ID == "" || !reflect.DeepEqual(next, describe(old, before)) {
+		before := prev(id)
+		next := summary(c.thread(id), work[id], c.thread)
+		if before.ID == "" || !reflect.DeepEqual(next, summary(before, prevWork[id], prev)) {
 			c.events = append(c.events, ledger.Record{Topic: "index", Data: ledger.JSON(next)})
 		}
 	}
@@ -446,6 +461,9 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 		}
 		if t.State == ledger.Stopped {
 			return errors.New("That thread has been stopped and can no longer receive messages.")
+		}
+		if a.NeedsReply && t.State == ledger.Failed {
+			return errors.New("that thread failed and needs the user to resume it before it can take on work")
 		}
 		m.To, m.NeedsReply, m.Steer, m.ReplyTo = a.To, a.NeedsReply, a.Steer, a.ReplyTo
 		if from == User {

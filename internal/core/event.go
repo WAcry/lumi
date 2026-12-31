@@ -16,6 +16,9 @@ const (
 	// EvState: the harness reported a state change (State).
 	EvState EventKind = "state"
 
+	// EvAgentInfo records the identity of a native agent without advancing its turn.
+	EvAgentInfo EventKind = "agent.info"
+
 	// EvBackground asks the scheduler to recheck Busy. Transient.
 	EvBackground EventKind = "background"
 
@@ -177,6 +180,7 @@ const (
 // answered by a later delivery, even after unloading the session.
 type Request struct {
 	Async      bool       `json:"async,omitempty"`
+	Agent      string     `json:"agent,omitempty"`      // native question relayed by the owning session
 	Responders []ThreadID `json:"responders,omitempty"` // threads invited by the bus
 
 	ID        string      `json:"id"`

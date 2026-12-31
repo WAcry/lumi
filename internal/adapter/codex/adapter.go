@@ -126,6 +126,7 @@ type session struct {
 	spec     core.SessionSpec
 	events   chan core.Event
 
+	path       string
 	latestTurn string            // retained even after completion
 	finals     map[string]string // unfinished turns, including those with no answer yet
 	reviewID   string            // interrupt target: outer review until the delegate starts
@@ -244,6 +245,7 @@ func (s *session) open(ctx context.Context) error {
 		}
 		s.spec.NativeID = id
 	}
+	s.path = result.Thread.Path
 	s.instance.sessions[id] = s
 	clear(s.commands)
 	s.background.Store(false)

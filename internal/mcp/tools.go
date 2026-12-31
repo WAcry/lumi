@@ -55,7 +55,7 @@ func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 		return text, err
 	})
 	tool(s, "thread_answer", "Answer a question from another thread. Ask the user first if you need their decision.", func(ctx context.Context, a answer) (string, error) {
-		return "Answered. " + wake, b.Answer(ctx, id, a.Request, a.Answers)
+		return "Answered. Incoming messages will wake you after your turn.", b.Answer(ctx, id, a.Request, a.Answers)
 	})
 	tool(s, "thread_read", "Read recent turns, including messages, tool summaries, decisions and pre-fork history. If context is missing, follow the continuation at the end of the page. Includes the native session path when available.", func(_ context.Context, a bus.Read) (string, error) {
 		return b.Read(a)

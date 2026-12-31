@@ -276,3 +276,58 @@ func TestWithdrawnQuestionReleasesQueuedParent(t *testing.T) {
 		}
 	})
 }
+
+func TestAsyncAnswerAndReceiptAreCommittedTogether(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		key := ask(s, true)
+		saved, err := r.ResolveCommand(r.Context(), key, core.Resolution{}, []string{"Local", "fine"}, "resolve-command")
+		check(r.T, err)
+		if !saved {
+			r.Fatal("answer committed without its receipt")
+		}
+		answer := r.input(s)
+		ack(s, answer)
+		done(s, "ok")
+		r.restart()
+		got, err := r.db.Command("resolve-command")
+		check(r.T, err)
+		if string(got) != `{"result":true}` || len(r.state.Threads[id].Requests) != 0 || len(r.state.Pending) != 0 {
+			r.Fatal("retry would lose the original receipt or duplicate delivery", string(got))
+		}
+	})
+}
+
+func TestPrivateAsyncQuestionIsDeclined(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		s.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{Kind: core.RequestQuestion, ID: "q", Async: true, Questions: []core.Question{{ID: "pin", Secret: true}}}})
+		synctest.Wait()
+		if len(r.Index().Inbox) != 0 || r.Resolve(r.Context(), string(id)+"/q", core.Resolution{}, []string{"private value"}) == nil {
+			r.Fatal("accepted a private async question")
+		}
+		done(s, "ok")
+		if strings.Contains(r.page(Read{Thread: id}), "private value") {
+			r.Fatal("leaked answer")
+		}
+	})
+}
+
+func TestOpenAsyncQuestionExcludesIdleCycle(t *testing.T) {
+	run(t, func(r *rig) {
+		p, root, _ := r.begin(User)
+		a, sa, _ := r.begin(p)
+		_, err := r.Send(a, Send{To: p, Message: "wait", NeedsReply: true}, "")
+		check(r.T, err)
+		ask(root, true)
+		done(root, "")
+		ack(root, r.input(root))
+		done(sa, "waiting")
+		done(root, "waiting")
+		time.Sleep(2 * debounce)
+		r.quiet(root)
+		if len(r.state.Nudges) > 0 || len(r.Index().Inbox) != 1 {
+			r.Fatal(r.Index())
+		}
+	})
+}

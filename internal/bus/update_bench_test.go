@@ -41,3 +41,30 @@ func BenchmarkBusUpdate(b *testing.B) {
 		})
 	}
 }
+
+// A tool event in one active session with many unrelated assignments.
+func BenchmarkIndexChangesWithAssignments(b *testing.B) {
+	for _, size := range []int{128, 512, 1024} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			s := ledger.State{Threads: make(map[ID]Thread)}
+			for range size {
+				a, c := core.NewThreadID(), core.NewThreadID()
+				s.Threads[a] = Thread{ID: a, Root: a, State: ledger.Idle}
+				s.Threads[c] = Thread{ID: c, Root: a, State: ledger.Idle}
+				s.Pending = append(s.Pending, Message{From: a, To: c, NeedsReply: true, State: ledger.InContext})
+			}
+			id := core.NewThreadID()
+			s.Threads[id] = Thread{ID: id, Root: id, State: ledger.Running}
+			t := s.Threads[id]
+			t.Activity = time.Now()
+			b.ReportAllocs()
+			for b.Loop() {
+				c := change{State: s, writes: map[ID]Thread{id: t}}
+				c.changes(s)
+				if len(c.events) != 1 {
+					b.Fatal("wrong number of events")
+				}
+			}
+		})
+	}
+}

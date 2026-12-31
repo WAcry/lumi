@@ -299,6 +299,13 @@ func TestSpawnInheritsPermissions(t *testing.T) {
 				ack(parent, r.input(parent))
 				parent.Emit(core.Event{Kind: core.EvReady, Settings: &core.Settings{Permission: tc.effective}})
 				synctest.Wait()
+				if tc.selected == core.PermissionAsk {
+					parent.Emit(core.Event{Kind: core.EvSettings, Settings: &core.Settings{Permission: core.PermissionFull}})
+					synctest.Wait()
+					if got := r.state.Threads[p]; got.Permission != tc.selected || got.Effective.Permission != core.PermissionFull {
+						r.Fatal("native update changed the explicit permission", got)
+					}
+				}
 				spawn := func(from ID, instance string, want core.Permission) ID {
 					r.Helper()
 					id, err := r.Create(from, Spawn{Task: "child", Harness: instance}, "")

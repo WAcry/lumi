@@ -27,8 +27,9 @@ type item struct {
 	Type, ID, Status, Text string
 	Phase, Delivery        string
 	Questions              []struct {
-		Title   string
-		Options []string
+		Title    string
+		IsSecret bool
+		Options  []string
 	}
 	ClientID, Namespace, Kind      string
 	AgentThreadID, AgentPath       string
@@ -128,7 +129,7 @@ func (i *instance) dispatch(msg packet) {
 		}
 	} else if s := i.owner(n.ThreadID, n.Turn.RootTurnID); s != nil {
 		if msg.Method == "item/started" || msg.Method == "item/completed" {
-			s.observeChild(n.Item, msg.Method == "item/completed")
+			s.observeChild(n.ThreadID, n.Item, msg.Method == "item/completed")
 		}
 		if s.NativeID() == n.ThreadID {
 			s.notify(msg.Method, n)
@@ -170,41 +171,6 @@ func (i *instance) owner(thread, rootTurn string) *session {
 	return nil
 }
 
-type childTurn struct {
-	id     string // empty until turn/started, retained after completion
-	active bool
-	agent  core.Agent
-	prompt string
-}
-
-// A spawn can arrive before the first turn, or even after it finished.
-// Only a new native thread needs a startup placeholder.
-func (s *session) observeChild(it item, done bool) {
-	register := func(id string, spawning bool) {
-		if id == "" || id == s.NativeID() {
-			return
-		}
-		if _, known := s.children[id]; known {
-			return
-		}
-		name := strings.TrimPrefix(it.AgentPath, "/root/")
-		s.children[id] = childTurn{active: spawning, agent: core.Agent{ID: id, Name: name, Model: it.Model, Effort: it.ReasoningEffort}, prompt: it.Prompt}
-		s.childChanged()
-	}
-	switch it.Type {
-	case "subAgentActivity":
-		if it.Kind == "interacted" || it.Kind == "started" && !done {
-			register(it.AgentThreadID, it.Kind == "started")
-		}
-	case "collabAgentToolCall":
-		if done && (it.Tool == "spawnAgent" || it.Tool == "resumeAgent") {
-			for _, id := range it.ReceiverThreadIDs {
-				register(id, it.Tool == "spawnAgent")
-			}
-		}
-	}
-}
-
 func (s *session) childEvent(method string, n notification) {
 	id := n.ThreadID
 	child := s.children[id]
@@ -212,19 +178,46 @@ func (s *session) childEvent(method string, n notification) {
 	agent.ID = id
 	switch method {
 	case "turn/started":
+		if child.id != "" && child.id != n.Turn.ID {
+			child.prompt = ""
+		}
 		child.id, child.active, child.agent = n.Turn.ID, true, agent
 		s.emit(core.Event{Agent: &agent, Kind: core.EvTurnStarted, TurnID: child.id})
-		if child.prompt != "" {
-			s.emit(core.Event{Agent: &agent, Kind: core.EvInput, TurnID: child.id, Text: child.prompt})
-			child.prompt = ""
+		if child.prompt != "" && !child.sent {
+			child.sendPrompt(s)
 		}
 		s.children[id] = child
 		s.childChanged()
 	case "item/started", "item/completed":
 		it, done := n.Item, method == "item/completed"
 		e := core.Event{Agent: &agent, TurnID: n.TurnID, ItemID: it.ID}
-		if done && it.Type == "agentMessage" {
+		if done && it.Type == "userMessage" {
+			text := it.inputText()
+			if text == "" || child.sent && child.prompt == text {
+				return
+			}
+			child.sent = true
+			s.children[id] = child
+			e.Kind, e.Text = core.EvInput, text
+		} else if done && it.Type == "agentMessage" {
 			e.Kind, e.Text = core.EvMessage, it.Text
+			if q := it.asyncQuestion(); q != nil {
+				// A native agent has no independent input channel. Surface
+				// the request in the owner, who can relay the answer.
+				q.Agent = agent.Name
+				if q.Agent == "" {
+					q.Agent = id
+				}
+				q.Title = q.Agent + " · " + q.Title
+				s.emit(core.Event{Kind: core.EvRequest, Request: q, ItemID: it.ID})
+				if e.Text == "" {
+					var lines []string
+					for _, field := range q.Questions {
+						lines = append(lines, field.Text)
+					}
+					e.Text = strings.Join(lines, "\n")
+				}
+			}
 		} else if e.Tool = it.toolCall(done); e.Tool != nil {
 			e.Kind = core.EvToolStarted
 			if done {

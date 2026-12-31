@@ -366,7 +366,7 @@ func TestIdleCycleBehindBusyPath(t *testing.T) {
 		done(sc, "")
 		done(root, "")
 		time.Sleep(debounce)
-		if in := r.input(root); !strings.Contains(in.Text, "reply_to="+string(owed)) {
+		if in := r.input(root); !strings.Contains(in.Text, string(owed)) || strings.Contains(in.Text, "thread_send") {
 			r.Fatal(in)
 		}
 		r.quiet(sc)
@@ -585,6 +585,11 @@ func TestNativeTranscriptLifecycle(t *testing.T) {
 		if id == "" {
 			r.Fatal(index)
 		}
+		hits, err := r.db.Search(r.Context(), "audit this", id, 0, 10)
+		check(r.T, err)
+		if len(hits.Hits) != 1 || hits.Hits[0].Message != "" || hits.Hits[0].Seq == 0 {
+			r.Fatal("native input did not resolve by sequence", hits)
+		}
 		if _, err := r.Send(User, Send{To: id, Message: "extra"}, ""); !errors.Is(err, errNativeAgent) {
 			r.Fatal("input to a native transcript", err)
 		}
@@ -610,5 +615,67 @@ func TestNativeTranscriptLifecycle(t *testing.T) {
 		if strings.Contains(r.page(Read{Thread: owner}), "found the issue") {
 			r.Fatal("subagent output leaked into the owner's transcript")
 		}
+	})
+}
+
+func TestUnreadSteeredResultIsQueued(t *testing.T) {
+	run(t, func(r *rig) {
+		results := r.submitResults()
+		p := r.create(User)
+		root := r.ready(p)
+		in := r.input(root)
+		results <- nil
+		ack(root, in)
+		id := r.create(p)
+		s := r.ready(id)
+		time.Sleep(debounce)
+		task := r.input(s)
+		results <- nil
+		ack(s, task)
+		result, err := r.Send(id, Send{To: p, Message: "the only copy", ReplyTo: task.Markers[0], Steer: true}, "")
+		check(r.T, err)
+		if !r.input(root).Steer {
+			r.Fatal("missing steer")
+		}
+		root.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeInterrupted})
+		synctest.Wait()
+		results <- fmt.Errorf("%w: interrupted before read", core.ErrRejected)
+		time.Sleep(2 * debounce)
+		r.quiet(root)
+		if r.field(result, "state") != ledger.Stored {
+			r.Fatal("lost unread result", r.field(result, "data"))
+		}
+		r.send(User, p, "resume")
+		in = r.input(root)
+		results <- nil
+		ack(root, in)
+		done(root, "ready")
+		in = r.input(root)
+		if in.Steer || !slices.Equal(in.Markers, []core.MessageID{result}) || strings.Count(in.Text, "the only copy") != 1 {
+			r.Fatal(in)
+		}
+		results <- nil
+		ack(root, in)
+		done(root, "received")
+		r.quiet(root)
+		if r.field(result, "state") != ledger.Settled {
+			r.Fatal("not delivered")
+		}
+	})
+}
+
+func TestFailedThreadDeclinesAssignment(t *testing.T) {
+	run(t, func(r *rig) {
+		p, _, _ := r.begin(User)
+		id, s, _ := r.begin(User)
+		s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeFailed, Error: "offline"})
+		synctest.Wait()
+		if _, err := r.Send(p, Send{To: id, Message: "task", NeedsReply: true}, ""); err == nil {
+			r.Fatal("queued assignment on a failed thread")
+		}
+		r.send(User, id, "resume")
+		ack(s, r.input(s))
+		_, err := r.Send(p, Send{To: id, Message: "task", NeedsReply: true}, "")
+		check(r.T, err)
 	})
 }

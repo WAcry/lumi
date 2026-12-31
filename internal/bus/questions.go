@@ -33,6 +33,9 @@ func (c *change) canAnswer(t Thread) bool {
 
 func questionText(q core.Request) string {
 	var lines []string
+	if q.Agent != "" {
+		lines = append(lines, "From subagent "+q.Agent)
+	}
 	for i, question := range q.Questions {
 		title := question.Text
 		if question.Multi {
@@ -53,11 +56,14 @@ func questionText(q core.Request) string {
 	return strings.Join(lines, "\n")
 }
 
+func privateQuestion(q core.Request) bool {
+	return slices.ContainsFunc(q.Questions, func(v core.Question) bool { return v.Secret })
+}
+
 // Invite the threads that actually assigned the work. Snapshot them when
 // the question is asked: a later reply or new task can't change who saw it.
 func (c *change) ask(t Thread, q core.Request) core.Request {
-	if q.Kind != core.RequestQuestion || len(q.Questions) == 0 ||
-		slices.ContainsFunc(q.Questions, func(v core.Question) bool { return v.Secret }) {
+	if q.Kind != core.RequestQuestion || len(q.Questions) == 0 || privateQuestion(q) {
 		return q
 	}
 	for _, m := range c.Pending {
@@ -99,18 +105,26 @@ func (c *change) cancelStaleQuestions() {
 }
 
 func (b *Bus) Resolve(ctx context.Context, key string, r core.Resolution, answers []string) error {
+	_, err := b.ResolveCommand(ctx, key, r, answers, "")
+	return err
+}
+
+// ResolveCommand reports whether the command receipt was committed with
+// the answer. Native RPCs return their result after the bus transaction.
+func (b *Bus) ResolveCommand(ctx context.Context, key string, r core.Resolution, answers []string, cmd string) (bool, error) {
 	r.By, r.Attribution = "", ""
-	return b.resolve(ctx, User, key, r, answers)
+	return b.resolve(ctx, User, key, r, answers, cmd)
 }
 
 func (b *Bus) Answer(ctx context.Context, from ID, key string, answers []string) error {
-	return b.resolve(ctx, from, key, core.Resolution{By: from, Allow: true}, answers)
+	_, err := b.resolve(ctx, from, key, core.Resolution{By: from, Allow: true}, answers, "")
+	return err
 }
 
 // A synchronous request owns one native RPC. Reserve it under the bus lock,
 // then let the session handle the call without blocking event delivery.
 // Async answers are regular durable deliveries, claimed in the same commit.
-func (b *Bus) resolve(ctx context.Context, from ID, key string, r core.Resolution, answers []string) error {
+func (b *Bus) resolve(ctx context.Context, from ID, key string, r core.Resolution, answers []string, cmd string) (bool, error) {
 	thread, qid, _ := strings.Cut(key, "/")
 	id := ID(thread)
 	var l *live
@@ -155,6 +169,10 @@ func (b *Bus) resolve(ctx context.Context, from ID, key string, r core.Resolutio
 				}
 			}
 			if q.Async {
+				if privateQuestion(q) {
+					return errors.New("private questions require a synchronous request")
+				}
+				c.cmd, c.result = cmd, true
 				return c.answerAsync(t, q, key, from, r)
 			}
 		}
@@ -166,7 +184,7 @@ func (b *Bus) resolve(ctx context.Context, from ID, key string, r core.Resolutio
 		return nil
 	})
 	if err != nil || l == nil {
-		return err
+		return err == nil && cmd != "", err
 	}
 	err = l.session.Resolve(ctx, qid, r)
 	if err != nil {
@@ -174,7 +192,7 @@ func (b *Bus) resolve(ctx context.Context, from ID, key string, r core.Resolutio
 		delete(l.resolving, qid)
 		b.mu.Unlock()
 	}
-	return err
+	return false, err
 }
 
 func (c *change) answerAsync(t Thread, q core.Request, key string, from ID, r core.Resolution) error {
@@ -182,9 +200,13 @@ func (c *change) answerAsync(t Thread, q core.Request, key string, from ID, r co
 	var lines []string
 	for _, field := range q.Questions {
 		answer := r.Answers[field.ID]
-		lines = append(lines, field.Text+"\n"+answer)
+		question := field.Text
+		if q.Agent != "" {
+			question = "Relay this answer to your subagent " + q.Agent + ". " + question
+		}
+		lines = append(lines, question+"\n"+answer)
 		if from == User {
-			m.Answers = append(m.Answers, core.Answer{ID: field.ID, Question: field.Text, Answer: answer})
+			m.Answers = append(m.Answers, core.Answer{ID: field.ID, Question: question, Answer: answer})
 		}
 	}
 	m.Text = strings.Join(lines, "\n\n")

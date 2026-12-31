@@ -174,3 +174,48 @@ func TestStreamAndTools(t *testing.T) {
 		t.Fatal(a, b)
 	}
 }
+
+func TestMissingBackgroundTaskNotification(t *testing.T) {
+	for _, early := range []bool{true, false} {
+		s := &session{events: make(chan core.Event, 16), nativePath: "test"}
+		snapshot := func(tasks string) {
+			var m packet
+			if err := json.Unmarshal([]byte(`{"type":"system","subtype":"background_tasks_changed","tasks":`+tasks+`}`), &m); err != nil {
+				t.Fatal(err)
+			}
+			s.handle(m)
+		}
+		live := `[{"task_id":"background"},{"task_id":"shell"}]`
+		if early {
+			snapshot(live)
+		}
+		for _, id := range []string{"background", "foreground"} {
+			s.handle(packet{Type: "system", Subtype: "task_started", TaskID: id, TaskType: "local_agent"})
+		}
+		if !early {
+			snapshot(live)
+		}
+		snapshot(`[{"task_id":"shell"}]`)
+		if s.agents["background"] != nil || s.agents["foreground"] == nil || !s.Busy() {
+			t.Fatal("incorrect background reconciliation")
+		}
+		snapshot("[]")
+		if s.Busy() {
+			t.Fatal("stale activity")
+		}
+		s.handle(packet{Type: "system", Subtype: "task_notification", TaskID: "background", Status: "completed"})
+		close(s.events)
+		ends := 0
+		for e := range s.events {
+			if e.Kind == core.EvTurnCompleted {
+				ends++
+				if e.Agent.ID != "background" || e.Outcome != core.OutcomeInterrupted {
+					t.Fatal(e)
+				}
+			}
+		}
+		if ends != 1 {
+			t.Fatal(ends)
+		}
+	}
+}
