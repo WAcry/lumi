@@ -19,6 +19,7 @@ type Field = Where | keyof Settings
 
 interface Props {
   target: Target
+  wrongMachine: boolean
   recent: string[]
   settings: Settings
   change(field: Where, value: string): void
@@ -26,7 +27,7 @@ interface Props {
   children: ReactNode
 }
 
-export function SettingsRow({ target, recent, settings, change, configure, children }: Props) {
+export function SettingsRow({ target, wrongMachine, recent, settings, change, configure, children }: Props) {
   const { host, cwd, instance, thread, store } = target
   const instances = target.status?.instances ?? []
   const [caps, setCaps] = useState<Capability[]>([])
@@ -34,7 +35,7 @@ export function SettingsRow({ target, recent, settings, change, configure, child
   const [open, setOpen] = useState<Field>()
   const [path, setPath] = useState('')
   const ref = useRef<HTMLDivElement>(null)
-  const online = store.getSnapshot().find(m => m.host === host)?.connection.state === 'online'
+  const online = !wrongMachine && store.getSnapshot().find(m => m.host === host)?.connection.state === 'online'
 
   useEffect(() => {
     setCaps([])
@@ -45,7 +46,7 @@ export function SettingsRow({ target, recent, settings, change, configure, child
       result => { if (live) setCaps(result.items ?? []) },
       () => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [host, instance, cwd, thread?.id, thread?.loaded, online])
+  }, [host, target.machine, instance, cwd, thread?.id, thread?.loaded, online])
 
   useEffect(() => {
     if (!open) return
@@ -109,7 +110,7 @@ export function SettingsRow({ target, recent, settings, change, configure, child
     return pill(field, names[field], icon, text, { dot, inherited: !settings[field] })
   }
 
-  function options(field: Field, values: string[], current = '', labels?: string[]) {
+  function options(field: Field, values: string[], current: string | null = '', labels?: string[]) {
     return values.map((value, i) => <button key={value} title={labels?.[i] || value}
       onClick={() => choose(field, value)}>
       <span>{labels?.[i] || value || '默认'}</span>{value === current && <Check size={14} />}
@@ -120,7 +121,7 @@ export function SettingsRow({ target, recent, settings, change, configure, child
     switch (field) {
       case 'host': {
         const hosts = store.getSnapshot().map(m => m.host)
-        return options(field, hosts, host, hosts.map(h => h || '本机'))
+        return options(field, hosts, wrongMachine ? null : host, hosts.map(h => h || '本机'))
       }
       case 'instance':
         return options(field, instances.map(i => i.id), instance, instances.map(i => i.name || harnessName(i.id)))
@@ -163,15 +164,15 @@ export function SettingsRow({ target, recent, settings, change, configure, child
   return <div className="composer-settings" ref={ref}>
     <div className="composer-where">
       {pill('host', '机器', <Monitor />, host || '本机', { readonly: !!thread })}
-      {(cwd || !thread) && pill('cwd', '目录', <Folder />, cwd || '选择目录', { readonly: !!thread })}
-      {!thread && pill('instance', '实例', <Box />, instanceName(instance, target.status) || '选择实例')}
+      {!wrongMachine && (cwd || !thread) && pill('cwd', '目录', <Folder />, cwd || '选择目录', { readonly: !!thread })}
+      {!wrongMachine && !thread && pill('instance', '实例', <Box />, instanceName(instance, target.status) || '选择实例')}
     </div>
-    <div className="composer-how">
+    {!wrongMachine && <div className="composer-how">
       {how('model', <Cpu />)}
       {how('effort', <Gauge />)}
       {how('permission', <Shield />)}
-    </div>
+    </div>}
     <div className="composer-actions">{children}</div>
-    {open && <div className="composer-pop settings-popup" data-field={open}>{popover(open)}</div>}
+    {open && (!wrongMachine || open === 'host') && <div className="composer-pop settings-popup" data-field={open}>{popover(open)}</div>}
   </div>
 }

@@ -210,7 +210,11 @@ levels and 20000 entries. A new search cancels any pending search on the
 same connection. Discard replies for superseded ids.
 
 Drafts belong to threads on their hosting daemon. Preferences belong to the
-handshake device on the local daemon. Use a nonempty key such as `layout`.
+handshake device on each daemon. Use a nonempty key such as `layout`.
+The desktop stores a new-thread draft in `composer.new` on the local daemon.
+Keep the destination's `welcome.machine.id` with its directory, settings and
+parts. An SSH alias can change between selection and transmission. Check the
+connected machine id before sending, including from quick-create shortcuts.
 A draft parts array or a preference value may contain up to 256 KiB of JSON.
 Send the version from the last successful read or write with each edit.
 Only that version is replaced. Concurrent edits from a stale version

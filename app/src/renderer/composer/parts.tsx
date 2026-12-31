@@ -22,6 +22,7 @@ export type Part = Inline | ImagePart
 export interface Target {
   store: IndexStore
   host: string
+  machine: string
   cwd: string
   instance: string
   status?: Status
@@ -38,9 +39,9 @@ export interface Capability {
   defaultEffort?: string
   default?: boolean
 }
-export function list({ store, host, instance, cwd, thread }: Target, kinds: string[], server?: string) {
+export function list({ store, host, machine, instance, cwd, thread }: Target, kinds: string[], server?: string) {
   const scope = thread ? { thread: thread.id } : { instance, cwd }
-  return store.bridge.command<{ items: Capability[], partial?: boolean }>(host, 'caps.list', { ...scope, kinds, server })
+  return store.bridge.command<{ items: Capability[], partial?: boolean }>(host, 'caps.list', { ...scope, kinds, server }, { machine })
 }
 
 type Display = Pick<Target, 'threads' | 'status' | 'cwd'>

@@ -19,7 +19,7 @@ interface Actions {
 
 // An external clipboard must not be able to invent invisible reference bindings.
 const clipboardMime = 'application/x-lumi-parts'
-let clipboard: { token: string, host: string, parts: Inline[] } | undefined
+let clipboard: { token: string, machine: string, parts: Inline[] } | undefined
 
 export function mount(parent: HTMLElement, parts: Inline[], target: () => Target, actions: Actions) {
   let composing = false, pending = 0
@@ -109,7 +109,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
     const { from, to } = selection()
     if (kind === 'paste') {
       if (data.files.length) addFiles(data)
-      else if (clipboard && clipboard.host === target().host && data.getData(clipboardMime) === clipboard.token) {
+      else if (clipboard && clipboard.machine === target().machine && data.getData(clipboardMime) === clipboard.token) {
         insert(clipboard.parts)
       } else if (data.types.includes('text/plain')) {
         insert([{ kind: 'text', text: data.getData('text/plain').replaceAll('\r\n', '\n').replaceAll('\r', '\n') }])
@@ -120,7 +120,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
       data.setData('text/plain', parts.map(p => label(p, target())).join(''))
       clipboard = undefined
       if (parts.some(p => p.kind !== 'text')) {
-        clipboard = { host: target().host, token: crypto.randomUUID(), parts }
+        clipboard = { machine: target().machine, token: crypto.randomUUID(), parts }
         data.setData(clipboardMime, clipboard.token)
       }
       if (kind === 'cut') insert([])

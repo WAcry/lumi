@@ -497,19 +497,19 @@ test('viewport resize while pinned, older record and layout survive an Electron 
   assert.deepEqual(errors, [])
 })
 
-async function remoteAlias(app, page, home) {
+async function remoteAlias(app, page, home, alias = 'remote') {
   // Substitute only the SSH transport. Both protocols, indexes and status
   // replies come from independent daemons with the same instance id.
-  await app.evaluate(({ app }, path) => {
+  await app.evaluate(({ app }, { path, alias }) => {
     const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/dist/main/main.js')
     const transport = load('./transport')
     const dial = transport.dial
-    transport.hosts = () => ['', 'remote']
+    transport.hosts = () => ['', alias]
     transport.dial = (host, bin) => host ? () => {
       const socket = load('node:net').createConnection(path)
       return { input: socket, output: socket, close: () => socket.destroy() }
     } : dial(host, bin)
-  }, address(home))
+  }, { path: address(home), alias })
   await page.reload()
   await page.locator('.dot[data-state=online]').nth(1).waitFor()
 }
@@ -528,33 +528,76 @@ test('a remote image stays on the original machine and removing it survives a re
   })
   const { page, dir } = f
   const local = await connect(t, dir)
-  await local.command('prefs.put', { key: 'composer.new', value: {
-    host: 'remote', instance: 'fake', cwd: original.home, settings: {}, parts: [],
-  } })
   try {
     await original.start()
     const first = await connect(t, original.home, dir)
+    const originalID = (await first.command('status', {})).machine.id
+    await local.command('prefs.put', { key: 'composer.new', value: {
+      host: 'remote', machine: originalID, instance: 'fake', cwd: original.home,
+      settings: { permission: 'full' }, parts: [{ kind: 'text', text: '留在草稿里' }],
+    } })
     await remoteAlias(f.app, page, original.home)
     const composer = page.locator('.pane[data-new] .composer')
     await page.getByRole('button', { name: '新建线程' }).click()
     await composer.getByText('remote', { exact: true }).waitFor()
     await composer.locator('.cm-content').focus()
     await pasteImage(page)
-    const draft = await saved(local, value => value.parts.length === 1, 'composer.new')
+    const draft = await saved(local, value => value.parts.length === 2, 'composer.new')
     const held = await saved(first, value => value.parts.length === 1, 'composer.uploads')
-    assert.equal(draft.imageMachine, (await first.command('status', {})).machine.id)
-    assert.deepEqual(held.parts, [{ id: draft.parts[0].id, kind: 'image' }])
+    assert.equal(draft.machine, originalID)
+    assert.deepEqual(held.parts, [{ id: draft.parts[1].id, kind: 'image' }])
+    // Renaming the alias leaves both the upload and the user's choice intact.
+    await remoteAlias(f.app, page, original.home, 'renamed')
+    await page.getByRole('button', { name: '新建线程' }).click()
+    await composer.getByText('renamed', { exact: true }).waitFor()
+    await composer.getByText('完全访问', { exact: true }).waitFor()
+    await composer.getByRole('button', { name: '移除图片' }).waitFor()
+    assert.ok(await composer.getByRole('button', { name: '发送' }).isEnabled())
     first.close()
     await original.stop()
     await other.start()
     const replacement = await connect(t, other.home, dir)
     await remoteAlias(f.app, page, other.home)
     await page.getByRole('button', { name: '新建线程' }).click()
-    await composer.getByRole('alert').filter({ hasText: '图片保存在原来的机器' }).waitFor()
+    await composer.getByRole('alert').filter({ hasText: '请连接原机器' }).waitFor()
     assert.ok(await composer.getByRole('button', { name: '发送' }).isDisabled())
     await composer.getByRole('button', { name: '移除图片' }).click()
-    await saved(local, value => !value.parts.length, 'composer.new')
+    const text = await saved(local, value => value.parts.length === 1, 'composer.new')
+    assert.equal(text.machine, originalID)
+    assert.equal(text.settings.permission, 'full')
+    assert.deepEqual(text.parts, [{ kind: 'text', text: '留在草稿里' }])
     assert.equal(await replacement.command('prefs.get', { key: 'composer.uploads' }), null)
+    await composer.getByRole('alert').filter({ hasText: '重新选择目标机器' }).waitFor()
+    assert.ok(await composer.getByRole('button', { name: '发送' }).isDisabled())
+    await page.evaluate(() => {
+      window.creations = []
+      const post = MessagePort.prototype.postMessage
+      MessagePort.prototype.postMessage = function(m, ...args) {
+        if (m?.op === 'thread.create') window.creations.push(m)
+        return post.call(this, m, ...args)
+      }
+    })
+    await composer.locator('.cm-content').press('Enter')
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    await page.locator('.command-input input').fill('仍需确认')
+    await page.keyboard.press('Enter')
+    await composer.locator('.cm-content').getByText('仍需确认').waitFor()
+    assert.deepEqual(await page.evaluate(() => window.creations), [])
+
+    const nextID = (await replacement.command('status', {})).machine.id
+    await composer.locator('[data-field=host]').click()
+    await composer.locator('.settings-popup').getByText('remote', { exact: true }).click()
+    await composer.getByText('询问', { exact: true }).waitFor()
+    await composer.getByText('选择目录', { exact: true }).waitFor()
+    const rebound = await saved(local, value => value.machine === nextID, 'composer.new')
+    assert.deepEqual(rebound.settings, { permission: 'ask' })
+    assert.equal(rebound.cwd, '')
+    await composer.locator('[data-field=cwd]').click()
+    await composer.getByLabel('工作目录').fill(original.home)
+    await page.keyboard.press('Enter')
+    await composer.getByRole('button', { name: '发送' }).click()
+    await page.locator('.user-message').getByText(/仍需确认/).waitFor()
+    assert.deepEqual(await page.evaluate(() => window.creations.map(c => [c.target.machine, c.args.permission])), [[nextID, 'ask']])
     await f.app.close()
     await original.start()
     const resumed = await connect(t, original.home, dir)
@@ -582,7 +625,7 @@ test('remote status, cross-host drag, merged search, offline startup and reconne
   await remote.start()
   try {
     const other = await connect(t, home)
-    const id = await other.command('thread.create', { harness: 'fake', cwd: home, task: '远程任务' })
+    const id = await other.command('thread.create', { harness: 'fake', cwd: home, task: '远程任务' }, undefined, { machine: (await other.command('status', {})).machine.id })
     await remoteAlias(app, page, home)
     const local = seeded[0].id
     await row(page, local).click()

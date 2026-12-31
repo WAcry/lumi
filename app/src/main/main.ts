@@ -136,7 +136,7 @@ function connect(win: BrowserWindow) {
       const fail = (error: string) => send({ t: 'res', id: data.id, ok: false, error })
       if (!client) return fail('未知机器')
       if (data.t === 'cmd' && (!OPS.has(data.op) || typeof data.args !== 'object' || !data.args)) return fail('不支持的操作')
-      const result = data.t === 'upload' ? client.upload(data.name, data.data, data.machine) : client.command(data.op, data.args, undefined, data.write)
+      const result = data.t === 'upload' ? client.upload(data.name, data.data, data.machine) : client.command(data.op, data.args, undefined, data.target)
       result.then(
         result => send({ t: 'res', id: data.id, ok: true, result }),
         error => send({ t: 'res', id: data.id, ok: false, error: error.message, uncertain: error instanceof Unconfirmed }))

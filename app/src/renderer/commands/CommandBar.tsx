@@ -4,7 +4,7 @@ import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, GitFork, MessageSquareP
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, harnessName, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
-import type { Destination } from '../composer/drafts'
+import { destinationIndex, type Destination } from '../composer/drafts'
 import { close, focus, open, type Layout } from '../strip/layout'
 import { fuzzy } from '../fuzzy'
 import { useRecent } from './recent'
@@ -145,18 +145,18 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   if (mode === 'recent') entries('最近线程', visited)
   else if (mode && !scoped) {
     if (q) {
-      const dest = machines.find(m => m.host === (destination?.host ?? ''))
+      const dest = destination && destinationIndex(machines, destination)
       const instance = dest?.status?.instances.find(i => i.id === (destination?.instance || dest.status?.default))
       const cwd = destination?.cwd
       rows.push({
         group: '', icon: Plus, name: '新建线程：' + query,
-        detail: [destination?.host || '本机', instance ? instance.name || harnessName(instance.id) : '选择实例', cwd || '选择目录'].join(' · '),
+        detail: dest ? [dest.host || '本机', instance ? instance.name || harnessName(instance.id) : '选择实例', cwd || '选择目录'].join(' · ') : '选择目标机器',
         async run(right, tab) {
-          if (tab || !cwd || !instance || dest?.connection.state !== 'online') return compose(query, right)
+          if (tab || !cwd || !instance || !destination.machine || dest?.connection.state !== 'online') return compose(query, right)
           try {
             const thread = await store.bridge.command<string>(dest.host, 'thread.create', {
               harness: instance.id, cwd, ...destination.settings, parts: [{ kind: 'text', text: query }],
-            })
+            }, { machine: destination.machine })
             setLayout(current => open(current, { host: dest.host, thread }, right))
             focusPane()
           } catch (e) { fail(e as Error) }

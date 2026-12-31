@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { DraftWrite, Machine, Snapshot, Update } from '../shared/messages'
+import type { CommandTarget, Machine, Snapshot, Update } from '../shared/messages'
 import { control, Decoder, frame } from './frames'
 import type { Transport } from './transport'
 
@@ -104,12 +104,18 @@ export class Client {
     return this.command('blob.put', { name, size: bytes.length, sha256 }, bytes)
   }
 
-  command(op: string, args: object, upload?: Buffer, write?: DraftWrite): Promise<unknown> {
-    // A journalled command may have reached a previous connection.
-    if (!this.online) return Promise.reject(write ? new Unconfirmed('尚未连接') : new Error('尚未连接'))
-    if (write && ((op !== 'draft.put' && op !== 'prefs.put') || !/^[0-9a-f-]{36}$/.test(write.id) ||
-      !write.machine || write.machine !== this.machine?.id)) return Promise.reject(new Unconfirmed('无法确认草稿的目标机器'))
-    const id = write ? 'draft:' + write.id : randomUUID()
+  command(op: string, args: object, upload?: Buffer, target?: CommandTarget): Promise<unknown> {
+    // An alias can change after the user confirms a destination and
+    // before this process sees the command. Validate before framing it.
+    const ticket = target?.id
+    if (!this.online) return Promise.reject(ticket ? new Unconfirmed('尚未连接') : new Error('尚未连接'))
+    if ((target || op === 'thread.create') && (!target?.machine || target.machine !== this.machine?.id)) {
+      return Promise.reject(ticket ? new Unconfirmed('无法确认草稿的目标机器') : new Error('目标机器已变化，请重新选择机器'))
+    }
+    if (ticket !== undefined && ((op !== 'draft.put' && op !== 'prefs.put') || !/^[0-9a-f-]{36}$/.test(ticket))) {
+      return Promise.reject(new Error('草稿写入标识无效'))
+    }
+    const id = ticket ? 'draft:' + ticket : randomUUID()
     if (this.pending.has(id)) return Promise.reject(new Unconfirmed('草稿正在保存'))
     const frames: Buffer[] = []
     try { frames.push(control({ t: 'cmd', id, op, args })) } catch (err) { return Promise.reject(err) }

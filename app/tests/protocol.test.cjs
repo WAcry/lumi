@@ -256,3 +256,23 @@ test('a file selected before an alias change never uploads to the new machine', 
   await assert.rejects(client.upload('old.png', new ArrayBuffer(8), 'original'), /目标机器已变化/)
   assert.equal(sent.length, count)
 })
+
+test('a delayed new thread command cannot apply the previous machine permissions to a new host', async t => {
+  const { client, sent, welcome, drop, receive } = harness(t)
+  welcome('original')
+  const args = { harness: 'same', cwd: '/same', permission: 'full', task: 'private' }
+  drop()
+  t.mock.timers.tick(250)
+  welcome('replacement')
+  const count = sent.length
+  await assert.rejects(client.command('thread.create', args, undefined, { machine: 'original' }), /目标机器/)
+  const missing = client.command('thread.create', args)
+  if (sent.length > count) receive({ t: 'res', id: sent.at(-1).id, ok: true })
+  await assert.rejects(missing, /目标机器/)
+  assert.equal(sent.length, count)
+  const confirmed = client.command('thread.create', args, undefined, { machine: 'replacement' })
+  assert.equal(sent.at(-1).op, 'thread.create')
+  assert.ok(!sent.at(-1).id.startsWith('draft:'))
+  receive({ t: 'res', id: sent.at(-1).id, ok: true, result: 'created' })
+  assert.equal(await confirmed, 'created')
+})

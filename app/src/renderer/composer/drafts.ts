@@ -1,26 +1,39 @@
 import type { Settings } from '../../shared/messages'
+import type { MachineIndex } from '../../shared/sidebar'
 import type { Bridge } from '../bridge'
 import type { DraftJournal } from './journal'
 import type { ImagePart, Part } from './parts'
 
 export interface Destination {
   host: string
+  machine: string
   cwd: string
   instance: string
   settings: Settings
 }
-interface Draft extends Destination { parts: Part[], imageMachine?: string }
+interface Draft extends Destination { parts: Part[] }
+
+// An SSH alias is a route. Only an identity match carries a working
+// directory, references and permission choice to another connection.
+export function destinationIndex(machines: MachineIndex[], where: Destination) {
+  if (!where.machine) return
+  const matches = machines.filter(m => m.connection.machine?.id === where.machine)
+  const named = matches.find(m => m.host === where.host)
+  if (named?.connection.state === 'online') return named
+  return matches.find(m => m.connection.state === 'online') ?? named ?? matches[0]
+}
+
 interface Saved { version: string, parts: Part[] }
 
 const draftKey = 'composer.new'
 
 interface Write<T> { id: string, value: T }
 interface Queue<T> { current?: Write<T>, latest?: Write<T> }
-interface Owner { host: string, machine: string, thread?: string }
+interface Owner { machine: string, thread?: string }
 interface PendingDraft extends Owner { version: string, queue: Queue<Draft> }
 type References = Pick<ImagePart, 'kind' | 'id'>[]
 export type PendingWrite = PendingDraft | { machine: string, refs: Queue<References> }
-const keyOf = ({ host, machine, thread }: Owner) => JSON.stringify([host, machine, thread])
+const keyOf = ({ machine, thread }: Owner) => JSON.stringify(['draft', machine, thread])
 
 export interface DraftSession {
   readonly owner: Owner
@@ -30,7 +43,7 @@ export interface DraftSession {
   subscribe(fn: () => void): () => void
   snapshot(): { images: ImagePart[], uploads: number }
   remove(id: string): void
-  attach(image: Promise<ImagePart>, destination?: Destination, machine?: string): Promise<void>
+  attach(image: Promise<ImagePart>, destination?: Destination): Promise<void>
 }
 
 // A retry uses the exact original payload and command id. New edits can
@@ -38,7 +51,7 @@ export interface DraftSession {
 function writer<T>(save: (value: T, id: string) => Promise<unknown>,
   changed: (queue: Queue<T>) => void, failed: () => void, initial?: Queue<T>) {
   let { current, latest } = initial ?? {}
-  let writing = false
+  let writing = false, retryRequested = false
   function notify() { changed({ current, latest }) }
   async function drain() {
     if (writing) return
@@ -62,10 +75,11 @@ function writer<T>(save: (value: T, id: string) => Promise<unknown>,
         latest ??= attempt
         current = undefined
       }
-      if (current || latest === attempt) failed()
+      if (current ? !retryRequested : latest === attempt) failed()
     } finally {
-      writing = false
-      if (!current && latest && latest !== attempt) void drain()
+      const again = current ? retryRequested : latest && latest !== attempt
+      writing = retryRequested = false
+      if (again) void drain()
       else notify()
     }
   }
@@ -75,7 +89,10 @@ function writer<T>(save: (value: T, id: string) => Promise<unknown>,
       if (writing || defer) notify()
       else void drain()
     },
-    retry: () => void drain(),
+    retry() {
+      if (writing) retryRequested = true
+      else void drain()
+    },
     get pending() { return !!(current || latest) },
   }
 }
@@ -88,6 +105,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
   const offline = new Set<string>()
   const recovery = new Map<string, PendingDraft>()
   const uploads = new Set<Promise<void>>()
+  let failedUploads = 0
   const pending = new Map<string, DraftSession>()
   const mirrors = new Map<string, ReturnType<typeof writer<References>>>()
 
@@ -95,7 +113,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
   // the blob ids remotely. Both updates and clears must reach the original
   // ledger even if the network, the app or the SSH alias changes.
   function route(machine: string) {
-    for (const [host, id] of machines) if (host && machine === id && !offline.has(host)) return host
+    for (const [host, id] of machines) if (machine === id && !offline.has(host)) return host
   }
 
   function mirror(machine: string, initial?: Queue<References>) {
@@ -104,7 +122,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
     const key = JSON.stringify(['composer.uploads', machine])
     const entry = writer<References>(async (parts, id) => {
       const host = route(machine)
-      if (!host) throw new Error('未连接')
+      if (host === undefined) throw new Error('未连接')
       await bridge.command(host, 'prefs.put', { key: 'composer.uploads', value: { parts } }, { machine, id })
     }, refs => {
       journal?.update(key, entry.pending ? { machine, refs } : undefined)
@@ -115,7 +133,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
   }
 
   function retain(machine: string, images: ImagePart[]) {
-    mirror(machine).set(images.map(({ id, kind }) => ({ id, kind })), !route(machine))
+    mirror(machine).set(images.map(({ id, kind }) => ({ id, kind })), route(machine) === undefined)
   }
   for (const entry of journal?.restore() ?? []) {
     if ('refs' in entry) mirror(entry.machine, entry.refs)
@@ -123,11 +141,13 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
   }
 
   function create(owner: Owner, data: Draft, version: string, queue?: Queue<Draft>): DraftSession {
-    const { host, machine, thread } = owner
+    const { machine, thread } = owner
     const key = keyOf(owner)
     const listeners = new Set<() => void>()
     let snapshot = { images: data.parts.filter(p => p.kind === 'image'), uploads: 0 }
     const write = writer<Draft>(async (value, id) => {
+      const host = route(machine)
+      if (host === undefined) throw new Error('未连接')
       const target = { machine, id }
       if (thread) version = await bridge.command<string>(host, 'draft.put', { thread, version, parts: value.parts }, target)
       else await bridge.command('', 'prefs.put', { key: draftKey, value }, target)
@@ -145,21 +165,19 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       track()
       listeners.forEach(notify => notify())
     }
-    function save(destination: Destination, parts: Part[], images = snapshot.images, imageMachine = data.imageMachine) {
+    function save(destination: Destination, parts: Part[], images = snapshot.images) {
       data = { ...destination, parts: [...parts, ...images] }
-      if (images.length && imageMachine) data.imageMachine = imageMachine
-      else delete data.imageMachine
       if (images !== snapshot.images) {
+        if (!thread && data.machine !== machine && (images.length || snapshot.images.length)) retain(data.machine, images)
         update(images, snapshot.uploads)
-        if (imageMachine) retain(imageMachine, images)
       }
-      write.set(data, offline.has(host) || (machines.get(host) ?? machine) !== machine)
+      write.set(data, route(machine) === undefined)
     }
-    function changeImages(images: ImagePart[], imageMachine = data.imageMachine) {
-      save(data, data.parts.filter(p => p.kind !== 'image'), images, imageMachine)
+    function changeImages(images: ImagePart[]) {
+      save(data, data.parts.filter(p => p.kind !== 'image'), images)
     }
-    if (data.imageMachine && snapshot.images.length && !mirrors.has(data.imageMachine)) {
-      retain(data.imageMachine, snapshot.images)
+    if (!thread && data.machine !== machine && snapshot.images.length && !mirrors.has(data.machine)) {
+      retain(data.machine, snapshot.images)
     }
     const session: DraftSession = {
       owner,
@@ -169,17 +187,20 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
       snapshot: () => snapshot,
       remove(id) { changeImages(snapshot.images.filter(p => p.id !== id)) },
-      async attach(image, destination, machine) {
+      async attach(image, destination) {
         // Keep the destination even if an image-only editor has since closed.
         if (destination) data = { ...data, ...destination }
-        const target = !thread && data.host ? machine ?? machines.get(data.host) : undefined
+        const target = data.machine
         update(snapshot.images, snapshot.uploads + 1)
         const job = image.then(part => {
-          if (data.imageMachine && target !== data.imageMachine) throw new Error('图片来自不同的机器')
-          changeImages([...snapshot.images, part], target)
+          if (data.machine !== target) throw new Error('图片来自不同的机器')
+          changeImages([...snapshot.images, part])
         })
         uploads.add(job)
-        try { await job } finally {
+        try { await job } catch (error) {
+          failedUploads++
+          throw error
+        } finally {
           uploads.delete(job)
           update(snapshot.images, snapshot.uploads - 1)
         }
@@ -188,20 +209,21 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
     return session
   }
 
-  async function load(destination: string, thread?: string) {
-    const host = thread ? destination : ''
-    const owner = { host, machine: machines.get(host) ?? '', thread }
+  async function load(host: string, thread?: string) {
+    const machine = machines.get(host)
+    if (!machine) throw new Error('未连接')
+    const owner = { machine, thread }
     const key = keyOf(owner)
     const existing = pending.get(key)
     if (existing) return existing
-    let data: Draft = { host: destination, cwd: '', instance: '', settings: {}, parts: [] }
+    let data: Draft = { host, machine, cwd: '', instance: '', settings: {}, parts: [] }
     let version = ''
     if (thread) {
-      const saved = await bridge.command<Saved>(host, 'draft.get', { thread })
+      const saved = await bridge.command<Saved>(host, 'draft.get', { thread }, { machine })
       data.parts = saved.parts
       version = saved.version
     } else {
-      data = await bridge.command<Draft | null>('', 'prefs.get', { key: draftKey }) ?? data
+      data = await bridge.command<Draft | null>('', 'prefs.get', { key: draftKey }, { machine }) ?? data
     }
     return pending.get(key) ?? create(owner, data, version)
   }
@@ -210,7 +232,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
     open(host: string, thread?: string) {
       if (thread) return load(host, thread)
       // The command bar and the new pane share one local draft.
-      return newThread ??= load(host).catch(error => { newThread = undefined; throw error })
+      return newThread ??= load('').catch(error => { newThread = undefined; throw error })
     },
     offline(host: string) { offline.add(host) },
     online(host: string, machine = '') {
@@ -218,17 +240,18 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       offline.delete(host)
       machines.set(host, machine)
       for (const [key, record] of recovery) {
-        if (record.host !== host || record.machine !== machine) continue
+        if (record.machine !== machine) continue
         const { version, queue, ...owner } = record
         pending.set(key, create(owner, (queue.latest ?? queue.current)!.value, version, queue))
         recovery.delete(key)
       }
       for (const session of pending.values()) {
-        if (session.owner.host === host && session.owner.machine === machine) session.retry()
+        if (session.owner.machine === machine) session.retry()
       }
       mirrors.get(machine)?.retry()
     },
     async prepareClose(flush: () => void = () => {}) {
+      const failures = failedUploads
       flush()
       const deadline = Date.now() + 4000
       do {
@@ -247,6 +270,7 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
         // An already dispatched file selection can start while IndexedDB
         // is committing the text. Wait for its reference to be durable too.
       } while (uploads.size)
+      if (failedUploads !== failures) return '部分图片上传失败。'
       return undefined
     },
   }

@@ -105,9 +105,9 @@ export interface Config {
   default: string, wakeBudget: number, archiveAfterDays: number, idleUnloadSeconds: number
 }
 
-// Save retries, including after a restart, keep their original command id
-// and can only return to the ledger that the editor read.
-export interface DraftWrite { id: string, machine: string }
+// Bind commands to a ledger across the renderer/main boundary. Draft saves
+// also keep a stable id to replay an unacknowledged write after a restart.
+export interface CommandTarget { machine: string, id?: string }
 
 export type MainMessage =
   | { t: 'prepare-close' }
@@ -121,7 +121,7 @@ export type ToMain =
   | { t: 'preferences', id: number, change: PreferenceChange }
   | { t: 'install', id: number, host: string }
   | { t: 'open-home', id: number }
-  | { t: 'cmd', id: number, host: string, op: string, args: object, write?: DraftWrite }
+  | { t: 'cmd', id: number, host: string, op: string, args: object, target?: CommandTarget }
   | { t: 'upload', id: number, host: string, machine: string, name: string, data: ArrayBuffer }
   | { t: 'sub', host: string, topic: string, tail?: number }
   | { t: 'unsub', host: string, topic: string }

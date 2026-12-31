@@ -1,4 +1,4 @@
-import type { DraftWrite, MainMessage, PreferenceChange, Preferences, ToMain, Update } from '../shared/messages'
+import type { CommandTarget, MainMessage, PreferenceChange, Preferences, ToMain, Update } from '../shared/messages'
 
 type Listener = (update: Update) => void
 
@@ -52,8 +52,8 @@ export function bridge(port: MessagePort) {
     install(host: string) { return request<void>({ t: 'install', id: next++, host }) },
     openHome() { return request<void>({ t: 'open-home', id: next++ }) },
     onClose(handler: () => Promise<string | undefined>) { prepareClose = handler },
-    command<T = unknown>(host: string, op: string, args: object = {}, write?: DraftWrite) {
-      return request<T>({ t: 'cmd', id: next++, host, op, args, write })
+    command<T = unknown>(host: string, op: string, args: object = {}, target?: CommandTarget) {
+      return request<T>({ t: 'cmd', id: next++, host, op, args, target })
     },
     async upload(host: string, file: File, machine: string) {
       if (file.size > 20 << 20) throw new Error('图片不能超过 20 MiB')

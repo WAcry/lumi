@@ -5,7 +5,7 @@ import type { Settings, Summary } from '../../shared/messages'
 import { byActivity, color } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { mount, type Editor } from './editor'
-import type { Destination, DraftSession } from './drafts'
+import { destinationIndex, type Destination, type DraftSession } from './drafts'
 import { flags, ImageChip, read, refreshLabels, replace, type Part, type Target } from './parts'
 import { Choices, type Menu } from './suggest'
 import { SettingsRow } from './SettingsRow'
@@ -58,12 +58,16 @@ async function preview(file: File, id: string) {
   sessionStorage.setItem(id, canvas.toDataURL('image/webp'))
 }
 
-function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestination, prefill }: Props & { draft: DraftSession }) {
+function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCreated, onDestination, prefill }: Props & { draft: DraftSession }) {
   const { bridge } = store
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const [where, setWhere] = useState<Destination>(draft.data)
-  const { host } = where
-  const machine = machines.find(m => m.host === host)
+  const [where, setWhere] = useState<Destination>(() => thread
+    ? { ...draft.data, host: paneHost, machine: draft.owner.machine } : draft.data)
+  const machine = destinationIndex(machines, where)
+  const host = machine?.host ?? where.host
+  const machineID = where.machine
+  const named = machines.find(m => m.host === host)
+  const wrongMachine = !machine && (!named || named.connection.state === 'online')
   const online = machine?.connection.state === 'online'
   const status = machine?.status
   const [steer, setSteer] = useState(true)
@@ -93,18 +97,16 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   useLayoutEffect(() => { onColor?.(color({ instance }, status)) }, [onColor, instance, status])
   const settings = thread ? thread.settings ?? {} : where.settings
   useLayoutEffect(() => {
-    if (!thread) onDestination?.({ host, cwd, instance, settings })
-  }, [onDestination, thread, host, cwd, instance, settings])
-  const target: Target = { store, thread, host, cwd, instance, status,
+    if (!thread) onDestination?.({ host, machine: machineID, cwd, instance, settings })
+  }, [onDestination, thread, host, machineID, cwd, instance, settings])
+  const target: Target = { store, thread, host, machine: machineID, cwd, instance, status,
     threads: machine?.threads ?? new Map() }
   const info = doc && flags(doc)
   useEffect(() => {
     if (root.current) refreshLabels(root.current, target)
   }, [machine?.threads, status, cwd])
   const running = thread?.state === 'running'
-  const machineID = machine?.connection.machine?.id
-  const wrongMachine = online && draft.data.imageMachine && draft.data.imageMachine !== machineID
-  const disabled = !online || !!wrongMachine || busy || !!uploads || !doc || info?.invalid ||
+  const disabled = !online || !machineID || busy || !!uploads || !doc || info?.invalid ||
     (info?.empty && !images.length) || (!thread && !(instance && cwd))
 
   useEffect(() => {
@@ -122,7 +124,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   }, [error])
 
   function save(parts: Part[], clear = false) {
-    draft.save({ host, cwd, instance, settings }, parts, clear ? [] : undefined)
+    draft.save({ host, machine: machineID, cwd, instance, settings }, parts, clear ? [] : undefined)
   }
   function flush() {
     if (!doc || timer.current === undefined) return
@@ -144,7 +146,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
       await draft.attach(bridge.upload(host, file, machineID).then(async ({ id }) => {
         await preview(file, id).catch(() => {})
         return { kind: 'image', name: file.name, id }
-      }), { host, cwd, instance, settings }, machineID)
+      }), { host, machine: machineID, cwd, instance, settings })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       setError(message.includes('matching extension')
@@ -154,11 +156,17 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   }
 
   function change(field: 'host' | 'cwd' | 'instance', value: string) {
-    if (field === 'host' && value !== host) {
-      if (info?.reference || uploads || images.length) return setError('请先移除引用和图片，再切换机器')
-      // Undo must not restore a reference from another machine.
-      if (doc) editor.current?.reset(read(doc))
-      setWhere({ ...where, host: value, settings: {}, instance: '', cwd: '' })
+    if (field === 'host') {
+      const next = machines.find(m => m.host === value)?.connection.machine?.id
+      if (!next) return setError('请先连接目标机器')
+      if (next === machineID) {
+        setWhere({ ...where, host: value })
+      } else {
+        if (info?.reference || uploads || images.length) return setError('请先移除引用和图片，再切换机器')
+        // Undo must not restore a reference from another machine.
+        if (doc) editor.current?.reset(read(doc))
+        setWhere({ host: value, machine: next, settings: wrongMachine ? { permission: 'ask' } : {}, instance: '', cwd: '' })
+      }
     } else if (field === 'instance' && value !== instance) {
       setWhere({ ...where, instance: value, settings: {} })
     } else setWhere({ ...where, [field]: value })
@@ -166,7 +174,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   }
   function configure(patch: Settings) {
     if (thread) {
-      bridge.command(host, 'thread.configure', { thread: thread.id, settings: patch })
+      bridge.command(host, 'thread.configure', { thread: thread.id, settings: patch }, { machine: machineID })
         .catch(() => setError('设置更新失败'))
     } else {
       setWhere({ ...where, settings: { ...settings, ...patch } })
@@ -185,8 +193,8 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
       const id = thread
         ? await bridge.command<string>(host, 'thread.send', {
           to: thread.id, parts, ...(running && steer ? { steer, turn: thread.turn } : {}),
-        })
-        : await bridge.command<string>(host, 'thread.create', { harness: instance, cwd, ...settings, parts })
+        }, { machine: machineID })
+        : await bridge.command<string>(host, 'thread.create', { harness: instance, cwd, ...settings, parts }, { machine: machineID })
       // A slow remote reply must not erase anything typed in the meantime.
       if (editor.current === edit && edit.view.state.doc === state.doc && latest.current.images === images) {
         edit.reset()
@@ -235,7 +243,8 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   }, [prefill])
 
   return <div className="composer" data-thread={thread?.id}>
-    {wrongMachine ? <div role="alert">图片保存在原来的机器上，请重新连接或移除图片</div>
+    {wrongMachine ? <div role="alert">{images.length || info?.reference
+      ? '请连接原机器，或移除图片和引用后重新选择机器' : '机器已更换，请重新选择目标机器'}</div>
       : (info?.invalid || error) && <div role="alert">{info?.invalid ? '技能或命令只能有一个，且必须放在消息开头' : error}</div>}
     <div className="composer-card">
       {(!!images.length || !!uploads) && <div className="composer-images">
@@ -254,14 +263,14 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
       }} />
       <button className="composer-attach" aria-label="添加附件" disabled={!!wrongMachine} onClick={() => picker.current?.click()}><Paperclip /></button>
     </div>
-    <SettingsRow target={target} recent={recent} settings={settings} change={change} configure={configure}>
+    <SettingsRow target={target} wrongMachine={wrongMachine} recent={recent} settings={settings} change={change} configure={configure}>
       {running &&
         <button className="composer-steer" role="switch" aria-checked={steer} onClick={() => {
           setSteer(!steer)
           bridge.command('', 'prefs.put', { key: steerKey, value: !steer }).catch(() => setError('插话偏好保存失败'))
         }}>插话<i /></button>}
       {running ? <button className="composer-send" aria-label="停止" title="停止当前回合" disabled={!online}
-        onClick={() => bridge.command(host, 'thread.interrupt', { thread: thread.id, turn: thread.turn })
+        onClick={() => bridge.command(host, 'thread.interrupt', { thread: thread.id, turn: thread.turn }, { machine: machineID })
           .catch(() => setError('无法停止，当前回合可能已经结束'))}><Square fill="currentColor" size={12} /></button>
         : <button className="composer-send" aria-label="发送" title="发送（Enter）" disabled={disabled}
           onClick={send}><ArrowUp size={18} /></button>}

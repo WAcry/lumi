@@ -28,7 +28,7 @@ type Item = {
 
 function references(t: Target, q: string): Item[] {
   const items: Item[] = []
-  const machine = t.store.getSnapshot().find(m => m.host === t.host)
+  const machine = t.store.getSnapshot().find(m => m.host === t.host && m.connection.machine?.id === t.machine)
   for (const thread of machine ? byActivity(machine) : t.threads.values()) {
     if (!q && (thread.archived || !mainThread(thread) && !thread.pinned)) continue
     if (thread.id === t.thread?.id || !fuzzy(thread.name + ' ' + thread.id, q)) continue
@@ -42,7 +42,7 @@ function references(t: Target, q: string): Item[] {
 async function files(t: Target, q: string): Promise<Item[]> {
   if (!t.cwd) return []
   const results = await t.store.bridge.command<{ path: string, type: 'file' | 'directory' }[]>(
-    t.host, 'fs.search', { cwd: t.cwd, query: q, limit: 24 })
+    t.host, 'fs.search', { cwd: t.cwd, query: q, limit: 24 }, { machine: t.machine })
   const sep = t.cwd.includes('\\') ? '\\' : '/'
   return (results ?? []).map(({ path, type }) => ({
     kind: type, name: path, detail: type === 'file' ? '文件' : '目录',
