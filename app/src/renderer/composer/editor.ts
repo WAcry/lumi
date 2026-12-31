@@ -30,7 +30,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
       ...content,
       extensions: [
         field, restoreDeleted, history(), EditorState.lineSeparator.of('\n'), EditorView.lineWrapping,
-        keymap.of([...historyKeymap, ...standardKeymap]), placeholder('输入消息…'),
+        keymap.of([...historyKeymap, ...standardKeymap]), placeholder('输入消息，@ 引用文件或线程，/ 选技能，$ 选工具…'),
         EditorView.contentAttributes.of({ 'aria-label': '消息', 'aria-multiline': 'true', 'aria-autocomplete': 'list' }),
         EditorView.updateListener.of(update => {
           if (blocked() || (!update.docChanged && !update.selectionSet)) return

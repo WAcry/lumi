@@ -3,6 +3,7 @@ export interface Machine {
   name: string
   os: string
   arch: string
+  home: string
 }
 
 export interface Attention {

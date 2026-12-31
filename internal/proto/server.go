@@ -42,7 +42,8 @@ type Server struct {
 
 func NewServer(db *ledger.DB) *Server {
 	name, _ := os.Hostname()
-	return &Server{DB: db, Machine: Machine{db.Machine, name, runtime.GOOS, runtime.GOARCH},
+	home, _ := os.UserHomeDir()
+	return &Server{DB: db, Machine: Machine{ID: db.Machine, Name: name, OS: runtime.GOOS, Arch: runtime.GOARCH, Home: home},
 		ping: 10 * time.Second, timeout: timeout, subscribers: make(map[*subscription]bool),
 		deltas: make(map[deltaKey]Packet), partial: make(map[deltaKey][]byte)}
 }
@@ -146,7 +147,7 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 					defer stopSearch()
 					p.command(search, m)
 				}()
-			case "thread.interrupt", "request.resolve", "caps.list", "thread.page", "thread.around", "search":
+			case "thread.interrupt", "request.resolve", "caps.list", "fs.directories", "thread.page", "thread.around", "search":
 				go p.command(ctx, m)
 			default:
 				p.command(ctx, m)
@@ -231,6 +232,7 @@ type Status struct {
 	Default     string         `json:"default"`
 }
 type CommandArgs struct {
+	Hidden     bool                  `json:"hidden,omitempty"`
 	Mode       string                `json:"mode,omitempty"`
 	Thread     core.ThreadID         `json:"thread"`
 	Offset     int                   `json:"offset,omitempty"`
@@ -286,7 +288,7 @@ func (p *peer) command(ctx context.Context, m Packet) {
 		return
 	}
 	switch m.Op {
-	case "status", "config.get", "thread.page", "thread.around", "request.read", "search", "caps.list", "fs.search", "prefs.get", "draft.get":
+	case "status", "config.get", "thread.page", "thread.around", "request.read", "search", "caps.list", "fs.directories", "fs.search", "prefs.get", "draft.get":
 		r, _ := p.execute(ctx, m)
 		reply(r)
 
@@ -411,6 +413,8 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		return committed(true, b.Archive(a.Thread, a.Archived, m.ID))
 	case "caps.list":
 		return result(s.capabilities(ctx, a))
+	case "fs.directories":
+		return result(readDirectories(ctx, s.Machine.Home, a.Cwd, a.Offset, a.Hidden))
 	case "fs.search":
 		return result(s.files.search(ctx, a.Cwd, a.Query, a.Limit))
 	case "draft.get", "draft.put":

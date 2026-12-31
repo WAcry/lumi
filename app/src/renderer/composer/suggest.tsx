@@ -11,7 +11,7 @@ function query(view: EditorView) {
   const offset = Math.max(0, from - 67)
   const prefix = view.state.sliceDoc(offset, from)
   const match = /(?:^|\s)([@$])([\p{L}\p{M}\p{N}_.:/\\-]{0,64})$/u.exec(prefix)
-    ?? (offset === 0 && /^(\/)([\w:-]{0,64})$/.exec(prefix))
+    ?? (offset === 0 && /^(\/)([\p{L}\p{M}\p{N}_.:-]{0,64})$/u.exec(prefix))
   if (!match) return
   const [, trigger, q] = match
   return { trigger, q, from: from - q.length - 1, to }
@@ -52,7 +52,7 @@ async function files(t: Target, q: string): Promise<Item[]> {
 
 async function capabilities(t: Target, active: NonNullable<ReturnType<typeof query>>, server?: string) {
   const { q, trigger } = active
-  const kinds = server ? ['tool'] : trigger === '/' ? ['command'] : ['skill', 'server', 'tool']
+  const kinds = server ? ['tool'] : trigger === '/' ? ['skill'] : ['skill', 'server', 'tool']
   const { items, partial } = await list(t, kinds, server)
   const rows: Item[] = []
   for (const item of items ?? []) {
@@ -64,11 +64,10 @@ async function capabilities(t: Target, active: NonNullable<ReturnType<typeof que
     let chip: Chip
     if (kind === 'skill') chip = { kind, name, path: item.path! }
     else if (kind === 'tool') chip = { kind, name, server: item.server! }
-    else if (kind === 'command') chip = { kind, name }
     else continue
     const text = label(chip, t)
     if (server || fuzzy(text, q)) rows.push({ kind, name: text, chip,
-      detail: description || (kind === 'tool' ? 'MCP 工具' : kind === 'skill' ? '技能' : '命令') })
+      detail: description || (kind === 'tool' ? 'MCP 工具' : '技能') })
   }
   return { rows, partial }
 }

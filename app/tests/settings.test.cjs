@@ -118,17 +118,16 @@ test('settings gear, keyboard, theme, native overlay, persistence, command and a
 })
 
 test('built-in names in the composer and the new thread command', async t => {
-  const { page, errors } = await fixture(t)
+  const { page, errors, home } = await fixture(t)
   const pill = page.locator('.composer-pill[data-field=instance]')
   await pill.getByText('fake').waitFor()
-  // Leave cwd unset, so changing the selection never invokes a real harness.
   for (const name of ['Claude Code', 'Codex']) {
     await pill.click()
     await button(page.locator('.settings-popup'), name).click()
     assert.equal(await pill.innerText(), name)
     await page.keyboard.press(mod + 'k')
     await page.getByRole('combobox').fill('检查')
-    await page.getByText('本机 · ' + name + ' · 选择目录').waitFor()
+    await page.getByText('本机 · ' + name + ' · ' + home).waitFor()
     await page.keyboard.press('Escape')
   }
   assert.deepEqual(errors, [])

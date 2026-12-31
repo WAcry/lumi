@@ -314,17 +314,19 @@ test('new task handoff, remembered destination and immediate create', async t =>
   const f = await setup(t)
   const { page, press, calls, errors } = f
   await press(mod + 'k')
-  await bar(page).getByRole('combobox').fill('缺少目录')
-  await press('Enter')
+  await bar(page).getByRole('combobox').fill('在编辑器继续')
+  await bar(page).getByText('本机 · fake · ' + f.home).waitFor()
+  await press('Tab')
   const box = page.locator('[data-new] .cm-content')
-  await box.getByText('缺少目录').waitFor()
+  await box.getByText('在编辑器继续').waitFor()
   assert.deepEqual(await calls('thread.create'), [])
   await press(mod + 'a')
   await press('Backspace')
   await page.locator('[data-field=cwd]').click()
-  const cwd = process.platform === 'win32' ? 'C:\\project' : '/project'
+  const cwd = f.dir
   await page.getByLabel('工作目录').fill(cwd)
   await press('Enter')
+  await page.getByLabel('工作目录').waitFor({ state: 'detached' })
   await page.locator('[data-field=model]').click()
   await page.getByText('echo-plus', { exact: true }).click()
   await press(mod + 'k')

@@ -147,12 +147,12 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (q) {
       const dest = destination && destinationIndex(machines, destination)
       const instance = dest?.status?.instances.find(i => i.id === (destination?.instance || dest.status?.default))
-      const cwd = destination?.cwd
+      const cwd = destination?.cwd || dest?.connection.machine?.home
       rows.push({
         group: '', icon: Plus, name: '新建线程：' + query,
         detail: dest ? [dest.host || '本机', instance ? instance.name || harnessName(instance.id) : '选择实例', cwd || '选择目录'].join(' · ') : '选择目标机器',
         async run(right, tab) {
-          if (tab || !cwd || !instance || !destination.machine || dest?.connection.state !== 'online') return compose(query, right)
+          if (tab || !cwd || !instance || !destination?.machine || dest?.connection.state !== 'online') return compose(query, right)
           try {
             const thread = await store.bridge.command<string>(dest.host, 'thread.create', {
               harness: instance.id, cwd, ...destination.settings, parts: [{ kind: 'text', text: query }],

@@ -66,6 +66,7 @@ type Machine struct {
 	Name string         `json:"name"`
 	OS   string         `json:"os"`
 	Arch string         `json:"arch"`
+	Home string         `json:"home"`
 }
 type Error struct {
 	Code    string `json:"code"`

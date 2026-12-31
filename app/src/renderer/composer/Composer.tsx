@@ -83,12 +83,12 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   const recent = useMemo(() => {
     const directories = new Set<string>()
     if (!thread && machine) for (const t of byActivity(machine)) {
-      if (t.cwd) directories.add(t.cwd)
+      if (t.cwd && !t.parent && !t.sideOf && !t.nativeAgent) directories.add(t.cwd)
       if (directories.size >= 12) break
     }
     return [...directories]
   }, [machine, thread])
-  const cwd = thread ? thread.cwd : where.cwd || recent[0] || ''
+  const cwd = thread ? thread.cwd : where.cwd || machine?.connection.machine?.home || recent[0] || ''
   // Pin the initial choice. Index activity must not change the destination of a draft.
   useEffect(() => {
     if (!thread && !where.cwd && cwd) setWhere(prev => ({ ...prev, cwd }))
@@ -246,7 +246,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   return <div className="composer" data-thread={thread?.id}>
     {wrongMachine ? <div role="alert">{images.length || info?.reference
       ? '请连接原机器，或移除图片和引用后重新选择机器' : '机器已更换，请重新选择目标机器'}</div>
-      : (info?.invalid || error) && <div role="alert">{info?.invalid ? '技能或命令只能有一个，且必须放在消息开头' : error}</div>}
+      : (info?.invalid || error) && <div role="alert">{info?.invalid ? '请把一个技能放在消息开头' : error}</div>}
     <div className="composer-card">
       {(!!images.length || !!uploads) && <div className="composer-images">
         {images.map(image => <ImageChip key={image.id} image={image}>

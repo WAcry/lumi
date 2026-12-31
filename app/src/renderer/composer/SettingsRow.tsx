@@ -3,6 +3,7 @@ import { Box, Check, ChevronDown, Cpu, Folder, Gauge, Monitor, Shield } from 'lu
 import { harnessName, instanceName } from '../../shared/sidebar'
 import type { Settings } from '../../shared/messages'
 import { list, type Capability, type Target } from './parts'
+import { DirectoryPicker } from './DirectoryPicker'
 
 function permissionPresets(harness?: string) {
   const codex = harness === 'codex'
@@ -33,7 +34,6 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
   const [caps, setCaps] = useState<Capability[]>([])
   const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState<Field>()
-  const [path, setPath] = useState('')
   const ref = useRef<HTMLDivElement>(null)
   const online = !wrongMachine && store.getSnapshot().find(m => m.host === host)?.connection.state === 'online'
 
@@ -95,7 +95,7 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
       data-inherited={inherited || undefined}
       title={title + ' · ' + text + (inherited ? ' · 默认' : '') + (dot ? ' · 下一回合生效' : '')}
       aria-label={title} aria-expanded={open === field}
-      onClick={() => { setOpen(open === field ? undefined : field); setPath(cwd) }}>
+      onClick={() => setOpen(open === field ? undefined : field)}>
       {icon}<span><bdi>{display}</bdi></span>{dot && <i className="dot" title="下一回合生效" aria-label="下一回合生效" />}
       {!readonly && <ChevronDown size={12} />}
     </button>
@@ -126,14 +126,7 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
       case 'instance':
         return options(field, instances.map(i => i.id), instance, instances.map(i => i.name || harnessName(i.id)))
       case 'cwd':
-        return <>
-          <input aria-label="工作目录" autoFocus placeholder="输入绝对路径，回车确认" value={path}
-            onFocus={e => e.target.select()} onChange={e => setPath(e.target.value)}
-            onKeyDown={e => {
-              if (!e.nativeEvent.isComposing && e.key === 'Enter' && path.trim()) choose(field, path.trim())
-            }} />
-          {options(field, recent, cwd)}
-        </>
+        return <DirectoryPicker target={target} recent={recent} choose={value => choose(field, value)} />
       case 'model':
       case 'effort': {
         const values = field === 'model' ? models.map(m => m.name) : efforts

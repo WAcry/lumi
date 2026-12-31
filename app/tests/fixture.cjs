@@ -114,7 +114,11 @@ async function fixture(t, count = 0, devURL = '', prepare, { relations = false, 
   }))
   const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count), relations ? 'relations' : columns ? 'columns' : 'flat'], { env })) : []
   const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()
-  const { start, stop } = daemon(env)
+  // Never browse the developer's home in a screenshot or a picker test.
+  const home = join(dir, 'home')
+  fs.mkdirSync(home)
+  const { start, stop } = daemon({ ...env, HOME: home, USERPROFILE: home,
+    CODEX_HOME: join(dir, 'codex'), CLAUDE_CONFIG_DIR: join(dir, 'claude') })
   await start()
   await prepare?.(cli, env, seeded)
   if (count === 30) {
@@ -136,7 +140,7 @@ async function fixture(t, count = 0, devURL = '', prepare, { relations = false, 
     return page
   }
   const page = await launch()
-  return { get app() { return app }, page, launch, start, stop, cli, errors, seeded, dir }
+  return { get app() { return app }, page, launch, start, stop, cli, errors, seeded, dir, home }
 }
 
 async function settle(page) {

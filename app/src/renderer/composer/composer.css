@@ -32,7 +32,7 @@
 .composer-editor .cm-scroller { overflow: auto; font: inherit; }
 .composer-editor .cm-line { padding: 0; }
 .composer-editor .cm-content { padding: 0; caret-color: var(--ink); }
-.composer-editor .cm-placeholder { color: var(--faint); }
+.composer-editor .cm-placeholder { color: var(--faint); display: inline-block; vertical-align: top; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 100%; }
 .composer-editor .cm-content ::selection, .composer-editor .cm-content::selection {
   background: color-mix(in srgb, var(--accent) 32%, transparent);
 }
@@ -122,7 +122,25 @@
 .composer-hint { padding: 8px; color: var(--muted); font-size: 12px; }
 .settings-popup { position: absolute; bottom: calc(100% + 8px); right: 0; min-width: 160px; max-width: 100%; max-height: 44dvh; }
 .settings-popup:is([data-field=host], [data-field=cwd], [data-field=instance]) { left: 0; right: auto; }
-.settings-popup[data-field=cwd] { width: min(400px, 100%); }
+.settings-popup[data-field=cwd] { width: min(458px, 100%); overflow: hidden; max-height: none; }
+.directory-picker { display: flex; flex-direction: column; max-height: min(386px, 53dvh); }
+.directory-picker svg { flex-shrink: 0; width: 15px; height: 15px; color: var(--muted); }
+.directory-bar, .directory-footer, .directory-footer > div { display: flex; align-items: center; gap: 2px; }
+.directory-bar { padding: 1px 0 6px; border-bottom: 1px solid var(--edge); }
+.directory-bar input { min-width: 0; flex: auto; margin-inline: 3px; text-overflow: ellipsis; }
+.directory-picker button { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 27px; height: 28px; border-radius: var(--r-row); }
+.directory-picker button[aria-pressed=true], .directory-picker [aria-selected=true] { background: var(--tint); }
+.directory-list { overflow: auto; overscroll-behavior: contain; padding: 4px 0; min-height: 45px; }
+.directory-list button { width: 100%; justify-content: flex-start; padding: 0 9px; gap: 9px; }
+.directory-list button svg:last-child { margin-left: auto; opacity: .55; width: 12px; }
+.directory-list .more-dirs { color: var(--muted); justify-content: center; }
+.directory-footer { gap: 8px; padding: 5px 2px 1px; border-top: 1px solid var(--edge); white-space: nowrap; flex-shrink: 0; }
+.directory-footer > div { overflow-x: auto; flex: 1; }
+.directory-footer button { padding: 0 6px; flex-shrink: 0; }
+.directory-footer small { color: var(--muted); }
+.directory-footer .choose-dir { padding: 0 10px; background: var(--ink); color: var(--paper); font-weight: 500; }
+.directory-footer .choose-dir:hover { opacity: .85; }
+@container (max-width: 310px) { .directory-footer small { display: none; } }
 .settings-popup[data-field=model] { right: min(24%, 180px); max-width: 76%; }
 .settings-popup[data-field=effort] { right: min(16%, 112px); max-width: 84%; }
 .settings-popup > button svg { margin-left: auto; }
