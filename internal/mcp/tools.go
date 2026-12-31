@@ -16,7 +16,7 @@ import (
 // load lazily and carry their own usage rules, so this says what Lumi is,
 // how to read Lumi messages and which tools to look for. Keep it
 // harness-neutral.
-const Instructions = `You are one thread in Lumi. The user can open and talk to any thread. Messages in <lumi-message> tags come from another thread or from Lumi. Use the lumi tools (thread_spawn, thread_send, thread_read, thread_list, thread_stop, thread_answer) for work across agents or models, or to give the user a separate thread to follow. For private subtasks, use built-in subagents if available. On assignments, Lumi forwards your questions to the requester. When waiting for a reply or an async answer, end your turn. Lumi will wake you. Do not sleep or poll.`
+const Instructions = `You are one thread in Lumi. The user can open and talk to any thread. Messages in <lumi-message> tags come from another thread or from Lumi. Use the lumi tools (thread_spawn, thread_models, thread_send, thread_read, thread_list, thread_stop, thread_answer) for work across agents or models, or to give the user a separate thread to follow. For private subtasks, use built-in subagents if available. On assignments, Lumi forwards your questions to the requester. When waiting for a reply or an async answer, end your turn. Lumi will wake you. Do not sleep or poll.`
 
 const wake = "To wait, end your turn now. Lumi will start your next turn with the reply."
 
@@ -42,6 +42,16 @@ type stop struct {
 
 func Handler(b *bus.Bus, id core.ThreadID) http.Handler {
 	s := sdk.NewServer(&sdk.Implementation{Name: "lumi", Version: "0.1.0"}, nil)
+	sdk.AddTool(s, &sdk.Tool{
+		Name:        "thread_models",
+		Description: "List agent instances, enabled models, reasoning efforts and defaults for thread_spawn. Use the returned harness and model IDs. Omit effort if none are listed.",
+		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *sdk.CallToolRequest, q bus.ModelQuery) (*sdk.CallToolResult, bus.ModelCatalog, error) {
+		catalog, err := b.Models(ctx, id, q)
+		// Both clients read structuredContent. The SDK's automatic text
+		// fallback would put the entire catalog in Code Mode twice.
+		return &sdk.CallToolResult{Content: []sdk.Content{}}, catalog, err
+	})
 	tool(s, "thread_spawn", "Start a separate agent session, optionally with a different agent or model. It sees only the task you send, so include the context it needs. Its questions and reply will wake you.", func(_ context.Context, a bus.Spawn) (string, error) {
 		child, err := b.Create(id, a, "")
 		return "Started " + string(child) + ". " + wake, err

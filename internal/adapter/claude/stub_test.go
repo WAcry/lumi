@@ -66,6 +66,9 @@ func (h *harness) stub() {
 			answer = "lumi"
 		case strings.Contains(last, "RESUMED_OK"):
 			answer = "RESUMED_OK"
+		case strings.Contains(last, "LUMI_LIST_MODELS"):
+			tool = "mcp__lumi__thread_models"
+			input = object{}
 		case strings.Contains(last, "LUMI_LIST_THREADS"):
 			tool = "mcp__lumi__thread_list"
 			input = object{}

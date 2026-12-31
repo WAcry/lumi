@@ -28,7 +28,6 @@ type Server struct {
 	Machine       Machine
 	instances     []InstanceInfo
 	defaultID     string
-	List          func(context.Context, core.ListQuery) (core.Listing, error)
 	files         fileCache
 	ping, timeout time.Duration
 	connections   atomic.Int64
@@ -533,10 +532,7 @@ func (s *Server) capabilities(ctx context.Context, a CommandArgs) (capabilityPag
 		q.PreviewDir = a.PreviewDir
 		q.Kinds = []core.CapabilityKind{core.CapModel, core.CapPermission}
 	}
-	if s.List == nil {
-		return listPage(core.Listing{Partial: true}, a.Name, a.Offset)
-	}
-	list, err := s.List(ctx, q)
+	list, err := s.Bus.Capabilities(ctx, q)
 	if err != nil {
 		return capabilityPage{}, err
 	}

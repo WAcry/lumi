@@ -301,7 +301,7 @@ type lumiRequest struct {
 }
 
 // Check every model request, including the steps after tool discovery.
-func lumiSpec(t *testing.T, model string, respond func(int, lumiRequest) object) core.SessionSpec {
+func lumiSpec(t *testing.T, a core.Adapter, model string, respond func(int, lumiRequest) object) core.SessionSpec {
 	t.Helper()
 	spec, _ := responsesServer(t, func(n int, body string) object {
 		var req lumiRequest
@@ -325,7 +325,7 @@ func lumiSpec(t *testing.T, model string, respond func(int, lumiRequest) object)
 	})
 	spec.Settings.Model = model
 	var unmount func()
-	spec.MCPURL, unmount = loopback{}.Mount(lumi.Handler(new(bus.Bus), spec.Thread))
+	spec.MCPURL, unmount = loopback{}.Mount(adaptertest.ToolServer(t, a, spec))
 	t.Cleanup(unmount)
 	return spec
 }
@@ -335,11 +335,11 @@ func TestCLILumiContext(t *testing.T) {
 		t.Run(model, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 			defer cancel()
-			spec := lumiSpec(t, model, func(n int, _ lumiRequest) object {
+			a := New()
+			spec := lumiSpec(t, a, model, func(n int, _ lumiRequest) object {
 				return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant",
 					"content": []object{{"type": "output_text", "text": "done"}}}
 			})
-			a := New()
 			s := openSession(t, ctx, a, spec)
 			turn := func(origin core.Origin, text string) {
 				t.Helper()
@@ -390,7 +390,8 @@ func testLumiTools(t *testing.T, model string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	direct := model == "gpt-5.5"
-	spec := lumiSpec(t, model, func(n int, req lumiRequest) object {
+	a := New()
+	spec := lumiSpec(t, a, model, func(n int, req lumiRequest) object {
 		type tool struct {
 			Name, Description string
 			Tools             []tool
@@ -398,10 +399,19 @@ func testLumiTools(t *testing.T, model string) {
 		last := req.Input[len(req.Input)-1]
 		var output []struct{ Text string }
 		if len(last.Output) != 0 {
-			if err := json.Unmarshal(last.Output, &output); err != nil {
+			// Direct MCP calls can forward structured content as one JSON
+			// string. Code Mode wraps its text in a list of content blocks.
+			var raw string
+			if json.Unmarshal(last.Output, &raw) == nil {
+				output = append(output, struct{ Text string }{raw})
+			} else if err := json.Unmarshal(last.Output, &output); err != nil {
 				t.Errorf("request %d: tool output: %v", n, err)
 				return nil
 			}
+		}
+		name, needle := "thread_list", "No related threads yet."
+		if n > 3 {
+			name, needle = "thread_models", "efforts"
 		}
 		switch n % 3 {
 		case 1:
@@ -425,7 +435,7 @@ func testLumiTools(t *testing.T, model string) {
 				t.Errorf("request %d: incomplete deferred namespace listing: %s", n, deferred)
 			}
 			if direct {
-				return object{"type": "tool_search_call", "execution": "client", "call_id": fmt.Sprint("find", n), "arguments": object{"query": "lumi", "limit": 6}}
+				return object{"type": "tool_search_call", "execution": "client", "call_id": fmt.Sprint("find", n), "arguments": object{"query": "lumi", "limit": 7}}
 			}
 			return object{"type": "custom_tool_call", "name": "exec", "call_id": fmt.Sprint("find", n),
 				"input": "text(ALL_TOOLS.filter(t => t.name.startsWith('mcp__lumi__')))"}
@@ -452,27 +462,29 @@ func testLumiTools(t *testing.T, model string) {
 				names = append(names, strings.TrimPrefix(f.Name, "mcp__lumi__"))
 			}
 			slices.Sort(names)
-			if !slices.Equal(names, []string{"thread_answer", "thread_list", "thread_read", "thread_send", "thread_spawn", "thread_stop"}) {
+			if !slices.Equal(names, []string{"thread_answer", "thread_list", "thread_models", "thread_read", "thread_send", "thread_spawn", "thread_stop"}) {
 				t.Errorf("request %d: discovered %v", n, names)
 			}
 			if direct {
-				return object{"type": "function_call", "namespace": "mcp__lumi", "name": "thread_list", "call_id": fmt.Sprint("list", n), "arguments": "{}"}
+				return object{"type": "function_call", "namespace": "mcp__lumi", "name": name, "call_id": fmt.Sprint("list", n), "arguments": "{}"}
 			}
 			return object{"type": "custom_tool_call", "name": "exec", "call_id": fmt.Sprint("list", n),
-				"input": "text(await tools.mcp__lumi__thread_list({}))"}
+				"input": "text(await tools.mcp__lumi__" + name + "({}))"}
+		}
+		if name == "thread_models" && strings.Count(string(last.Output), "default_harness") != 1 {
+			t.Errorf("request %d: expected a single model catalog", n)
 		}
 		want := "custom_tool_call_output"
 		if direct {
 			want = "function_call_output"
 		}
 		if last.Type != want || !slices.ContainsFunc(output, func(part struct{ Text string }) bool {
-			return strings.Contains(part.Text, "No related threads yet.")
+			return strings.Contains(part.Text, needle)
 		}) {
-			t.Errorf("request %d: thread_list output: %s %v", n, last.Type, output)
+			t.Errorf("request %d: %s output: %s %v", n, name, last.Type, output)
 		}
 		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant", "content": []object{{"type": "output_text", "text": "done"}}}
 	})
-	a := New()
 	for _, resume := range []bool{false, true} {
 		s := openSession(t, ctx, a, spec)
 		if resume {
@@ -484,11 +496,21 @@ func testLumiTools(t *testing.T, model string) {
 			}
 			s = openSession(t, ctx, a, spec)
 		}
-		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "List contacts", Settings: spec.Settings}); err != nil {
+		task := "List contacts"
+		if resume {
+			task = "List available models and efforts"
+		}
+		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: task, Settings: spec.Settings}); err != nil {
 			t.Fatal(err)
 		}
 		expect(t, ctx, s, core.EvTurnStarted)
 		expect(t, ctx, s, core.EvInput)
+		if direct && resume {
+			call := expect(t, ctx, s, core.EvToolCompleted).Tool
+			if call == nil || call.Title != "lumi.thread_models" || !strings.Contains(call.Output, "efforts") {
+				t.Fatalf("model catalog missing in activity: %+v", call)
+			}
+		}
 		if e := expect(t, ctx, s, core.EvTurnCompleted); e.Outcome != core.OutcomeDone || e.Text != "done" {
 			t.Fatal(e)
 		}

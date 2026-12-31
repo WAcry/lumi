@@ -214,6 +214,9 @@ func TestToolEvents(t *testing.T) {
 		{`"type":"commandExecution","command":"go\ntest","status":"failed","aggregatedOutput":"FAIL"`, "Shell: go test", "error", "FAIL"},
 		{`"type":"fileChange","changes":[{"path":"a.go"}],"status":"declined"`, "Edit: a.go", "denied", ""},
 		{`"type":"mcpToolCall","server":"lumi","tool":"ping","result":{"content":[{"text":"pong"}]}`, "lumi.ping", "ok", "pong"},
+		{`"type":"mcpToolCall","server":"lumi","tool":"thread_models","result":{"content":[],"structuredContent":{"default_harness":"work"}}`, "lumi.thread_models", "ok", `{"default_harness":"work"}`},
+		{`"type":"mcpToolCall","server":"demo","tool":"both","result":{"content":[{"text":"summary"}],"structuredContent":{"n":1}}`, "demo.both", "ok", "summary"},
+		{`"type":"mcpToolCall","server":"demo","tool":"empty","result":{"content":[],"structuredContent":null}`, "demo.empty", "ok", ""},
 		{`"type":"webSearch","query":"Go test"`, "Search: Go test", "ok", ""},
 	} {
 		item := `"item":{"id":"call",` + tc.fields + `}`

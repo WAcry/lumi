@@ -15,7 +15,6 @@ import (
 	"github.com/WAcry/lumi/internal/adapter/adaptertest"
 	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
-	"github.com/WAcry/lumi/internal/ledger"
 	"github.com/WAcry/lumi/internal/mcp"
 )
 
@@ -72,24 +71,18 @@ func TestClaudeSettingsReset(t *testing.T) {
 
 func TestClaudeLumiTools(t *testing.T) {
 	h := setup(t)
-	db, err := ledger.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	b, err := bus.Open(db, bus.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(b.Close)
-	server := httptest.NewServer(mcp.Handler(b, h.spec.Thread))
-	t.Cleanup(server.Close)
-	h.spec.MCPURL = server.URL
 	h.spec.Env = append(h.spec.Env, "ENABLE_TOOL_SEARCH=true")
 	h.spec.Instructions = mcp.Instructions
 	h.spec.Settings.Model = "sonnet"
+	server := httptest.NewServer(adaptertest.ToolServer(t, h.adapter, h.spec))
+	t.Cleanup(server.Close)
+	h.spec.MCPURL = server.URL
 	requests := make(chan string, 4)
+	var gotModels atomic.Bool
 	h.observe = func(body string) {
+		if strings.Contains(body, "LUMI_LIST_MODELS") && strings.Contains(body, "default_harness") && strings.Contains(body, "efforts") {
+			gotModels.Store(true)
+		}
 		if strings.Contains(body, "LUMI_LIST_THREADS") && !strings.Contains(body, "Write the title") {
 			requests <- body
 		}
@@ -141,6 +134,16 @@ func TestClaudeLumiTools(t *testing.T) {
 	}
 	if !search {
 		t.Error("tool search not enabled")
+	}
+	h.submit(core.Input{Origin: core.OriginUser, Text: "LUMI_LIST_MODELS", Settings: h.spec.Settings})
+	result = h.wait(core.EvToolCompleted).Tool
+	if result == nil || result.Name != "mcp__lumi__thread_models" || result.Status != "ok" ||
+		!strings.Contains(result.Output, "sonnet") || !strings.Contains(result.Output, "efforts") {
+		t.Fatalf("models: %+v", result)
+	}
+	h.finish()
+	if !gotModels.Load() {
+		t.Fatal("missing model catalog in Messages request")
 	}
 }
 

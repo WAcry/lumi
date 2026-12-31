@@ -141,14 +141,13 @@ func TestDraftAndDevicePreferences(t *testing.T) {
 }
 
 func TestListUsesOnlyLoadedSession(t *testing.T) {
-	s, start := sessions(t)
-	session := start()
-	id := session.Spec.Thread
 	calls := make(chan core.ListQuery, 3)
-	s.List = func(ctx context.Context, q core.ListQuery) (core.Listing, error) {
+	s, start := sessionsWithList(t, func(ctx context.Context, q core.ListQuery) (core.Listing, error) {
 		calls <- q
 		return new(fake.Adapter).List(ctx, q)
-	}
+	})
+	session := start()
+	id := session.Spec.Thread
 	c := connect(t, s)
 	args := CommandArgs{Thread: id, Kinds: []core.CapabilityKind{core.CapTool}, Server: "demo"}
 	list := func() (core.Listing, core.ListQuery) {
@@ -173,13 +172,12 @@ func TestListUsesOnlyLoadedSession(t *testing.T) {
 }
 
 func TestCapabilityPreviewsAndNamedDetailsStayWithinFrame(t *testing.T) {
-	s := setup(t)
 	catalog := core.Listing{Partial: true}
 	description := strings.Repeat("打开工具<>&\n", 100)
 	for i := range 1800 {
 		catalog.Items = append(catalog.Items, core.Capability{Kind: core.CapTool, Name: fmt.Sprint(i), Description: description})
 	}
-	s.List = func(context.Context, core.ListQuery) (core.Listing, error) { return catalog, nil }
+	s, _ := sessionsWithList(t, func(context.Context, core.ListQuery) (core.Listing, error) { return catalog, nil })
 	c := connect(t, s)
 	args := CommandArgs{Instance: "fake", Cwd: t.TempDir()}
 	count, pages := 0, 0

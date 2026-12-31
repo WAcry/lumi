@@ -57,7 +57,7 @@ func exercise(t *testing.T, coordinator, worker, questionTool string, followUp b
 	var sessions atomic.Int32
 	var b *bus.Bus
 	b, err = bus.Open(db, bus.Config{
-		Instances: instances, Default: "fake", Budget: 6,
+		Instances: instances, Default: "fake", Budget: 6, List: capabilityLister(home, registry),
 		Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
 			if th.Instance == "fake" {
 				s, err := new(fake.Adapter).Open(ctx, core.SessionSpec{Thread: th.ID})

@@ -26,14 +26,11 @@ type cachedList struct {
 	files   []configStamp
 }
 
-func capabilityLister(home string, lookup func(string) (core.Instance, bool), adapters map[core.Harness]core.Adapter) func(context.Context, core.ListQuery) (core.Listing, error) {
+func capabilityLister(home string, adapters map[core.Harness]core.Adapter) core.ListFunc {
 	var mu sync.Mutex
 	cache := map[listKey]cachedList{}
 	return func(ctx context.Context, q core.ListQuery) (core.Listing, error) {
-		inst, ok := lookup(q.Instance.ID)
-		if !ok {
-			return core.Listing{}, fmt.Errorf("unknown instance %q", q.Instance.ID)
-		}
+		inst := q.Instance
 		if q.PreviewDir != nil {
 			// A newly added account starts with the stock client. Do not
 			// inherit another instance's arguments or secret environment.

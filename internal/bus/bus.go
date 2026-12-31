@@ -31,8 +31,9 @@ type Config struct {
 	Budget           int
 	ArchiveAfterDays int
 	IdleUnload       time.Duration // zero disables automatic unloading
+	List             core.ListFunc
+	Title            func(context.Context, core.Instance, string, string) string
 	// Open builds the session environment and mounts the per-thread MCP endpoint.
-	Title   func(context.Context, core.Instance, string, string) string
 	Open    func(context.Context, Thread) (core.Session, func(), error)
 	Publish func(ledger.Record)
 	Pending func(ID, *PendingInput)
@@ -416,9 +417,9 @@ func (c *change) touch(id ID, at time.Time) {
 
 type Spawn struct {
 	Task    string `json:"task" jsonschema:"Everything the new thread needs to work on its own: the goal, relevant context and constraints, and what to report back."`
-	Harness string `json:"harness,omitempty" jsonschema:"Which agent runs the thread: the id of a configured agent instance. Defaults to your own instance."`
-	Model   string `json:"model,omitempty" jsonschema:"Model to use. Defaults to the harness's default model."`
-	Effort  string `json:"effort,omitempty" jsonschema:"Reasoning effort, such as low or high, where the model supports it. Defaults to the harness's configured effort."`
+	Harness string `json:"harness,omitempty" jsonschema:"Agent instance ID from thread_models. Defaults to your own instance."`
+	Model   string `json:"model,omitempty" jsonschema:"Model ID. Omit for the instance's new-thread default."`
+	Effort  string `json:"effort,omitempty" jsonschema:"A reasoning effort supported by that model, as listed by thread_models."`
 	Cwd     string `json:"cwd,omitempty" jsonschema:"Working directory for the thread. Defaults to yours."`
 	Name    string `json:"name,omitempty" jsonschema:"A short name shown to the user and to other threads, such as reviewer."`
 }
@@ -478,8 +479,7 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 		}
 		inst, ok := b.cfg.Instances[t.Instance]
 		if !ok {
-			ids := slices.Sorted(maps.Keys(b.cfg.Instances))
-			return fmt.Errorf("No agent instance has the id %q. Available instances: %s.", t.Instance, strings.Join(ids, ", "))
+			return unknownInstance(t.Instance, b.cfg.Instances)
 		}
 		t.Harness = inst.Harness
 		t.Settings = inst.NewSettings(t.Settings)

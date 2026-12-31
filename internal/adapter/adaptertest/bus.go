@@ -6,6 +6,7 @@ package adaptertest
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
+	"github.com/WAcry/lumi/internal/mcp"
 )
 
 type Thread struct {
@@ -26,6 +28,40 @@ type Thread struct {
 	path string
 	spec core.SessionSpec
 	idle time.Duration
+}
+
+// ToolServer attaches a scoped Lumi endpoint to an independently driven CLI.
+// Only the ledger's placeholder caller uses echo. Catalog requests go through
+// the same adapter and isolated account as the CLI making the tool call.
+func ToolServer(t *testing.T, a core.Adapter, spec core.SessionSpec) http.Handler {
+	t.Helper()
+	db, err := ledger.Open(filepath.Join(t.TempDir(), "tools.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	inst := spec.Instance
+	inst.ID, inst.Harness = "test", a.Harness()
+	b, err := bus.Open(db, bus.Config{
+		Instances: map[string]core.Instance{inst.ID: inst}, Default: inst.ID,
+		List: func(ctx context.Context, q core.ListQuery) (core.Listing, error) {
+			q.Env = spec.Env
+			return a.(core.Lister).List(ctx, q)
+		},
+		Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
+			s, err := (&fake.Adapter{Echo: true}).Open(ctx, core.SessionSpec{Thread: th.ID})
+			return s, nil, err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(b.Close)
+	id, err := b.Create(bus.User, bus.Spawn{Task: "caller", Cwd: spec.Cwd}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mcp.Handler(b, id)
 }
 
 // CheckDelegatedAsk exercises the same Create -> Open -> Submit path as

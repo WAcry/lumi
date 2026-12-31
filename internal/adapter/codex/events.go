@@ -623,7 +623,10 @@ func (it item) toolCall(done bool) *core.ToolCall {
 		c.Title = "Edit: " + strings.Join(paths, ", ")
 	case "mcpToolCall":
 		c.Title = it.Server + "." + it.Tool
-		var result struct{ Content []struct{ Text string } }
+		var result struct {
+			Content           []struct{ Text string }
+			StructuredContent json.RawMessage
+		}
 		if it.Error.Message != "" {
 			c.Output = it.Error.Message
 		} else if json.Unmarshal(it.Result, &result) == nil {
@@ -632,6 +635,9 @@ func (it item) toolCall(done bool) *core.ToolCall {
 				lines = append(lines, part.Text)
 			}
 			c.Output = strings.Join(lines, "\n")
+			if strings.TrimSpace(c.Output) == "" && string(result.StructuredContent) != "null" {
+				c.Output = string(result.StructuredContent)
+			}
 		}
 	case "subAgentActivity":
 		if it.Kind != "started" {

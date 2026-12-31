@@ -43,6 +43,21 @@ choose an enabled `defaults.model`. The desktop stores both the invocation
 alias and the resolved version when the client reports both. Pickers and
 new delegations honor this list. Saved threads retain their choices.
 
+Agents can call `thread_models()` to discover the instances on their machine.
+For example, `thread_models(harness="work", cwd="/home/me/repo")` lists just
+that account's enabled models in the target directory. Use `harness`, `model`
+and one of the reported `efforts` as `effort` in `thread_spawn`. Omitting
+`harness` selects the caller's instance. Omitting `model` and `effort` uses
+the instance's `defaults`, even when the caller changed its own model.
+For an explicit model ID, `default_effort` is the level used when `effort`
+is omitted. Unknown levels are left out.
+
+This uses the desktop's capability lookup and short-lived cache. A cold lookup
+may start the client to read its catalog. It sends no model prompt and does
+not check remaining quota. An instance marked `partial` has incomplete data.
+An `unavailable` instance could not be queried. Other instances still return
+their results.
+
 With automatic titles, the first line appears immediately. Multiline openings
 or openings longer than 36 characters are eligible for one extra request on
 the same account using up to 2,000 characters of typed text. File, image,

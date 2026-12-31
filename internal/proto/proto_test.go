@@ -52,19 +52,26 @@ func setup(t *testing.T) *Server {
 }
 
 func setupWithSession(t *testing.T, wrap func(*fake.Session) core.Session) *Server {
+	return setupServer(t, wrap, nil)
+}
+
+func setupServer(t *testing.T, wrap func(*fake.Session) core.Session, list core.ListFunc) *Server {
 	home := t.TempDir()
 	t.Setenv("LUMI_HOME", home)
 	db, err := ledger.Open(filepath.Join(home, "lumi.db"))
 	must(t, err)
 	s := NewServer(db)
 	a := &fake.Adapter{}
-	s.Bus, err = bus.Open(db, bus.Config{Instances: map[string]core.Instance{"fake": {Harness: fake.Harness}}, Default: "fake", Publish: s.Publish, Pending: s.Pending, Delta: s.Delta, Clear: s.Clear, Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
-		session, err := a.Open(ctx, core.SessionSpec{Thread: th.ID})
-		if err != nil {
-			return nil, nil, err
-		}
-		return wrap(session.(*fake.Session)), nil, nil
-	}})
+	s.Bus, err = bus.Open(db, bus.Config{
+		Instances: map[string]core.Instance{"fake": {ID: "fake", Harness: fake.Harness}}, Default: "fake", List: list,
+		Publish: s.Publish, Pending: s.Pending, Delta: s.Delta, Clear: s.Clear,
+		Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
+			session, err := a.Open(ctx, core.SessionSpec{Thread: th.ID})
+			if err != nil {
+				return nil, nil, err
+			}
+			return wrap(session.(*fake.Session)), nil, nil
+		}})
 	must(t, err)
 	t.Cleanup(func() { s.Bus.Close(); db.Close() })
 	return s

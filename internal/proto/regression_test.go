@@ -33,12 +33,15 @@ func (s *controlledSession) Resolve(ctx context.Context, id string, r core.Resol
 	return s.Session.Resolve(ctx, id, r)
 }
 func sessions(t *testing.T) (*Server, func() *controlledSession) {
+	return sessionsWithList(t, nil)
+}
+func sessionsWithList(t *testing.T, list core.ListFunc) (*Server, func() *controlledSession) {
 	opened := make(chan *controlledSession, 1)
-	s := setupWithSession(t, func(session *fake.Session) core.Session {
+	s := setupServer(t, func(session *fake.Session) core.Session {
 		v := &controlledSession{Session: session}
 		opened <- v
 		return v
-	})
+	}, list)
 	return s, func() *controlledSession {
 		_, err := s.Bus.Create(bus.User, bus.Spawn{Task: "test"}, "")
 		must(t, err)

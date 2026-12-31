@@ -97,6 +97,9 @@ type Lister interface {
 	List(ctx context.Context, q ListQuery) (Listing, error)
 }
 
+// ListFunc looks up capabilities for a resolved instance on this machine.
+type ListFunc func(context.Context, ListQuery) (Listing, error)
+
 type ListQuery struct {
 	Instance Instance
 	Cwd      string

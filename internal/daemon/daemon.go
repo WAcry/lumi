@@ -142,13 +142,13 @@ func Serve(ctx context.Context, home string) (err error) {
 	server.Bus, err = bus.Open(db, bus.Config{
 		Instances: instances, Default: cfg.Default, Budget: cfg.Budget,
 		ArchiveAfterDays: cfg.ArchiveAfterDays, IdleUnload: time.Duration(cfg.IdleUnloadSeconds) * time.Second,
-		Open: open, Title: titleGenerator(registry), Publish: server.Publish, Pending: server.Pending, Delta: server.Delta, Clear: server.Clear,
+		Open: open, Title: titleGenerator(registry), List: capabilityLister(home, registry),
+		Publish: server.Publish, Pending: server.Pending, Delta: server.Delta, Clear: server.Clear,
 	})
 	if err != nil {
 		return err
 	}
 	defer server.Bus.Close()
-	server.List = capabilityLister(home, server.Bus.Instance, registry)
 	bindSettings(server, home, registry)
 	close(ready)
 	maintain := func() {

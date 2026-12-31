@@ -51,7 +51,7 @@ func TestSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Bus, err = bus.Open(db, bus.Config{Instances: instances, Default: "fake", Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
+	s.Bus, err = bus.Open(db, bus.Config{Instances: instances, Default: "fake", List: capabilityLister(home, reg), Open: func(ctx context.Context, th bus.Thread) (core.Session, func(), error) {
 		i, _ := s.Bus.Instance(th.Instance)
 		session, err := reg[i.Harness].Open(ctx, core.SessionSpec{Instance: i, Thread: th.ID, Settings: th.Settings})
 		return session, nil, err
@@ -168,6 +168,17 @@ func TestSettings(t *testing.T) {
 	get()
 	if got.Instances[3].Threads != 1 {
 		t.Fatal(got)
+	}
+	// The desktop's instance edits must also govern the model options
+	// visible to an agent on that machine.
+	catalog, err := s.Bus.Models(t.Context(), thread, bus.ModelQuery{Harness: "work"})
+	if err != nil || catalog.DefaultHarness != "work" || len(catalog.Harnesses) != 1 {
+		t.Fatal(catalog, err)
+	}
+	work := catalog.Harnesses[0]
+	if work.Name != "Custom 2" || work.Defaults == nil || work.Defaults.Model != "echo-plus" || work.Defaults.Effort != "high" ||
+		len(work.Models) != 1 || work.Models[0].Model != "echo-plus" {
+		t.Fatalf("delegation catalog ignored instance settings: %+v", work)
 	}
 	if err := c.Call("config.set", map[string]string{"remove": "work"}, nil); err == nil || !strings.Contains(err.Error(), "还有 1 个线程在用这个实例，不能删除") {
 		t.Fatal(err)
