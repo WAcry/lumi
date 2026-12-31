@@ -15,7 +15,7 @@ import (
 )
 
 const Version = "0.1.0"
-const protocolVersion = 2
+const protocolVersion = 3
 const MaxFrame = 1 << 20
 const timeout = 30 * time.Second
 

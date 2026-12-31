@@ -105,7 +105,7 @@ func hello(t *testing.T, c net.Conn) {
 func TestHandshakeAndHeartbeat(t *testing.T) {
 	s := setup(t)
 	conn := pipe(t, s)
-	must(t, WriteFrame(conn, control(map[string]any{"t": "hello", "protocol": [2]int{1, 1}})))
+	must(t, WriteFrame(conn, control(map[string]any{"t": "hello", "protocol": [2]int{protocolVersion - 1, protocolVersion - 1}})))
 	f, err := ReadFrame(conn)
 	must(t, err)
 	if !bytes.Contains(f.Data, []byte("no common protocol")) {

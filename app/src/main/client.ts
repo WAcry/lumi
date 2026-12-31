@@ -3,7 +3,7 @@ import type { CommandTarget, Machine, Snapshot, Update } from '../shared/message
 import { control, Decoder, frame } from './frames'
 import type { Transport } from './transport'
 
-const protocolVersion = 2
+const protocolVersion = 3
 
 // A disconnected request may have committed before its reply was lost.
 export class Unconfirmed extends Error {}
