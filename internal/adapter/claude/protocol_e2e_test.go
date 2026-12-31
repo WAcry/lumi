@@ -17,7 +17,7 @@ import (
 	"github.com/WAcry/lumi/internal/core"
 )
 
-func TestClaudeCommands(t *testing.T) {
+func TestClaudeCompactionAndRawSlashText(t *testing.T) {
 	h := setup(t)
 	h.open()
 	before := h.NativeID()
@@ -25,7 +25,11 @@ func TestClaudeCommands(t *testing.T) {
 	h.finish()
 	for _, name := range []string{"compact", "clear"} {
 		id := core.NewMessageID()
-		in := core.Input{Origin: core.OriginUser, Text: "/" + name, Parts: []core.Part{{Kind: core.PartCommand, Name: name}}, Markers: []core.MessageID{id}}
+		in := core.Input{Origin: core.OriginUser, Markers: []core.MessageID{id}, Compact: name == "compact"}
+		if !in.Compact {
+			in.Text = "/" + name
+			in.Parts = []core.Part{{Kind: core.PartText, Text: in.Text}}
+		}
 		if err := h.Submit(t.Context(), in); err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +62,7 @@ func TestClaudeCapabilities(t *testing.T) {
 	h := setup(t)
 	var calls atomic.Int32
 	h.observe = func(string) { calls.Add(1) }
-	q := core.ListQuery{Cwd: h.spec.Cwd, Instance: h.spec.Instance, Env: h.spec.Env, Kinds: []core.CapabilityKind{core.CapModel, core.CapCommand, core.CapSkill}}
+	q := core.ListQuery{Cwd: h.spec.Cwd, Instance: h.spec.Instance, Env: h.spec.Env, Kinds: []core.CapabilityKind{core.CapModel, core.CapSkill}}
 	list := func(label string) core.Listing {
 		start := time.Now()
 		caps, err := h.adapter.(core.Lister).List(t.Context(), q)
@@ -67,6 +71,11 @@ func TestClaudeCapabilities(t *testing.T) {
 			return c.Kind == core.CapModel && c.Name == "sonnet" && len(c.Efforts) > 0
 		}) {
 			t.Fatal(caps, err)
+		}
+		for _, c := range caps.Items {
+			if c.Kind != core.CapModel && c.Kind != core.CapSkill || slices.Contains([]string{"compact", "clear", "config", "reload-skills", "agents", "doctor", "focus", "reload-plugins"}, c.Name) {
+				t.Errorf("%s surfaced a command: %+v", label, c)
+			}
 		}
 		return caps
 	}
@@ -77,13 +86,6 @@ func TestClaudeCapabilities(t *testing.T) {
 	list("live")
 	if calls.Load() != 0 {
 		t.Fatal("model request during capability listing")
-	}
-	h.submit(core.Input{Origin: core.OriginUser, Text: "Learn exclusions"})
-	h.finish()
-	for _, c := range list("after init").Items {
-		if slices.Contains([]string{"color", "doctor", "focus", "reload-plugins"}, c.Name) {
-			t.Error("unsupported command", c)
-		}
 	}
 	h.close()
 }

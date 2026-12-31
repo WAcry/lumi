@@ -340,19 +340,19 @@ func (s *session) notify(method string, n notification) {
 		s.latestTurn, s.finals[id] = id, ""
 		origin := core.OriginSelf
 		for _, sub := range s.inputs {
-			if sub.turn == id || (sub.command && sub.turn == "") {
+			if sub.turn == id || sub.Compact {
 				origin = sub.Origin
 				break
 			}
 		}
 		s.emit(core.Event{Kind: core.EvTurnStarted, TurnID: id, Origin: origin})
 		for k, sub := range s.inputs {
-			if !sub.command || (sub.turn != "" && sub.turn != id) {
+			if !sub.Compact {
 				continue
 			}
 			s.inputs = slices.Delete(s.inputs, k, k+1)
 			for _, id := range sub.Markers {
-				if err := os.WriteFile(s.receipt(id), []byte("confirmed"), 0600); err != nil {
+				if err := os.WriteFile(s.compactReceipt(id), []byte("confirmed"), 0600); err != nil {
 					sub.ack <- err
 					return
 				}
@@ -543,7 +543,7 @@ func (s *session) notify(method string, n notification) {
 func (s *session) confirm(e core.Event, it item) {
 	text, delegation := it.delegation()
 	for k, sub := range s.inputs {
-		if sub.command || sub.turn != e.TurnID {
+		if sub.Compact || sub.turn != e.TurnID {
 			continue
 		}
 		if sub.Origin == core.OriginUser {

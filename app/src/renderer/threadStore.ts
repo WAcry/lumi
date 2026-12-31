@@ -185,7 +185,6 @@ class History {
         break
       case 'input':
         if (ev.origin === 'user') {
-          if (ev.parts?.[0]?.kind === 'command' && ev.parts[0].name === 'compact') break
           if (ev.answerTo) break // the receipt on the question already shows the answer
           rows.push({ id, seq, kind: 'user', text, parts: ev.parts, editable: !ev.steer })
         } else if (ev.delivered) {

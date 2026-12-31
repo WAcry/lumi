@@ -285,7 +285,6 @@ func (s *session) do(ctx context.Context, f func(*process) error) error {
 type submission struct {
 	core.Input
 	turn, clientID string
-	command        bool
 	ack            chan error
 }
 
@@ -293,12 +292,9 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 	sub := &submission{Input: in, ack: make(chan error, 1)}
 	sub.Markers = slices.Clone(in.Markers)
 	err := s.do(ctx, func(p *process) error {
-		method, cmd, err := commandRPC(in)
-		if err != nil {
-			return err
-		}
+		var err error
 		turn := s.currentTurn()
-		if in.Steer && (method != "" || s.reviewID != "" || !in.CanSteer(turn, s.spec.Settings.Permission, s.effective.Permission)) {
+		if in.Steer && (in.Compact || s.reviewID != "" || !in.CanSteer(turn, s.spec.Settings.Permission, s.effective.Permission)) {
 			return core.ErrBusy
 		}
 		if !in.Steer && (s.active || turn != "" || len(s.inputs) > 0) {
@@ -312,8 +308,8 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 				return err
 			}
 		}
-		if method != "" {
-			return s.runCommand(ctx, p, sub, method, cmd, params, next)
+		if in.Compact {
+			return s.compact(ctx, p, sub, params, next)
 		}
 		params["threadId"] = s.NativeID()
 		// Codex deduplicates unchanged entries across turns and resumes.
@@ -497,11 +493,11 @@ func (s *session) interruptBatch(ctx context.Context, p *process, calls []rpc) e
 }
 
 func (s *session) Contains(ctx context.Context, marker core.MessageID) (bool, error) {
-	if data, err := os.ReadFile(s.receipt(marker)); err == nil {
+	if data, err := os.ReadFile(s.compactReceipt(marker)); err == nil {
 		if string(data) == "confirmed" {
 			return true, nil
 		}
-		return false, fmt.Errorf("codex command %s may already have run; check the thread before retrying", marker)
+		return false, fmt.Errorf("codex compaction %s may already have run; check the thread before retrying", marker)
 	} else if !os.IsNotExist(err) {
 		return false, err
 	}

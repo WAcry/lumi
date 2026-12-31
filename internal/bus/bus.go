@@ -332,7 +332,7 @@ func (c *change) record(id ID, e core.Event) {
 		c.touch(id, e.At)
 	}
 	r := ledger.Record{Topic: "thread/" + string(id), Data: ledger.JSON(e)}
-	if e.Kind == core.EvInput {
+	if e.Kind == core.EvInput || e.Kind == core.EvCompacting {
 		r.Markers = e.Markers
 	}
 	c.events = append(c.events, r)
@@ -452,6 +452,27 @@ type UserSend struct {
 
 func (b *Bus) SendUser(a UserSend, cmd string) (core.MessageID, error) {
 	return b.send(User, a, cmd)
+}
+
+// Compact is an explicit action on the conversation shown to the user.
+// A stale request must not compact a newer turn or run in a fresh chat.
+func (b *Bus) Compact(id ID, turn int, cmd string) error {
+	return b.update(func(c *change) error {
+		t := c.thread(id)
+		if t.NativeAgent || turn < 1 || t.Turn != turn || t.State != ledger.Idle || len(t.Requests) > 0 || t.ActiveAgents > 0 {
+			return errors.New("请在当前任务结束后再压缩上下文")
+		}
+		for _, m := range c.Pending {
+			if m.To == id && (m.State == ledger.Stored || m.State == ledger.Delivering) {
+				return errors.New("请等消息送达后再压缩上下文")
+			}
+		}
+		c.userInput(&t)
+		c.put(t)
+		c.store(Message{From: User, To: id, Kind: "compact"})
+		c.cmd, c.result = cmd, true
+		return nil
+	})
 }
 
 // SteerQueued changes the delivery of an existing user message. Binding
@@ -691,6 +712,9 @@ func (c *change) ack(i int, e *core.Event, t *Thread) {
 		e.Delivered = append(e.Delivered, core.Delivered{
 			ID: m.ID, From: m.From, Kind: m.Kind, ReplyTo: m.ReplyTo, Text: m.Text, Request: m.Request,
 		})
+	}
+	if m.Kind == "compact" {
+		e.Kind = core.EvCompacting
 	}
 	if m.Kind == "answer" {
 		e.AnswerTo = m.Request

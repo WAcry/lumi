@@ -137,7 +137,6 @@ type submission struct {
 // A single loop owns the wire, pending inputs, requests and turn state.
 // Submit waits for the echo outside that loop so tools can still be approved.
 type session struct {
-	adapter    *adapter
 	spec       core.SessionSpec
 	proc       *child.Process
 	projects   string
@@ -178,7 +177,7 @@ func (a *adapter) start(ctx context.Context, spec core.SessionSpec) (*session, e
 	if err != nil {
 		return nil, err
 	}
-	s := &session{adapter: a, spec: spec, proc: p, projects: filepath.Join(getenv(cmd.Env, "CLAUDE_CONFIG_DIR"), "projects"),
+	s := &session{spec: spec, proc: p, projects: filepath.Join(getenv(cmd.Env, "CLAUDE_CONFIG_DIR"), "projects"),
 		events: make(chan core.Event, 128), wire: make(chan packet), ops: make(chan func()), stop: make(chan struct{}), done: make(chan struct{}),
 		pending: make(map[string]*submission), requests: make(map[string]*approval), tools: make(map[string]core.ToolCall)}
 	s.id.Store(id)

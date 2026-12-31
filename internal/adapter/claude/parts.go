@@ -23,6 +23,9 @@ func mcpName(name string) string {
 }
 
 func (s *session) content(in core.Input) (any, error) {
+	if in.Compact {
+		return "/compact", nil
+	}
 	if len(in.Parts) == 0 {
 		return in.Text, nil
 	}
@@ -43,10 +46,10 @@ func (s *session) content(in core.Input) (any, error) {
 			afterChip = false
 			b.WriteString(p.Text)
 			continue
-		case core.PartCommand, core.PartSkill:
+		case core.PartSkill:
 			name := strings.TrimPrefix(p.Name, "/")
-			if !slices.ContainsFunc(s.adapter.commands(s.init), func(c slashCommand) bool { return c.Name == name }) {
-				return nil, fmt.Errorf("unavailable command /%s", name)
+			if !slices.ContainsFunc(s.init.Commands, func(c slashCommand) bool { return c.skill() && c.Name == name }) {
+				return nil, fmt.Errorf("unavailable skill /%s", name)
 			}
 			b.Reset()
 			word = "/" + name

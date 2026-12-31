@@ -66,48 +66,13 @@ func asyncReply(answers []core.Answer) string {
 	return "<send_user_message_question_reply>\n[" + strings.Join(entries, ",") + "]\n</send_user_message_question_reply>"
 }
 
-func commandRPC(in core.Input) (string, object, error) {
-	if in.Origin != core.OriginUser {
-		return "", nil, nil
-	}
-	for _, part := range in.Parts {
-		if part.Kind != core.PartCommand {
-			continue
-		}
-		name := strings.TrimPrefix(part.Name, "/")
-		args := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(in.Text), "/"+name))
-		switch name {
-		case "compact":
-			if args != "" {
-				return "", nil, fmt.Errorf("%w: codex: /compact does not accept arguments", core.ErrRejected)
-			}
-			return "thread/compact/start", object{}, nil
-		case "review":
-			target := object{"type": "uncommittedChanges"}
-			if args != "" {
-				target = object{"type": "custom", "instructions": args}
-			}
-			for _, p := range in.Parts {
-				if p.Kind == core.PartImage {
-					return "", nil, fmt.Errorf("%w: codex: /review cannot attach images", core.ErrRejected)
-				}
-			}
-			return "review/start", object{"target": target}, nil
-		default:
-			return "", nil, fmt.Errorf("%w: codex: unsupported command /%s (no RPC)", core.ErrRejected, name)
-		}
-	}
-	return "", nil, nil
+// Compaction has no clientUserMessageId. Record intent before sending
+// so a crash cannot turn a retry into a second compaction.
+func (s *session) compactReceipt(id core.MessageID) string {
+	return filepath.Join(s.spec.StateDir, fmt.Sprintf("codex-compact-%x", string(id)))
 }
 
-// Neither command RPC accepts clientUserMessageId. Remember the intent
-// before sending the RPC. On a crash in the gap, fail reconciliation
-// instead of re-running the command or guessing that it succeeded.
-func (s *session) receipt(id core.MessageID) string {
-	return filepath.Join(s.spec.StateDir, fmt.Sprintf("codex-command-%x", string(id)))
-}
-
-func (s *session) runCommand(ctx context.Context, p *process, sub *submission, method string, params, changes object, next core.Settings) error {
+func (s *session) compact(ctx context.Context, p *process, sub *submission, changes object, next core.Settings) error {
 	if len(changes) > 0 {
 		changes["threadId"] = s.NativeID()
 		if err := p.call(ctx, "thread/settings/update", changes, nil); err != nil {
@@ -116,19 +81,14 @@ func (s *session) runCommand(ctx context.Context, p *process, sub *submission, m
 		s.spec.Settings, s.effective = sub.Settings, next
 	}
 	for _, id := range sub.Markers {
-		if err := os.WriteFile(s.receipt(id), []byte("pending"), 0600); err != nil {
+		if err := os.WriteFile(s.compactReceipt(id), []byte("pending"), 0600); err != nil {
 			return err
 		}
 	}
-	params["threadId"] = s.NativeID()
-	var result struct{ Turn struct{ ID string } }
-	if err := p.call(ctx, method, params, &result); err != nil {
+	if err := p.call(ctx, "thread/compact/start", object{"threadId": s.NativeID()}, nil); err != nil {
 		return err
 	}
-	// compact returns {}. Both RPCs start a native turn, but neither
-	// creates a normal userMessage item to acknowledge.
-	sub.turn = result.Turn.ID
-	sub.command = true
+	// The RPC returns {}. turn/started confirms the submission.
 	s.inputs = append(s.inputs, sub)
 	return nil
 }

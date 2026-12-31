@@ -24,7 +24,7 @@ func TestInstanceNames(t *testing.T) {
 		{ID: "claude", Harness: core.HarnessClaude, Color: "#112233"},
 		{ID: "work", Harness: core.HarnessCodex},
 	}}
-	instances, err := cfg.instances(adapters(t.TempDir()))
+	instances, err := cfg.instances(adapters())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestSettings(t *testing.T) {
 	}
 	defer db.Close()
 	s := proto.NewServer(db)
-	reg := adapters(home)
+	reg := adapters()
 	opened := make(chan *fake.Session, 2)
 	reg[fake.Harness].(*fake.Adapter).Opened = opened
 	instances, err := (Config{Default: "fake", Budget: 30}).instances(reg)
@@ -202,7 +202,7 @@ func TestSettings(t *testing.T) {
 		t.Fatal("an instance edit must only affect subsequently opened sessions")
 	}
 	t.Setenv("LUMI_FAKE", "0")
-	if _, err := (Config{Default: "claude", Budget: 30, Instances: []core.Instance{{ID: "test", Harness: "fake"}}}).instances(adapters(home)); err == nil {
+	if _, err := (Config{Default: "claude", Budget: 30, Instances: []core.Instance{{ID: "test", Harness: "fake"}}}).instances(adapters()); err == nil {
 		t.Fatal("fake disabled")
 	}
 }

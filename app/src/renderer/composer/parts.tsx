@@ -1,6 +1,6 @@
 import { createRoot, type Root } from 'react-dom/client'
 import type { ReactNode } from 'react'
-import { File, Folder, Image as ImageIcon, Plug, Sparkle, SquareSlash } from 'lucide-react'
+import { File, Folder, Image as ImageIcon, Plug, Sparkle } from 'lucide-react'
 import { EditorState, StateEffect, StateField, type Range } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import { invertedEffects, isolateHistory } from '@codemirror/commands'
@@ -17,7 +17,6 @@ export type Chip =
   | { kind: 'file' | 'directory', path: string }
   | { kind: 'skill', name: string, path: string }
   | { kind: 'tool', name: string, server: string }
-  | { kind: 'command', name: string }
 export type Inline = { kind: 'text', text: string } | Chip
 export type Part = Inline | ImagePart
 export interface Target {
@@ -31,7 +30,7 @@ export interface Target {
   threads: Map<string, Summary>
 }
 export interface Capability {
-  kind: 'model' | 'permission' | 'server' | 'tool' | 'skill' | 'command'
+  kind: 'model' | 'permission' | 'server' | 'tool' | 'skill'
   name: string
   resolved?: string
   displayName?: string
@@ -67,7 +66,6 @@ export function label(part: Inline, target: Display) {
     case 'text': return part.text
     case 'thread': return target.threads.get(part.id)?.name || part.id
     case 'tool': return part.server + ' · ' + part.name
-    case 'command': return '/' + part.name
     case 'skill': return part.name
     case 'file':
     case 'directory': {
@@ -81,7 +79,7 @@ export function label(part: Inline, target: Display) {
   }
 }
 
-export const icons = { file: File, directory: Folder, skill: Sparkle, tool: Plug, command: SquareSlash }
+export const icons = { file: File, directory: Folder, skill: Sparkle, tool: Plug }
 const roots = new WeakMap<HTMLElement, { root: Root, part: Chip }>()
 
 export function ChipContent({ part, target }: { part: Chip, target: Target }) {
@@ -223,7 +221,7 @@ export function flags(state: EditorState) {
   const it = state.field(chips).iter()
   while (it.value) {
     const { kind } = (it.value.spec.widget as ChipWidget).part
-    if (kind === 'command' || kind === 'skill') {
+    if (kind === 'skill') {
       if (invocation || state.sliceDoc(0, it.from).trim()) invalid = true
       invocation = true
     }

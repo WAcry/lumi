@@ -74,9 +74,9 @@ func TestPartsValidationAndSend(t *testing.T) {
 		id, s, _ := r.begin(User)
 		done(s, "ok")
 		skill := core.Part{Kind: core.PartSkill, Name: "review"}
-		command := core.Part{Kind: core.PartCommand, Name: "compact"}
+		command := core.Part{Kind: "command", Name: "compact"}
 		for _, parts := range [][]core.Part{
-			{}, {skill, command}, {command, skill}, {{Kind: core.PartText, Text: "hello"}, command},
+			{}, {command}, {skill, skill}, {{Kind: core.PartText, Text: "hello"}, skill},
 			{{Kind: core.PartThread, ID: string(core.NewThreadID())}},
 			{{Kind: core.PartFile, Path: "relative"}},
 			{{Kind: core.PartDirectory, Path: "relative"}},
@@ -94,11 +94,11 @@ func TestPartsValidationAndSend(t *testing.T) {
 		if _, err := r.Bus.send(id, UserSend{Send: Send{To: id}, Parts: []core.Part{skill}}, ""); err == nil {
 			r.Fatal("agent sent parts")
 		}
-		parts := []core.Part{command, {Kind: core.PartText, Text: " now"}}
+		parts := []core.Part{skill, {Kind: core.PartText, Text: " now"}}
 		_, err := r.SendUser(UserSend{Send: Send{To: id}, Parts: parts}, "")
 		check(r.T, err)
 		in := r.input(s)
-		if !slices.Equal(in.Parts, parts) || in.Text != "/compact now" {
+		if !slices.Equal(in.Parts, parts) || in.Text != "$review now" {
 			r.Fatal(in)
 		}
 	})
@@ -375,6 +375,40 @@ func TestInstanceDefaultsOnlyApplyToNewThreads(t *testing.T) {
 		r.send(User, id, "continue")
 		if got := r.input(s); got.Settings != in.Settings {
 			r.Fatal("changed an existing thread", got.Settings)
+		}
+	})
+}
+
+func TestCompactIsAnActionOnAnIdleTurn(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		turn := r.summary(id).Turn
+		if r.Compact(id, turn, "") == nil {
+			r.Fatal("accepted while running")
+		}
+		done(s, "first")
+		if r.Compact(id, turn+1, "") == nil {
+			r.Fatal("accepted for wrong turn")
+		}
+		check(t, r.Compact(id, turn, ""))
+		in := r.input(s)
+		if !in.Compact || in.Steer || in.Text != "" || len(in.Parts) > 0 || in.Origin != core.OriginUser {
+			r.Fatal(in)
+		}
+		ack(s, in)
+		s.Emit(core.Event{Kind: core.EvCompacted})
+		done(s, "")
+		if r.field(in.Markers[0], "data->>'context_seq'") == "" {
+			r.Fatal("no receipt")
+		}
+		for _, word := range []string{"/compact", "/review", "/side", "/btw"} {
+			r.send(User, id, word)
+			in := r.input(s)
+			if in.Text != word || in.Compact {
+				r.Fatal(in)
+			}
+			ack(s, in)
+			done(s, "ok")
 		}
 	})
 }

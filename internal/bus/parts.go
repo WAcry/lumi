@@ -66,18 +66,14 @@ func (b *Bus) render(c *change, parts []core.Part) (string, error) {
 			} else {
 				text.WriteString(p.Path)
 			}
-		case core.PartSkill, core.PartCommand:
+		case core.PartSkill:
 			if !first {
-				return "", errors.New("only one skill or command is allowed, as the first nonblank part")
+				return "", errors.New("only one skill is allowed, as the first nonblank part")
 			}
 			if strings.TrimSpace(p.Name) == "" {
 				return "", fmt.Errorf("%s name required", p.Kind)
 			}
-			if p.Kind == core.PartSkill {
-				text.WriteByte('$')
-			} else {
-				text.WriteByte('/')
-			}
+			text.WriteByte('$')
 			text.WriteString(p.Name)
 		case core.PartTool:
 			if strings.TrimSpace(p.Server) == "" || strings.TrimSpace(p.Name) == "" {

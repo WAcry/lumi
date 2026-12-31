@@ -48,7 +48,7 @@ func setup(t *testing.T) *harness {
 			spec.Env = append(spec.Env, v)
 		}
 	}
-	h := &harness{T: t, adapter: New(t.TempDir()), spec: spec}
+	h := &harness{T: t, adapter: New(), spec: spec}
 	h.stub()
 	return h
 }

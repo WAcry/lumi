@@ -65,7 +65,7 @@ func TestClaudeComposer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, cap := range []core.Capability{{Kind: core.CapSkill, Name: "probe"}, {Kind: core.CapTool, Name: "thread_list", Server: "lumi"}, {Kind: core.CapCommand, Name: "compact"}} {
+	for _, cap := range []core.Capability{{Kind: core.CapSkill, Name: "probe"}, {Kind: core.CapTool, Name: "thread_list", Server: "lumi"}} {
 		if !slices.ContainsFunc(listing.Items, func(it core.Capability) bool {
 			return it.Kind == cap.Kind && it.Name == cap.Name && it.Server == cap.Server && it.Path == cap.Path
 		}) {

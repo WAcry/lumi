@@ -73,7 +73,7 @@ test('composer menus, chips, atomic undo, image paste, draft reload and durable 
     await press('Control+a')
     await press('Backspace')
   }
-  await pick('$rev', 'skill', 'Tab')
+  await pick('$aud', 'skill', 'Tab')
   await press('Backspace')
   assert.equal(await chip('skill').count(), 0)
   await press('Control+z')
@@ -132,7 +132,7 @@ test('composer menus, chips, atomic undo, image paste, draft reload and durable 
   assert.match(image.id, /^blob_/)
   assert.equal(readFileSync(image.path)[0], 137)
   assert.deepEqual(stored.parts.slice(0, -1), [
-    { kind: 'skill', name: 'review', path: 'skills/review/SKILL.md' },
+    { kind: 'skill', name: 'audit', path: 'skills/audit/SKILL.md' },
     { kind: 'text', text: ' 检查 ' },
     { kind: 'file', path: resolve('package.json') },
     { kind: 'text', text: '，用 ' },
@@ -387,10 +387,10 @@ test('configure, slash skills, partial tools, new thread draft and creation', as
   await option('skill').waitFor()
   assert.equal(await option('command').count(), 0)
   assert.equal(await option('tool').count(), 0)
-  await text('rev')
+  await text('aud')
   await press('Enter')
   assert.equal(await f.current(), id)
-  assert.equal(await box.locator('.chip[data-kind=skill]').innerText(), 'review')
+  assert.equal(await box.locator('.chip[data-kind=skill]').innerText(), 'audit')
   assert.ok(!(await inputs()).some(e => e.parts?.length))
   await text(' 整理当前进度')
   await field('permission').click()
@@ -400,7 +400,7 @@ test('configure, slash skills, partial tools, new thread draft and creation', as
   await press('Enter')
   await page.locator('.cm-placeholder').waitFor()
   const invocation = await until(async () => (await inputs()).find(e => e.parts?.length))
-  assert.deepEqual(invocation.parts[0], { kind: 'skill', name: 'review', path: 'skills/review/SKILL.md' })
+  assert.deepEqual(invocation.parts[0], { kind: 'skill', name: 'audit', path: 'skills/audit/SKILL.md' })
   await page.locator('.user-message .chip[data-kind=skill] svg').waitFor()
   await field('model').click()
   assert.equal(await page.locator('.settings-popup').getByText('默认', { exact: true }).count(), 0)
@@ -824,7 +824,7 @@ test('skill and MCP descriptions stay available on selected, restored and sent c
       return send.call(this, msg, ...rest)
     }
   })
-  await box.pressSequentially('/rev', { delay: 45 })
+  await box.pressSequentially('/aud', { delay: 45 })
   const option = page.locator('.choices [data-kind=skill]')
   await option.getByText(/回归和测试遗漏/).waitFor()
   assert.equal(await page.evaluate(() => window.lookups), 1)
@@ -832,7 +832,7 @@ test('skill and MCP descriptions stay available on selected, restored and sent c
   const panel = name => page.getByRole('dialog', { name })
   await chip('skill').hover()
   await panel('技能说明').getByText(/回归和测试遗漏/).waitFor()
-  assert.match(await panel('技能说明').innerText(), /skills\/review\/SKILL.md/)
+  assert.match(await panel('技能说明').innerText(), /skills\/audit\/SKILL.md/)
   await press('Escape')
   await panel('技能说明').waitFor({ state: 'detached' })
   await box.focus()
@@ -858,7 +858,7 @@ test('skill and MCP descriptions stay available on selected, restored and sent c
 test('unmatched slash lines go straight through as plain text even during skill discovery', async t => {
   const { page, box, text, menu, press, inputs, errors } = await setup(t)
   await holdReply(page, 'caps.list')
-  for (const line of ['/compact', '/btw', '/config', '/side', '/unknown-command']) {
+  for (const line of ['/compact', '/btw', '/config', '/side', '/review', '/unknown-command']) {
     await box.focus()
     await text(line)
     if (line === '/compact') await page.waitForFunction(() => !!window.release)

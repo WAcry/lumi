@@ -211,7 +211,7 @@ test('re-edit preserves structured parts and original drafts, moves the pin and 
   await first.locator('.turn').waitFor()
   const editor = first.locator('.cm-content')
   await editor.focus()
-  await page.keyboard.insertText('$rev')
+  await page.keyboard.insertText('$aud')
   await page.getByRole('listbox').locator('[data-kind=skill]').first().click()
   await first.locator('.composer .chip[data-kind=skill]').waitFor()
   await page.keyboard.insertText('recheck')

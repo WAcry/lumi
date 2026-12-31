@@ -320,24 +320,24 @@ func TestSteerAcrossTurnBoundary(t *testing.T) {
 	}
 }
 
-func TestBusySteerQueuesCommand(t *testing.T) {
+func TestBusySteerQueuesSkill(t *testing.T) {
 	run(t, func(r *rig) {
 		results := r.submitResults()
 		id, s, _ := r.begin(User)
 		results <- nil
-		marker, err := r.SendUser(UserSend{Send: Send{To: id, Steer: true}, Turn: r.summary(id).Turn, Parts: []core.Part{{Kind: core.PartCommand, Name: "review"}}}, "")
+		marker, err := r.SendUser(UserSend{Send: Send{To: id, Steer: true}, Turn: r.summary(id).Turn, Parts: []core.Part{{Kind: core.PartSkill, Name: "audit"}}}, "")
 		check(r.T, err)
-		if in := r.input(s); !in.Steer || in.Text != "/review" {
+		if in := r.input(s); !in.Steer || in.Text != "$audit" {
 			r.Fatal(in)
 		}
 		results <- core.ErrBusy
 		r.quiet(s)
 		if r.field(marker, "state") != ledger.Stored {
-			r.Fatal("busy command was not queued")
+			r.Fatal("busy skill invocation was not queued")
 		}
 		done(s, "")
 		in := r.input(s)
-		if in.Steer || in.Text != "/review" || in.Markers[0] != marker || in.Parts[0].Kind != core.PartCommand {
+		if in.Steer || in.Text != "$audit" || in.Markers[0] != marker || in.Parts[0].Kind != core.PartSkill {
 			r.Fatal(in)
 		}
 		results <- nil

@@ -28,9 +28,7 @@ type packet struct {
 		Subtype, Error string
 		Response       json.RawMessage
 	}
-	Version  string   `json:"claude_code_version"`
-	Excluded []string `json:"terminal_slash_commands"`
-	Tasks    []struct {
+	Tasks []struct {
 		ID string `json:"task_id"`
 	}
 	TaskID               string `json:"task_id"`
@@ -156,7 +154,6 @@ func (s *session) handle(m packet) {
 	case "system":
 		switch m.Subtype {
 		case "init":
-			s.adapter.remember(m.Version, m.Excluded)
 			if m.SessionID != "" && m.SessionID != s.NativeID() {
 				s.id.Store(m.SessionID)
 				s.emit(core.Event{Kind: core.EvReady})

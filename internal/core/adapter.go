@@ -104,6 +104,7 @@ type BackgroundWork interface {
 
 // Input is what one delivery hands the harness.
 type Input struct {
+	Compact bool // explicit context action, never inferred from user text
 	// Text is what the model reads. For a person's message from the UI it is
 	// the plain-text rendering of Parts.
 	Text string

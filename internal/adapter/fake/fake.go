@@ -29,8 +29,7 @@ func (a *Adapter) List(_ context.Context, q core.ListQuery) (core.Listing, error
 		{Kind: core.CapPermission, Name: "edits"},
 		{Kind: core.CapPermission, Name: "auto"},
 		{Kind: core.CapPermission, Name: "full"},
-		{Kind: core.CapSkill, Name: "review", Path: "skills/review/SKILL.md", Scope: "project", Description: "检查变更中的错误、回归和测试遗漏，按影响范围排序。"},
-		{Kind: core.CapCommand, Name: "compact", Scope: "builtin"},
+		{Kind: core.CapSkill, Name: "audit", Path: "skills/audit/SKILL.md", Scope: "project", Description: "检查变更中的错误、回归和测试遗漏，按影响范围排序。"},
 		{Kind: core.CapServer, Name: "demo"},
 		{Kind: core.CapTool, Name: "lookup", Server: "demo", Description: "按订单号查找发货明细。"},
 	} {
@@ -137,7 +136,7 @@ func (s *Session) Submit(ctx context.Context, in core.Input) error {
 		s.Emit(core.Event{Kind: core.EvTurnStarted, Origin: in.Origin, Settings: effective(in.Settings)})
 	}
 	s.Emit(core.Event{Kind: core.EvInput, Markers: in.Markers, Origin: in.Origin, Text: in.Text})
-	if len(in.Parts) == 1 && in.Parts[0].Kind == core.PartCommand && in.Parts[0].Name == "compact" {
+	if in.Compact {
 		s.Emit(core.Event{Kind: core.EvCompacted})
 		s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})
 		return nil

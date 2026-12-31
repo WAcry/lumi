@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -22,7 +20,6 @@ type slashCommand struct {
 
 type inventory struct {
 	Defaults core.Settings `json:"-"`
-	Version  string        `json:"claude_code_version"`
 	Mode     string        `json:"current_permission_mode"`
 	Commands []slashCommand
 	Models   []struct {
@@ -40,48 +37,17 @@ type probe struct {
 }
 
 type adapter struct {
-	mu       sync.Mutex
-	cache    map[string]*probe
-	excluded map[string][]string
-	path     string
+	mu    sync.Mutex
+	cache map[string]*probe
 }
 
-func New(home string) core.Adapter {
-	a := &adapter{cache: map[string]*probe{}, excluded: map[string][]string{}, path: filepath.Join(home, "claude-commands.json")}
-	if data, err := os.ReadFile(a.path); err == nil {
-		json.Unmarshal(data, &a.excluded)
-	}
-	return a
+func New() core.Adapter {
+	return &adapter{cache: map[string]*probe{}}
 }
 func (*adapter) Harness() core.Harness { return core.HarnessClaude }
 
-// An initialize reply has no terminal_slash_commands. Each turn teaches
-// future sessions (including cold listings) the exclusions for that version.
-func (a *adapter) remember(version string, names []string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if old, ok := a.excluded[version]; ok && slices.Equal(old, names) {
-		return
-	}
-	a.excluded[version] = names
-	data, _ := json.Marshal(a.excluded)
-	os.WriteFile(a.path, data, 0600)
-}
-
-func (a *adapter) commands(inv inventory) []slashCommand {
-	a.mu.Lock()
-	skip, known := a.excluded[inv.Version]
-	a.mu.Unlock()
-	var commands []slashCommand
-	for _, cmd := range inv.Commands {
-		if strings.HasPrefix(cmd.Name, "__") || slices.Contains(skip, cmd.Name) {
-			continue
-		}
-		if known || !cmd.Builtin || cmd.Name == "compact" || cmd.Name == "clear" {
-			commands = append(commands, cmd)
-		}
-	}
-	return commands
+func (cmd slashCommand) skill() bool {
+	return !cmd.Builtin && cmd.Source != "mcp" && !strings.HasPrefix(cmd.Name, "__")
 }
 
 // Share the same cold handshake across concurrent queries for different kinds.
@@ -149,14 +115,10 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 			out.Items = append(out.Items, core.Capability{Kind: core.CapPermission, Name: string(p), Default: p == permission(inv.Mode)})
 		}
 	}
-	if want(core.CapSkill) || want(core.CapCommand) {
-		for _, cmd := range a.commands(inv) {
-			k := core.CapCommand
-			if !cmd.Builtin && cmd.Source != "mcp" {
-				k = core.CapSkill
-			}
-			if want(k) {
-				out.Items = append(out.Items, core.Capability{Kind: k, Name: cmd.Name, Description: cmd.Description, Scope: cmp.Or(cmd.Source, "builtin")})
+	if want(core.CapSkill) {
+		for _, cmd := range inv.Commands {
+			if cmd.skill() {
+				out.Items = append(out.Items, core.Capability{Kind: core.CapSkill, Name: cmd.Name, Description: cmd.Description, Scope: cmd.Source})
 			}
 		}
 	}

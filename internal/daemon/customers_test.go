@@ -45,7 +45,7 @@ func exercise(t *testing.T, coordinator, worker, questionTool string, followUp b
 		t.Fatal(err)
 	}
 	defer loop.Close()
-	registry := adapters(home)
+	registry := adapters()
 
 	instances := map[string]core.Instance{
 		"fake":   {ID: "fake", Harness: fake.Harness},

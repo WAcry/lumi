@@ -346,7 +346,8 @@ func TestCLILumiContext(t *testing.T) {
 				in := core.Input{Origin: origin, Text: text, Settings: spec.Settings}
 				compact := text == "/compact"
 				if compact {
-					in.Parts = []core.Part{{Kind: core.PartCommand, Name: "compact"}}
+					in.Compact = true
+					in.Text = ""
 				}
 				if err := s.Submit(ctx, in); err != nil {
 					t.Fatal(err)
@@ -497,37 +498,23 @@ func testLumiTools(t *testing.T, model string) {
 	}
 }
 
-func TestCLIRejectedCommand(t *testing.T) {
+func TestCLISlashTextReachesTheModel(t *testing.T) {
 	spec := isolatedSpec(t, func(n int) object {
 		return object{"type": "message", "id": fmt.Sprint("answer", n), "role": "assistant",
 			"content": []object{{"type": "output_text", "text": "done"}}}
 	})
 	r := adaptertest.Start(t, New(), spec, "first")
 	s := r.Idle(1)
-	id, err := r.SendUser(bus.UserSend{Send: bus.Send{To: r.ID}, Parts: []core.Part{
-		{Kind: core.PartCommand, Name: "compact"}, {Kind: core.PartText, Text: " extra"},
-	}}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Say("after rejection")
-	if r.Idle(2) != s {
-		t.Fatal("rejection replaced the session")
-	}
-	var failed, delivered bool
-	for _, e := range r.History() {
-		if slices.Contains(e.Markers, id) {
-			if e.Kind != core.EvNotice || !strings.Contains(e.Error, "/compact does not accept arguments") || e.Text != "/compact extra" {
-				t.Fatal(e)
-			}
-			failed = true
+	for n, line := range []string{"/compact extra", "/review"} {
+		id, err := r.SendUser(bus.UserSend{Send: bus.Send{To: r.ID}, Parts: []core.Part{{Kind: core.PartText, Text: line}}}, "")
+		if err != nil {
+			t.Fatal(err)
 		}
-		if e.Kind == core.EvInput && e.Text == "after rejection" {
-			delivered = true
+		if r.Idle(n+2) != s || !slices.ContainsFunc(r.History(), func(e core.Event) bool {
+			return e.Kind == core.EvInput && e.Text == line && slices.Contains(e.Markers, id)
+		}) {
+			t.Fatal("slash text was not delivered as ordinary input", line)
 		}
-	}
-	if !failed || !delivered {
-		t.Fatalf("failure reported %v, follow-up delivered %v", failed, delivered)
 	}
 }
 
@@ -1089,10 +1076,10 @@ func TestCLIComposer(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	for _, name := range []string{"compact", "review"} {
+	{
 		id := core.NewMessageID()
-		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "/" + name, Markers: []core.MessageID{id}, Parts: []core.Part{{Kind: core.PartCommand, Name: name}}}); err != nil {
-			t.Fatal(name, err)
+		if err := s.Submit(ctx, core.Input{Origin: core.OriginUser, Markers: []core.MessageID{id}, Compact: true}); err != nil {
+			t.Fatal(err)
 		}
 		start = expect(t, ctx, s, core.EvTurnStarted)
 		if start.Origin != core.OriginUser || start.Settings.Permission != core.PermissionAsk {
@@ -1105,7 +1092,6 @@ func TestCLIComposer(t *testing.T) {
 		if end.TurnID != start.TurnID || end.Outcome != core.OutcomeDone {
 			t.Fatal(end)
 		}
-		t.Logf("/%s %s: %s", name, end.Outcome, end.Error)
 		checkContains(t, ctx, s, id)
 	}
 }

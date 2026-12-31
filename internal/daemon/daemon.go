@@ -24,9 +24,9 @@ import (
 	"github.com/WAcry/lumi/internal/proto"
 )
 
-func adapters(home string) map[core.Harness]core.Adapter {
+func adapters() map[core.Harness]core.Adapter {
 	registry := map[core.Harness]core.Adapter{
-		core.HarnessClaude: claude.New(home),
+		core.HarnessClaude: claude.New(),
 		core.HarnessCodex:  codex.New(),
 	}
 	if os.Getenv("LUMI_FAKE") == "1" {
@@ -113,7 +113,7 @@ func Serve(ctx context.Context, home string) (err error) {
 	if err != nil {
 		return err
 	}
-	registry := adapters(home)
+	registry := adapters()
 	instances, err := cfg.instances(registry)
 	if err != nil {
 		return err

@@ -57,11 +57,6 @@ func (a *adapter) List(ctx context.Context, q core.ListQuery) (core.Listing, err
 	defer cancel()
 	var out core.Listing
 	want := func(k core.CapabilityKind) bool { return len(q.Kinds) == 0 || slices.Contains(q.Kinds, k) }
-	if want(core.CapCommand) {
-		for _, cmd := range commands {
-			out.Items = append(out.Items, core.Capability{Kind: core.CapCommand, Name: cmd.name, Description: cmd.description, Scope: "builtin"})
-		}
-	}
 	var s *session
 	var i *instance
 	if q.Session != nil {

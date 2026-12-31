@@ -3,7 +3,6 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"os"
 	"reflect"
 	"testing"
@@ -22,16 +21,10 @@ func TestStructuredInput(t *testing.T) {
 	if got := structuredInput(in); !reflect.DeepEqual(got, want) {
 		t.Fatal(got)
 	}
-	in.Parts = []core.Part{{Kind: core.PartCommand, Name: "review"}, {Kind: core.PartText, Text: " tests"}}
-	in.Text = "/review tests"
-	if method, p, err := commandRPC(in); err != nil || method != "review/start" || !reflect.DeepEqual(p["target"], object{"type": "custom", "instructions": "tests"}) {
-		t.Fatal(method, p, err)
-	}
-	for _, name := range []string{"help", "compact", "review"} {
-		in.Text = "/" + name + " extra"
-		in.Parts = []core.Part{{Kind: core.PartCommand, Name: name}, {Kind: core.PartImage}}
-		if _, _, err := commandRPC(in); !errors.Is(err, core.ErrRejected) {
-			t.Errorf("/%s: %v", name, err)
+	for _, line := range []string{"/review tests", "/compact", "/btw"} {
+		in := core.Input{Origin: core.OriginUser, Text: line, Parts: []core.Part{{Kind: core.PartText, Text: line}}}
+		if got := structuredInput(in); !reflect.DeepEqual(got, []object{{"type": "text", "text": line}}) {
+			t.Fatal(got)
 		}
 	}
 }
@@ -82,11 +75,11 @@ func TestNativeSettingsWithoutOverride(t *testing.T) {
 	}
 }
 
-func TestCommandReconciliation(t *testing.T) {
+func TestCompactionReconciliation(t *testing.T) {
 	s := testSession()
 	s.spec.StateDir = t.TempDir()
 	id := core.NewMessageID()
-	if err := os.WriteFile(s.receipt(id), []byte("pending"), 0600); err != nil {
+	if err := os.WriteFile(s.compactReceipt(id), []byte("pending"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if found, err := s.Contains(t.Context(), id); found || err == nil {
@@ -114,12 +107,5 @@ func TestCatalogPages(t *testing.T) {
 	var request struct{ Params object }
 	if err := json.Unmarshal(pipe.Bytes(), &request); err != nil || request.Params["threadId"] != "id" || request.Params["serverName"] != "target" {
 		t.Fatal(err, request)
-	}
-}
-
-func TestCommands(t *testing.T) {
-	list, err := New().(core.Lister).List(t.Context(), core.ListQuery{Kinds: []core.CapabilityKind{core.CapCommand}})
-	if err != nil || len(list.Items) != 2 || list.Items[0].Name != "review" || list.Items[1].Name != "compact" {
-		t.Fatal(list, err)
 	}
 }

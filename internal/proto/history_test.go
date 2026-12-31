@@ -94,7 +94,7 @@ func TestAroundAndFrameBudget(t *testing.T) {
 	waitFor(t, func() bool { return s.Bus.Index().Threads[0].State == ledger.Idle })
 	c := connect(t, s)
 	var msg core.MessageID
-	parts := []core.Part{{Kind: core.PartCommand, Name: "compact"}}
+	parts := []core.Part{{Kind: core.PartSkill, Name: "audit"}}
 	must(t, c.Call("thread.send", map[string]any{"to": id, "parts": parts}, &msg))
 	in := <-session.Inputs
 	args := CommandArgs{Thread: id, Message: msg, Limit: 3}
@@ -112,7 +112,7 @@ func TestAroundAndFrameBudget(t *testing.T) {
 		if h.Anchor != 6 || int64(len(h.Events)) != h.Seq-h.First+1 || len(h.Events) != min(limit, 7) {
 			t.Fatal(h)
 		}
-		if !bytes.Contains(h.Events[h.Anchor-h.First], []byte(`"parts":[{"kind":"command","name":"compact"}]`)) {
+		if !bytes.Contains(h.Events[h.Anchor-h.First], []byte(`"parts":[{"kind":"skill","name":"audit"}]`)) {
 			t.Fatal(string(h.Events[h.Anchor-h.First]))
 		}
 	}

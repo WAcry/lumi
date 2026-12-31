@@ -26,9 +26,7 @@ export function ContextUsage({ thread, usage, store, index }: {
     if (!machine || pending || busy) return
     setPending(true)
     try {
-      await store.bridge.command(index.host, 'thread.send', {
-        to: thread.id, parts: [{ kind: 'command', name: 'compact' }],
-      }, { machine })
+      await store.bridge.command(index.host, 'thread.compact', { thread: thread.id, turn: thread.turn }, { machine })
       panel.current?.hidePopover()
     } catch (error) {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: (error as Error).message }))

@@ -6,7 +6,7 @@ import "context"
 // shown as a chip. A reference carries everything needed to deliver it again
 // after a restart. lumid validates references when the message is sent.
 //
-// At most one skill or command may appear, and only as the first part that is
+// At most one skill may appear, and only as the first part that is
 // not blank text.
 type Part struct {
 	Kind PartKind `json:"kind"`
@@ -17,7 +17,7 @@ type Part struct {
 	// Path: PartFile or PartDirectory (absolute, on the thread's machine),
 	// PartSkill (as the harness listed it) and PartImage (the uploaded file).
 	Path string `json:"path,omitempty"`
-	// Name: PartSkill, PartTool, PartCommand, and the original file name of
+	// Name: PartSkill, PartTool, and the original file name of
 	// PartImage.
 	Name string `json:"name,omitempty"`
 	// Server: the MCP server of PartTool.
@@ -33,8 +33,8 @@ const (
 	PartDirectory PartKind = "directory"
 	PartSkill     PartKind = "skill"
 	PartTool      PartKind = "tool"
-	PartCommand   PartKind = "command"
-	PartImage     PartKind = "image"
+
+	PartImage PartKind = "image"
 )
 
 // Settings are a thread's choices that a person can change between turns. An
@@ -85,9 +85,9 @@ const (
 	CapModel      CapabilityKind = "model"
 	CapPermission CapabilityKind = "permission"
 	CapSkill      CapabilityKind = "skill"
-	CapCommand    CapabilityKind = "command"
-	CapServer     CapabilityKind = "server"
-	CapTool       CapabilityKind = "tool"
+
+	CapServer CapabilityKind = "server"
+	CapTool   CapabilityKind = "tool"
 )
 
 // Lister is implemented by adapters that can list capabilities. Without a

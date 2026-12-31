@@ -67,6 +67,7 @@ const (
 	// EvUsage: context and quota figures (Usage).
 	EvUsage EventKind = "usage"
 
+	EvCompacting EventKind = "compacting" // manual compaction accepted by the harness
 	// EvCompacted: the harness compacted the conversation. Text holds the
 	// summary if the harness provides one.
 	EvCompacted EventKind = "compacted"

@@ -294,6 +294,7 @@ func (c *change) input(t Thread, batch []int) core.Input {
 				}
 			}
 			in.Origin = core.OriginUser
+			in.Compact = m.Kind == "compact"
 			in.Text = m.Text
 			in.Parts = slices.Clone(m.Parts)
 			in.Answers = slices.Clone(m.Answers)

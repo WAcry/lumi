@@ -59,8 +59,8 @@ test('restore seeks directly to an older record and keeps its pixel offset', asy
 
 test('a rejected submission shows the original chips and error without a turn', t => {
   const h = harness(t)
-  const parts = [{ kind: 'command', name: 'compact' }, { kind: 'text', text: ' extra' }]
-  h.snapshot(1, { kind: 'notice', origin: 'user', text: '/compact extra', parts, error: 'invalid arguments' })
+  const parts = [{ kind: 'skill', name: 'audit' }, { kind: 'text', text: ' extra' }]
+  h.snapshot(1, { kind: 'notice', origin: 'user', text: '$audit extra', parts, error: 'invalid arguments' })
   const { rows } = h.flush()
   assert.deepEqual(rows.map(row => row.kind), ['user', 'notice'])
   assert.deepEqual(rows[0].parts, parts)
