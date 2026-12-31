@@ -85,6 +85,7 @@ type Message struct {
 	Kind         string         `json:"kind"`
 	NeedsReply   bool           `json:"needs_reply"`
 	Steer        bool           `json:"steer,omitempty"`
+	TargetTurn   int            `json:"target_turn,omitempty"`
 	Request      string         `json:"request,omitempty"`
 	Answers      []core.Answer  `json:"answers,omitempty"`
 	ReplyTo      core.MessageID `json:"reply_to"`
@@ -298,8 +299,10 @@ func (d *DB) Commit(old, next State, changed []Thread, events []Record, cmd stri
 		if !added && reflect.DeepEqual(old.Pending[i], *m) {
 			continue
 		}
-		if m.State == InContext && m.ContextSeq == 0 {
-			m.ContextSeq = ack[m.ID]
+		// Reconciliation can confirm and settle a message in this same
+		// commit. The input marker, not the final state, proves delivery.
+		if seq, ok := ack[m.ID]; ok && m.ContextSeq == 0 {
+			m.ContextSeq = seq
 		}
 		if _, err = tx.Exec("INSERT INTO messages VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", m.ID, string(JSON(m))); err != nil {
 			return err

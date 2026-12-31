@@ -17,6 +17,10 @@ a frame. Show unknown status until reconnected.
 Send `{"t":"cmd","id":"unique","op":"thread.send","args":{"to":"thr_…","message":"hello"}}`.
 Receive `{"t":"res","id":"unique","ok":true,"result":"msg_…"}` or `ok:false` and an
 `error` object as above. Responses may arrive out of order. Match them by id.
+For `thread.send`, pass `"steer":true` and the positive `turn` number from the
+running thread to insert input at its next tool boundary. Missing or stale
+turns queue input for a new turn. A retry keeps the original turn number.
+
 Retry mutations with the same id and arguments within 24 hours. Subscriptions, `thread.page`, `thread.around`, `search`, `caps.list`, `fs.search`,
 `request.read`, `draft.get`, `prefs.get`, `status` and `config.get` bypass the command cache.
 
@@ -28,7 +32,7 @@ Retry mutations with the same id and arguments within 24 hours. Subscriptions, `
 | thread.create | task or parts, optional harness (instance id), model, effort, permission, cwd, name | thread id |
 | thread.fork | thread, optional mode and seq (see below) | new thread id |
 | thread.promote | thread (a side chat) | true |
-| thread.send | to, message or parts, optional steer | message id |
+| thread.send | to, message or parts, optional steer with observed turn | message id |
 | thread.configure | thread, settings | true |
 | thread.rename | thread, name | true |
 | thread.pin | thread, pinned (boolean), order (integer) | true |

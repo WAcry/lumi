@@ -435,6 +435,7 @@ func (b *Bus) Send(from ID, a Send, cmd string) (core.MessageID, error) {
 
 type UserSend struct {
 	Send
+	Turn  int         `json:"turn,omitempty"` // turn the user saw when steering
 	Parts []core.Part `json:"parts,omitempty"`
 }
 
@@ -467,6 +468,7 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 		}
 		m.To, m.NeedsReply, m.Steer, m.ReplyTo = a.To, a.NeedsReply, a.Steer, a.ReplyTo
 		if from == User {
+			m.Steer = a.Steer && a.Turn > 0 && a.Turn == t.Turn
 			if a.NeedsReply || a.ReplyTo != "" {
 				return errors.New("user input cannot set reply fields")
 			}
@@ -495,6 +497,11 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 func (c *change) store(m Message) core.MessageID {
 	c.touch(m.To, time.Time{})
 	m.ID = core.NewMessageID()
+	// Pin a steer at enqueue, including agent messages and questions.
+	// Another input may still be waiting for its receipt.
+	if m.Steer {
+		m.TargetTurn = c.thread(m.To).Turn
+	}
 	m.State = ledger.Stored
 	m.StoredAt = c.now
 	c.Pending = append(c.Pending, m)

@@ -164,6 +164,56 @@ func TestSubmitFailureUnloadsRequests(t *testing.T) {
 	})
 }
 
+func TestSteerTargetsTheTurnAtSendTime(t *testing.T) {
+	for _, mode := range []string{"queued", "queued-agent", "delayed-client"} {
+		t.Run(mode, func(t *testing.T) {
+			run(t, func(r *rig) {
+				id, s, _ := r.begin(User)
+				observed := r.summary(id).Turn
+				post := func() core.MessageID {
+					m, err := r.SendUser(UserSend{Send: Send{To: id, Message: "second", Steer: true}, Turn: observed}, "")
+					check(r.T, err)
+					return m
+				}
+				var second core.MessageID
+				var first core.Input
+				if mode != "delayed-client" {
+					post()
+					first = r.input(s)
+					if !first.Steer {
+						r.Fatal(first)
+					}
+					if mode == "queued-agent" {
+						agent, _, _ := r.begin(User)
+						var err error
+						second, err = r.Send(agent, Send{To: id, Message: "second", Steer: true}, "")
+						check(r.T, err)
+					} else {
+						second = post()
+					}
+					r.quiet(s)
+				}
+				s.Emit(core.Event{Kind: core.EvTurnStarted, TurnID: "b", Origin: core.OriginSelf})
+				synctest.Wait()
+				if mode == "delayed-client" {
+					second = post()
+				} else {
+					ack(s, first)
+				}
+				r.quiet(s)
+				done(s, "b done")
+				next := r.input(s)
+				if next.Steer || next.ExpectedTurn != "" || !slices.Equal(next.Markers, []core.MessageID{second}) {
+					r.Fatalf("stale steer was not queued: %+v", next)
+				}
+				ack(s, next)
+				done(s, "delivered")
+				r.quiet(s)
+			})
+		})
+	}
+}
+
 func TestSteerAcrossTurnBoundary(t *testing.T) {
 	for _, mode := range []string{"busy", "missing", "delivered"} {
 		t.Run(mode, func(t *testing.T) {
@@ -179,7 +229,7 @@ func TestSteerAcrossTurnBoundary(t *testing.T) {
 				synctest.Wait()
 				modeAsk := core.PermissionAsk
 				check(r.T, r.Configure(id, SettingsPatch{Permission: &modeAsk}, ""))
-				marker, err := r.Send(User, Send{To: id, Message: "continue", Steer: true}, "")
+				marker, err := r.SendUser(UserSend{Send: Send{To: id, Message: "continue", Steer: true}, Turn: r.summary(id).Turn}, "")
 				check(r.T, err)
 				in := r.input(s)
 				if !in.Steer || in.ExpectedTurn != "a" || in.Settings.Permission != core.PermissionAsk {
@@ -212,6 +262,10 @@ func TestSteerAcrossTurnBoundary(t *testing.T) {
 					if r.field(marker, "state") != ledger.Settled {
 						r.Fatal("recovered receipt was not settled")
 					}
+					seq, err := r.db.ContextSeq(id, marker)
+					if err != nil || seq == 0 {
+						r.Fatal("recovered input lost its position", seq, err)
+					}
 					return
 				}
 				next := r.input(s)
@@ -232,7 +286,7 @@ func TestBusySteerQueuesCommand(t *testing.T) {
 		results := r.submitResults()
 		id, s, _ := r.begin(User)
 		results <- nil
-		marker, err := r.SendUser(UserSend{Send: Send{To: id, Steer: true}, Parts: []core.Part{{Kind: core.PartCommand, Name: "review"}}}, "")
+		marker, err := r.SendUser(UserSend{Send: Send{To: id, Steer: true}, Turn: r.summary(id).Turn, Parts: []core.Part{{Kind: core.PartCommand, Name: "review"}}}, "")
 		check(r.T, err)
 		if in := r.input(s); !in.Steer || in.Text != "/review" {
 			r.Fatal(in)
@@ -276,7 +330,7 @@ func TestRejectedSubmission(t *testing.T) {
 		if note := r.input(root); !strings.Contains(note.Text, "bad input") || !strings.Contains(note.Text, string(task)) {
 			r.Fatal(note)
 		}
-		mid, err := r.Send(User, Send{To: id, Message: "bad steer", Steer: true}, "")
+		mid, err := r.SendUser(UserSend{Send: Send{To: id, Message: "bad steer", Steer: true}, Turn: r.summary(id).Turn}, "")
 		check(r.T, err)
 		if !r.input(s).Steer {
 			r.Fatal("expected steer")

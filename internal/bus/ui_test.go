@@ -265,9 +265,9 @@ func TestResolutionHistory(t *testing.T) {
 
 func TestSteerAttachments(t *testing.T) {
 	for _, kind := range []core.PartKind{core.PartFile, core.PartDirectory, core.PartImage} {
-		msg := Message{From: User, To: "test", State: ledger.Stored, Steer: true, Parts: []core.Part{{Kind: kind}}}
+		msg := Message{From: User, To: "test", State: ledger.Stored, Steer: true, TargetTurn: 1, Parts: []core.Part{{Kind: kind}}}
 		c := change{State: ledger.State{Pending: []Message{msg}}}
-		thread := Thread{ID: "test", Harness: core.HarnessClaude, State: ledger.Running}
+		thread := Thread{ID: "test", Harness: core.HarnessClaude, State: ledger.Running, Turn: 1}
 		if batch, _ := c.batch(thread); len(batch) != 1 || !c.input(thread, batch).Steer {
 			t.Fatal("did not steer attachment", kind)
 		}

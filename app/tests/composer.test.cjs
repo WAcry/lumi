@@ -516,7 +516,7 @@ test('thread and disk file drops use actual coordinates and absolute paths', asy
   assert.deepEqual(errors, [])
 })
 
-test('running turn uses steer preference and observed turn for interrupt', async t => {
+test('steer and interrupt address the observed running turn', async t => {
   const f = await setup(t, 30)
   const { page, text, press, box, inputs, cli, id, errors } = f
   const toggle = page.getByRole('switch')
@@ -531,7 +531,8 @@ test('running turn uses steer preference and observed turn for interrupt', async
   await box.focus()
   await text('更新计划')
   await press('Enter')
-  await until(async () => (await inputs()).some(e => e.parts?.[0]?.text === '更新计划'))
+  const inserted = await until(async () => (await inputs()).find(e => e.parts?.[0]?.text === '更新计划'))
+  assert.equal(inserted.steer, true)
   await page.getByRole('button', { name: '发送' }).waitFor()
   cli('send', id, 'run')
   await page.getByRole('button', { name: '停止' }).click()

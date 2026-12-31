@@ -179,7 +179,9 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
     setBusy(true)
     try {
       const id = thread
-        ? await bridge.command<string>(host, 'thread.send', { to: thread.id, parts, steer: running && steer })
+        ? await bridge.command<string>(host, 'thread.send', {
+          to: thread.id, parts, ...(running && steer ? { steer, turn: thread.turn } : {}),
+        })
         : await bridge.command<string>(host, 'thread.create', { harness: instance, cwd, ...settings, parts })
       // A slow remote reply must not erase anything typed in the meantime.
       if (editor.current === edit && edit.view.state.doc === state.doc && latest.current.images === images) {

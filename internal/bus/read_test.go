@@ -37,7 +37,7 @@ func TestReadTurns(t *testing.T) {
 		r.send(User, id, long)
 		ack(s, r.input(s))
 		s.Emit(core.Event{Kind: core.EvMessage, Text: "checking"})
-		_, err := r.Send(User, Send{To: id, Message: "midturn", Steer: true}, "")
+		_, err := r.SendUser(UserSend{Send: Send{To: id, Message: "midturn", Steer: true}, Turn: r.summary(id).Turn}, "")
 		check(r.T, err)
 		ack(s, r.input(s))
 		for i := range 135 {
@@ -339,7 +339,7 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		ack(s, in)
 		input, err := r.db.ContextSeq(id, in.Markers[0])
 		check(r.T, err)
-		steer, err := r.Send(User, Send{To: id, Steer: true, Message: "later steering"}, "")
+		steer, err := r.SendUser(UserSend{Send: Send{To: id, Steer: true, Message: "later steering"}, Turn: r.summary(id).Turn}, "")
 		check(r.T, err)
 		ack(s, r.input(s))
 		steered, err := r.db.ContextSeq(id, steer)

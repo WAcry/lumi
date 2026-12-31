@@ -228,13 +228,13 @@ func (c *change) batch(t Thread) ([]int, time.Time) {
 		if m.To != t.ID || m.State != ledger.Stored {
 			continue
 		}
-		if m.From == User {
-			if !busy || m.Steer {
-				return []int{i}, time.Time{}
-			}
+		if busy && (!m.Steer || m.TargetTurn == 0 || m.TargetTurn != t.Turn) {
 			continue
 		}
-		if t.Held || busy && !m.Steer {
+		if m.From == User {
+			return []int{i}, time.Time{}
+		}
+		if t.Held {
 			continue
 		}
 		if first.IsZero() {
