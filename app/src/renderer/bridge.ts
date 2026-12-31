@@ -55,10 +55,10 @@ export function bridge(port: MessagePort) {
     command<T = unknown>(host: string, op: string, args: object = {}, write?: DraftWrite) {
       return request<T>({ t: 'cmd', id: next++, host, op, args, write })
     },
-    async upload(host: string, file: File) {
+    async upload(host: string, file: File, machine: string) {
       if (file.size > 20 << 20) throw new Error('图片不能超过 20 MiB')
       return request<{ id: string, path: string }>({
-        t: 'upload', id: next++, host, name: file.name, data: await file.arrayBuffer(),
+        t: 'upload', id: next++, host, machine, name: file.name, data: await file.arrayBuffer(),
       })
     },
     open(url: string) { post({ t: 'open', url }) },

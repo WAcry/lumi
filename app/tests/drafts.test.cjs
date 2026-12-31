@@ -38,6 +38,7 @@ test('remote attachment retention retries on the matching connection even after 
     if (offline) throw Error('disconnected')
     remote.push(args)
   } }, error => errors.push(error))
+  store.online('remote', 'm1')
   const draft = await store.open('')
   const part = { kind: 'image', id: 'upload1', name: 'screen.png' }
   await draft.attach(Promise.resolve(part))
@@ -47,15 +48,15 @@ test('remote attachment retention retries on the matching connection even after 
   offline = false
   store.online('other')
   assert.equal(remote.length, 0)
-  store.online('remote')
+  store.online('remote', 'm1')
   await settle()
-  store.online('remote')
+  store.online('remote', 'm1')
   assert.deepEqual(remote, [{ key: 'composer.uploads', value: { parts: [{ id: 'upload1', kind: 'image' }] } }])
   offline = true
   draft.remove(part.id)
   await settle()
   offline = false
-  store.online('remote')
+  store.online('remote', 'm1')
   await settle()
   assert.deepEqual(remote.at(-1).value.parts, [])
 })
@@ -69,6 +70,7 @@ test('an offline text edit and multiple delayed image uploads retain the newest 
     writes.push(args)
     return 'next'
   } }, e => errors.push(e))
+  store.online('remote', 'm1')
   const draft = await store.open('remote', 'owner')
   const image = Promise.withResolvers()
   const pending = draft.attach(image.promise)
@@ -84,7 +86,7 @@ test('an offline text edit and multiple delayed image uploads retain the newest 
   assert.equal(draft.snapshot().uploads, 0)
   assert.deepEqual(draft.data.parts, [...parts('edited'), first, second])
   offline = false
-  store.online('remote')
+  store.online('remote', 'm1')
   await settle()
   assert.deepEqual(writes, [{ thread: 'owner', version: 'first', parts: draft.data.parts }])
 })
@@ -94,8 +96,9 @@ test('startup and the new pane share a draft and restore remote retention withou
   const calls = []
   const store = draftStore({ async command(host, op, args) {
     calls.push([host, op, args])
-    if (op === 'prefs.get') return { ...where, parts: [image] }
+    if (op === 'prefs.get') return { ...where, parts: [image], imageMachine: 'm1' }
   } }, assert.fail)
+  store.online('remote', 'm1')
   const [bar, editor] = await Promise.all([store.open(''), store.open('')])
   assert.equal(editor, bar)
   assert.deepEqual(calls, [
@@ -215,10 +218,10 @@ test('a new thread draft can be recovered without an online save and restores th
   again.online('', 'home')
   again.online('remote', 'other')
   await settle()
-  const draft = { ...where, parts: [...parts('last text'), image] }
+  const draft = { ...where, parts: [...parts('last text'), image], imageMachine: 'other' }
   assert.deepEqual(saves, [
-    ['remote', { key: 'composer.uploads', value: { parts: [{ id: 'one', kind: 'image' }] } }],
     ['', { key: 'composer.new', value: draft }],
+    ['remote', { key: 'composer.uploads', value: { parts: [{ id: 'one', kind: 'image' }] } }],
   ])
   assert.equal(disk.restore().length, 0)
 })
@@ -279,4 +282,106 @@ test('a definite refusal on retry allows a corrected draft to replace the reject
   assert.deepEqual(writes[0], writes[1])
   assert.deepEqual(writes[2].args, { thread: 'one', version: 'base', parts: parts('corrected') })
   assert.equal(disk.restore().length, 0)
+})
+
+test('removing the last remote image offline clears its reference on the right machine after restart', async () => {
+  const disk = journal()
+  const image = { kind: 'image', name: 'document.png', id: 'i1' }
+  const remote = []
+  let saved
+  const bridge = { async command(host, op, args, write) {
+    if (op === 'prefs.get') return saved
+    if (host) remote.push({ host, args, write })
+    else saved = args.value
+  } }
+  const before = draftStore(bridge, assert.fail, disk)
+  before.online('', 'local')
+  before.online('remote', 'original')
+  const draft = await before.open('')
+  await draft.attach(Promise.resolve(image), where)
+  await settle()
+  assert.equal(remote.length, 1)
+  assert.equal(remote[0].write?.machine, 'original')
+  assert.equal(saved.imageMachine, 'original')
+  before.offline('remote')
+  draft.remove(image.id)
+  await settle()
+  assert.deepEqual(saved.parts, [])
+  assert.equal(await before.prepareClose(), undefined)
+  assert.equal(disk.restore().length, 1)
+  const after = draftStore(bridge, assert.fail, disk)
+  after.online('remote', 'other')
+  after.online('', 'local')
+  await after.open('')
+  await settle()
+  assert.equal(remote.length, 1)
+  after.online('renamed', 'original')
+  await settle()
+  assert.equal(remote[1].host, 'renamed')
+  assert.equal(remote[1].write.machine, 'original')
+  assert.deepEqual(remote[1].args, { key: 'composer.uploads', value: { parts: [] } })
+  assert.equal(disk.restore().length, 0)
+})
+
+test('restored image references and unfinished uploads never switch to a replacement ledger', async () => {
+  const disk = journal()
+  const remote = []
+  let saved
+  const bridge = { async command(host, op, args, write) {
+    if (op === 'prefs.get') return saved
+    if (host) remote.push({ host, args, write })
+    else saved = args.value
+  } }
+  const before = draftStore(bridge, assert.fail, disk)
+  before.online('', 'local')
+  before.online('remote', 'original')
+  const draft = await before.open('')
+  const upload = Promise.withResolvers()
+  const attached = draft.attach(upload.promise, where)
+  before.online('remote', 'wrong')
+  upload.resolve({ kind: 'image', name: 'work.png', id: 'original-only' })
+  await attached
+  await settle()
+  assert.equal(remote.length, 0)
+  assert.equal(saved.imageMachine, 'original')
+  const after = draftStore(bridge, assert.fail, disk)
+  after.online('', 'local')
+  after.online('remote', 'wrong')
+  const copy = await after.open('')
+  assert.equal(copy.data.imageMachine, 'original')
+  await settle()
+  assert.equal(remote.length, 0)
+  after.online('remote', 'original')
+  await settle()
+  assert.equal(remote.length, 1)
+  assert.equal(remote[0].write.machine, 'original')
+  assert.deepEqual(remote[0].args.value.parts, [{ kind: 'image', id: 'original-only' }])
+  assert.equal(disk.restore().length, 0)
+})
+
+test('close rechecks uploads started during a local disk write before releasing the window', async () => {
+  const disk = journal(), writing = Promise.withResolvers(), uploaded = Promise.withResolvers()
+  const stored = []
+  let flushed = 0
+  disk.flush = async () => { if (!flushed++) await writing.promise }
+  const store = draftStore({ async command(host, op, args) {
+    if (op === 'draft.get') return { version: '', parts: [] }
+    stored.push(args)
+    return 'v1'
+  } }, assert.fail, disk)
+  store.online('remote', 'original')
+  const editor = await store.open('remote', 'one')
+  let closed = false
+  const close = store.prepareClose().then(reason => { closed = true; return reason })
+  const attached = editor.attach(uploaded.promise)
+  writing.resolve()
+  await settle()
+  const tooEarly = closed
+  const image = { kind: 'image', name: 'late.png', id: 'late' }
+  uploaded.resolve(image)
+  await attached
+  assert.equal(await close, undefined)
+  assert.equal(tooEarly, false)
+  assert.ok(flushed >= 2)
+  assert.deepEqual(stored[0].parts, [image])
 })

@@ -9,7 +9,7 @@ export interface Destination {
   instance: string
   settings: Settings
 }
-interface Draft extends Destination { parts: Part[] }
+interface Draft extends Destination { parts: Part[], imageMachine?: string }
 interface Saved { version: string, parts: Part[] }
 
 const draftKey = 'composer.new'
@@ -17,7 +17,9 @@ const draftKey = 'composer.new'
 interface Write<T> { id: string, value: T }
 interface Queue<T> { current?: Write<T>, latest?: Write<T> }
 interface Owner { host: string, machine: string, thread?: string }
-export interface PendingDraft extends Owner { version: string, queue: Queue<Draft> }
+interface PendingDraft extends Owner { version: string, queue: Queue<Draft> }
+type References = Pick<ImagePart, 'kind' | 'id'>[]
+export type PendingWrite = PendingDraft | { machine: string, refs: Queue<References> }
 const keyOf = ({ host, machine, thread }: Owner) => JSON.stringify([host, machine, thread])
 
 export interface DraftSession {
@@ -28,7 +30,7 @@ export interface DraftSession {
   subscribe(fn: () => void): () => void
   snapshot(): { images: ImagePart[], uploads: number }
   remove(id: string): void
-  attach(image: Promise<ImagePart>, destination?: Destination): Promise<void>
+  attach(image: Promise<ImagePart>, destination?: Destination, machine?: string): Promise<void>
 }
 
 // A retry uses the exact original payload and command id. New edits can
@@ -84,22 +86,40 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
   let newThread: Promise<DraftSession> | undefined
   const machines = new Map<string, string>()
   const offline = new Set<string>()
-  const recovery = new Map(journal?.restore().map(entry => [keyOf(entry), entry]))
+  const recovery = new Map<string, PendingDraft>()
   const uploads = new Set<Promise<void>>()
   const pending = new Map<string, DraftSession>()
-  const mirrors = new Map<string, ReturnType<typeof writer<ImagePart[]>>>()
+  const mirrors = new Map<string, ReturnType<typeof writer<References>>>()
 
-  function mirror(host: string, images: ImagePart[]) {
-    if (!host) return
-    let entry = mirrors.get(host)
-    if (!entry) {
-      entry = writer<ImagePart[]>(items => bridge.command(host, 'prefs.put', {
-        key: 'composer.uploads', value: { parts: items.map(({ id, kind }) => ({ id, kind })) },
-      }), () => { if (!entry!.pending) mirrors.delete(host) },
-      () => onError('远程图片引用尚未保存，将在重连后重试'))
-      mirrors.set(host, entry)
-    }
-    entry.set(images, offline.has(host))
+  // A remote new-thread draft lives in local preferences. Retain only
+  // the blob ids remotely. Both updates and clears must reach the original
+  // ledger even if the network, the app or the SSH alias changes.
+  function route(machine: string) {
+    for (const [host, id] of machines) if (host && machine === id && !offline.has(host)) return host
+  }
+
+  function mirror(machine: string, initial?: Queue<References>) {
+    const existing = mirrors.get(machine)
+    if (existing) return existing
+    const key = JSON.stringify(['composer.uploads', machine])
+    const entry = writer<References>(async (parts, id) => {
+      const host = route(machine)
+      if (!host) throw new Error('未连接')
+      await bridge.command(host, 'prefs.put', { key: 'composer.uploads', value: { parts } }, { machine, id })
+    }, refs => {
+      journal?.update(key, entry.pending ? { machine, refs } : undefined)
+      if (!entry.pending) mirrors.delete(machine)
+    }, () => onError('远程图片引用尚未保存，将在重连后重试'), initial)
+    mirrors.set(machine, entry)
+    return entry
+  }
+
+  function retain(machine: string, images: ImagePart[]) {
+    mirror(machine).set(images.map(({ id, kind }) => ({ id, kind })), !route(machine))
+  }
+  for (const entry of journal?.restore() ?? []) {
+    if ('refs' in entry) mirror(entry.machine, entry.refs)
+    else recovery.set(keyOf(entry), entry)
   }
 
   function create(owner: Owner, data: Draft, version: string, queue?: Queue<Draft>): DraftSession {
@@ -125,18 +145,22 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       track()
       listeners.forEach(notify => notify())
     }
-    function save(destination: Destination, parts: Part[], images = snapshot.images) {
+    function save(destination: Destination, parts: Part[], images = snapshot.images, imageMachine = data.imageMachine) {
       data = { ...destination, parts: [...parts, ...images] }
+      if (images.length && imageMachine) data.imageMachine = imageMachine
+      else delete data.imageMachine
       if (images !== snapshot.images) {
         update(images, snapshot.uploads)
-        if (!thread) mirror(data.host, images)
+        if (imageMachine) retain(imageMachine, images)
       }
       write.set(data, offline.has(host) || (machines.get(host) ?? machine) !== machine)
     }
-    function changeImages(images: ImagePart[]) {
-      save(data, data.parts.filter(p => p.kind !== 'image'), images)
+    function changeImages(images: ImagePart[], imageMachine = data.imageMachine) {
+      save(data, data.parts.filter(p => p.kind !== 'image'), images, imageMachine)
     }
-    if (!thread && snapshot.images.length) mirror(data.host, snapshot.images)
+    if (data.imageMachine && snapshot.images.length && !mirrors.has(data.imageMachine)) {
+      retain(data.imageMachine, snapshot.images)
+    }
     const session: DraftSession = {
       owner,
       get data() { return data },
@@ -145,11 +169,15 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
       snapshot: () => snapshot,
       remove(id) { changeImages(snapshot.images.filter(p => p.id !== id)) },
-      async attach(image, destination) {
+      async attach(image, destination, machine) {
         // Keep the destination even if an image-only editor has since closed.
-        if (destination) data = { ...destination, parts: data.parts }
+        if (destination) data = { ...data, ...destination }
+        const target = !thread && data.host ? machine ?? machines.get(data.host) : undefined
         update(snapshot.images, snapshot.uploads + 1)
-        const job = image.then(part => changeImages([...snapshot.images, part]))
+        const job = image.then(part => {
+          if (data.imageMachine && target !== data.imageMachine) throw new Error('图片来自不同的机器')
+          changeImages([...snapshot.images, part], target)
+        })
         uploads.add(job)
         try { await job } finally {
           uploads.delete(job)
@@ -198,22 +226,27 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
       for (const session of pending.values()) {
         if (session.owner.host === host && session.owner.machine === machine) session.retry()
       }
-      mirrors.get(host)?.retry()
+      mirrors.get(machine)?.retry()
     },
     async prepareClose(flush: () => void = () => {}) {
       flush()
-      if (uploads.size) {
-        let timeout: ReturnType<typeof setTimeout> | undefined
-        try {
-          const deadline = new Promise<never>((_, reject) => { timeout = setTimeout(reject, 4000) })
-          while (uploads.size) await Promise.race([Promise.all(uploads), deadline])
-          flush() // include any typing while the uploads were finishing
-        } catch {
-          return '还有图片未上传完成。'
-        } finally { clearTimeout(timeout) }
-      }
-      if (journal) await journal.flush()
-      else if (pending.size) return '草稿暂时无法保存到本机。'
+      const deadline = Date.now() + 4000
+      do {
+        if (uploads.size) {
+          let timeout: ReturnType<typeof setTimeout> | undefined
+          try {
+            const expired = new Promise<never>((_, reject) => { timeout = setTimeout(reject, deadline - Date.now()) })
+            while (uploads.size) await Promise.race([Promise.all(uploads), expired])
+            flush()
+          } catch {
+            return '还有图片未上传完成。'
+          } finally { clearTimeout(timeout) }
+        }
+        if (journal) await journal.flush()
+        else if (pending.size || mirrors.size) return '草稿暂时无法保存到本机。'
+        // An already dispatched file selection can start while IndexedDB
+        // is committing the text. Wait for its reference to be durable too.
+      } while (uploads.size)
       return undefined
     },
   }

@@ -136,7 +136,7 @@ async function fixture(t, count = 0, devURL = '', prepare, { relations = false, 
     return page
   }
   const page = await launch()
-  return { app, page, launch, start, stop, cli, errors, seeded, dir }
+  return { get app() { return app }, page, launch, start, stop, cli, errors, seeded, dir }
 }
 
 async function settle(page) {

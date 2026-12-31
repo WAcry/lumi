@@ -239,7 +239,9 @@ cannot recreate a consumed version. References are validated at send time.
 
 Unreferenced uploads expire after 24 hours. Saved drafts protect their current
 images. A new-thread draft targeting a remote machine mirrors just its image
-IDs there in the device preference `composer.uploads`. Images sent in a
+IDs there in the device preference `composer.uploads`. Persist pending updates
+including an empty list after removing the last image. Route retries by
+machine id even if the SSH alias changes. Images sent in a
 message remain available with that message, including for forks and edits.
 Cleanup runs on startup and hourly.
 

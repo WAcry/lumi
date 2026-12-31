@@ -220,6 +220,37 @@ test('close waits for a finishing image upload, including an unmounted editor', 
   assert.deepEqual(errors, [])
 })
 
+test('cancelling close after an upload timeout restores input and keeps the attachment', async t => {
+  const { app, page, box, text, dir, id, errors } = await setup(t)
+  await holdReply(page, 'upload')
+  await pasteImage(page, false)
+  await page.waitForFunction(() => !!window.release)
+  const warning = await app.evaluate(({ BrowserWindow, dialog }) => new Promise(resolve => {
+    const win = BrowserWindow.getAllWindows()[0]
+    const show = dialog.showMessageBoxSync
+    let held
+    dialog.showMessageBoxSync = (_, options) => {
+      dialog.showMessageBoxSync = show
+      setImmediate(() => resolve({ held, enabled: win.isEnabled(), message: options.message }))
+      return 0
+    }
+    win.close()
+    held = !win.isEnabled()
+  }))
+  assert.ok(warning.held && warning.enabled)
+  assert.match(warning.message, /图片未上传完成/)
+  await page.evaluate(() => window.release())
+  await box.focus()
+  await text('继续编辑')
+  const parts = await until(async () => {
+    const parts = await snapshot(dir, null, id)
+    return parts.length === 2 && parts
+  })
+  assert.equal(parts[0].text, '继续编辑')
+  assert.equal(parts[1].kind, 'image')
+  assert.deepEqual(errors, [])
+})
+
 test('an upload follows its draft across unmount, edits and a second close', async t => {
   const { page, id, other, open, text, press, dir, box, errors } = await setup(t)
   await text('original')

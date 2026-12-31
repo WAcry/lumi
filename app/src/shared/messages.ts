@@ -122,7 +122,7 @@ export type ToMain =
   | { t: 'install', id: number, host: string }
   | { t: 'open-home', id: number }
   | { t: 'cmd', id: number, host: string, op: string, args: object, write?: DraftWrite }
-  | { t: 'upload', id: number, host: string, name: string, data: ArrayBuffer }
+  | { t: 'upload', id: number, host: string, machine: string, name: string, data: ArrayBuffer }
   | { t: 'sub', host: string, topic: string, tail?: number }
   | { t: 'unsub', host: string, topic: string }
   | { t: 'open', url: string } // http(s) links open in the system browser

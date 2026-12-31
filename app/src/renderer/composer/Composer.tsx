@@ -102,7 +102,9 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
     if (root.current) refreshLabels(root.current, target)
   }, [machine?.threads, status, cwd])
   const running = thread?.state === 'running'
-  const disabled = !online || busy || !!uploads || !doc || info?.invalid ||
+  const machineID = machine?.connection.machine?.id
+  const wrongMachine = online && draft.data.imageMachine && draft.data.imageMachine !== machineID
+  const disabled = !online || !!wrongMachine || busy || !!uploads || !doc || info?.invalid ||
     (info?.empty && !images.length) || (!thread && !(instance && cwd))
 
   useEffect(() => {
@@ -135,12 +137,14 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   }
 
   async function attach(file: File) {
+    if (wrongMachine) return
+    if (!online || !machineID) return setError('请先连接目标机器')
     flush()
     try {
-      await draft.attach(bridge.upload(host, file).then(async ({ id }) => {
+      await draft.attach(bridge.upload(host, file, machineID).then(async ({ id }) => {
         await preview(file, id).catch(() => {})
         return { kind: 'image', name: file.name, id }
-      }), { host, cwd, instance, settings })
+      }), { host, cwd, instance, settings }, machineID)
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       setError(message.includes('matching extension')
@@ -231,7 +235,8 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   }, [prefill])
 
   return <div className="composer" data-thread={thread?.id}>
-    {(info?.invalid || error) && <div role="alert">{info?.invalid ? '技能或命令只能有一个，且必须放在消息开头' : error}</div>}
+    {wrongMachine ? <div role="alert">图片保存在原来的机器上，请重新连接或移除图片</div>
+      : (info?.invalid || error) && <div role="alert">{info?.invalid ? '技能或命令只能有一个，且必须放在消息开头' : error}</div>}
     <div className="composer-card">
       {(!!images.length || !!uploads) && <div className="composer-images">
         {images.map(image => <ImageChip key={image.id} image={image}>
@@ -247,7 +252,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
         if (e.target.files) editor.current?.addFiles(e.target.files)
         e.target.value = ''
       }} />
-      <button className="composer-attach" aria-label="添加附件" onClick={() => picker.current?.click()}><Paperclip /></button>
+      <button className="composer-attach" aria-label="添加附件" disabled={!!wrongMachine} onClick={() => picker.current?.click()}><Paperclip /></button>
     </div>
     <SettingsRow target={target} recent={recent} settings={settings} change={change} configure={configure}>
       {running &&

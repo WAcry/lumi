@@ -7,7 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { address } = require('../dist/main/transport')
 const { Client } = require('../dist/main/client')
 const { profileID } = require('../dist/main/preferences')
-const { daemon, fixture, settle, screenshots, holdReply } = require('./fixture.cjs')
+const { daemon, fixture, settle, screenshots, holdReply, pasteImage } = require('./fixture.cjs')
 
 const row = (page, id) => page.locator('.row[data-kind=thread][data-thread="' + id + '"]').last()
 const pane = (page, id) => page.locator('.pane[data-thread="' + id + '"]')
@@ -15,7 +15,7 @@ const order = page => page.locator('.pane').evaluateAll(cards => cards.map(card 
 const focused = page => page.locator('.pane[data-focused=true]').getAttribute('data-thread')
 const widths = page => page.locator('.pane').evaluateAll(cards => cards.map(card => card.getBoundingClientRect().width))
 
-async function connect(t, dir) {
+async function connect(t, dir, desktop = dir) {
   const ready = Promise.withResolvers()
   const client = new Client(() => {
     const socket = createConnection(address(dir))
@@ -23,20 +23,20 @@ async function connect(t, dir) {
   }, update => {
     if (update.state === 'online') ready.resolve()
     if (update.error) ready.reject(Error(update.error))
-  }, profileID(resolve(dir, 'profile')))
+  }, profileID(resolve(desktop, 'profile')))
   t.after(() => client.close())
   client.start()
   await ready.promise
   return client
 }
 
-async function saved(client, predicate) {
+async function saved(client, predicate, key = 'layout') {
   for (let i = 0; i < 60; i++) {
-    const layout = await client.command('prefs.get', { key: 'layout' })
-    if (layout && predicate(layout)) return layout
+    const value = await client.command('prefs.get', { key })
+    if (value && predicate(value)) return value
     await delay(50)
   }
-  assert.fail('layout was not saved')
+  assert.fail(key + ' was not saved')
 }
 
 async function history(cli, id, count) {
@@ -497,6 +497,76 @@ test('viewport resize while pinned, older record and layout survive an Electron 
   assert.deepEqual(errors, [])
 })
 
+async function remoteAlias(app, page, home) {
+  // Substitute only the SSH transport. Both protocols, indexes and status
+  // replies come from independent daemons with the same instance id.
+  await app.evaluate(({ app }, path) => {
+    const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/dist/main/main.js')
+    const transport = load('./transport')
+    const dial = transport.dial
+    transport.hosts = () => ['', 'remote']
+    transport.dial = (host, bin) => host ? () => {
+      const socket = load('node:net').createConnection(path)
+      return { input: socket, output: socket, close: () => socket.destroy() }
+    } : dial(host, bin)
+  }, address(home))
+  await page.reload()
+  await page.locator('.dot[data-state=online]').nth(1).waitFor()
+}
+
+test('a remote image stays on the original machine and removing it survives a restart', async t => {
+  let original, other
+  const f = await fixture(t, 0, '', async (_, env) => {
+    function server(name) {
+      const home = resolve(env.LUMI_HOME, name)
+      mkdirSync(home)
+      writeFileSync(resolve(home, 'config.json'), JSON.stringify({ default: 'fake' }))
+      return { home, ...daemon({ ...env, LUMI_HOME: home }) }
+    }
+    original = server('original')
+    other = server('replacement')
+  })
+  const { page, dir } = f
+  const local = await connect(t, dir)
+  await local.command('prefs.put', { key: 'composer.new', value: {
+    host: 'remote', instance: 'fake', cwd: original.home, settings: {}, parts: [],
+  } })
+  try {
+    await original.start()
+    const first = await connect(t, original.home, dir)
+    await remoteAlias(f.app, page, original.home)
+    const composer = page.locator('.pane[data-new] .composer')
+    await page.getByRole('button', { name: '新建线程' }).click()
+    await composer.getByText('remote', { exact: true }).waitFor()
+    await composer.locator('.cm-content').focus()
+    await pasteImage(page)
+    const draft = await saved(local, value => value.parts.length === 1, 'composer.new')
+    const held = await saved(first, value => value.parts.length === 1, 'composer.uploads')
+    assert.equal(draft.imageMachine, (await first.command('status', {})).machine.id)
+    assert.deepEqual(held.parts, [{ id: draft.parts[0].id, kind: 'image' }])
+    first.close()
+    await original.stop()
+    await other.start()
+    const replacement = await connect(t, other.home, dir)
+    await remoteAlias(f.app, page, other.home)
+    await page.getByRole('button', { name: '新建线程' }).click()
+    await composer.getByRole('alert').filter({ hasText: '图片保存在原来的机器' }).waitFor()
+    assert.ok(await composer.getByRole('button', { name: '发送' }).isDisabled())
+    await composer.getByRole('button', { name: '移除图片' }).click()
+    await saved(local, value => !value.parts.length, 'composer.new')
+    assert.equal(await replacement.command('prefs.get', { key: 'composer.uploads' }), null)
+    await f.app.close()
+    await original.start()
+    const resumed = await connect(t, original.home, dir)
+    const again = await f.launch()
+    await remoteAlias(f.app, again, original.home)
+    await saved(resumed, value => !value.parts.length, 'composer.uploads')
+    assert.deepEqual(f.errors, [])
+  } finally {
+    await Promise.all([original.stop(), other.stop()])
+  }
+})
+
 test('remote status, cross-host drag, merged search, offline startup and reconnect with a second private lumid', async t => {
   let remote
   const { app, page, seeded, dir, errors } = await fixture(t, 8, '', async (_, env) => {
@@ -513,19 +583,7 @@ test('remote status, cross-host drag, merged search, offline startup and reconne
   try {
     const other = await connect(t, home)
     const id = await other.command('thread.create', { harness: 'fake', cwd: home, task: '远程任务' })
-    // Substitute only the SSH transport. Both protocols, indexes and status
-    // replies come from independent daemons with the same instance id.
-    await app.evaluate(({ app }, path) => {
-      const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/dist/main/main.js')
-      const transport = load('./transport')
-      const dial = transport.dial
-      transport.hosts = () => ['', 'remote']
-      transport.dial = (host, bin) => host ? () => {
-        const socket = load('node:net').createConnection(path)
-        return { input: socket, output: socket, close: () => socket.destroy() }
-      } : dial(host, bin)
-    }, address(home))
-    await page.reload()
+    await remoteAlias(app, page, home)
     const local = seeded[0].id
     await row(page, local).click()
     await row(page, id).click({ modifiers: ['Control'] })

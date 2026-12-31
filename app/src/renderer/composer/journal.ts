@@ -1,8 +1,8 @@
-import type { PendingDraft } from './drafts'
+import type { PendingWrite } from './drafts'
 
 export interface DraftJournal {
-  restore(): PendingDraft[]
-  update(key: string, draft?: PendingDraft): void
+  restore(): PendingWrite[]
+  update(key: string, draft?: PendingWrite): void
   flush(): Promise<void>
 }
 
@@ -16,7 +16,7 @@ export async function openJournal(): Promise<DraftJournal> {
     open.onsuccess = () => resolve(open.result)
     open.onerror = () => reject(open.error)
   })
-  const entries = await new Promise<PendingDraft[]>((resolve, reject) => {
+  const entries = await new Promise<PendingWrite[]>((resolve, reject) => {
     const read = db.transaction('drafts').objectStore('drafts').getAll()
     read.onsuccess = () => resolve(read.result)
     read.onerror = () => reject(read.error)

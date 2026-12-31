@@ -207,7 +207,7 @@ test('blob uploads replay the same command and binary chunks after reconnect', a
   welcome()
   const data = new Uint8Array(1 << 20)
   data.set([0, 255, 1, 2], data.length - 4)
-  const upload = client.upload('image.png', data.buffer)
+  const upload = client.upload('image.png', data.buffer, 'm1')
   const frames = sent.slice(-3)
   const [cmd, first, last] = frames
   assert.equal(cmd.op, 'blob.put')
@@ -243,5 +243,16 @@ test('a logical draft write keeps its id across a two minute timeout, even after
   welcome('replacement')
   const count = sent.length
   await assert.rejects(save(), e => e instanceof Unconfirmed && /目标机器/.test(e.message))
+  assert.equal(sent.length, count)
+})
+
+test('a file selected before an alias change never uploads to the new machine', async t => {
+  const { client, sent, welcome, drop } = harness(t)
+  welcome('original')
+  drop()
+  t.mock.timers.tick(250)
+  welcome('replacement')
+  const count = sent.length
+  await assert.rejects(client.upload('old.png', new ArrayBuffer(8), 'original'), /目标机器已变化/)
   assert.equal(sent.length, count)
 })

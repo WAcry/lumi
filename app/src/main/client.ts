@@ -92,7 +92,10 @@ export class Client {
     if (this.online) this.transport!.output.write(control({ t: 'unsub', topic }))
   }
 
-  async upload(name: string, data: ArrayBuffer) {
+  async upload(name: string, data: ArrayBuffer, machine: string) {
+    // The selected host can reconnect to a different ledger while the
+    // renderer is still reading a file. Check before sending any bytes.
+    if (!machine || machine !== this.machine?.id) throw new Error('目标机器已变化，请重新选择图片')
     if (!(data instanceof ArrayBuffer) || !data.byteLength || data.byteLength > 20 << 20) {
       throw new Error('图片大小应在 1 字节到 20 MiB 之间')
     }
