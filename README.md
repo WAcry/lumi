@@ -18,11 +18,19 @@ For the command line, build with `go build ./cmd/lumid`. Run `lumid help` for th
 
 ## Start a conversation
 
-A new pane starts in the selected machine's home directory. Click the folder to browse or type a path and press Tab. In **设置 → 机器**, each agent instance has its own model list, model, reasoning effort, permission preset and naming preference. The composer shows the selected values. Use Ctrl+Shift+M, E or P to change the model, effort or permissions (⌘ on macOS).
+The first pane starts in the machine's home directory. Within a project, new conversations start in its working directory. Each project keeps its own unsent draft. Click the folder to browse or type a path and press Tab. In **设置 → 机器**, each agent instance has its own model list, model, reasoning effort, permission preset and naming preference. The composer shows the selected values. Use Ctrl+Shift+M, E or P to change the model, effort or permissions (⌘ on macOS).
 
 Type `@` for files and conversations, `$` for skills and MCP tools, or `/` at the start for skills. Plain slash text goes to the native client, which may interpret it. The context meter opens usage details and the **压缩上下文** action. Tool results show commands and file changes in place. Public thinking summaries appear only when supplied by the client.
 
 Long or multiline opening messages can trigger a separate title request using Luna or Haiku on the selected account. Choose **会话标题 → 使用首行** to skip that request.
+
+## Organize a busy workspace
+
+- Open **全部项目** to find a project by name, directory or machine. Lumi groups threads by machine and working directory. Pin frequently used projects and threads. An empty pinned project still opens a new conversation in its directory. Filter for active or unread conversations, or find drafts on this device.
+- Forks stay with their source. Create a **任务组** to bring related conversations across directories together. Drag a row into the group, or use **多选整理** to move several at once.
+- Shift-click a thread or click a conversation reference for a floating preview. Open **Agent 地图** to follow a fork, side chat or delegated task and see its latest activity. Previews preserve unread status.
+- Stow a pane at the bottom to free up a column. Shift-click its stow button to keep watching it in picture-in-picture. Click its title on the shelf to restore it.
+- Use **搞定** to archive one or more conversations in Lumi. Open **已搞定** to read them or restore them. The native sessions stay intact. The clock puts a thread aside until the chosen time or indefinitely.
 
 ## Working with threads
 
@@ -34,9 +42,11 @@ Long or multiline opening messages can trigger a separate title request using Lu
 - Delegated threads inherit the parent's permission preset at creation. The assigning agent can answer ordinary questions. Approvals remain with the user, who can also handle a descendant's request from the parent pane.
 - Agents deliver results explicitly and can use `thread_read` to page back through the branch and its inherited history. Knowing a thread ID on the same daemon is enough to read or message it.
 
-Explore the [three-column workspace](app/screenshots/strip-three-light.png) and the [relationship panel](app/screenshots/relations-light.png). The [screenshot gallery](app/README.md#截图) shows both themes.
+Press Ctrl+K to find threads, messages, commands and changed paths. Enter opens a match. Tab takes the query to a draft. Ctrl+F searches the current conversation, including history inherited at a fork.
 
-See the [collaboration design](docs/harness-design.md), [desktop design](docs/phase1.md) and [wire protocol](internal/proto/README.md).
+Explore the [project sidebar](app/screenshots/projects-light.png), [conversation map](app/screenshots/map-dark.png), [picture-in-picture](app/screenshots/progress-light.png), [three-column workspace](app/screenshots/strip-three-light.png) and the [relationship panel](app/screenshots/relations-light.png). The [screenshot gallery](app/README.md#截图) shows both themes.
+
+See the [collaboration design](docs/harness-design.md), [desktop design](docs/phase1.md), [workspace decisions](docs/research/session-organization.md) and [wire protocol](internal/proto/README.md).
 
 ## Tests
 

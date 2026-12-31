@@ -16,7 +16,8 @@ a frame. Show unknown status until reconnected.
 `config.get.home` names the separate Lumi data directory.
 After connecting and whenever the layout changes, a desktop client sends
 `{"t":"views","views":["thr_…","thr_…"]}`. This replaces the connection's
-set of open threads, including panes outside the viewport. There is no reply.
+set of open threads, including offscreen and stowed panes. A floating
+preview by itself does not add a view. There is no reply.
 An empty list or a disconnect releases that connection's views.
 
 ## Commands
@@ -28,7 +29,7 @@ For `thread.send`, pass `"steer":true` and the positive `turn` number from the
 running thread to insert input at its next tool boundary. Missing or stale
 turns queue input for a new turn. A retry keeps the original turn number.
 
-Retry mutations with the same id and arguments within 24 hours. Subscriptions, `thread.page`, `thread.around`, `search`, `caps.list`, `fs.directories`, `fs.search`,
+Retry mutations with the same id and arguments within 24 hours. Subscriptions, `thread.page`, `thread.around`, `thread.preview`, `search`, `caps.list`, `fs.directories`, `fs.search`,
 `request.read`, `draft.get`, `prefs.get`, `status` and `config.get` bypass the command cache.
 
 | op | args | result |
@@ -37,15 +38,18 @@ Retry mutations with the same id and arguments within 24 hours. Subscriptions, `
 | config.get | {} | public machine configuration and thread counts |
 | config.set | configuration patch below | updated public configuration |
 | thread.create | task or parts, optional harness (instance id), model, effort, permission, cwd, name | thread id |
-| thread.fork | thread, optional mode and seq (see below) | new thread id |
-| thread.promote | thread (a side chat) | true |
+| thread.fork | thread, optional mode, seq and expected for edit | new thread id |
+| thread.promote | thread (a side chat), optional expected | true |
 | thread.send | to, message or parts, optional steer with observed turn | message id |
 | thread.steer | thread, message (queued user message id), turn | true |
 | thread.compact | thread, turn | true |
 | thread.configure | thread, settings | true |
 | thread.rename | thread, name | true |
-| thread.pin | thread, pinned (boolean), order (integer) | true |
-| thread.archive | thread, archived (boolean) | true |
+| thread.pin | thread, pinned (boolean), order (integer), optional expected | true |
+| thread.preview | thread | {user?, assistant?, activity?} |
+| thread.archiveMany | items (1–512 distinct {thread, expected} entries), archived (boolean) | true |
+| thread.archive | thread, archived (boolean), optional expected and restoreReminder | true |
+| thread.snooze | thread, until (string), optional expected | true |
 | thread.page | thread, before, limit | first, seq, events |
 | thread.around | thread, one of message, request or seq, limit | first, seq, anchor, events |
 | search | query, optional thread, cursor, limit | hits, cursor? |
@@ -145,7 +149,9 @@ At most one skill is allowed. It must be the first part after
 blank text. The daemon resolves image ids to uploaded paths before committing.
 The rendered message and the stored parts array each have a 256 KiB limit.
 For user submissions, the `input` event carries the original parts with resolved
-paths, plain `text` and message ids in `markers`. Agent and Lumi inputs carry
+paths, plain `text` and message ids in `markers`. Use `sentAt` for the original
+user send time, including time spent in the queue. Fall back to `at` for
+events without it. Agent and Lumi inputs carry
 each message in `delivered`. Agent tools accept text only. `steer:true`
 requests steering during a running turn, including messages with images.
 Claude sends image bytes as base64 content blocks, paths as text, skills
@@ -253,7 +259,8 @@ same connection. Discard replies for superseded ids.
 
 Drafts belong to threads on their hosting daemon. Preferences belong to the
 handshake device on each daemon. Use a nonempty key such as `layout`.
-The desktop stores a new-thread draft in `composer.new` on the local daemon.
+The desktop stores a general new-thread draft in `composer.new` on the local
+daemon. Each project has a separate `composer.new:<project>` preference.
 Keep the destination's `welcome.machine.id` with its directory, settings and
 parts. An SSH alias can change between selection and transmission. Check the
 connected machine id before sending, including from quick-create shortcuts.
@@ -285,7 +292,8 @@ cannot recreate a consumed version. References are validated at send time.
 
 Unreferenced uploads expire after 24 hours. Saved drafts protect their current
 images. A new-thread draft targeting a remote machine mirrors just its image
-IDs there in the device preference `composer.uploads`. Persist pending updates
+IDs there in the corresponding device preference `composer.uploads` or
+`composer.uploads:<project>`. Persist pending updates
 including an empty list after removing the last image. Route retries by
 machine id even if the SSH alias changes. Images sent in a
 message remain available with that message, including for forks and edits.
@@ -326,6 +334,7 @@ remain in the inbox.
 Each summary includes `id`, optional `parent`, `name` (up to 100 characters),
 `harness`, `instance`, `cwd`, `state`, `status`, `turn`, `loaded`, optional `inbox`,
 `activity` (RFC 3339 timestamp of the latest durable activity, initially creation),
+optional `replyAt` (timestamp of the latest nonempty assistant message),
 `settings` (selected), `effective` (last reported), `model` (effective model
 with selected model as fallback), `pinned`, `order` and `archived`. For each
 unselected setting show the corresponding effective value.
@@ -333,8 +342,10 @@ unselected setting show the corresponding effective value.
 `loaded` reports whether lumid has a native session for the thread. It can
 be true before startup finishes. An idle thread with `loaded:false` still
 has its full history. Opening a pane for a saved idle thread resumes the
-native session without submitting input. A pane on any connection keeps
-the session loaded. A history subscription or sidebar pin alone does not.
+native session without submitting input. An archived thread stays cold
+while browsing. Restoring an archived thread in an open pane resumes its
+session. Any open pane keeps an already loaded session available. A history
+subscription or sidebar pin alone does not.
 
 After 120 eligible idle seconds by default, the scheduler publishes an
 `unloaded` thread event and updates the index. This event needs no display,
@@ -342,12 +353,47 @@ does not advance `activity` and leaves archived threads archived. Pending synchr
 requests, queued or active work, deliverable messages and background work defer the countdown. After four hours
 without session events, background work alone stops deferring it.
 
-`thread.archive` affects the selected subtree. New messages and durable
-events reveal the thread and its ancestors, except for idle unloads and passive restore notifications.
-At startup and hourly the daemon
-archives idle root threads with their descendants after `archiveAfterDays`
-in `config.json` (default 7, zero disables). Open panes, activity, pinned members, pending
-messages and requests keep the tree visible.
+`thread.preview` reads the latest exchange on this thread from durable events.
+It stops at the last user input or delegated task, 160 events, or after
+consuming 4 MiB of events. The optional fields `user`, `assistant`
+and `activity` have limits of 240, 420 and 120 characters. A file change can
+supply the activity's basename. The command does not read inherited history,
+open a native session, acknowledge a reminder or subscribe to updates.
+
+`thread.archiveMany` validates the entire batch against each thread's
+`triageVersion` and applies it atomically on this daemon. Each item requires
+`expected`. Bulk archive accepts independent idle threads and skips no item on
+error. Pinned, snoozed and busy threads are ineligible. Clients operating
+across machines or batches track successes independently and only offer
+undo for those successes.
+
+`thread.archive` changes just the selected thread in Lumi. It has no
+provider-side effect. `archivedAt` records the time of archiving separately
+from `activity`. Restoring the thread clears the archive date and restarts
+its automatic archive interval. Archiving clears an outstanding reminder.
+To undo an archive, also send the previous `snoozedUntil` as `restoreReminder`
+and the archived version as `expected`. This restores both fields together,
+even if the reminder has just come due. Ordinary restores omit this field.
+New messages and durable events reveal the thread and its ancestors, except
+for idle unloads and passive restore notifications. The desktop lists all
+archived sessions under “已搞定”.
+
+`thread.snooze` sets `snoozedUntil` to a future RFC 3339 timestamp or
+`forever`. Send an empty `until` to clear it. The desktop displays due
+items from the clock without starting a provider turn. Keep pending
+approvals visible. Pinning clears a reminder and restores the thread.
+
+For `thread.archive`, `thread.pin`, `thread.snooze`, `thread.promote` and
+`thread.fork` in `edit` mode, send the summary's
+`triageVersion` (absent means zero) as `expected`. A stale write fails
+with `thread triage changed`. A stale reminder acknowledgement is a no-op.
+Pin, archive, reminder and pending attention changes advance the version.
+
+At startup and hourly the daemon archives idle root threads with their
+descendants after `archiveAfterDays` in `config.json` (default 7, zero
+disables). Open panes, recent activity, pins, reminders, pending messages
+and requests keep the tree visible. So does any saved draft on an
+unarchived member. Explicit archive keeps the draft intact.
 
 ### Message search
 
@@ -355,7 +401,10 @@ messages and requests keep the tree visible.
 threads. Supply `thread` to search just that conversation. Each hit is
 `{thread, seq, message?, role, sender?, at, snippet}`. The sequence identifies
 the event in that thread. Roles are `user`, `assistant` (including interim
-messages and explicit sends) and `agent`. Inbound agent deliveries carry
+messages and explicit sends), `agent`, `command` and `file`. Completed tool
+events contribute the displayed command or changed paths. Output, patch
+bodies and other tool arguments are excluded. Render these snippets as
+literal text. Inbound agent deliveries carry
 `sender` and `message`. User input also carries `message` when available.
 A question and its answer are indexed at the decision event, with `sender`
 for a delegated answer. Secret fields are excluded.

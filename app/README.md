@@ -48,7 +48,7 @@ npm test
 | [src/renderer](src/renderer/) | React 外壳、index store、虚拟列表、窗格条带、对话和输入框 |
 | [scripts](scripts/) | 构建 lumid、启动 Vite 和 Electron |
 | [tests](tests/) | 协议、侧边栏单测，Go 账本夹具和 Playwright 测试 |
-| [screenshots](screenshots/) | Windows 下的页面截图，三栏示例为 1580 × 720，其余为 1200 × 720 CSS px |
+| [screenshots](screenshots/) | Windows 桌面截图，包含浅色、深色和多栏布局 |
 
 ## 连接与状态
 
@@ -58,24 +58,44 @@ npm test
 - 每个 topic 独立保留游标。每次订阅使用新的 `gen`，主进程丢弃与当前订阅不匹配的帧。分页结束才发布完整快照，index 的两个数组分别合并。增量按序号替换摘要及其待办。线程 delta 按 UTF-8 字节偏移接受连续片段、丢弃重复片段。收到 reset 或发现缺口就清空该 topic 并无游标重订。重连时从最后完整游标续订，未完成文本前缀由服务端重放。
 - preload 转交专用 MessagePort 和本机文件路径接口。主进程检查操作名是否在允许列表内、`args` 是否为对象且不为 `null`，字段由 lumid 校验。每台机器上线时，index store 通过 `status` 取得公开的实例信息和默认实例，随后接收 index 上的 `status` 更新。渲染进程开启沙箱和上下文隔离，没有 Node API。index store 每帧最多通知一次，React 用 `useSyncExternalStore` 订阅。折叠只重算行数组，行键区分机器、区域和线程，`scrollEndThreshold: 0`。
 
+## 整理会话
+
+- 点击左上角的“全部项目”，按名称、路径或机器找到一个项目。项目由机器和工作目录确定。可以给项目改显示名、固定到前面，或在项目菜单里直接新建会话。每个项目和“全部项目”各自保留新建草稿、附件和目的地。只看一个项目时，路径旁的“…”也可以管理项目。固定项目里的最后一个会话搞定后，点带加号的项目名就能在原目录重开。
+- 侧栏可以按项目或最近活动排列，也能只看进行中、未读或有草稿的会话。“有草稿”根据此桌面打开过的输入框筛选。清除筛选时保留当前项目。展开长项目可查看其余会话。折叠后仍能看见活动提示。切换项目时，“等你处理”和“稍后处理”仍然可用。
+- 把常用会话拖入置顶区，再拖动调整顺序。分叉跟随来源。想把不同目录的会话放在一起时，在底部新建任务组，把会话拖进去。也可用“多选整理”，按住 Shift 连选，再点“移到任务组”。解散任务组会保留所有会话。
+- 鼠标移到空闲会话上，点击“搞定”就会在 Lumi 中归档。多选时点已选数量可以检查跨项目选中的会话，确认后批量搞定。打开“已搞定”可以按标题、来源或目录搜索，直接阅读或恢复。操作只改变 Lumi 的列表，Codex、Claude Code 和工作区文件保持原样。
+- 自动归档默认检查七天内没有活动的会话。仍在打开、置顶、有待办、提醒或已保存草稿的会话会保护整组委派任务。手动搞定时草稿仍然保留。
+- 点击时钟选择“稍后处理”，可以改期、取消或无限期搁置。到期时提醒出现在“等你处理”，不会启动模型。需要批准的请求会立即出现。
+- Ctrl+Tab 和搜索框的最近列表会跳过已归档和暂缓的会话。输入关键词仍能找到它们。
+
+## 预览、地图和收纳
+
+- 想看进展时，按住 Shift 点击左栏的会话，或在列表用方向键选中后按空格。点击对话或输入框里的会话引用也能打开浮窗。浮窗只读最近已保存的提问、回复和操作，不唤醒模型，保留未读标记。应用内同时显示一个浮窗，可以拖动、切换大小、并排打开或按 Esc 关闭。
+- 从侧栏底部或“会话关系”进入 Agent 地图。拖动画布和缩放可以看清分支，输入名称、模型或 ID 跳到匹配位置。选中节点后可以在图上看近期消息。Shift 点击节点或按 Shift+Enter，可带着浮窗回到原来的对话。
+- 点击标题栏的收纳按钮，把窗格放到底部。按住 Shift 点击同一按钮，还会把它转成画中画。右键标题栏也能选“画中画”。点击底部的会话名还原，或拖回指定位置。关闭浮窗会保留已收纳的会话。底栏和左栏的铅笔表示有未发送的草稿。
+
 ## 窗格条带
 
 - 单击线程替换当前窗格，中键或 Ctrl/⌘+单击在右边插入。已打开的线程会直接获得焦点。用 Ctrl+Alt+←/→ 切换窗格，用 + 或 Ctrl/⌘+N 回到新建线程输入框。
-- 自动宽度随窗口变化，优先让三栏平分可视区。每栏最小宽度为 360 px，剩余区域更窄时单栏占满可用空间。拖动窗格分隔线只调整相邻两栏。侧栏和窗格分隔线都可用左右键调整宽度，按住 Shift 加大步长，双击或按 Enter 还原。横向滚动可用触控板或 Shift+滚轮。
+- 自动宽度随窗口变化，优先让三栏平分可视区。每栏最小宽度为 360 px，剩余区域更窄时单栏占满可用空间。新开一栏时，如果暂时收起侧栏就能放下两栏，Lumi 会自动让出空间。关回一栏时侧栏恢复，也可以随时手动展开。拖动窗格分隔线只调整相邻两栏。侧栏和窗格分隔线都可用左右键调整宽度，按住 Shift 加大步长，双击或按 Enter 还原。横向滚动可用触控板或 Shift+滚轮。放不下所有窗格时，顶部显示左右箭头和当前序号。点序号可直接跳到任一窗格。
 - 标题栏的“会话关系”可以打开子线程、原生子代理、分支、侧聊和旧版本，也可以从这里并排打开或拖动。置顶后在侧栏直接访问。重新编辑会归档旧版和草稿，工作目录里的文件保持原样。主线程运行期间可以打开侧聊，首问附带从最近分叉点到发送时的主要进展。选定历史回合发起侧聊时只带到该回合为止的对话。
 - 在父窗格可以处理后代的审批。长请求读取完整内容后才显示操作按钮，支持分段查看、跳到开头或末尾和复制全文。
 - 桌面端为每个配置目录生成独立的 `device-id`。更改电脑名后，原来的布局、草稿和远程图片引用仍归同一个配置目录。
-- 草稿与图片上传归属会话。卸载编辑器后上传仍可完成。从不同设备或两个 SSH 别名同时编辑同一份草稿，会分别保留各自的版本。未确认的内容暂存在本机 IndexedDB（`lumi-drafts`）。断线或重启后，可通过指向原机器的任一连接继续同步，确认保存后删除本机暂存。
+- 草稿与图片上传归属会话。卸载编辑器后上传仍可完成。同次启动期间，最近 12 个离开的输入框还会在内存里保留光标位置、选区和撤销历史。草稿内容发生变化或重启之后重新加载正文和附件。从不同设备同时编辑同一份草稿，会分别保留各自的版本。同一台机器的 SSH 别名共享会话入口。未确认的内容暂存在本机 IndexedDB（`lumi-drafts`）。断线或重启后，可通过指向原机器的任一连接继续同步，确认保存后删除本机暂存。
 - 新建线程的草稿和权限绑定到目标机器 ID。更换同一台机器的 SSH 别名后仍能使用原草稿。别名改指另一台机器时，命令栏把文字放进输入框。移除原机器的附件和引用、重新选择目标后，输入框保留正文，清空实例与目录选择，权限重置为“询问”。切换实例时保留已选权限，模型和推理强度使用新实例的默认值。
 - 把线程行、标题栏或线程芯片拖到窗格左右边缘或缝隙即可并排打开或移动。拖到卡片中央交换两个已打开的窗格或替换当前内容，拖到输入框插入同机引用，拖到置顶区置顶。已挂载编辑器时，系统文件可以放到整个窗格上，远程线程只接收本机图片。
-- 可见、聚焦、运行中和有待处理请求的窗格以及最近离开的 8 个窗格保持挂载。其余窗格离开视口 1.5 秒后卸载对话和输入框，退订线程。只要窗格还在布局内，原生会话就保持加载。所有设备都关闭该线程后才开始计算空闲释放时间，默认两分钟。重新打开时自动恢复已有会话并加载可用工具。布局、焦点、横向滚动和阅读锚点通过本机 lumid 的 `layout` 偏好按设备保存，防抖 500 ms。阅读旧页时按事件序号直接取页，用记录 ID 和像素偏移恢复位置。
+- 可见、聚焦、运行中和有待处理请求的窗格以及最近离开的 8 个窗格保持挂载。其余窗格离开视口 1.5 秒后卸载对话和输入框，退订线程。只要普通会话还在布局内，包括收纳到底部的窗格，原生会话就保持加载。所有设备都关闭该线程后才开始计算空闲释放时间，默认两分钟。重新打开时自动恢复已有会话并加载可用工具。已释放的归档会话在浏览时只读取历史，取消归档或继续交谈时再恢复。布局、焦点、横向滚动和阅读锚点通过本机 lumid 的 `layout` 偏好按设备保存，防抖 500 ms。阅读旧页时按事件序号直接取页，用记录 ID 和像素偏移恢复位置。
 
 ## 命令栏与快捷键
 
-- 用 Ctrl+K 或侧栏搜索按钮查找线程、请求、命令和消息。用上下键选中，Enter 执行，Esc 还原焦点。Ctrl+Enter 在右边打开线程。输入文字后首行可沿用新建线程的目的地和模型等设置直接创建，Tab 或目的地不完整时交给新建线程输入框继续编辑。等你处理的请求跳到原卡片，用 Tab 和 Enter 操作。
+- 用 Ctrl+K 或侧栏搜索按钮查找会话、请求、操作和消息。用上下键选中，Enter 打开，Ctrl+Enter 在右边打开。结果多时点“查看全部”浏览完整列表。Esc 返回上一层或退出。没有匹配项时回车会留在搜索框。
+- 按 Tab 或点“新建草稿”把文字带到输入框。已有草稿会保留。点“新建并发送”会沿用底栏显示的机器、实例、目录及新建会话的模型和权限设置。
+- 标题在本地即时匹配。停止输入 150 毫秒后查历史。输入路径和 `@` 文件名时，等 100 毫秒再查磁盘。中文输入法组词期间不发出查询，按 Tab 或 Enter 确认目录时可等候当前查询完成。
 - 输入一个汉字、日文假名或韩文字符即可搜索消息，其他文字至少需要两个字符。多个词用空格分开，支持英文前缀。“消息”汇总所有在线机器的结果，包括已归档线程，按时间从新到旧排列。离线或搜索失败的机器单独提示。向下滚动或用方向键接近末尾时自动翻页。
+- “消息与活动”还会查找执行过的命令和变更的文件路径，打开结果会展开对应操作并标出命中位置。命令输出和差异正文只在对话里显示。只有建立活动索引后记录的工具操作支持这种查找。
 - 命令栏把消息片段中的 Markdown 转为单行纯文本，再高亮搜索词。首处命中前最多显示 6 个字符，链接和图片只显示标签或替代文字。
 - 点击或按 Enter 跳到原消息，Ctrl+点击或 Ctrl+Enter 在右边打开。长线程用 `thread.around` 直接取消息 ID 或事件序号附近的一页。目标行居中，底色在约 2 秒内淡出，搜索词保留高亮约 6 秒。Ctrl+F 或命令“在当前线程中搜索”会查找本线程和分叉时继承的历史，跳转后仍留在原窗格。
+- 悬停用户消息可以看发送时间、复制或重新编辑。插入当前回合的消息上方有“引导”标记。移到回答下方左侧可复制、分叉或开侧聊。悬停时间可看精确时间和回合用时。
 - 对话历史显示已保存的审批决定、拒绝理由及每道问题的回答。没有记录具体决定时显示“已处理”。
 - Ctrl+Tab 按最近使用顺序切换，Shift+Tab 反向，松开 Ctrl 提交。本机按设备在 `recent` 偏好中最多保存 50 条记录，Ctrl+Tab 最多轮换最近访问的 8 个线程。Ctrl+1…8 聚焦指定窗格，Ctrl+9 聚焦最后一个，Ctrl+W 关闭，Ctrl+B 切换侧栏，Ctrl+. 按摘要回合号打断。Ctrl+\\ 进入分屏选择，确认前不改变布局。
 - macOS 上除 Ctrl+Tab 和 Ctrl+Shift+Tab 外，其他快捷键用 ⌘ 替代 Ctrl。输入法组合期间禁用应用快捷键。
@@ -85,6 +105,27 @@ npm test
 ## 外观和阅读位置测试
 
 在 `app` 目录构建后执行 `node --test tests/appearance.test.cjs`。测试在私有桌面配置中运行，不需要登录模型。它覆盖字体枚举与手动回退、重启保存、不同缩放档位、长回复换行、文件差异行号和复制、滚出视口后再返回，以及两栏变成一栏时的焦点。高分屏用例通过 Electron 启动参数模拟 175% 显示缩放，在应用放大到 150% 时验证向上滚动一个物理像素即可离开末尾。
+
+## 大量会话的验收
+
+在 `app/` 执行 `npm test` 会运行以下场景。桌面集成测试使用独立的本机账本。
+
+| 场景 | 验证内容 |
+| --- | --- |
+| [2,000 个会话](tests/electron.test.cjs) | 三种密度逐帧滚到末尾，检查视口中线、长任务和挂载行数 |
+| [分布在多个目录的 2,400 个会话](tests/library.test.cjs) | 虚拟项目选择器用键盘从列表头跳到末尾，再筛选到一个目录 |
+| [20,000 个会话中的 16,000 个已搞定会话](tests/reminders.test.cjs) | 检查挂载数量，按来源名称定位子线程，确认查看后仍处于已搞定状态 |
+| [20,000 条事件的对话](tests/electron.test.cjs) | 首次打开从尾部开始加载，向前翻页和跳到搜索结果时校验阅读位置 |
+| [四路并发输出](tests/strip.test.cjs) | 四个固定宽度的窗格同时更新，逐帧检查是否仍跟随底部 |
+| [极深和极宽的关系图](tests/map-layout.test.cjs) | 在内存中构造一条 12,000 层的修订链和 1,200 个原生代理，检查布局范围和节点重叠 |
+
+[预览与收纳测试](tests/stow.test.cjs)还检查 640 × 400 的窗口在 175% 缩放下能否点击浮窗按钮和使用输入框。预览不会建立完整对话订阅。收纳后重启客户端会还原底部入口、草稿和阅读位置。
+
+2026-12-31 在 Windows 11、Electron 45.8.2 上运行 239 项测试均通过。以下是这次本机运行的测量值，包含逐帧等待时间。
+
+- 2,000 个会话从列表顶部滚到底部，三种密度各采样 180 次。视口中线未出现空白，最多挂载 59 行，没有达到 50 ms 的长任务。
+- 打开 16,000 个已搞定会话的归档页，等待两次动画帧回调共 39 ms，当时挂载 17 行。
+- 打开包含 20,000 条事件的会话，首屏从第 19,501 条开始加载。点击到最新回复可见后再等一帧，共 111.1 ms。连续三次向前补页均保持原阅读位置。
 
 ## 外壳与侧边栏初版验证（历史记录）
 
@@ -111,6 +152,18 @@ npm test
 | 场景 | 浅色 | 深色 |
 | --- | --- | --- |
 | 命令栏 | [commands-light.png](screenshots/commands-light.png) | [commands-dark.png](screenshots/commands-dark.png) |
+| 项目和分叉 | [projects-light.png](screenshots/projects-light.png) | [projects-dark.png](screenshots/projects-dark.png) |
+| 切换项目 | [project-switcher-light.png](screenshots/project-switcher-light.png) | [project-switcher-dark.png](screenshots/project-switcher-dark.png) |
+| 跨项目任务组 | [task-groups-light.png](screenshots/task-groups-light.png) | [task-groups-dark.png](screenshots/task-groups-dark.png) |
+| Agent 地图 | [map-light.png](screenshots/map-light.png) | [map-dark.png](screenshots/map-dark.png) |
+| 收纳窗格 | [stow-light.png](screenshots/stow-light.png) | [stow-dark.png](screenshots/stow-dark.png) |
+| 画中画 | [progress-light.png](screenshots/progress-light.png) | [progress-dark.png](screenshots/progress-dark.png) |
+| 左栏快捷操作 | [sidebar-actions-light.png](screenshots/sidebar-actions-light.png) | [sidebar-actions-dark.png](screenshots/sidebar-actions-dark.png) |
+| 稍后处理 | [sidebar-snooze-light.png](screenshots/sidebar-snooze-light.png) | [sidebar-snooze-dark.png](screenshots/sidebar-snooze-dark.png) |
+| 已搞定 | [archive-light.png](screenshots/archive-light.png) | [archive-dark.png](screenshots/archive-dark.png) |
+| 找回同名子线程 | [archive-restored-light.png](screenshots/archive-restored-light.png) | [archive-restored-dark.png](screenshots/archive-restored-dark.png) |
+| 用户消息 | [user-actions-light.png](screenshots/user-actions-light.png) | [user-actions-dark.png](screenshots/user-actions-dark.png) |
+| 回答操作 | [turn-actions-light.png](screenshots/turn-actions-light.png) | [turn-actions-dark.png](screenshots/turn-actions-dark.png) |
 | 消息搜索 | [search-light.png](screenshots/search-light.png) | [search-dark.png](screenshots/search-dark.png) |
 | 新建线程 | [commands-new-light.png](screenshots/commands-new-light.png) | [commands-new-dark.png](screenshots/commands-new-dark.png) |
 | 最近线程 | [recent-light.png](screenshots/recent-light.png) | [recent-dark.png](screenshots/recent-dark.png) |
