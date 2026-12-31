@@ -97,7 +97,7 @@ export function DirectoryPicker({ target: { store, host, machine, cwd }, recent,
     if (e.nativeEvent.isComposing) return
     if (e.altKey && e.key === 'ArrowUp') {
       e.preventDefault()
-      if (data?.parent) navigate(inside(data.parent, data.separator))
+      if (up && data) navigate(inside(up, data.separator))
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault()
       const n = entries.length
@@ -116,7 +116,7 @@ export function DirectoryPicker({ target: { store, host, machine, cwd }, recent,
     <div className="directory-bar">
       <button aria-label="主目录" title="主目录" onClick={() => navigate('~' + (data?.separator ?? '/'))}><House /></button>
       <button aria-label="上一级" title="上一级 · Alt ↑" disabled={!up} onClick={() => navigate(inside(up!, data!.separator))}><ArrowUp /></button>
-      <input aria-label="工作目录" role="combobox" aria-expanded aria-autocomplete="list" aria-controls={id}
+      <input ref={input} aria-label="工作目录" role="combobox" aria-expanded aria-autocomplete="list" aria-controls={id}
         aria-activedescendant={selected >= 0 ? id + '-' + selected : undefined}
         autoFocus autoComplete="off" spellCheck={false} placeholder="输入路径或文件夹名" value={path}
         onFocus={e => e.target.select()} onKeyDown={key} onChange={e => {

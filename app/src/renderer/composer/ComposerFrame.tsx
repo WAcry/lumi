@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { Box, Check, ChevronDown, Cpu, Folder, FolderOpen, Gauge, History, House, Monitor, Shield } from 'lucide-react'
 import { harnessName, instanceName } from '../../shared/sidebar'
 import type { Settings } from '../../shared/messages'
@@ -56,8 +57,8 @@ export function ComposerFrame({ editor, target, wrongMachine, recent, settings, 
     function request(e: Event) {
       if (!ref.current?.closest('.pane[data-focused=true]') || wrongMachine) return
       const field = (e as CustomEvent<Field>).detail
-      setKeyboard(true)
-      setOpen(field)
+      // This is a custom event outside React's discrete key handling.
+      flushSync(() => { setKeyboard(true); setOpen(field) })
     }
     window.addEventListener('lumi-setting', request)
     return () => window.removeEventListener('lumi-setting', request)
@@ -66,7 +67,7 @@ export function ComposerFrame({ editor, target, wrongMachine, recent, settings, 
   useEffect(() => {
     setPreview(undefined)
     if (!open) return
-    function outside(e: PointerEvent) {
+    function outside(e: PointerEvent | FocusEvent) {
       const hit = (e.target as Element).closest('.composer-pill, .settings-popup')
       if (!hit || !ref.current?.contains(hit)) setOpen(undefined)
     }
@@ -79,9 +80,11 @@ export function ComposerFrame({ editor, target, wrongMachine, recent, settings, 
       }
     }
     window.addEventListener('pointerdown', outside)
+    window.addEventListener('focusin', outside)
     window.addEventListener('keydown', key)
     return () => {
       window.removeEventListener('pointerdown', outside)
+      window.removeEventListener('focusin', outside)
       window.removeEventListener('keydown', key)
     }
   }, [open])
@@ -98,14 +101,17 @@ export function ComposerFrame({ editor, target, wrongMachine, recent, settings, 
     return cleanup.dispose
   }, [open, !!thread, wrongMachine])
 
-  useEffect(() => {
+  // Move focus before the next keystroke, even if the catalog is still
+  // loading. Enter in a picker must never submit the draft underneath.
+  useLayoutEffect(() => {
     if (open && open !== 'cwd' && keyboard) {
-      const popup = ref.current?.querySelector('.settings-popup')
+      const popup = ref.current?.querySelector<HTMLElement>('.settings-popup')
       const button = popup?.querySelector<HTMLButtonElement>('button[aria-pressed=true]:enabled') || popup?.querySelector<HTMLButtonElement>('button:enabled')
-      button?.focus({ preventScroll: true })
+      const focus = button ?? popup
+      focus?.focus({ preventScroll: true })
       button?.scrollIntoView({ block: 'nearest' })
     }
-  }, [open, caps, keyboard])
+  }, [open, caps, keyboard, failed])
 
   const config = instances.find(i => i.id === instance)
   const effective = thread ? thread.effective : config?.defaults
@@ -235,7 +241,7 @@ export function ComposerFrame({ editor, target, wrongMachine, recent, settings, 
         <Folder size={14} /><bdi>{folderName(dir)}</bdi>
       </button>)}
     </div>}
-    {open && (!wrongMachine || open === 'host') && <div popover="manual" className="composer-pop settings-popup" data-field={open}
+    {open && (!wrongMachine || open === 'host') && <div popover="manual" className="composer-pop settings-popup" data-field={open} tabIndex={-1}
       onKeyDown={e => {
         if (e.nativeEvent.isComposing || open === 'cwd') return
         const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')]

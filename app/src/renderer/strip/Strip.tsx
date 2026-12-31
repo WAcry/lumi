@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ArrowLeftRight, Columns2, Replace, X } from 'lucide-react'
 import { color, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -48,6 +48,10 @@ function measure(gap: HTMLElement): Pair {
 export function Strip({ store, machines, state, target, newColor, onNewColor, onDestination, prefill }: Props) {
   const { layout, setLayout, scroll, scrolled, anchors, remember } = state
   const { panes, focused } = layout
+  const [created, setCreated] = useState<string>()
+  useEffect(() => {
+    if (created && key(panes[focused]) !== created) setCreated(undefined)
+  }, [created, panes, focused])
   const { strip, indicator, mounted } = useViewport(layout, scroll)
   const { hint, handlers } = useDrop(strip, store, setLayout)
   const start = useRef<{ x: number, pair: Pair }>(undefined)
@@ -82,16 +86,19 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
               </div>
               {live && <Composer store={store} host="" autoFocus={active} onColor={onNewColor}
                 onDestination={onDestination} prefill={prefill}
-                onCreated={(host, thread) => setLayout(current => {
-                  const slot = current.panes.findIndex(p => p.thread === null)
-                  const next = replace(current, slot, { host, thread })
-                  return { ...next, focused: current.focused }
-                })} />}
+                onCreated={(host, thread) => {
+                  setCreated(key({ host, thread }))
+                  setLayout(current => {
+                    const slot = current.panes.findIndex(p => p.thread === null)
+                    const next = replace(current, slot, { host, thread })
+                    return { ...next, focused: current.focused }
+                  })
+                }} />}
             </> : !thread ? <div className="pane-header">
               <strong>等待线程信息…</strong>
               <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>
             </div> : live ? <Pane host={pane.host} threadId={pane.thread} store={store} close={dismiss}
-              autoFocus={active && !!thread.forkMode && thread.turn === 0}
+              autoFocus={active && (created === id || !!thread.forkMode && thread.turn === 0)}
               target={target && key(target) === id ? target : undefined}
               anchor={anchors.get(id)} remember={value => remember(id, value)} />
               : <Header thread={thread} index={index} store={store} close={dismiss} />}

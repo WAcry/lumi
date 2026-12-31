@@ -140,9 +140,11 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
         const result = await (catalog ??= list(t, kinds, server))
         if (current !== active) return
         const { rows, partial } = capabilities(t, q, result, server)
-        show(invocation ? rows.filter(row => row.kind !== 'skill') : rows,
-          server && partial ? !t.thread?.loaded ? '会话加载后才能列出工具'
-            : attempt < 3 ? '正在连接 MCP 服务器…' : '工具暂未就绪，请稍后重试' : '')
+        const matches = invocation ? rows.filter(row => row.kind !== 'skill') : rows
+        const missingTools = partial && trigger === '$' && !matches.some(row => row.kind === 'tool')
+        const loading = !t.thread?.loaded ? '会话加载后才能列出工具'
+          : attempt < 3 ? '正在连接 MCP 服务器…' : '工具暂未就绪，请稍后重试'
+        show(matches, missingTools ? loading : '')
         if (partial && trigger === '$' && t.thread?.loaded && attempt < 3) {
           retry = window.setTimeout(() => {
             catalog = undefined
@@ -202,6 +204,6 @@ export function Choices({ menu }: { menu: Menu }) {
         <span>{name}</span><small>{detail}</small>{kind === 'server' && <ChevronRight size={14} />}
       </div>
     })}
-    {!rows.length && <div className="composer-hint">{hint || '没有匹配项'}</div>}
+    {(hint || !rows.length) && <div className="composer-hint">{hint || '没有匹配项 · 按 Esc 保留原文'}</div>}
   </div>
 }
