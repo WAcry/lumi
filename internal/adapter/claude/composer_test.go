@@ -253,6 +253,18 @@ func TestSummaryPatchAndLastRequest(t *testing.T) {
 	if u.ContextTokens != 142 || u.ContextWindow != 1200 || u.Last.Input != 100 || u.Last.Cached != 90 || *u.Last.CacheWrite != 3 || u.Last.Reasoning != nil {
 		t.Fatal(u)
 	}
+	feed(`{"type":"assistant","uuid":"b","message":{"id":"m2","model":"other","usage":{"input_tokens":15,"output_tokens":5}}}`)
+	feed(`{"type":"result","subtype":"success"}`)
+	<-s.events // turn.started
+	<-s.events // turn.completed
+	u = (<-s.events).Usage
+	if u.ContextTokens != 20 || u.ContextWindow != 0 || u.Last.Input != 15 || u.Last.CacheWrite != nil {
+		t.Fatal(u)
+	}
+	var zero tokens
+	if err := json.Unmarshal([]byte(`{"cache_creation_input_tokens":0}`), &zero); err != nil || zero.breakdown().CacheWrite == nil {
+		t.Fatalf("explicit cache write: %+v, %v", zero, err)
+	}
 }
 
 func TestVersionedModelsAndConfiguredEffort(t *testing.T) {

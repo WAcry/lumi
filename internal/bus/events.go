@@ -152,6 +152,9 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			switch e.Kind {
 			case core.EvReady, core.EvState, core.EvSettings, core.EvUsage:
 				return
+			case core.EvNotice:
+				c.appendEvent(id, e)
+				return
 			}
 		}
 		c.record(id, e)

@@ -325,17 +325,23 @@ func (b *Bus) apply(fn func(*change)) {
 }
 
 func (c *change) record(id ID, e core.Event) {
+	at := c.appendEvent(id, e)
+	if e.Kind != core.EvUnloaded && !e.InstanceWide {
+		c.touch(id, at)
+	}
+}
+
+// appendEvent writes history without counting the event as user activity.
+func (c *change) appendEvent(id ID, e core.Event) time.Time {
 	if e.At.IsZero() {
 		e.At = c.now
-	}
-	if e.Kind != core.EvUnloaded && !e.InstanceWide {
-		c.touch(id, e.At)
 	}
 	r := ledger.Record{Topic: "thread/" + string(id), Data: ledger.JSON(e)}
 	if e.Kind == core.EvInput || e.Kind == core.EvCompacting {
 		r.Markers = e.Markers
 	}
 	c.events = append(c.events, r)
+	return e.At
 }
 
 func (c *change) touch(id ID, at time.Time) {

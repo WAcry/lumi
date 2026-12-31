@@ -62,16 +62,22 @@ type packet struct {
 }
 
 type tokens struct {
-	Input   int64 `json:"input_tokens"`
-	Created int64 `json:"cache_creation_input_tokens"`
-	Cached  int64 `json:"cache_read_input_tokens"`
-	Output  int64 `json:"output_tokens"`
+	Input   int64  `json:"input_tokens"`
+	Created *int64 `json:"cache_creation_input_tokens"`
+	Cached  int64  `json:"cache_read_input_tokens"`
+	Output  int64  `json:"output_tokens"`
 }
 
-func (u tokens) total() int64 { return u.Input + u.Created + u.Cached + u.Output }
+func (u tokens) total() int64 {
+	total := u.Input + u.Cached + u.Output
+	if u.Created != nil {
+		total += *u.Created
+	}
+	return total
+}
 
 func (u tokens) breakdown() *core.Tokens {
-	return &core.Tokens{Input: u.Input + u.Created + u.Cached, Cached: u.Cached, CacheWrite: &u.Created, Output: u.Output}
+	return &core.Tokens{Input: u.total() - u.Output, Cached: u.Cached, CacheWrite: u.Created, Output: u.Output}
 }
 
 type block struct {
@@ -279,9 +285,7 @@ func (s *session) handle(m packet) {
 		if s.lastUsage.total() > 0 {
 			s.usage.ContextTokens = s.lastUsage.total()
 			s.usage.Last = s.lastUsage.breakdown()
-			if window := m.ModelUsage[s.model].ContextWindow; window != 0 {
-				s.usage.ContextWindow = window
-			}
+			s.usage.ContextWindow = m.ModelUsage[s.model].ContextWindow
 			u := s.usage
 			s.emit(core.Event{Kind: core.EvUsage, TurnID: s.turn, Usage: &u})
 		}

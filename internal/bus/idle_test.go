@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -270,7 +271,15 @@ func TestViewsKeepIdleSessionsAndReopenWithoutATurn(t *testing.T) {
 		}
 		second.Emit(core.Event{Kind: core.EvState, State: core.StateIdle})
 		second.Emit(core.Event{Kind: core.EvUsage})
+		second.Emit(core.Event{Kind: core.EvNotice, Text: "startup warning"})
 		th := r.after(3*idleDelay, id, true)
+		records, err := r.db.After("thread/"+string(id), 0, 100)
+		check(t, err)
+		var last core.Event
+		check(t, json.Unmarshal(records[len(records)-1].Data, &last))
+		if last.Kind != core.EvNotice || last.Text != "startup warning" {
+			r.Fatalf("lost warning on restore: %+v", last)
+		}
 		if th.State != ledger.Idle || !th.Archived || th.Activity != activity || th.Turn != 1 {
 			r.Fatal(th)
 		}
