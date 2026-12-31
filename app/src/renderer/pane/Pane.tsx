@@ -14,7 +14,7 @@ import { Tools } from './Tools'
 import { PendingRequest, RequestCard } from './RequestCard'
 import { Relations, openThread } from './Relations'
 import { ChildApprovals } from './ChildApprovals'
-import { highlightMessage } from './search'
+import { highlightMessage, revealMatch } from './search'
 import { Composer } from '../composer/Composer'
 import { ChipContent, ImageChip, type Part } from '../composer/parts'
 import './pane.css'
@@ -117,7 +117,7 @@ function Chip({ part, ctx }: { part: Part, ctx: Context }) {
   return <span className="chip" data-kind={part.kind} title={'path' in part && part.kind !== 'skill' ? part.path : undefined}>{content}</span>
 }
 
-const RecordView = memo(function RecordView({ row, partial, ctx, reveal }: { row: Row, partial?: string, ctx: Context, reveal: boolean }) {
+const RecordView = memo(function RecordView({ row, partial, ctx, reveal }: { row: Row, partial?: string, ctx: Context, reveal?: string[] }) {
   const { thread, index, store } = ctx
   const segment = ctx.locate(row.seq)
   const inherited = segment.thread !== thread.id
@@ -272,6 +272,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
       align: position.offset === undefined ? 'center' : 'start',
       onSettled(reached) {
         if (last.current !== position || box.current !== el) return
+        if (reached && position.terms) revealMatch(el)
         el.ariaBusy = 'false'
         if (!historical && el.scrollHeight - el.clientHeight - el.scrollTop < 1) setReading(false)
         // A single user scroll can cancel the command before this callback
@@ -406,7 +407,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
           const row = rows[item.index]
           return <div className="record" key={item.key} data-id={row.id} data-record={row.kind}
             data-index={item.index} ref={v.measureElement} style={{ transform: 'translateY(' + item.start + 'px)' }}>
-            <RecordView row={row} ctx={ctx} reveal={!!position.terms && position.id === row.id}
+            <RecordView row={row} ctx={ctx} reveal={position.id === row.id ? position.terms : undefined}
               partial={'streaming' in row && row.streaming !== undefined
               ? streams.get(row.streaming) : undefined} />
           </div>

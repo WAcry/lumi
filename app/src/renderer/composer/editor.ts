@@ -69,6 +69,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
   const selection = () => view.state.selection.main
   const insert = (parts: Inline[], { from, to }: { from: number, to: number } = selection()) =>
     replace(view, target, from, to, parts)
+  const insertText = (text: string) => insert([{ kind: 'text', text: text.replace(/\r\n?/g, '\n') }])
   view.contentDOM.addEventListener('blur', menu.close, capture)
   parent.addEventListener('compositionstart', () => {
     composing = true
@@ -84,6 +85,14 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
     })
   }, capture)
   parent.addEventListener('beforeinput', e => {
+    // A multi-line insert (e.g. dictation) is one edit. Left to Chromium it
+    // generates a separate DOM change and editor transaction per line.
+    if (e.inputType === 'insertText' && e.cancelable && !e.isComposing && !blocked() && e.data && /[\r\n]/.test(e.data)) {
+      e.preventDefault()
+      e.stopPropagation()
+      insertText(e.data)
+      return
+    }
     // Chromium can emit a non-composing paragraph edit during IME confirmation.
     if (blocked() && (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak')) {
       e.preventDefault()
@@ -134,7 +143,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
       else if (clipboard && clipboard.machine === target().machine && data.getData(clipboardMime) === clipboard.token) {
         insert(clipboard.parts)
       } else if (data.types.includes('text/plain')) {
-        insert([{ kind: 'text', text: data.getData('text/plain').replaceAll('\r\n', '\n').replaceAll('\r', '\n') }])
+        insertText(data.getData('text/plain'))
       } else return
     } else {
       if (from === to) return

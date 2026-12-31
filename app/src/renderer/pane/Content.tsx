@@ -21,24 +21,26 @@ export function CopyButton({ text, label }: { text: string, label: string }) {
 
 // Measure what actually wrapped. A table or list can be tall even when the
 // same number of characters would make a short paragraph in a wider pane.
-export function Fold({ children, reveal, live, limit = 340 }: {
-  children: ReactNode, reveal?: boolean, live?: boolean, limit?: number
+export function Fold({ children, preview, reveal, live, limit = 340 }: {
+  children: ReactNode, preview?: ReactNode, reveal?: string[], live?: boolean, limit?: number
 }) {
   const content = useRef<HTMLDivElement>(null)
-  const [long, setLong] = useState(false)
+  const [tall, setTall] = useState(false)
+  const lazy = preview !== undefined
+  const long = lazy || tall
   const [open, setOpen] = useState(!!reveal)
   useLayoutEffect(() => {
-    if (live) return
+    if (live || lazy) return
     const element = content.current!
-    const observer = new ResizeObserver(([entry]) => setLong(entry.contentRect.height > limit + 64))
+    const observer = new ResizeObserver(([entry]) => setTall(entry.contentRect.height > limit + 64))
     observer.observe(element)
     return () => observer.disconnect()
-  }, [limit, live])
+  }, [limit, live, lazy])
   useLayoutEffect(() => { if (reveal) setOpen(true) }, [reveal])
   return <div className="fold">
     <div className="fold-body" data-folded={long && !open} style={long && !open ? { maxHeight: limit } : undefined}
       onFocusCapture={() => { if (long) setOpen(true) }}>
-      <div ref={content}>{children}</div>
+      <div ref={content}>{lazy && !open ? preview : children}</div>
     </div>
     {long && <button className="expand-text" aria-expanded={open} onClick={() => {
       if (open) content.current?.scrollIntoView({ block: 'start', inline: 'nearest' })

@@ -14,6 +14,22 @@ interface Blocks {
   last?: Token[]
 }
 
+// A transcript row can contain thousands of paragraphs. Render adjacent
+// completed paragraphs together, keeping tables, code, etc. independent.
+function paragraphs(groups: Token[][]) {
+  const batch = 32
+  if (groups.length < batch) return groups
+  const blocks: Token[][] = []
+  for (let i = 0; i < groups.length;) {
+    const start = i++
+    if (groups[start][0].type === 'paragraph_open') {
+      while (i < groups.length && i - start < batch && groups[i][0].type === 'paragraph_open') i++
+    }
+    blocks.push(i === start + 1 ? groups[start] : groups.slice(start, i).flat())
+  }
+  return blocks
+}
+
 // Token maps give top-level boundaries without guessing whether a blank
 // line belongs to a list, a table, or a fenced code block.
 function parse(source: string, previous?: Blocks): Blocks {
@@ -29,7 +45,7 @@ function parse(source: string, previous?: Blocks): Blocks {
   let offset = start
   const lines = last?.[0].map?.[0] ?? 0
   for (let i = 0; i < lines; i++) offset = source.indexOf('\n', offset) + 1
-  return { source, offset, done: [...(reuse?.done ?? []), ...groups], last }
+  return { source, offset, done: [...(reuse?.done ?? []), ...paragraphs(groups)], last }
 }
 
 function Code({ code, lang, writing }: { code: string, lang: string, writing: boolean }) {
@@ -52,9 +68,10 @@ function Code({ code, lang, writing }: { code: string, lang: string, writing: bo
   </div>
 }
 
-const Block = memo(function Block({ tokens, writing }: { tokens: Token[], writing: boolean }) {
+const Block = memo(function Block({ tokens, writing, partial }: { tokens: Token[], writing: boolean, partial: boolean }) {
   const token = tokens[0]
   if (token.type === 'fence' || token.type === 'code_block') {
+    if (partial) return <pre className="code-block"><code>{token.content}</code></pre>
     const lang = token.info.trim().split(/\s+/)[0].toLowerCase()
     if (!writing && (lang === 'diff' || lang === 'patch')) return <Diff code={token.content} />
     return <Code code={token.content} lang={lang} writing={writing} />
@@ -62,8 +79,8 @@ const Block = memo(function Block({ tokens, writing }: { tokens: Token[], writin
   return <div className="md-block" dangerouslySetInnerHTML={{ __html: md.renderer.render(tokens, md.options) }} />
 })
 
-const Markdown = memo(function Markdown({ text, writing, bridge }: {
-  text: string, writing: boolean, bridge: Bridge
+const Markdown = memo(function Markdown({ text, writing, bridge, preview }: {
+  text: string, writing: boolean, bridge: Bridge, preview?: boolean
 }) {
   const previous = useRef<Blocks>(undefined)
   const blocks = useMemo(() => parse(text, previous.current), [text])
@@ -77,16 +94,33 @@ const Markdown = memo(function Markdown({ text, writing, bridge }: {
   }
   return <div className="markdown" data-writing={writing} onClick={follow} onAuxClick={follow}>
     {[...blocks.done, ...(blocks.last ? [blocks.last] : [])].map((tokens, i) =>
-      <Block key={i} tokens={tokens} writing={writing && tokens === blocks.last} />)}
+      <Block key={i} tokens={tokens} writing={writing && tokens === blocks.last} partial={!!preview && tokens === blocks.last} />)}
   </div>
 })
 
-interface Props { text: string, writing: boolean, bridge: Bridge, reveal?: boolean, truncated?: boolean }
+interface Props { text: string, writing: boolean, bridge: Bridge, reveal?: string[], truncated?: boolean }
+
+// Keep the common case height-based. A very large reply shouldn't need a
+// full Markdown parse, code highlighting and DOM layout just to fold it.
+function excerpt(text: string) {
+  let end = Math.min(text.length, 8192)
+  for (let i = 0, lines = 0; i < end; i++) {
+    if (text[i] === '\n' && ++lines === 96) {
+      end = i
+      break
+    }
+  }
+  if (end === text.length) return
+  if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--
+  return text.slice(0, end)
+}
 
 export function Answer({ text, writing, bridge, reveal, truncated }: Props) {
+  const brief = writing ? undefined : excerpt(text)
   const content = <Markdown text={text} writing={writing} bridge={bridge} />
+  const preview = brief !== undefined ? <Markdown text={brief} writing={false} bridge={bridge} preview /> : undefined
   return <div className="assistant-record">
-    {writing || longText(text) ? <Fold live={writing} reveal={reveal}>{content}</Fold> : content}
+    {writing || longText(text) ? <Fold live={writing} reveal={reveal} preview={preview}>{content}</Fold> : content}
     {truncated && <small>内容过长，已截短</small>}
     {!writing && !!text && <CopyButton text={text} label="复制回复" />}
   </div>

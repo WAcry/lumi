@@ -113,6 +113,7 @@
 
 .markdown { display: grid; gap: var(--group-space); grid-template-columns: minmax(0, 1fr); }
 .md-block { overflow-x: auto; }
+.md-block > p { margin-block: var(--group-space) 0; }
 .md-block > :first-child { margin-top: 0; }
 .md-block > :last-child { margin-bottom: 0; }
 .md-block :is(h1, h2, h3, h4) { font-weight: 600; line-height: 1.4; }

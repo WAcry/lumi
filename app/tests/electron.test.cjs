@@ -786,3 +786,44 @@ test('small file changes lay out vertically and do not imply unread activity', a
   assert.equal(await pane.locator('.latest').count(), 0)
   assert.deepEqual(errors, [])
 })
+
+test('multi-line input is one edit and search reveals matches in a long folded reply', async t => {
+  const { page, errors } = await fixture(t)
+  const mod = process.platform === 'darwin' ? 'Meta+' : 'Control+'
+  const editor = page.locator('.cm-content')
+  await editor.focus()
+  const text = Array.from({ length: 640 }, (_, i) => '订单 **' + i + '** 已送达，' +
+    '核查跨境和本地订单的折扣条件。'.repeat(i % 5 + 1) + (i === 620 ? '已经确认' : '')
+  ).join('\n\n') + '\n\n最后一条记录'
+  await page.keyboard.insertText(text)
+  await page.keyboard.press(mod + 'z')
+  await editor.locator('.cm-placeholder').waitFor()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+z' : 'Control+y')
+  await editor.locator('.cm-placeholder').waitFor({ state: 'detached' })
+  await page.keyboard.press('Enter')
+  const reply = page.locator('.assistant-record')
+  const toggle = reply.locator('.expand-text')
+  await toggle.waitFor()
+  assert.ok(await reply.locator('p').count() < 100)
+  await toggle.click()
+  assert.ok((await reply.textContent()).includes('最后一条记录'))
+  for (const term of ['最后一条记录', '已经确认']) {
+    await toggle.click()
+    assert.ok(!(await reply.textContent()).includes(term))
+    await page.locator('.tile').evaluate(el => { el.style.maxWidth = '360px' })
+    await page.keyboard.press(mod + 'f')
+    await page.getByRole('combobox').fill(term)
+    await page.locator('.command-messages [role=option]').first().click()
+    await page.waitForFunction(term => CSS.highlights.get('lumi-search')?.values().next().value?.toString() === term &&
+      document.querySelector('.transcript').ariaBusy !== 'true', term)
+    await settle(page)
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+    assert.ok(await reply.evaluate(el => {
+      const [range] = CSS.highlights.get('lumi-search')
+      const bounds = el.closest('.transcript').getBoundingClientRect()
+      const hit = range.getBoundingClientRect()
+      return hit.top >= bounds.top && hit.bottom <= bounds.bottom
+    }))
+  }
+  assert.deepEqual(errors, [])
+})

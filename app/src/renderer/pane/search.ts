@@ -40,3 +40,23 @@ export function highlightMessage(row: HTMLElement, terms: string[]) {
   }
   return clear
 }
+
+// The virtualizer centers the message, which can be many screens tall.
+// Only correct the search once it settles so a user scroll can cancel it.
+export function revealMatch(view: HTMLElement) {
+  const highlight = CSS.highlights.get('lumi-search')
+  const first = highlight?.values().next().value
+  if (!(first instanceof Range) || !view.contains(first.startContainer)) return
+  const hit = first.getBoundingClientRect()
+  const bounds = view.getBoundingClientRect()
+  if (hit.height && (hit.top < bounds.top || hit.bottom > bounds.bottom)) {
+    view.scrollTop += hit.top - bounds.top - (bounds.height - hit.height) / 2
+  }
+  const block = first.startContainer.parentElement?.closest<HTMLElement>('.md-block, .code-block pre')
+  if (block && block.scrollWidth > block.clientWidth) {
+    const box = block.getBoundingClientRect()
+    if (hit.left < box.left || hit.right > box.right) {
+      block.scrollLeft += hit.left - box.left - Math.max(0, (box.width - hit.width) / 2)
+    }
+  }
+}
