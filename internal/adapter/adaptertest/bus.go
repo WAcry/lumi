@@ -6,6 +6,7 @@ package adaptertest
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -111,6 +112,15 @@ func (h *Thread) Restart(a core.Adapter) {
 	h.Bus, err = bus.Open(db, bus.Config{IdleUnload: h.idle, Instances: map[string]core.Instance{"test": {Harness: a.Harness()}}, Default: "test", Open: func(ctx context.Context, t bus.Thread) (core.Session, func(), error) {
 		spec := h.spec
 		spec.Thread, spec.NativeID, spec.Settings = t.ID, t.NativeID, t.Settings
+		if t.Fork != nil {
+			spec.StateDir = filepath.Join(spec.StateDir, string(t.ID))
+			if err := os.MkdirAll(spec.StateDir, 0700); err != nil {
+				return nil, nil, err
+			}
+			if t.Fork.Native.Session != "" {
+				spec.Fork = &t.Fork.Native
+			}
+		}
 		s, err := a.Open(ctx, spec)
 		return s, nil, err
 	}})

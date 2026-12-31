@@ -121,6 +121,7 @@ func TestReadNestedForksAcrossPages(t *testing.T) {
 		}
 		r.send(User, fork, "branch request")
 		branch := r.ready(fork)
+		branch.Emit(core.Event{Kind: core.EvNotice, Text: "client startup warning"})
 		ack(branch, r.input(branch))
 		done(branch, "branch-C")
 		leaf, err := r.Fork(fork, 0, "branch", "")
@@ -134,7 +135,7 @@ func TestReadNestedForksAcrossPages(t *testing.T) {
 		done(tip, "leaf-E")
 		r.restart()
 		got := r.page(Read{Thread: leaf})
-		if strings.Count(got, "inherited from") != 2 || !strings.Contains(got, "source-A") || !strings.Contains(got, "branch-C") ||
+		if strings.Count(got, "inherited from") != 2 || !strings.Contains(got, "source-A") || !strings.Contains(got, "client startup warning") || !strings.Contains(got, "branch-C") ||
 			!strings.Contains(got, "leaf-E") || strings.Index(got, "source-A") > strings.Index(got, "branch-C") ||
 			strings.Index(got, "branch-C") > strings.Index(got, "leaf-E") || strings.Contains(got, "source-B") || strings.Contains(got, "branch-D") ||
 			strings.Contains(got, "after ") || cursor(got) != "" {

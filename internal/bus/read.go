@@ -203,7 +203,9 @@ func (b *Bus) readTurns(src ledger.Segment, limit int, turns *[]readTurn) (bool,
 			}
 			// Claude can acknowledge an input immediately before starting
 			// its turn. The read may even fall between those two events.
-			beforeStart := e.Kind == core.EvInput && startID != "" && e.TurnID == startID
+			// Keep startup notices with the turn they precede. In a
+			// nested fork each source can have its own client startup.
+			beforeStart := e.Kind == core.EvNotice || (e.Kind == core.EvInput && startID != "" && e.TurnID == startID)
 			if started && !beforeStart || hasInput && e.Kind == core.EvTurnCompleted {
 				finish()
 			}
