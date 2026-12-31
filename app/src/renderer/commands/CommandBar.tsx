@@ -15,7 +15,7 @@ import { reminderLabel, snoozed } from '../../shared/reminders'
 import { useReminderClock } from '../useReminderClock'
 import { MessageList, WindowedOptions } from './MessageList'
 import { ArchiveResults } from './ArchiveResults'
-import { usePreviewLimit, visibleSelection } from './listbox'
+import { usePreviewLimit, useResultSelection } from './listbox'
 import './commands.css'
 
 type Mode = 'all' | 'split' | 'recent' | 'thread' | 'archive'
@@ -65,11 +65,6 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const [group, setGroup] = useState<Group>()
   const [query, setQuery] = useState('')
   const [preedit, setPreedit] = useState(false)
-  const [cursor, setCursor] = useState<number>()
-  const arrowTarget = useRef<number>(undefined)
-  const [waiting, setWaiting] = useState<{ query: string, right: boolean }>()
-  const dialog = useRef<HTMLDialogElement>(null)
-  const input = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
   const moveFocus = useRef<'read' | 'edit'>(undefined)
   function focusPane(intent: 'read' | 'edit' = 'edit') { moveFocus.current = intent }
@@ -97,17 +92,15 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       initial = reverse ? list.length - 1 : current ? 1 % list.length : 0
     }
     setQuery('')
-    arrowTarget.current = undefined
     setPreedit(false)
-    setWaiting(undefined)
     setGroup(undefined)
-    setCursor(initial)
+    selection.reset(initial)
     setPanel({ mode })
   }
   function dismiss() {
     dialog.current?.close()
     setPanel(undefined)
-    setWaiting(undefined)
+    selection.cancel()
   }
   function go(i: number) {
     setLayout(current => focus(current, i))
@@ -237,29 +230,19 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     }
   }
   function changeGroup(next?: Group) {
-    arrowTarget.current = undefined
-    setWaiting(undefined)
-    setCursor(undefined)
+    selection.reset()
     setGroup(next)
     input.current?.focus()
   }
   const count = expanded?.length ?? rows.length + messages.hits.length
   const first = q && rows[0]?.deliberate ? messages.hits.length ? rows.length : -1 : 0
-  const active = Math.min(cursor ?? first, count - 1)
-  // Preserve every press while another page is in flight. The highlight
-  // stops at the last available hit until the requested row arrives.
-  const paging = !expanded && messages.hits.length > 0 && (messages.pending || !!messages.more)
-  const catchingUp = paging && cursor !== undefined && cursor >= count
-  function move(i: number, arrow = false) {
-    arrowTarget.current = arrow ? i : undefined
-    setWaiting(undefined)
-    setCursor(i)
-  }
-  function scrollManually() {
-    arrowTarget.current = undefined
-    setWaiting(undefined)
-  }
-  function execute(right = false, i = active) {
+  const selection = useResultSelection({
+    count, first, pending: messages.pending,
+    more: !expanded && messages.hits.length > 0 && (messages.pending || !!messages.more),
+    choose: execute,
+  })
+  const { dialog, input, active } = selection
+  function execute(i: number, right: boolean) {
     if (expanded) {
       if (!expanded[i]) return
       dismiss()
@@ -278,34 +261,12 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       return
     }
     const row = rows[i]
-    if (!row) {
-      if (messages.pending) setWaiting({ query, right })
-      return
-    }
+    if (!row) return
     if (row.expand) return changeGroup(row.expand)
     dismiss()
     if (row.entry) openThread(row.entry, split || right)
     else row.run?.(split || right)
   }
-  function confirm(right: boolean) {
-    if (catchingUp) return setWaiting({ query, right })
-    // Arrow navigation has an explicit target even in the frame before
-    // the virtualizer mounts that row. Wheel and pointer input revoke it.
-    if (active >= 0 && active !== arrowTarget.current && dialog.current) {
-      const visible = visibleSelection(dialog.current, active)
-      if (visible !== active) {
-        if (visible !== undefined) move(visible)
-        return
-      }
-    }
-    execute(right)
-  }
-  const resume = useEffectEvent((right: boolean) => execute(right))
-  useEffect(() => {
-    if (!waiting || waiting.query !== query || messages.pending || catchingUp) return
-    setWaiting(undefined)
-    if (document.activeElement === input.current) resume(waiting.right)
-  }, [waiting, query, messages.pending, catchingUp])
   useLayoutEffect(() => {
     if (!panel) return
     dialog.current!.showModal()
@@ -327,12 +288,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       else if (e.target instanceof HTMLButtonElement) return
       else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || mode === 'recent' && cycle) {
         stop()
-        setWaiting(undefined)
-        const step = e.key === 'ArrowUp' || cycle && e.shiftKey ? -1 : 1
-        if (catchingUp) move(cursor + step, true)
-        else if (paging && step > 0 && active === count - 1) move(count, true)
-        else if (count) move(active < 0 ? (step > 0 ? 0 : count - 1) : (active + step + count) % count, true)
-      } else if (e.key === 'Enter') { stop(); if (!e.repeat) confirm(primary) }
+        selection.step(e.key === 'ArrowUp' || cycle && e.shiftKey ? -1 : 1)
+      } else if (e.key === 'Enter') { stop(); if (!e.repeat) selection.confirm(primary) }
       else if (e.key === 'Tab' && !e.shiftKey && !cycle && canCreate) { stop(); draft() }
       return
     }
@@ -353,13 +310,14 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (!e.repeat || e.altKey) action.run()
   })
   const release = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key === 'Control' && dialog.current?.open && mode === 'recent' && !composing.current && !e.isComposing) execute()
+    if (e.key === 'Control' && dialog.current?.open && mode === 'recent' && !composing.current && !e.isComposing) execute(active, false)
   })
   const search = useEffectEvent((e: Event) => show((e as CustomEvent).detail === 'archive' ? 'archive' : 'all'))
   const blur = useEffectEvent(() => {
+    // Losing window focus can suspend an IME mid-phrase. Only a commit
+    // or a new, non-composing edit may make that text searchable.
     composing.current = false
-    setPreedit(false)
-    setWaiting(undefined)
+    selection.cancel()
     if (mode === 'recent') dismiss()
   })
   useEffect(() => {
@@ -380,8 +338,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       : entry.thread.archived ? '已归档' : snoozed(entry.thread, now) ? '稍后 · ' + reminderLabel(entry.thread.snoozedUntil!, now)
       : status(entry.thread, now).text || '空闲')
     return <div role="option" className={expand && 'command-more'} aria-selected={active === i} id={'command-' + i}
-      data-thread={summary?.id} onPointerMove={e => { if (e.movementX || e.movementY) move(i) }}
-      onMouseDown={e => e.preventDefault()} onClick={e => execute(mac ? e.metaKey : e.ctrlKey, i)}>
+      data-thread={summary?.id} onPointerMove={e => { if (e.movementX || e.movementY) selection.reset(i) }}
+      onMouseDown={e => e.preventDefault()} onClick={e => execute(i, mac ? e.metaKey : e.ctrlKey)}>
       {expand ? <ChevronRight size={14} /> : Icon ? <Icon /> : <span className="dot" style={{ background: color(summary, entry?.index.status) }} />}
       <span className="command-name">{name}</span>
       {entry?.title && <span className="command-request">{entry.title}</span>}
@@ -402,17 +360,21 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
         {scoped && t && q && <span className="command-scope" title={t.name || t.id}>{t.name || t.id}</span>}
         <input ref={input} role="combobox" aria-label={label} placeholder={archive ? '搜索标题、来源或目录…' : label} autoComplete="off"
           aria-expanded="true" aria-controls="commands" aria-activedescendant={active >= 0 ? 'command-' + active : undefined}
-          onCompositionStart={() => { setPreedit(true); setWaiting(undefined) }}
+          onCompositionStart={() => { setPreedit(true); selection.cancel() }}
           onCompositionEnd={() => setPreedit(false)}
-          onBlur={() => { setWaiting(undefined); setPreedit(false) }}
-          value={query} onChange={e => { setQuery(e.target.value); changeGroup() }} />
+          onBlur={selection.cancel}
+          value={query} onChange={e => {
+            setPreedit((e.nativeEvent as InputEvent).isComposing ?? composing.current)
+            setQuery(e.target.value)
+            changeGroup()
+          }} />
       </div>}
       {archived ? <ArchiveResults entries={archived} machines={machines} store={store} now={now} query={q}
-        mac={mac} active={active} move={move} scroll={scrollManually} open={(entry, right) => {
+        mac={mac} active={active} move={selection.reset} scroll={selection.cancel} open={(entry, right) => {
           dismiss()
           openThread(entry, right)
         }} /> : <div className="command-results" id="commands" role="listbox" aria-label={label}
-        onWheel={scrollManually} onPointerDown={scrollManually}>
+        onWheel={selection.cancel} onPointerDown={selection.cancel}>
         {expanded && <WindowedOptions count={expanded.length} cursor={active}>
           {i => option({ name: expanded[i].name, entry: expanded[i] }, i)}
         </WindowedOptions>}
@@ -424,7 +386,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
         {q && mode !== 'recent' && !expanded && <>
           <div className="command-group">{messages.hits.some(h => h.role === 'command' || h.role === 'file') ? '消息与活动' : '消息'}</div>
           {messages.hits.length > 0 && <MessageList messages={messages} machines={machines} query={query}
-            offset={rows.length} active={active} move={move} open={(i, e) => execute(mac ? e.metaKey : e.ctrlKey, i)} />}
+            offset={rows.length} active={active} move={selection.reset} open={(i, e) => execute(i, mac ? e.metaKey : e.ctrlKey)} />}
           {messages.notices.map((notice, i) => <div key={i} className="command-notice">{notice}</div>)}
         </>}
       </div>}
