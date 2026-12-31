@@ -263,6 +263,59 @@ test('scoped search resolves the source and exact message without fetching beyon
   h.stop()
 })
 
+function messages(first, end) {
+  const events = Array.from({ length: end - first }, (_, i) => ({ kind: 'message', text: String(first + i) }))
+  return { first, seq: end - 1, events }
+}
+
+test('an inherited search result arriving after a forward scroll reuses the joined tail', async t => {
+  const pending = Promise.withResolvers()
+  const h = harness(t, async (host, op, { thread, before, limit }) => {
+    assert.equal(op, 'thread.page')
+    assert.equal(thread, 'root')
+    if (before === 740) await pending.promise
+    return messages(before - limit, before)
+  }, undefined, new Map([['worker', { forkedFrom: 'root', forkSeq: 800 }]]))
+  h.snapshot(1, { kind: 'message', text: '801' })
+  await h.store.navigate({ source: 'root', seq: 501 })
+  assert.equal(h.flush().first, 401)
+  const jump = h.store.navigate({ source: 'root', seq: 640 })
+  await h.store.newer()
+  const before = h.flush()
+  assert.ok(!before.historical)
+  h.receive({ t: 'ev', seq: 2, ev: { kind: 'message', text: '802' } })
+  pending.resolve()
+  await jump
+  const { first, rows, position, historical } = h.flush()
+  assert.equal(first, 401)
+  assert.equal(rows.length, 402)
+  assert.ok(rows.every((row, i) => row.seq === 401 + i))
+  assert.equal(position.id, '640')
+  assert.ok(!historical)
+  h.stop()
+})
+
+test('a late restored window keeps already loaded messages and the reading offset', async t => {
+  const pending = Promise.withResolvers()
+  const h = harness(t, async (host, op, { before, limit }) => {
+    if (before === 750) await pending.promise
+    return messages(before - limit, before)
+  }, { seq: 650, id: '650', offset: 17 })
+  h.snapshot(801, { kind: 'message', text: '801' })
+  h.flush()
+  await h.store.older()
+  assert.equal(h.flush().first, 601)
+  pending.resolve()
+  await settle()
+  const { first, rows, position, historical } = h.flush()
+  assert.ok(!historical)
+  assert.equal(first, 550)
+  assert.equal(rows.length, 252)
+  assert.ok(rows.every((row, i) => row.seq === 550 + i))
+  assert.deepEqual(position, { id: '650', offset: 17 })
+  h.stop()
+})
+
 test('an inherited reading anchor restores without following the source and joins a live fork across boundaries', async t => {
   const h = harness(t, forkPage, { id: '2', offset: 11, seq: 2 }, ancestry)
   h.snapshot(4, { kind: 'message', text: 'worker4' })

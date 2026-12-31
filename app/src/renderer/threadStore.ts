@@ -389,6 +389,21 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     return { ...window, anchor: seq }
   }
 
+  // A scroll can extend the live tail while a seek is in flight. Keep
+  // its rows (including streaming items) and add only the missing prefix.
+  function withWindow(page: Page) {
+    if (!page.first || live.first && page.first >= live.first) return live
+    const next = new History(boundaries)
+    if (!live.first || page.seq + 1 < live.first) {
+      next.page(page)
+      return next
+    }
+    next.page({ ...page, events: page.events.slice(0, live.first - page.first) })
+    next.join(live)
+    live = next
+    return live
+  }
+
   // Seek by sequence even for records with non-numeric ids. Keep a separate
   // window if the reader is far behind the subscribed tail.
   async function restore(saved: Anchor) {
@@ -398,12 +413,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
       if (saved.seq < live.first) {
         const window = await windowAt(saved.seq, token)
         if (token !== generation) return
-        next = new History(boundaries)
-        next.page(window)
-        if (next.seq + 1 === live.first) {
-          next.join(live)
-          live = next
-        }
+        next = withWindow(window)
       }
       const row = next.rows.find(row => row.id === saved.id) ?? next.rows.find(row => row.seq === saved.seq)
       if (row) show(next, { id: row.id, offset: saved.offset })
@@ -502,14 +512,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           : beginning && offset ? await page(offset + 1)
           : shift(await bridge.command<Page>(host, 'thread.around', { thread, ...address, limit }), offset)
         if (token !== generation) return
-        const next = new History(boundaries)
-        if (around.seq + 1 < live.first) next.page(around)
-        else {
-          // Preserve streamed items interleaved with the subscribed tail.
-          next.page({ ...around, events: around.events.slice(0, live.first - around.first) })
-          next.join(live)
-          live = next
-        }
+        const next = withWindow(around)
         return show(next, { id: find(next, around.anchor)?.id, request, terms })
       }
       const next = { id: target?.id, request, terms }
