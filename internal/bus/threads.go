@@ -203,7 +203,10 @@ func (b *Bus) Rename(id ID, name, cmd string) error {
 	})
 }
 
-var errTriageChanged = errors.New("thread triage changed")
+var (
+	errTriageChanged = errors.New("thread triage changed")
+	errNotIdle       = errors.New("thread not idle")
+)
 
 func (b *Bus) editTriage(id ID, expected *uint64, cmd string, edit func(*Thread) error) error {
 	return b.editThread(id, cmd, func(t *Thread) error {
@@ -287,6 +290,52 @@ func (b *Bus) Archive(id ID, a Archive, cmd string) error {
 		if a.Archived {
 			t.SnoozedUntil = ""
 		}
+		return nil
+	})
+}
+
+type ArchiveItem struct {
+	Thread   ID      `json:"thread"`
+	Expected *uint64 `json:"expected"`
+}
+
+// ArchiveMany checks the selection under the same lock as the commit.
+// A new delivery can make an unchanged triage version unsafe to hide.
+func (b *Bus) ArchiveMany(items []ArchiveItem, archived bool, cmd string) error {
+	if len(items) == 0 || len(items) > 512 {
+		return errors.New("select 1 to 512 threads")
+	}
+	selected := make(map[ID]bool, len(items))
+	for _, item := range items {
+		if item.Expected == nil || selected[item.Thread] {
+			return errTriageChanged
+		}
+		selected[item.Thread] = true
+	}
+	return b.update(func(c *change) error {
+		var work map[ID]threadWork
+		if archived {
+			work = pendingWork(c.Pending, selected)
+		}
+		for _, item := range items {
+			t, ok := c.lookup(item.Thread)
+			if !ok || *item.Expected != t.TriageVersion || t.Archived == archived {
+				return errTriageChanged
+			}
+			if t.Parent != "" || t.SideOf != "" || t.NativeAgent {
+				return errNotIdle
+			}
+			if archived && (t.State != ledger.Idle || t.Pinned || t.SnoozedUntil != "" ||
+				t.Paused || t.Problem != "" || !canRevise(t, work[t.ID])) {
+				return errNotIdle
+			}
+			t.Archived = archived
+			c.put(t)
+			if !archived && b.views[t.ID] > 0 {
+				b.warmView(c, t)
+			}
+		}
+		c.cmd, c.result = cmd, true
 		return nil
 	})
 }

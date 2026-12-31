@@ -397,6 +397,18 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 			return result(nil, err)
 		}
 		return committed(b.SendUser(a, m.ID))
+	case "thread.archiveMany":
+		var a struct {
+			Items    []bus.ArchiveItem `json:"items"`
+			Archived *bool             `json:"archived"`
+		}
+		if err := json.Unmarshal(m.Args, &a); err != nil {
+			return result(nil, err)
+		}
+		if a.Archived == nil {
+			return result(nil, errors.New("archived required"))
+		}
+		return committed(true, b.ArchiveMany(a.Items, *a.Archived, m.ID))
 	case "blob.put":
 		return committed(p.storeBlob(m))
 	}
