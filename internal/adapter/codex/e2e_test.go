@@ -1146,3 +1146,32 @@ func TestCLIPublicSummary(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestCLITitle(t *testing.T) {
+	var calls atomic.Int32
+	spec, mcp := responsesServer(t, func(_ int, body string) object {
+		calls.Add(1)
+		var req struct {
+			Model     string
+			Tools     []struct{ Name, Type string }
+			Reasoning struct{ Effort string }
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil || req.Model != titleModel || req.Reasoning.Effort != "low" ||
+			len(req.Tools) > 0 || !strings.Contains(body, "TITLE_MARKER") || strings.Contains(body, "UNRELATED_DOC") || strings.Contains(body, `"additional_tools"`) {
+			t.Errorf("unexpected Codex title request: %s %v %s %v", req.Model, req.Tools, req.Reasoning.Effort, err)
+		}
+		return object{"type": "message", "role": "assistant", "id": "title", "content": []object{{"type": "output_text", "text": "Lumi test"}}}
+	})
+	if err := os.WriteFile(filepath.Join(spec.Cwd, "AGENTS.md"), []byte("UNRELATED_DOC"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	title, err := New().(core.Titler).Title(t.Context(), spec, "TITLE_MARKER")
+	if err != nil || title != "Lumi test" || calls.Load() != 1 || mcp.Load() != 0 {
+		t.Fatal(err, title, calls.Load(), mcp.Load())
+	}
+	spec.Instance.DisabledModels = []string{titleModel}
+	title, err = New().(core.Titler).Title(t.Context(), spec, "TITLE_MARKER")
+	if err != nil || title != "" || calls.Load() != 1 {
+		t.Fatal(err, title, calls.Load())
+	}
+}

@@ -68,6 +68,24 @@ func openThread(ctx context.Context, home string, registry map[core.Harness]core
 	return s, remove, err
 }
 
+func titleGenerator(registry map[core.Harness]core.Adapter) func(context.Context, core.Instance, string, string) string {
+	return func(ctx context.Context, inst core.Instance, cwd, text string) string {
+		generator, ok := registry[inst.Harness].(core.Titler)
+		if !ok {
+			return ""
+		}
+		env, err := childEnv(inst)
+		if err != nil {
+			return ""
+		}
+		title, err := generator.Title(ctx, core.SessionSpec{Instance: inst, Cwd: cwd, Env: env}, text)
+		if err != nil {
+			return ""
+		}
+		return title
+	}
+}
+
 func Serve(ctx context.Context, home string) (err error) {
 	logs := filepath.Join(home, "logs")
 	if err := os.MkdirAll(logs, 0700); err != nil {
@@ -124,7 +142,7 @@ func Serve(ctx context.Context, home string) (err error) {
 	server.Bus, err = bus.Open(db, bus.Config{
 		Instances: instances, Default: cfg.Default, Budget: cfg.Budget,
 		ArchiveAfterDays: cfg.ArchiveAfterDays, IdleUnload: time.Duration(cfg.IdleUnloadSeconds) * time.Second,
-		Open: open, Publish: server.Publish, Delta: server.Delta, Clear: server.Clear,
+		Open: open, Title: titleGenerator(registry), Publish: server.Publish, Delta: server.Delta, Clear: server.Clear,
 	})
 	if err != nil {
 		return err

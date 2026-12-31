@@ -32,6 +32,7 @@ type Config struct {
 	ArchiveAfterDays int
 	IdleUnload       time.Duration // zero disables automatic unloading
 	// Open builds the session environment and mounts the per-thread MCP endpoint.
+	Title   func(context.Context, core.Instance, string, string) string
 	Open    func(context.Context, Thread) (core.Session, func(), error)
 	Publish func(ledger.Record)
 	Delta   func(ID, core.Event)
@@ -45,6 +46,7 @@ type Bus struct {
 	ctx       context.Context
 	cancel    context.CancelCauseFunc
 	workers   sync.WaitGroup
+	titles    chan struct{}
 	state     ledger.State
 	live      map[ID]*live
 	views     map[ID]int           // open desktop panes across all connections
@@ -74,7 +76,7 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 		cfg.Budget = 30
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
-	b := &Bus{db: db, cfg: cfg, ctx: ctx, cancel: cancel, state: s, live: make(map[ID]*live), views: make(map[ID]int), finishing: make(map[ID]chan struct{})}
+	b := &Bus{db: db, cfg: cfg, titles: make(chan struct{}, 2), ctx: ctx, cancel: cancel, state: s, live: make(map[ID]*live), views: make(map[ID]int), finishing: make(map[ID]chan struct{})}
 	err = b.update(func(c *change) error {
 		for id, t := range c.Threads {
 			clearSession(&t)
@@ -418,7 +420,7 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 			return fmt.Errorf("model %q is disabled for %s", t.Model, t.Instance)
 		}
 		if t.Name == "" {
-			t.Name, t.AutoName = messageTitle(m, t.Harness.DisplayName()), true
+			b.nameThread(c, &t, m)
 		}
 		t.Name = shorten(t.Name, 100)
 		c.put(t)
@@ -482,7 +484,7 @@ func (b *Bus) send(from ID, a UserSend, cmd string) (core.MessageID, error) {
 				return errors.New("user input cannot set reply fields")
 			}
 			if t.Name == "" {
-				t.Name, t.AutoName = messageTitle(m, t.Harness.DisplayName()), true
+				b.nameThread(c, &t, m)
 			}
 			if t.CatchUp {
 				m.SideContext, err = b.sideContext(t.Fork)

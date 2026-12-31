@@ -246,3 +246,31 @@ func TestClaudePublicSummary(t *testing.T) {
 	}
 	h.close()
 }
+
+func TestClaudeTitle(t *testing.T) {
+	h := setup(t)
+	var calls atomic.Int32
+	h.observe = func(body string) {
+		calls.Add(1)
+		var req struct {
+			Model string
+			Tools []struct{ Name string }
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil || !strings.Contains(req.Model, "haiku") ||
+			len(req.Tools) > 0 || !strings.Contains(body, "TITLE_MARKER") || strings.Contains(body, "UNRELATED_DOC") {
+			t.Errorf("unexpected Claude title request: %s %v %v", req.Model, req.Tools, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(h.spec.Cwd, "CLAUDE.md"), []byte("UNRELATED_DOC"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	title, err := h.adapter.(core.Titler).Title(t.Context(), h.spec, "TITLE_MARKER Write the title")
+	if err != nil || title != "Lumi test" || calls.Load() != 1 {
+		t.Fatal(err, title, calls.Load())
+	}
+	h.spec.Instance.DisabledModels = []string{"haiku"}
+	title, err = h.adapter.(core.Titler).Title(t.Context(), h.spec, "TITLE_MARKER Write the title")
+	if err != nil || title != "" || calls.Load() != 1 {
+		t.Fatal(err, title, calls.Load())
+	}
+}
