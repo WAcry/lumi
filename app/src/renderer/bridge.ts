@@ -1,4 +1,4 @@
-import type { MainMessage, PreferenceChange, Preferences, ToMain, Update } from '../shared/messages'
+import type { DraftWrite, MainMessage, PreferenceChange, Preferences, ToMain, Update } from '../shared/messages'
 
 type Listener = (update: Update) => void
 
@@ -7,17 +7,23 @@ type Listener = (update: Update) => void
 // listener of that host.
 export function bridge(port: MessagePort) {
   let next = 1
+  let prepareClose: (() => Promise<string | undefined>) | undefined
   const replies = new Map<number, { resolve(v: unknown): void, reject(e: Error): void }>()
   const topics = new Map<string, Set<Listener>>()
   const key = (host: string, topic: string) => host + '\n' + topic
   const post = (message: ToMain) => port.postMessage(message)
 
   port.onmessage = ({ data }: MessageEvent<MainMessage>) => {
-    if (data.t === 'res') {
+    if (data.t === 'prepare-close') {
+      void Promise.resolve(prepareClose?.()).then(
+        reason => post({ t: 'prepared', reason }),
+        () => post({ t: 'prepared', reason: '部分草稿还没有保存。' }),
+      )
+    } else if (data.t === 'res') {
       const reply = replies.get(data.id)
       replies.delete(data.id)
       if (data.ok) reply?.resolve(data.result)
-      else reply?.reject(new Error(data.error ?? '命令失败'))
+      else reply?.reject(Object.assign(new Error(data.error ?? '命令失败'), { uncertain: data.uncertain }))
     } else if (data.t === 'update') {
       const { host, update } = data
       if ('topic' in update) {
@@ -45,8 +51,9 @@ export function bridge(port: MessagePort) {
     },
     install(host: string) { return request<void>({ t: 'install', id: next++, host }) },
     openHome() { return request<void>({ t: 'open-home', id: next++ }) },
-    command<T = unknown>(host: string, op: string, args: object = {}) {
-      return request<T>({ t: 'cmd', id: next++, host, op, args })
+    onClose(handler: () => Promise<string | undefined>) { prepareClose = handler },
+    command<T = unknown>(host: string, op: string, args: object = {}, write?: DraftWrite) {
+      return request<T>({ t: 'cmd', id: next++, host, op, args, write })
     },
     async upload(host: string, file: File) {
       if (file.size > 20 << 20) throw new Error('图片不能超过 20 MiB')

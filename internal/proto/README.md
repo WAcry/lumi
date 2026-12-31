@@ -207,8 +207,11 @@ Send the version from the last successful read or write with each edit.
 Only that version is replaced. Concurrent edits from a stale version
 produce independent drafts. Reads prefer the current device's draft and
 otherwise return the most recent one. Send `[]` to clear the loaded version.
-Clearing a stale version leaves newer edits intact. References are validated
-at send time.
+Clearing a stale version leaves newer edits intact. Serialize saves per
+device and thread. Retry an unacknowledged save with its original id and
+arguments, then use the returned version for the next edit. The last save
+for each device and thread retains its receipt beyond the 24-hour command
+cache. References are validated at send time.
 
 ### Binary image upload
 

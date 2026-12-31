@@ -206,8 +206,10 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
     if (autoFocus) edit.view.focus()
     const persist = () => latest.current.flush()
     window.addEventListener('pagehide', persist)
+    window.addEventListener('lumi-flush', persist)
     return () => {
       window.removeEventListener('pagehide', persist)
+      window.removeEventListener('lumi-flush', persist)
       persist()
       edit.destroy()
       editor.current = null

@@ -1,7 +1,7 @@
-import { app, BrowserWindow, Menu, MessageChannelMain, nativeTheme, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, MessageChannelMain, nativeTheme, screen, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
-import { Client } from './client'
+import { Client, Unconfirmed } from './client'
 import { rememberWindow, windowBounds } from './window'
 import { readPreferences, savePreferences } from './preferences'
 import { dial, home, hosts } from './transport'
@@ -24,6 +24,9 @@ const OPS = new Set([
 ])
 const TOPIC = /^(index|thread\/thr_[0-9A-HJKMNP-TV-Z]{26})$/
 
+let quitting = false
+app.on('before-quit', () => { quitting = true })
+
 function connect(win: BrowserWindow) {
   const { port1, port2 } = new MessageChannelMain()
   const clients = new Map<string, Client>()
@@ -33,8 +36,36 @@ function connect(win: BrowserWindow) {
   function send(message: MainMessage) {
     if (!closed) port1.postMessage(message)
   }
+  // Keep the renderer and transports alive until every editor has flushed
+  // to disk. No network acknowledgement is required to close offline.
+  let closing: NodeJS.Timeout | undefined
+  function requestClose(event: Electron.Event) {
+    if (win.webContents.isCrashed()) return
+    event.preventDefault()
+    if (closing) return
+    closing = setTimeout(() => finishClose('暂时无法确认草稿是否已保存。'), 10_000)
+    send({ t: 'prepare-close' })
+  }
+  function finishClose(reason?: string) {
+    if (!closing || closed) return
+    clearTimeout(closing)
+    closing = undefined
+    if (reason && dialog.showMessageBoxSync(win, {
+      type: 'warning', message: reason, detail: '现在关闭可能会丢失未保存的内容。',
+      buttons: ['暂不关闭', '仍要关闭'], defaultId: 0, cancelId: 0,
+    }) !== 1) {
+      quitting = false
+      return
+    }
+    win.off('close', requestClose)
+    if (quitting) app.quit()
+    else win.close()
+  }
+  win.on('close', requestClose)
   function close() {
     if (closed) return
+    clearTimeout(closing)
+    win.off('close', requestClose)
     closed = true
     for (const client of clients.values()) client.close()
     port1.close()
@@ -56,6 +87,10 @@ function connect(win: BrowserWindow) {
   }
   port1.on('close', close)
   port1.on('message', ({ data }: { data: ToMain }) => {
+    if (data?.t === 'prepared') {
+      finishClose(data.reason)
+      return
+    }
     if (data?.t === 'open') {
       if (typeof data.url !== 'string') return
       try {
@@ -96,10 +131,10 @@ function connect(win: BrowserWindow) {
       const fail = (error: string) => send({ t: 'res', id: data.id, ok: false, error })
       if (!client) return fail('未知机器')
       if (data.t === 'cmd' && (!OPS.has(data.op) || typeof data.args !== 'object' || !data.args)) return fail('不支持的操作')
-      const result = data.t === 'upload' ? client.upload(data.name, data.data) : client.command(data.op, data.args)
+      const result = data.t === 'upload' ? client.upload(data.name, data.data) : client.command(data.op, data.args, undefined, data.write)
       result.then(
         result => send({ t: 'res', id: data.id, ok: true, result }),
-        error => fail(error.message))
+        error => send({ t: 'res', id: data.id, ok: false, error: error.message, uncertain: error instanceof Unconfirmed }))
     } else if ((data?.t === 'sub' || data?.t === 'unsub') && client && TOPIC.test(data.topic)) {
       if (data.t === 'unsub') client.unsubscribe(data.topic)
       else client.subscribe(data.topic, Number.isSafeInteger(data.tail) && data.tail! > 0 ? data.tail : undefined)

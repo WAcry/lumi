@@ -34,9 +34,11 @@ export function useRecent(store: IndexStore, online: boolean, selected: Address)
     }
     const timer = window.setTimeout(save, 500)
     window.addEventListener('pagehide', save)
+    window.addEventListener('lumi-flush', save)
     return () => {
       clearTimeout(timer)
       window.removeEventListener('pagehide', save)
+      window.removeEventListener('lumi-flush', save)
     }
   }, [store, online, ready, recent])
   return recent

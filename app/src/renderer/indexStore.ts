@@ -2,6 +2,7 @@ import type { AppInfo, ForkMode, PreferenceChange, Preferences, Status } from '.
 import { applyUpdate, type MachineIndex } from '../shared/sidebar'
 import type { Bridge } from './bridge'
 import { draftStore } from './composer/drafts'
+import type { DraftJournal } from './composer/journal'
 
 export type Action = { host: string } & (
   | { op: 'request.resolve', request: string, allow: boolean }
@@ -11,8 +12,8 @@ export type Action = { host: string } & (
   | { op: 'thread.stop' | 'thread.promote', thread: string }
 )
 
-export function indexStore(bridge: Bridge, preferences: Preferences, info: AppInfo, onError: (message: string) => void) {
-  const drafts = draftStore(bridge, onError)
+export function indexStore(bridge: Bridge, preferences: Preferences, info: AppInfo, onError: (message: string) => void, journal?: DraftJournal) {
+  const drafts = draftStore(bridge, onError, journal)
   let snapshot: MachineIndex[] = []
   const subscriptions = new Map<string, () => void>()
   const listeners = new Set<() => void>()
@@ -40,6 +41,7 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
       if (hosts.includes(host)) continue
       unsubscribe()
       subscriptions.delete(host)
+      drafts.offline(host)
       dirty.delete(host)
     }
     snapshot = hosts.map(host => {
@@ -48,8 +50,9 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
       subscriptions.set(host, bridge.subscribe(host, 'index', update => {
         const index = writable(host)
         applyUpdate(index, update)
+        if (update.t === 'connection' && update.state !== 'online') drafts.offline(host)
         if (update.t === 'connection' && update.state === 'online') {
-          drafts.online(host)
+          drafts.online(host, update.machine?.id)
           const previous = index.status
           bridge.command<Status>(host, 'status').then(status => {
             if (!subscriptions.has(host)) return

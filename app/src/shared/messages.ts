@@ -105,17 +105,23 @@ export interface Config {
   default: string, wakeBudget: number, archiveAfterDays: number, idleUnloadSeconds: number
 }
 
+// Save retries, including after a restart, keep their original command id
+// and can only return to the ledger that the editor read.
+export interface DraftWrite { id: string, machine: string }
+
 export type MainMessage =
+  | { t: 'prepare-close' }
   | { t: 'init', mac: boolean, preferences: Preferences, info: AppInfo }
   | { t: 'update', host: string, update: Update }
-  | { t: 'res', id: number, ok: boolean, result?: unknown, error?: string }
+  | { t: 'res', id: number, ok: boolean, result?: unknown, error?: string, uncertain?: boolean }
 
 // Renderer → main. Main forwards allowlisted ops; lumid validates arguments.
 export type ToMain =
+  | { t: 'prepared', reason?: string }
   | { t: 'preferences', id: number, change: PreferenceChange }
   | { t: 'install', id: number, host: string }
   | { t: 'open-home', id: number }
-  | { t: 'cmd', id: number, host: string, op: string, args: object }
+  | { t: 'cmd', id: number, host: string, op: string, args: object, write?: DraftWrite }
   | { t: 'upload', id: number, host: string, name: string, data: ArrayBuffer }
   | { t: 'sub', host: string, topic: string, tail?: number }
   | { t: 'unsub', host: string, topic: string }

@@ -1,10 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
-import type { Machine, Snapshot, Update } from '../shared/messages'
+import type { DraftWrite, Machine, Snapshot, Update } from '../shared/messages'
 import { control, Decoder, frame } from './frames'
 import type { Transport } from './transport'
 
 const protocolVersion = 2
+
+// A disconnected request may have committed before its reply was lost.
+export class Unconfirmed extends Error {}
 
 type Packet =
   | (Exclude<Update, { t: 'connection' }> & { gen: number })
@@ -99,9 +102,12 @@ export class Client {
     return this.command('blob.put', { name, size: bytes.length, sha256 }, bytes)
   }
 
-  command(op: string, args: object, upload?: Buffer): Promise<unknown> {
+  command(op: string, args: object, upload?: Buffer, write?: DraftWrite): Promise<unknown> {
     if (!this.online) return Promise.reject(new Error('尚未连接'))
-    const id = randomUUID()
+    if (write && ((op !== 'draft.put' && op !== 'prefs.put') || !/^[0-9a-f-]{36}$/.test(write.id) ||
+      !write.machine || write.machine !== this.machine?.id)) return Promise.reject(new Error('无法确认草稿的目标机器'))
+    const id = write ? 'draft:' + write.id : randomUUID()
+    if (this.pending.has(id)) return Promise.reject(new Unconfirmed('草稿正在保存'))
     const frames: Buffer[] = []
     try { frames.push(control({ t: 'cmd', id, op, args })) } catch (err) { return Promise.reject(err) }
     // Queue the whole upload synchronously. Reconnect replays the same id and frames.
@@ -116,7 +122,7 @@ export class Client {
         if (error) reject(error)
         else resolve(result)
       }
-      const timer = setTimeout(() => finish(new Error('操作超时，不确定是否已生效')), 120_000)
+      const timer = setTimeout(() => finish(new Unconfirmed('操作超时，不确定是否已生效')), 120_000)
       this.pending.set(id, { frames, finish })
       for (const bytes of frames) this.transport!.output.write(bytes)
     })
@@ -129,7 +135,7 @@ export class Client {
     this.transport = undefined
     this.online = false
     old?.close()
-    for (const command of this.pending.values()) command.finish(new Error('连接已关闭'))
+    for (const command of this.pending.values()) command.finish(new Unconfirmed('连接已关闭'))
   }
 
   private connect() {
@@ -199,7 +205,7 @@ export class Client {
       if (m.t !== 'welcome' || m.protocol !== protocolVersion || !m.machine?.id) throw new Error('invalid welcome')
       if (this.machine && this.machine.id !== m.machine.id) {
         // A host alias can point to a different ledger after reconnecting.
-        for (const command of this.pending.values()) command.finish(new Error('目标 Lumi 已重置或更换，原操作的结果未知'))
+        for (const command of this.pending.values()) command.finish(new Unconfirmed('目标 Lumi 已重置或更换，原操作的结果未知'))
         for (const topic of this.topics.keys()) this.reset(topic)
       }
       this.machine = m.machine

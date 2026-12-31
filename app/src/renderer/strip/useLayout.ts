@@ -72,7 +72,11 @@ export function useLayout(store: IndexStore, online: boolean) {
   }, [layout, loading, online, empty, width, collapsed])
   useEffect(() => {
     window.addEventListener('pagehide', flush)
-    return () => window.removeEventListener('pagehide', flush)
+    window.addEventListener('lumi-flush', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('lumi-flush', flush)
+    }
   }, [online, loading])
 
   return {

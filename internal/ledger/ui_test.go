@@ -51,6 +51,45 @@ func TestDraftAndCommandAreAtomic(t *testing.T) {
 	}
 }
 
+func TestDelayedDraftReplayAfterCacheExpiry(t *testing.T) {
+	d, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	save := func(device, cmd, base, text string) string {
+		t.Helper()
+		saved, err := d.PutDraft(cmd, "thread", device, Draft{
+			Version: base, Parts: JSON([]core.Part{{Kind: core.PartText, Text: text}}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	expire := func() {
+		t.Helper()
+		if _, err := d.Exec("DELETE FROM commands"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := save("A", "uncertain", "", "not acknowledged")
+	expire()
+	if version := save("A", "uncertain", "", "not acknowledged"); version != base {
+		t.Fatal(version)
+	}
+	current := save("B", "other", base, "continued on B")
+	expire()
+	// A's last write was already incorporated into B's newer draft.
+	if version := save("A", "uncertain", "", "not acknowledged"); version != base {
+		t.Fatal(version)
+	}
+	visible, err := d.Draft("thread", "A")
+	if err != nil || visible.Version != current {
+		t.Fatal("a replay resurrected the consumed draft", visible, err)
+	}
+}
+
 func TestDraftConflictPreservesBothVersions(t *testing.T) {
 	d, err := Open(":memory:")
 	if err != nil {

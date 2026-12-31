@@ -156,6 +156,8 @@ func Open(path string) (*DB, error) {
  CREATE INDEX IF NOT EXISTS expiry ON commands(expires);
  CREATE TABLE IF NOT EXISTS drafts(thread TEXT NOT NULL,version TEXT NOT NULL,device TEXT NOT NULL,
     parts TEXT NOT NULL,PRIMARY KEY(thread,version));
+ CREATE TABLE IF NOT EXISTS draft_receipts(thread TEXT NOT NULL,device TEXT NOT NULL,
+    command TEXT NOT NULL,PRIMARY KEY(thread,device));
  CREATE TABLE IF NOT EXISTS prefs(device TEXT,key TEXT,value TEXT NOT NULL,PRIMARY KEY(device,key));
  CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,expires INTEGER);
  INSERT INTO machine SELECT ? WHERE NOT EXISTS (SELECT 1 FROM machine);

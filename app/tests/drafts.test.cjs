@@ -117,3 +117,108 @@ test('an image-only draft keeps the working directory and instance chosen when a
   await editor.attach(Promise.resolve(image), destination)
   assert.deepEqual(writes, [{ ...destination, parts: [image] }])
 })
+
+function journal() {
+  const pending = new Map()
+  return {
+    restore() { return [...pending.values()].map(v => structuredClone(v)) },
+    update(key, entry) {
+      if (entry) pending.set(key, structuredClone(entry))
+      else pending.delete(key)
+    },
+    async flush() {},
+  }
+}
+
+test('a lost receipt and newer unsynced edits survive restart and never cross ledgers', async () => {
+  const disk = journal()
+  const writes = []
+  const first = Promise.withResolvers()
+  const fake = { command(host, op, args, write) {
+    if (op === 'draft.get') return { version: 'base', parts: parts('old') }
+    writes.push({ host, args, write })
+    return writes.length === 1 ? first.promise : write.id
+  } }
+  const before = draftStore(fake, () => {}, disk)
+  before.online('remote', 'original')
+  const a = await before.open('remote', 'one')
+  a.save(where, parts('first'))
+  a.save(where, parts('discarded intermediate edit'))
+  a.save(where, parts('last'))
+  first.reject(Object.assign(new Error('timeout'), { uncertain: true }))
+  await settle()
+  assert.equal(await before.prepareClose(), undefined)
+  assert.equal(writes.length, 1)
+  assert.equal(disk.restore().length, 1)
+  const after = draftStore(fake, assert.fail, disk)
+  after.online('remote', 'different')
+  await settle()
+  assert.equal(writes.length, 1)
+  assert.deepEqual((await after.open('remote', 'one')).data.parts, parts('old'))
+  after.online('remote', 'original')
+  const b = await after.open('remote', 'one')
+  assert.deepEqual(b.data.parts, parts('last'))
+  await settle()
+  assert.deepEqual(writes[1], writes[0])
+  assert.notEqual(writes[2].write.id, writes[0].write.id)
+  assert.deepEqual(writes[2].args, { thread: 'one', version: writes[0].write.id, parts: parts('last') })
+  assert.equal(disk.restore().length, 0)
+  b.save(where, [], [])
+  await settle()
+  assert.equal(writes[3].args.version, writes[2].write.id)
+  assert.equal(disk.restore().length, 0)
+})
+
+test('a clear queued behind a save replays even if the thread stays closed', async () => {
+  const disk = journal()
+  const log = []
+  let offline = true
+  const fake = { command(host, op, args, write) {
+    if (op === 'draft.get') return { version: 'v0', parts: [] }
+    log.push({ args, write })
+    return offline ? new Promise(() => {}) : write.id
+  } }
+  const before = draftStore(fake, assert.fail, disk)
+  before.online('remote', 'server')
+  const draft = await before.open('remote', 'one')
+  draft.save(where, parts('sent text'))
+  draft.save(where, [], [])
+  await before.prepareClose()
+  offline = false
+  const after = draftStore(fake, assert.fail, disk)
+  after.online('remote', 'server')
+  await settle()
+  assert.deepEqual(log[1], log[0])
+  assert.deepEqual(log[2].args, { thread: 'one', version: log[0].write.id, parts: [] })
+  assert.equal(disk.restore().length, 0)
+})
+
+test('a new thread draft can be recovered without an online save and restores the image mirror', async () => {
+  const disk = journal()
+  const saves = []
+  const bridge = { async command(host, op, args) {
+    if (op === 'prefs.get') return null
+    saves.push([host, args])
+  } }
+  const before = draftStore(bridge, assert.fail, disk)
+  before.online('', 'home')
+  before.online('remote', 'other')
+  const editor = await before.open('')
+  before.offline('')
+  before.offline('remote')
+  const image = { kind: 'image', name: 'ready.png', id: 'one' }
+  await editor.attach(Promise.resolve(image), where)
+  editor.save(where, parts('offline'))
+  await before.prepareClose(() => editor.save(where, parts('last text')))
+  assert.equal(saves.length, 0)
+  const again = draftStore(bridge, assert.fail, disk)
+  again.online('', 'home')
+  again.online('remote', 'other')
+  await settle()
+  const draft = { ...where, parts: [...parts('last text'), image] }
+  assert.deepEqual(saves, [
+    ['remote', { key: 'composer.uploads', value: { parts: [{ id: 'one', kind: 'image' }] } }],
+    ['', { key: 'composer.new', value: draft }],
+  ])
+  assert.equal(disk.restore().length, 0)
+})

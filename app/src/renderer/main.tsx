@@ -3,19 +3,23 @@ import { LucideProvider } from 'lucide-react'
 import { App } from './App'
 import { bridge } from './bridge'
 import { indexStore } from './indexStore'
+import { openJournal } from './composer/journal'
 import type { MainMessage } from '../shared/messages'
 import './style.css'
 import './composer/chips.css'
 
-function receivePort(event: MessageEvent) {
+async function receivePort(event: MessageEvent) {
   if (event.source !== window || event.data !== 'lumi' || !event.ports[0]) return
   window.removeEventListener('message', receivePort)
   const port = event.ports[0]
+  const journal = await openJournal().catch(() => undefined)
   port.onmessage = ({ data }: MessageEvent<MainMessage>) => {
     if (data.t !== 'init') return
-    const store = indexStore(bridge(port), data.preferences, data.info, message => {
+    const client = bridge(port)
+    const store = indexStore(client, data.preferences, data.info, message => {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: message }))
-    })
+    }, journal)
+    client.onClose(() => store.drafts.prepareClose(() => window.dispatchEvent(new Event('lumi-flush'))))
     createRoot(document.getElementById('root')!).render(
       <LucideProvider size={16} strokeWidth={1.75}>
         <App store={store} mac={data.mac} />
