@@ -40,6 +40,7 @@ type receiptCheck struct {
 // The planner sees the new flags immediately. Only a successful commit
 // publishes them to the session and starts any resulting work.
 type progress struct {
+	warming                     bool // restored by an open pane, no turn requested yet
 	ready, checking, submitting bool
 	flush, active, nativeBusy   bool
 	turnID                      string
@@ -201,9 +202,10 @@ func (b *Bus) plan(c *change) time.Time {
 		}
 		if l == nil {
 			c.status(id, ledger.Starting)
-			c.after = append(c.after, func() { b.start(t, uncertain) })
+			c.after = append(c.after, func() { b.start(t, uncertain, false) })
 			continue
 		}
+		c.edit(l).warming = false
 		in := c.input(t, batch)
 		if in.Steer {
 			in.ExpectedTurn = c.progress(l).turnID
@@ -328,9 +330,10 @@ func (c *change) input(t Thread, batch []int) core.Input {
 	return in
 }
 
-func (b *Bus) start(t Thread, markers []core.MessageID) {
+func (b *Bus) start(t Thread, markers []core.MessageID, warming bool) {
 	ctx, cancel := context.WithCancel(b.ctx)
 	l := &live{ctx: ctx, cancel: cancel, resolving: make(map[string]bool)}
+	l.warming = warming
 	if len(markers) != 0 {
 		l.recover = &receiptCheck{markers: markers}
 	}
@@ -439,9 +442,15 @@ func (b *Bus) exited(id ID, l *live, e core.Event) {
 		if b.live[id] != l {
 			return
 		}
-		c.record(id, e)
 		t := c.thread(id)
 		b.scheduleUnload(c, &t)
+		if l.warming && !b.hasDelivery(c, t) {
+			// Opening history must never turn a readable thread into a
+			// failed assignment. A real send will attempt a fresh open.
+			c.put(t)
+			return
+		}
+		c.record(id, e)
 		if e.Error != "" || t.State == ledger.Running || t.State == ledger.Starting {
 			if e.Error == "" {
 				e.Error = "session exited"

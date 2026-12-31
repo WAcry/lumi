@@ -47,6 +47,7 @@ type Bus struct {
 	workers   sync.WaitGroup
 	state     ledger.State
 	live      map[ID]*live
+	views     map[ID]int           // open desktop panes across all connections
 	finishing map[ID]chan struct{} // serialize Open with the previous session's Close and cleanup
 	timer     *time.Timer
 }
@@ -73,7 +74,7 @@ func Open(db *ledger.DB, cfg Config) (*Bus, error) {
 		cfg.Budget = 30
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
-	b := &Bus{db: db, cfg: cfg, ctx: ctx, cancel: cancel, state: s, live: make(map[ID]*live), finishing: make(map[ID]chan struct{})}
+	b := &Bus{db: db, cfg: cfg, ctx: ctx, cancel: cancel, state: s, live: make(map[ID]*live), views: make(map[ID]int), finishing: make(map[ID]chan struct{})}
 	err = b.update(func(c *change) error {
 		for id, t := range c.Threads {
 			clearSession(&t)
@@ -325,7 +326,7 @@ func (c *change) record(id ID, e core.Event) {
 	if e.At.IsZero() {
 		e.At = c.now
 	}
-	if e.Kind != core.EvUnloaded {
+	if e.Kind != core.EvUnloaded && !e.InstanceWide {
 		c.touch(id, e.At)
 	}
 	r := ledger.Record{Topic: "thread/" + string(id), Data: ledger.JSON(e)}

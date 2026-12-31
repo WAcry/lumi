@@ -107,10 +107,14 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 	s.connections.Add(1)
 	p.device = hello.Device
 	var cancelSearch context.CancelFunc
+	var views []core.ThreadID
 	defer s.connections.Add(-1)
 	go p.writer()
 	go p.heartbeat()
 	defer func() {
+		if len(views) > 0 {
+			s.Bus.SetViews(views, nil)
+		}
 		for _, sub := range p.subs {
 			s.unsubscribe(sub)
 		}
@@ -133,6 +137,11 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 		}
 		switch m.T {
 		case "pong":
+		case "views":
+			slices.Sort(m.Views)
+			next := slices.Compact(m.Views)
+			s.Bus.SetViews(views, next)
+			views = next
 		case "cmd":
 			switch m.Op {
 			case "blob.put":

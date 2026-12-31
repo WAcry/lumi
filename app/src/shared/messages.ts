@@ -127,6 +127,7 @@ export type ToMain =
   | { t: 'open-home', id: number }
   | { t: 'cmd', id: number, host: string, op: string, args: object, target?: CommandTarget }
   | { t: 'upload', id: number, host: string, machine: string, name: string, data: ArrayBuffer }
+  | { t: 'views', host: string, machine: string, views: string[] }
   | { t: 'sub', host: string, topic: string, tail?: number }
   | { t: 'unsub', host: string, topic: string }
   | { t: 'open', url: string } // http(s) links open in the system browser

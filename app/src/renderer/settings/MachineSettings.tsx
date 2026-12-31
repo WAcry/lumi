@@ -73,12 +73,12 @@ export function MachineSettings({ store, index, status }: { store: IndexStore, i
             {config?.instances.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
           </select>
         </Row>
-        <Row label="自动归档" description="根线程空闲超过这段时间后移进“归档”组，随时可以恢复。置顶和等你处理的线程不会归档。" error={errors.archive}>
+        <Row label="自动归档" description="空闲线程自动移入归档。打开、置顶或等你处理的线程会保留。" error={errors.archive}>
           <select aria-label="自动归档" value={archive} onChange={e => save('archive', { archiveAfterDays: +e.target.value })}>
             {options(days, archive, n => '空闲 ' + n + ' 天后')}
           </select>
         </Row>
-        <Row label="释放空闲会话" description="会话空闲这么久后结束进程以节省资源，记录完整保留，下次发消息时自动恢复。运行中和等你处理的线程不受影响。" error={errors.idle}>
+        <Row label="释放空闲会话" description="关闭最后一个窗格后开始计时。空闲时释放进程，重新打开时自动恢复。" error={errors.idle}>
           <select aria-label="释放空闲会话" value={idle} onChange={e => save('idle', { idleUnloadSeconds: +e.target.value })}>
             {options(seconds, idle, n => n % 60 ? n + ' 秒后' : n / 60 + ' 分钟后')}
           </select>

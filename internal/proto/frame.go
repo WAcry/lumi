@@ -87,6 +87,7 @@ type Packet struct {
 	OK        bool            `json:"ok"`
 	Result    json.RawMessage `json:"result,omitempty"`
 	Error     *Error          `json:"error,omitempty"`
+	Views     []core.ThreadID `json:"views,omitempty"`
 	Topic     string          `json:"topic,omitempty"`
 	Gen       *int64          `json:"gen,omitempty"`
 	Since     *int64          `json:"since,omitempty"`

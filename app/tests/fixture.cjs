@@ -90,7 +90,7 @@ function daemon(env) {
   return { start, stop }
 }
 
-async function fixture(t, count = 0, devURL = '', prepare, { relations = false, columns = false } = {}) {
+async function fixture(t, count = 0, devURL = '', prepare, { relations = false, columns = false, idleUnloadSeconds } = {}) {
   const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
   const dir = tmp.path
   let app
@@ -110,7 +110,7 @@ async function fixture(t, count = 0, devURL = '', prepare, { relations = false, 
   fs.mkdirSync(profile)
   fs.writeFileSync(join(profile, 'window.json'), JSON.stringify({ width: 1200, height: 720 }))
   fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
-    default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }],
+    default: 'fake', idleUnloadSeconds, instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }],
   }))
   const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count), relations ? 'relations' : columns ? 'columns' : 'flat'], { env })) : []
   const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()

@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -242,5 +243,70 @@ func TestWorkDuringIdleClose(t *testing.T) {
 			r.Fatal("lost native ID")
 		}
 		r.deliveredOnce(s, marker)
+	})
+}
+
+func TestViewsKeepIdleSessionsAndReopenWithoutATurn(t *testing.T) {
+	run(t, func(r *rig) {
+		r.cfg.IdleUnload = idleDelay
+		id, first, _ := r.begin(User)
+		done(first, "first")
+		panes := []ID{id}
+		activity := r.after(idleDelay-time.Second, id, true).Activity
+		r.SetViews(nil, panes)
+		r.SetViews(nil, panes)
+		r.after(2*idleDelay, id, true)
+		r.SetViews(panes, nil)
+		r.after(2*idleDelay, id, true)
+		r.SetViews(panes, nil)
+		r.after(idleDelay-time.Second, id, true)
+		r.after(time.Second, id, false)
+		check(t, r.Archive(id, true, ""))
+		r.SetViews(nil, panes)
+		r.SetViews(panes, panes)
+		second := r.ready(id)
+		if second.Spec.NativeID != first.NativeID() {
+			r.Fatal("did not resume original session")
+		}
+		second.Emit(core.Event{Kind: core.EvState, State: core.StateIdle})
+		second.Emit(core.Event{Kind: core.EvUsage})
+		th := r.after(3*idleDelay, id, true)
+		if th.State != ledger.Idle || !th.Archived || th.Activity != activity || th.Turn != 1 {
+			r.Fatal(th)
+		}
+		r.quiet(second)
+		r.deliveredOnce(second, r.send(User, id, "continue"))
+	})
+}
+
+func TestViewsWarmFailureLeavesHistoryReadable(t *testing.T) {
+	run(t, func(r *rig) {
+		id, first, _ := r.begin(User)
+		done(first, "first")
+		r.restart()
+		prior := r.after(0, id, false)
+		open := r.cfg.Open
+		r.cfg.Open = func(context.Context, Thread) (core.Session, func(), error) {
+			return nil, nil, errors.New("offline")
+		}
+		r.SetViews(nil, []ID{id})
+		th := r.after(time.Hour, id, false)
+		if th.Activity != prior.Activity || th.State != ledger.Idle || th.Problem != "" {
+			r.Fatal(th)
+		}
+		r.cfg.Open = open
+		marker := r.send(User, id, "continue")
+		r.deliveredOnce(r.ready(id), marker)
+	})
+}
+
+func TestSendDuringRestoreReusesSession(t *testing.T) {
+	run(t, func(r *rig) {
+		id, first, _ := r.begin(User)
+		done(first, "first")
+		r.restart()
+		r.SetViews(nil, []ID{id})
+		marker := r.send(User, id, "continue")
+		r.deliveredOnce(r.ready(id), marker)
 	})
 }

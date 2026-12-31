@@ -233,7 +233,7 @@ func (b *Bus) AutoArchive() error {
 		for _, t := range c.Threads {
 			idle := t.State == ledger.Idle || t.Parent != "" && t.State == ledger.Stopped
 			attention := t.Paused || len(t.Requests) > 0 || t.Problem != ""
-			if t.Pinned || !idle || attention || !t.Activity.Before(cutoff) {
+			if b.views[t.ID] > 0 || t.Pinned || !idle || attention || !t.Activity.Before(cutoff) {
 				keep[t.Root] = true
 			}
 		}

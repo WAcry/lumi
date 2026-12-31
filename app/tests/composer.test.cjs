@@ -722,3 +722,40 @@ test('the first project can be picked from home with the mouse, Tab and Enter', 
   await picked(home)
   assert.deepEqual(errors, [])
 })
+
+test('open panes retain native tools, restore after close and reconnect without a turn', async t => {
+  const { page, dir, cli, errors, stop, start } = await fixture(t, 0, '', undefined, { idleUnloadSeconds: 1 })
+  const id = cli('new', '-H', 'fake', '-C', process.cwd(), 'echo')
+  const index = async () => (await snapshot(dir, 'index')).threads.find(u => u.id === id)
+  const open = async () => {
+    await page.locator(`.row[data-kind=thread][data-thread="${id}"]`).first().click()
+    await page.locator('.pane[data-focused=true] .cm-content').focus()
+  }
+  const tools = async () => {
+    await page.keyboard.insertText('$look')
+    await page.getByRole('listbox').locator('[data-kind=tool]').first().waitFor()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('Backspace')
+  }
+  await until(async () => {
+    const thread = await index()
+    return thread?.state === 'idle' && !thread.loaded
+  })
+  await open()
+  await tools()
+  await delay(1300)
+  assert.ok((await index()).loaded)
+  await page.locator('.pane[data-focused=true] [aria-label="关闭窗格"]').click()
+  await until(async () => !(await index()).loaded)
+  await open()
+  await tools()
+  await stop()
+  await start()
+  await page.locator('.dot[data-state=online]').waitFor()
+  await until(async () => (await index()).loaded)
+  await delay(1300)
+  assert.ok((await index()).loaded)
+  assert.equal((await snapshot(dir, 'thread/' + id)).filter(e => e.kind === 'input').length, 1)
+  assert.deepEqual(errors, [])
+})

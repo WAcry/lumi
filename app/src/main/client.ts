@@ -72,6 +72,10 @@ export class Client {
     this.connect()
   }
 
+  views(machine: string, views: string[]) {
+    if (this.online && machine === this.machine?.id) this.transport!.output.write(control({ t: 'views', views }))
+  }
+
   // tail limits a thread snapshot to its last events. Resubscribing after a
   // reconnect resumes from the cursor; tail only matters for fresh snapshots.
   subscribe(topic: string, tail?: number) {

@@ -105,6 +105,9 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   useEffect(() => {
     if (root.current) refreshLabels(root.current, target)
   }, [machine?.threads, status, cwd])
+  useEffect(() => {
+    if (online) editor.current?.refreshCapabilities()
+  }, [online, thread?.loaded, cwd, instance, machineID])
   const running = thread?.state === 'running'
   const disabled = !online || !machineID || busy || !!uploads || !doc || info?.invalid ||
     (info?.empty && !images.length) || (!thread && !(instance && cwd))

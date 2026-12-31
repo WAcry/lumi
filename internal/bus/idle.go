@@ -10,13 +10,46 @@ import (
 
 const backgroundSilence = 4 * time.Hour
 
+// SetViews replaces one connection's open panes. History subscriptions are
+// independent: the desktop virtualizes off-screen panes and other clients
+// may read a thread without opening it. Both sets are sorted and unique.
+func (b *Bus) SetViews(previous, current []ID) {
+	if slices.Equal(previous, current) {
+		return
+	}
+	b.apply(func(c *change) {
+		for _, id := range previous {
+			if _, keep := slices.BinarySearch(current, id); keep {
+				continue
+			}
+			if b.views[id] <= 1 {
+				delete(b.views, id)
+			} else {
+				b.views[id]--
+			}
+		}
+		for _, id := range current {
+			if _, existed := slices.BinarySearch(previous, id); existed {
+				continue
+			}
+			b.views[id]++
+			t := c.thread(id)
+			if b.views[id] == 1 && b.live[id] == nil && t.State == ledger.Idle &&
+				!t.NativeAgent && t.NativeID != "" && !b.hasDelivery(c, t) {
+				// Resume the native session without sending input or consuming a turn.
+				c.after = append(c.after, func() { b.start(t, nil, true) })
+			}
+		}
+	})
+}
+
 // Run after delivery planning, under the same lock and in the same commit.
 // The scheduler's single timer wakes for the earliest delivery or unload.
 func (b *Bus) planIdle(c *change, next time.Time) time.Time {
 	for id, l := range b.live {
 		t := c.thread(id)
 		p := c.progress(l)
-		if !t.Loaded || t.State != ledger.Idle ||
+		if b.views[id] > 0 || !t.Loaded || t.State != ledger.Idle ||
 			blocking(t) || !p.ready || p.active ||
 			p.checking || p.submitting || p.recover != nil || b.hasDelivery(c, t) {
 			if !p.idleSince.IsZero() {

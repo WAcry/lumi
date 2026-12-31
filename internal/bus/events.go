@@ -79,6 +79,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		case core.EvState:
 			p.nativeBusy = e.State == core.StateBusy
 		case core.EvTurnStarted:
+			p.warming = false
 			t.State = ledger.Running
 			t.Turn++
 			p.active, p.turnID = true, e.TurnID
@@ -144,8 +145,16 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			unread, _ := c.batch(t)
 			p.flush = len(unread) > 0 && (c.Pending[unread[0]].From == User || c.thread(t.Root).Wakes < b.cfg.Budget)
 		}
-		c.record(id, e)
 		c.put(t)
+		if p.warming {
+			// Passive restore refreshes the index only. It must not move
+			// a thread to the top of recents or bring it out of archive.
+			switch e.Kind {
+			case core.EvReady, core.EvState, core.EvSettings, core.EvUsage:
+				return
+			}
+		}
+		c.record(id, e)
 		if e.Kind == core.EvInput && len(e.Delivered) > 0 {
 			c.chargeWake(t.Root)
 		}

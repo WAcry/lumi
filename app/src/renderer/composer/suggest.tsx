@@ -84,7 +84,7 @@ export interface Menu {
 export function suggestions(view: EditorView, target: () => Target, set: (m?: Menu) => void, blocked: () => boolean) {
   const id = 'choices-' + crypto.randomUUID()
   view.contentDOM.setAttribute('aria-controls', id)
-  let active: ReturnType<typeof query>
+  let active: ReturnType<typeof query>, selectedServer: string | undefined
   let rows: Item[] = [], index = 0, hint = ''
 
   function close() {
@@ -121,6 +121,7 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
     const invocation = trigger !== '@' && (flags(view.state).invocation || !!view.state.sliceDoc(0, from).trim())
     if (invocation && trigger === '/') return
     active = current
+    selectedServer = server
     const threads = trigger === '@' ? references(t, q) : []
     show(threads, '正在查找…')
     try {
@@ -140,6 +141,9 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
 
   return {
     close, update,
+    refreshCapabilities() {
+      if (active && active.trigger !== '@') void update(selectedServer)
+    },
     key(key: string) {
       if (!active) return false
       if (key === 'Escape') close()

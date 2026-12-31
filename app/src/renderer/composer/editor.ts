@@ -173,7 +173,7 @@ export function mount(parent: HTMLElement, parts: Inline[], target: () => Target
   document.addEventListener('dragend', hide, capture)
 
   return {
-    view, addFiles, blocked,
+    view, addFiles, blocked, refreshCapabilities: menu.refreshCapabilities,
     reset(parts: Inline[] = []) {
       menu.close()
       view.setState(state(parts))

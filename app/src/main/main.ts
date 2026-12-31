@@ -141,6 +141,9 @@ function connect(win: BrowserWindow) {
       result.then(
         result => send({ t: 'res', id: data.id, ok: true, result }),
         error => send({ t: 'res', id: data.id, ok: false, error: error.message, uncertain: error instanceof Unconfirmed }))
+    } else if (data?.t === 'views' && client && Array.isArray(data.views)
+      && data.views.every(id => typeof id === 'string' && TOPIC.test('thread/' + id))) {
+      client.views(data.machine, data.views)
     } else if ((data?.t === 'sub' || data?.t === 'unsub') && client && TOPIC.test(data.topic)) {
       if (data.t === 'unsub') client.unsubscribe(data.topic)
       else client.subscribe(data.topic, Number.isSafeInteger(data.tail) && data.tail! > 0 ? data.tail : undefined)

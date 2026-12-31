@@ -177,6 +177,12 @@ func TestArchiveTree(t *testing.T) {
 			r.Fatal("disabled")
 		}
 		for _, id := range []ID{root, child} {
+			r.SetViews(nil, []ID{id})
+			check(r.T, archive(7))
+			if r.state.Threads[root].Archived || r.state.Threads[child].Archived {
+				r.Fatal("archived open tree")
+			}
+			r.SetViews([]ID{id}, nil)
 			check(r.T, r.Pin(id, true, 0, ""))
 			check(r.T, archive(7))
 			if r.state.Threads[root].Archived || r.state.Threads[child].Archived {

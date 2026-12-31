@@ -62,6 +62,7 @@ export function bridge(port: MessagePort) {
       })
     },
     open(url: string) { post({ t: 'open', url }) },
+    views(host: string, machine: string, views: string[]) { post({ t: 'views', host, machine, views }) },
     subscribe(host: string, topic: string, listener: Listener, tail?: number) {
       const k = key(host, topic)
       let listeners = topics.get(k)

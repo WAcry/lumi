@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties } from 'react'
+import { useEffect, useRef, type CSSProperties } from 'react'
 import { ArrowLeftRight, Columns2, Replace, X } from 'lucide-react'
 import { color, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -24,6 +24,18 @@ interface Props {
   onNewColor(color: string): void
 }
 
+// Subscriptions and editor mounts follow the viewport. Native sessions
+// follow open panes, including the ones outside the viewport. Each welcome
+// supplies a new connection object, replaying this set after reconnect.
+function OpenSessions({ store, index: { host, connection }, ids }: { store: IndexStore, index: MachineIndex, ids: string }) {
+  useEffect(() => {
+    if (connection.state === 'online' && connection.machine) {
+      store.bridge.views(host, connection.machine.id, ids ? ids.split(' ') : [])
+    }
+  }, [store, host, connection, ids])
+  return null
+}
+
 function measure(gap: HTMLElement): Pair {
   const left = gap.parentElement!
   return {
@@ -43,6 +55,8 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
   const tint = source && origin ? color(origin.threads.get(source.thread), origin.status) : 'var(--accent)'
 
   return <div className="strip-wrap">
+    {machines.map(index => <OpenSessions key={index.host} store={store} index={index}
+      ids={panes.flatMap(p => p.host === index.host && p.thread ? [p.thread] : []).sort().join(' ')} />)}
     <div className="strip" ref={strip} {...handlers} style={{ '--drop': tint } as CSSProperties}
       onScroll={e => scrolled(e.currentTarget.scrollLeft)}>
       {panes.map((pane, i) => {
