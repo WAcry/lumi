@@ -11,7 +11,7 @@ const preferencesDir = app.getPath('userData')
 const device = profileID(preferencesDir)
 let preferences = readPreferences(preferencesDir)
 nativeTheme.themeSource = preferences.theme
-const background = () => nativeTheme.shouldUseDarkColors ? '#272126' : '#f6d8c6'
+const background = () => nativeTheme.shouldUseDarkColors ? '#332d39' : '#f3e7f1'
 const mac = process.platform === 'darwin'
 const overlay = () => ({
   height: 32, color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#f3edef' : '#1f1d22',
@@ -124,10 +124,12 @@ function connect(win: BrowserWindow) {
         }).stdin?.end()
       } else {
         try {
-          preferences = savePreferences(preferencesDir, preferences, data.change)
-          nativeTheme.themeSource = preferences.theme
+          const previous = preferences
+          preferences = savePreferences(preferencesDir, previous, data.change)
+          if (preferences.theme !== previous.theme) nativeTheme.themeSource = preferences.theme
+          if (preferences.zoom !== previous.zoom) win.webContents.setZoomFactor(preferences.zoom / 100)
           done(preferences)
-          syncClients()
+          if (preferences.machines !== previous.machines) syncClients()
         } catch (err) { fail((err as Error).message) }
       }
       return
@@ -179,6 +181,9 @@ function openWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', event => event.preventDefault())
   win.webContents.on('did-finish-load', () => {
+    // Chromium also keeps a per-origin zoom. Restore this desktop profile's
+    // choice on every navigation, including a reload of the local file.
+    win.webContents.setZoomFactor(preferences.zoom / 100)
     disconnect?.()
     disconnect = connect(win)
   })

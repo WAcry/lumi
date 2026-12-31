@@ -5,7 +5,7 @@ import type { Summary } from '../../shared/messages'
 import { color, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadStore, type Anchor, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
-import { useDensityAnchor, useSizes } from '../density'
+import { useReadingAnchor, useSizes } from '../density'
 import { dragThread } from '../strip/drag'
 import { Answer, Reasoning } from './Markdown'
 import { UserMessage } from './Content'
@@ -14,6 +14,8 @@ import { Tools } from './Tools'
 import { PendingRequest, RequestCard } from './RequestCard'
 import { Relations, openThread } from './Relations'
 import { ChildApprovals } from './ChildApprovals'
+import { RecordKey } from './blockState'
+import { atEnd, ReadingMark } from './reading'
 import { highlightMessage, revealMatch } from './search'
 import { Composer } from '../composer/Composer'
 import { ChipContent, ImageChip, type Part } from '../composer/parts'
@@ -242,8 +244,10 @@ function Conversation({ history, data, ctx, remember, terms }: {
       if (instance.scrollElement) top.current = instance.scrollElement.scrollTop
     },
   })
-  useDensityAnchor(v, !away && !historical)
+  const mark = useMemo(() => new ReadingMark(), [])
+  useReadingAnchor(v, !away && !historical, mark.offset)
   function setReading(value: boolean) {
+    if (!value) mark.clear()
     left.current = value
     setAway(value)
   }
@@ -251,12 +255,14 @@ function Conversation({ history, data, ctx, remember, terms }: {
     top.current = el.scrollTop
     const item = left.current && v.getVirtualItemForOffset(el.scrollTop)
     if (!item) return remember()
+    mark.track(el, v.elementsCache.get(item.key), el.scrollTop - item.start)
     const { id, seq } = history.getSnapshot().rows[item.index]
     remember({ id, seq, offset: el.scrollTop - item.start })
   }
   const last = useRef<typeof position>(undefined)
   useLayoutEffect(() => {
     if (!rows.length || last.current === position) return
+    mark.clear()
     last.current = position
     const el = box.current!
     const index = rows.findIndex(row => row.id === position.id)
@@ -274,7 +280,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
         if (last.current !== position || box.current !== el) return
         if (reached && position.terms) revealMatch(el)
         el.ariaBusy = 'false'
-        if (!historical && el.scrollHeight - el.clientHeight - el.scrollTop < 1) setReading(false)
+        if (!historical && atEnd(el)) setReading(false)
         // A single user scroll can cancel the command before this callback
         // runs. Its offset differs from the last write in scrollToFn.
         if (reached || el.scrollTop !== top.current) rememberTop(el)
@@ -315,7 +321,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
   const follow = !away && !historical
   function stick() {
     const el = box.current
-    if (el && !left.current && el.scrollTop + el.clientHeight < el.scrollHeight) {
+    if (el && !left.current && !atEnd(el)) {
       el.scrollTop = el.scrollHeight
       top.current = el.scrollTop
     }
@@ -342,6 +348,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
     const observer = new ResizeObserver(() => {
       if (follow) stick()
       else if (!historical && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight && !position.id) setReading(false)
+      if (!follow && el.ariaBusy !== 'true') mark.resized(el, target => v.scrollToOffset(target))
       // Seeking can cancel an earlier page load. Recheck the actual
       // viewport after navigation even when there was no scroll event.
       if (!historical && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight) void history.older()
@@ -350,19 +357,21 @@ function Conversation({ history, data, ctx, remember, terms }: {
     observer.observe(el)
     observer.observe(el.firstElementChild!)
     return () => observer.disconnect()
-  }, [follow, historical, history, data.first, position])
+  }, [follow, historical, history, data.first, position, mark, v])
 
   return <div className="conversation">
     <div className="transcript" ref={box} role="region" aria-label="对话" tabIndex={0}
       data-first={data.first} onScroll={e => {
         const el = e.currentTarget
-        const gap = el.scrollHeight - el.clientHeight - el.scrollTop
         const positioning = el.ariaBusy === 'true'
-        if (gap < 1 && !historical && !positioning) setReading(false)
-        else if (el.scrollTop < top.current) setReading(true)
+        if (!historical && !positioning && atEnd(el)) setReading(false)
+        // A zoom rescales the scroll offset to the nearest device pixel
+        // before ResizeObserver can pin the new bottom. Ignore that fraction
+        // while still honoring a real one-pixel scroll away from the end.
+        else if ((top.current - el.scrollTop) * window.devicePixelRatio > .5) setReading(true)
         if (!positioning) rememberTop(el)
         if (el.scrollTop < 240) history.older()
-        if (historical && gap < 240) history.newer()
+        if (historical && el.scrollHeight - el.clientHeight - el.scrollTop < 240) history.newer()
       }}
       onWheel={e => {
         if (e.defaultPrevented || e.deltaY >= 0) return
@@ -400,16 +409,17 @@ function Conversation({ history, data, ctx, remember, terms }: {
         // in the same commit, before it can scroll the pressed control away.
         v.cancelScroll()
         const el = e.currentTarget
-        if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) setReading(true)
+        if (!atEnd(el)) setReading(true)
       }}>
       <div className="timeline" style={{ height: v.getTotalSize() }}>
         {visible.map(item => {
           const row = rows[item.index]
           return <div className="record" key={item.key} data-id={row.id} data-record={row.kind}
             data-index={item.index} ref={v.measureElement} style={{ transform: 'translateY(' + item.start + 'px)' }}>
-            <RecordView row={row} ctx={ctx} reveal={position.id === row.id ? position.terms : undefined}
-              partial={'streaming' in row && row.streaming !== undefined
-              ? streams.get(row.streaming) : undefined} />
+            <RecordKey value={row.id}>
+              <RecordView row={row} ctx={ctx} reveal={position.id === row.id ? position.terms : undefined}
+                partial={'streaming' in row && row.streaming !== undefined ? streams.get(row.streaming) : undefined} />
+            </RecordKey>
           </div>
         })}
       </div>

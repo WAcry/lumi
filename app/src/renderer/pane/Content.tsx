@@ -1,5 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronRight, Copy } from 'lucide-react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronRight, Copy, WrapText } from 'lucide-react'
+import { useBlockState } from './blockState'
+import { Reading } from '../density'
 
 export function CopyButton({ text, label }: { text: string, label: string }) {
   const [copied, setCopied] = useState(false)
@@ -19,19 +21,34 @@ export function CopyButton({ text, label }: { text: string, label: string }) {
   }}>{copied ? <Check size={14} /> : <Copy size={14} />}</button>
 }
 
+// A local override lasts for this block. A change to the reading
+// preference takes effect for every open block, including overrides.
+export function useBlockWrap() {
+  const { typography: { wrap } } = useContext(Reading)
+  const [active, change] = useBlockState('wrap', wrap)
+  return {
+    active,
+    button: <button className="wrap-block" aria-pressed={active} aria-label="自动换行"
+      title={active ? '关闭自动换行' : '自动换行'} onClick={() => change(!active)}>
+      <WrapText size={15} />
+    </button>,
+  }
+}
+
 // Only very tall prompts get a preview. Follow actual wrapping, font scale
 // and the available reading area as panes or the composer change size.
 export function UserMessage({ children, reveal }: { children: ReactNode, reveal?: string[] }) {
   const content = useRef<HTMLDivElement>(null)
   const [preview, setPreview] = useState<number>()
-  const [open, setOpen] = useState(!!reveal)
+  const [open, setOpen] = useBlockState('full', false)
   useLayoutEffect(() => {
     const body = content.current!
     const viewport = body.closest<HTMLElement>('.transcript')!
     function measure() {
       const height = viewport.clientHeight
       const line = parseFloat(getComputedStyle(body).lineHeight)
-      const tall = body.getBoundingClientRect().height > Math.max(32 * line, 1.5 * height)
+      const size = body.getBoundingClientRect().height
+      const tall = Math.round(size / line) > 32 && size > 1.5 * height
       setPreview(tall ? Math.round(Math.max(16 * line, Math.min(24 * line, height * .75))) : undefined)
     }
     const observer = new ResizeObserver(measure)

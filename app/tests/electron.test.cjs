@@ -209,7 +209,7 @@ test('2,000 thread scroll in Electron', async t => {
     const p = q => Number(frames[Math.ceil(steps * q) - 1].toFixed(2))
     return { steps, distance, p50: p(.5), p95: p(.95), p99: p(.99), max: p(1), longTasks: tasks.length, blanks, maxMounted }
   })
-  for (const [density, label, size] of [['default', '默认', 32], ['compact', '紧凑', 28], ['comfortable', '宽松', 36]]) {
+  for (const [density, label, size] of [['default', '标准', 32], ['compact', '紧凑', 28], ['comfortable', '宽松', 36]]) {
     if (density !== 'default') {
       await tree.evaluate(el => { el.scrollTop = 1000 * el.querySelector('.row.thread').offsetHeight + 5 })
       await settle(page)
@@ -626,7 +626,7 @@ test('Electron tail paint, three history prepends, deep search jump and streamin
     const anchor = [...el.querySelectorAll('.record')].find(row => row.getBoundingClientRect().bottom > top)
     const y = anchor.getBoundingClientRect().top
     const results = []
-    for (const [label, density] of [['紧凑', 'compact'], ['宽松', 'comfortable'], ['默认', 'default']]) {
+    for (const [label, density] of [['紧凑', 'compact'], ['宽松', 'comfortable'], ['标准', 'default']]) {
       const buttons = document.querySelectorAll('.settings .segments button')
       const button = [...buttons].find(b => b.textContent === label)
       button.click()

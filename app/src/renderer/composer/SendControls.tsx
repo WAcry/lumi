@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, Check, ChevronDown, ListPlus, Square } from 'lucide-react'
-import { place } from './position'
+import { place } from '../position'
 
 interface Props {
   disabled?: boolean

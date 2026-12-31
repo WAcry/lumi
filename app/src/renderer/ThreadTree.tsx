@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
-import { useDensityAnchor, useSizes } from './density'
+import { useReadingAnchor, useSizes } from './density'
 import { ChevronRight } from 'lucide-react'
 import { dragThread, dropped, threadMime } from './strip/drag'
 import { color, flatten, visibleOwner, type Row } from '../shared/sidebar'
@@ -39,7 +39,7 @@ export function ThreadTree({ store, selected }: {
       return items
     },
   })
-  useDensityAnchor(v)
+  useReadingAnchor(v)
   const visible = v.getVirtualItems()
   const pin = {
     onDragOver(e: React.DragEvent) {

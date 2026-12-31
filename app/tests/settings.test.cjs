@@ -26,6 +26,7 @@ const read = file => readFileSync('src/renderer/' + file, 'utf8')
 test('every listed binding has a command or a matching contextual key handler', () => {
   const bar = read('commands/CommandBar.tsx')
   const tree = read('ThreadTree.tsx')
+  const zoom = read('Zoom.tsx')
   const editor = read('composer/editor.ts') + read('composer/suggest.tsx')
   const pane = read('pane/Pane.tsx')
   const names = { '↑': 'ArrowUp', '↓': 'ArrowDown', '←': 'ArrowLeft', '→': 'ArrowRight', Esc: 'Escape' }
@@ -40,6 +41,10 @@ test('every listed binding has a command or a matching contextual key handler', 
           metaKey: mac, altKey: key.includes('Alt+'), shiftKey: key.includes('Shift+') }, mac), key, name)
       }
       for (const key of keys) {
+        if (group === '缩放') {
+          assert.ok(zoom.includes(key === 'Mod+滚轮' ? "'wheel'" : "'" + key.at(-1) + "'"), key)
+          continue
+        }
         const k = key.split('+').at(-1)
         const source = group === '输入框' ? editor : group === '对话' ? pane + bar : bar + tree
         if (/^[CXV]$/.test(k)) assert.ok(source.includes("'" + ({ C: 'copy', X: 'cut', V: 'paste' })[k] + "'"))
@@ -76,7 +81,7 @@ test('settings gear, keyboard, theme, native overlay, persistence, command and a
     assert.equal(await d.evaluate(el => getComputedStyle(el).backgroundColor), dark ? 'rgb(31, 29, 33)' : 'rgb(255, 255, 255)')
     const [symbol, bg] = await app.evaluate(({ BrowserWindow }) => [global.symbol, BrowserWindow.getAllWindows()[0].getBackgroundColor()])
     if (!mac) assert.equal(symbol, dark ? '#f3edef' : '#1f1d22')
-    assert.equal(bg.toLowerCase(), dark ? '#272126' : '#f6d8c6')
+    assert.equal(bg.toLowerCase(), dark ? '#332d39' : '#f3e7f1')
   }
   await close(page)
   await open(page)
@@ -97,7 +102,10 @@ test('settings gear, keyboard, theme, native overlay, persistence, command and a
   await section(page, '外观')
   await button(d, '宽松').click()
   await page.locator('html[data-density=comfortable]').waitFor()
-  assert.deepEqual(prefs(dir), { theme: 'light', density: 'comfortable', machines: [] })
+  assert.deepEqual(prefs(dir), {
+    theme: 'light', density: 'comfortable', zoom: 100, frame: 'rose',
+    typography: require('../dist/shared/appearance').defaultType, machines: [],
+  })
   const again = await f.launch()
   await again.locator('html[data-density=comfortable]').waitFor()
   await again.emulateMedia({ colorScheme: null })

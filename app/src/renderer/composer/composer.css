@@ -62,7 +62,7 @@
   .pane[data-new] .composer-card { min-height: 62px; }
 }
 .composer-editor {
-  grid-area: 2 / 1; display: flex; min-height: 0; font-size: var(--body-text);
+  grid-area: 2 / 1; display: flex; min-height: 0; font: var(--body-text)/var(--leading) var(--body-font);
   padding-block: 4px; align-items: stretch;
 }
 .composer-card:has(.composer-editor[data-expanded]) { grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -250,4 +250,26 @@
   .composer-actions { gap: 4px; }
   .launch-location .composer-pill .launch-label { font-size: 18px; }
   .launch-recent button:nth-of-type(n+2) { display: none; }
+}
+
+/* A short window at high zoom still needs space for the caret and for
+   reading the last reply while the user is typing. */
+@container (max-height: 320px) {
+  .pane .composer { margin-block: 2px 6px; }
+  .pane[data-new] .composer { margin-block: auto; }
+  .pane[data-new] .composer-card { min-height: 46px; }
+  .composer-card { padding: 5px 6px 5px 12px; max-height: 32cqh; border-radius: 13px; }
+  .composer-card:has(.composer-images) { max-height: calc(32cqh + 36px); }
+  .composer-images { padding-bottom: 4px; }
+  .composer-images .chip, .composer-images .chip[data-kind=image] img { height: 32px; min-width: 32px; }
+  .composer-editor { padding-block: 1px; }
+  .composer-card:has(.composer-editor[data-expanded]) { grid-template-rows: auto minmax(0, 1fr); }
+  .composer-editor[data-expanded] { grid-column: 1; }
+  .composer-editor[data-expanded] ~ .composer-actions { grid-row: 2; margin-top: 0; }
+  .composer-settings { padding-block: 1px; }
+  .composer-surface { border-radius: 14px; }
+  .launch-location { margin-bottom: 3px; }
+  .launch-location .composer-pill { flex-direction: row; padding-block: 0; }
+  .launch-location .composer-pill .launch-label { font-size: 16px; }
+  .launch-location .composer-pill .launch-path { display: none; }
 }

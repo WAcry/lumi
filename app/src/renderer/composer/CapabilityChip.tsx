@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { createPortal } from 'react-dom'
 import { CopyButton } from '../pane/Content'
 import type { Capability, Chip, Target } from './parts'
-import { place } from './position'
+import { place } from '../position'
 
 type Mention = Extract<Chip, { kind: 'skill' | 'tool' }>
 type Props = {

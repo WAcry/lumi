@@ -6,34 +6,41 @@ export function place(panel: HTMLElement, trigger: HTMLElement, options: {
   rect?: () => Bounds | null
   align?: 'left' | 'right'
   below?: boolean
+  minimum?: number
   limit?: number
 } = {}) {
-  const { rect = () => trigger.getBoundingClientRect(), align = 'left', below = false, limit = 360 } = options
+  const { rect = () => trigger.getBoundingClientRect(), align = 'left', below = false, minimum = 72, limit = 360 } = options
   panel.showPopover()
   function layout() {
     const box = rect()
     if (!box) return
-    const aboveRoom = box.top - 16
+    const top = (document.querySelector('.drag-region')?.clientHeight ?? 0) + 6
+    const aboveRoom = box.top - top - 6
     const belowRoom = window.innerHeight - box.bottom - 16
     const down = below ? belowRoom >= Math.min(240, limit) || belowRoom > aboveRoom
       : aboveRoom < Math.min(180, limit) && belowRoom > aboveRoom
-    const height = Math.max(72, Math.min(limit, down ? belowRoom : aboveRoom))
+    // A picker with its own input needs space for the list and actions.
+    // On a short screen let it cover the trigger rather than clip controls.
+    const room = down ? belowRoom : aboveRoom
+    const available = window.innerHeight - top - 8
+    const height = Math.min(limit, available, room < minimum ? Math.max(minimum, available / 2) : room)
     panel.style.setProperty('--room', height + 'px')
     const x = align === 'left' ? box.left : box.right - panel.offsetWidth
     panel.style.left = Math.max(8, Math.min(x, window.innerWidth - panel.offsetWidth - 8)) + 'px'
-    panel.style.top = Math.max(8, down ? box.bottom + 6 : box.top - panel.offsetHeight - 6) + 'px'
+    const y = down ? box.bottom + 6 : box.top - panel.offsetHeight - 6
+    panel.style.top = Math.max(top, Math.min(y, window.innerHeight - panel.offsetHeight - 8)) + 'px'
   }
   layout()
   const observer = new ResizeObserver(layout)
   observer.observe(panel)
   observer.observe(trigger)
-  const strip = trigger.closest('.strip')
+  const container = trigger.closest('.strip, .settings-content')
   const editor = trigger.closest('.cm-scroller')
-  strip?.addEventListener('scroll', layout)
+  container?.addEventListener('scroll', layout)
   editor?.addEventListener('scroll', layout)
   window.addEventListener('resize', layout)
   function dispose() {
-    strip?.removeEventListener('scroll', layout)
+    container?.removeEventListener('scroll', layout)
     editor?.removeEventListener('scroll', layout)
     window.removeEventListener('resize', layout)
     observer.disconnect()

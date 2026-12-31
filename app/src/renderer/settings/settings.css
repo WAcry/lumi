@@ -6,16 +6,16 @@
   max-width: none; max-height: none; margin: auto; padding: 0; border: none;
   border-radius: var(--r-overlay); overflow: hidden;
   color: var(--ink); background: var(--paper); font-size: 13.5px; line-height: 1.5;
-  box-shadow: 0 0 0 .5px var(--line), 0 24px 72px -12px rgb(0 0 0 / 32%), 0 4px 12px rgb(0 0 0 / 6%);
+  box-shadow: var(--modal-shadow);
 }
 .settings[open] { display: grid; grid-template-columns: 184px minmax(0, 1fr); }
 .settings::backdrop { background: rgb(20 16 26 / 16%); }
-.settings nav { padding: 24px 12px; overflow: auto; background: color-mix(in srgb, var(--accent) 7%, var(--paper)); }
+.settings nav { padding: 24px 12px; overflow: auto; background: linear-gradient(color-mix(in srgb, var(--paper) 45%, transparent), color-mix(in srgb, var(--paper) 26%, transparent)), var(--wash); }
 .settings nav button {
   width: 100%; height: 36px; justify-content: start; gap: 8px; margin-bottom: 4px;
   padding: 0 12px; border-radius: var(--r-row); transition: background-color var(--t-hover);
 }
-.settings nav button[aria-current] { font-weight: 600; background: var(--paper); box-shadow: var(--shadow); }
+.settings nav button[aria-current] { font-weight: 600; background: var(--selected); box-shadow: var(--row-shadow); }
 .settings nav button span, .instance-label > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings nav button span:only-child { padding-left: 24px; }
 .settings nav svg, .settings-close, .instance-summary svg, .machine-line svg { color: var(--muted); }
@@ -89,12 +89,28 @@
 .settings-foot { padding: 12px 16px; }
 .settings-content button.github { color: var(--muted); margin-left: -8px; }
 @media (max-width: 800px) {
+  .settings[open] { grid-template-columns: 144px minmax(0, 1fr); }
   .settings-content { padding: 24px 16px; }
   .segments button { padding: 0 8px; }
 }
-@media (prefers-color-scheme: dark) {
-  .settings { box-shadow: 0 0 0 .5px rgb(255 255 255 / 12%), 0 24px 72px -12px rgb(0 0 0 / 60%); }
-  .settings nav { background: color-mix(in srgb, var(--accent) 8%, #161419); }
+@media (max-width: 580px) {
+  .settings[open] {
+    display: flex; flex-direction: column; width: calc(100vw - 16px);
+    height: calc(100vh - var(--titlebar) - 12px); margin-top: calc(var(--titlebar) + 4px);
+  }
+  .settings nav {
+    flex: none; display: flex; padding: 6px 8px; align-items: center;
+    margin-right: 42px; gap: 4px; background: none; scrollbar-width: thin;
+  }
+  .settings nav button { flex: none; width: auto; height: 30px; padding: 0 8px; margin: 0; }
+  .settings nav button span:only-child { padding-left: 0; }
+  .settings-close { top: 7px; right: 7px; }
+  .settings-content { flex: 1; padding: 6px 12px 16px; }
+  .settings h2 { font-size: 16px; margin-bottom: 10px; }
+  .setting-row { padding: 8px 10px; }
+  .setting-line { gap: 6px; }
+  .segments button { padding: 0 6px; }
+  .instance-edit .setting-line { flex-wrap: wrap; }
 }
 
 .instance-models { border: 0; min-width: 0; padding: 0; margin: 0; }

@@ -10,7 +10,7 @@
   color: var(--ink);
   background: color-mix(in srgb, var(--paper) 72%, transparent);
   backdrop-filter: blur(24px) saturate(1.4);
-  box-shadow: 0 0 0 .5px rgb(0 0 0 / 10%), 0 24px 72px -12px rgb(0 0 0 / 28%), 0 4px 12px rgb(0 0 0 / 6%);
+  box-shadow: var(--modal-shadow);
   overflow: hidden;
 }
 .command-bar::backdrop { background: rgb(20 16 26 / 5%); }
@@ -40,7 +40,3 @@
 .command-messages .command-name { flex: 1; }
 .command-messages small { flex: none; max-width: 48%; }
 .command-messages mark { background: var(--match); color: var(--ink); border-radius: 2px; }
-@media (prefers-color-scheme: dark) {
-  /* Overlays sit on dark paper: a light hairline gives them an edge. */
-  .command-bar { box-shadow: 0 0 0 .5px rgb(255 255 255 / 12%), 0 24px 72px -12px rgb(0 0 0 / 60%), 0 4px 12px rgb(0 0 0 / 25%); }
-}

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Part, useBlockState } from './blockState'
 import { ChevronRight, FileDiff, FileMinus, FilePlus, Terminal } from 'lucide-react'
 import type { FileChange, Tool } from '../threadStore'
 import { CopyButton } from './Content'
@@ -10,7 +10,7 @@ function compactPath(path: string, cwd?: string) {
 }
 
 export function Diff({ code, change, cwd }: { code: string, change?: FileChange, cwd?: string }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useBlockState('diff', false)
   const path = change?.path || code.match(/^\+\+\+ (?:b\/)?([^\t\n]+)/m)?.[1] || '文件变更'
   const file = compactPath(path, cwd) + (change?.moveTo ? ' → ' + compactPath(change.moveTo, cwd) : '')
   const added = change?.added ?? (code.match(/^\+(?!\+\+ )/gm)?.length ?? 0)
@@ -67,9 +67,9 @@ function commandPreview(raw: string) {
 }
 
 function Call({ tool, cwd }: { tool: Tool, cwd?: string }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useBlockState('tool', false)
   if (tool.changes?.length) return <>{tool.changes.map((file, i) =>
-    <Diff key={i} change={file} code={file.diff ?? ''} cwd={cwd} />)}
+    <Part key={i} index={i}><Diff change={file} code={file.diff ?? ''} cwd={cwd} /></Part>)}
     {tool.truncated && <small>部分文件改动未显示</small>}</>
   const running = !tool.status
   const partialCommand = tool.commandTruncated || tool.truncated
@@ -99,16 +99,16 @@ function Call({ tool, cwd }: { tool: Tool, cwd?: string }) {
 }
 
 export function Tools({ tools, cwd }: { tools: Tool[], cwd?: string }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useBlockState('group', false)
   const issues = tools.filter(t => t.status && t.status !== 'ok').length
   const running = tools.some(t => !t.status)
-  if (tools.length === 1) return <div className="tools"><Call tool={tools[0]} cwd={cwd} /></div>
+  if (tools.length === 1) return <div className="tools"><Part index={0}><Call tool={tools[0]} cwd={cwd} /></Part></div>
   return <div className="tools">
     <button className="tool-head" aria-expanded={open} onClick={() => setOpen(!open)}>
       <ChevronRight size={13} /><span>{summary(tools)}</span>
       {issues > 0 && <b>{issues} 项未完成</b>}
       {running && <small>运行中</small>}
     </button>
-    {open && <div className="tool-list">{tools.map((tool, i) => <Call key={i} tool={tool} cwd={cwd} />)}</div>}
+    {open && <div className="tool-list">{tools.map((tool, i) => <Part key={i} index={i}><Call tool={tool} cwd={cwd} /></Part>)}</div>}
   </div>
 }

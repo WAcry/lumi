@@ -1,8 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import MarkdownIt, { type Token } from 'markdown-it'
 import { ChevronRight } from 'lucide-react'
-import { CopyButton } from './Content'
+import { CopyButton, useBlockWrap } from './Content'
 import type { Bridge } from '../bridge'
+import { Part, useBlockState } from './blockState'
 import { Diff } from './Tools'
 
 const md = new MarkdownIt({ html: false, linkify: true }).disable('image')
@@ -49,6 +50,7 @@ function parse(source: string, previous?: Blocks): Blocks {
 }
 
 function Code({ code, lang, writing }: { code: string, lang: string, writing: boolean }) {
+  const wrap = useBlockWrap()
   const [html, setHtml] = useState<string>()
   useEffect(() => {
     if (writing || !lang || code.length > 64000) return
@@ -58,8 +60,9 @@ function Code({ code, lang, writing }: { code: string, lang: string, writing: bo
     }).catch(() => {}) // Unknown grammars and unsupported regexes stay plain.
     return () => { mounted = false }
   }, [code, lang, writing])
-  return <div className="code-block">
-    <div className="code-bar">{lang}
+  return <div className="code-block" data-wrap={wrap.active}>
+    <div className="code-bar"><span>{lang}</span>
+      {wrap.button}
       <CopyButton label="复制代码" text={code} />
     </div>
     {html && !writing
@@ -68,12 +71,12 @@ function Code({ code, lang, writing }: { code: string, lang: string, writing: bo
   </div>
 }
 
-const Block = memo(function Block({ tokens, writing }: { tokens: Token[], writing: boolean }) {
+const Block = memo(function Block({ index, tokens, writing }: { index: number, tokens: Token[], writing: boolean }) {
   const token = tokens[0]
   if (token.type === 'fence' || token.type === 'code_block') {
     const lang = token.info.trim().split(/\s+/)[0].toLowerCase()
-    if (!writing && (lang === 'diff' || lang === 'patch')) return <Diff code={token.content} />
-    return <Code code={token.content} lang={lang} writing={writing} />
+    return <Part index={index}>{!writing && (lang === 'diff' || lang === 'patch')
+      ? <Diff code={token.content} /> : <Code code={token.content} lang={lang} writing={writing} />}</Part>
   }
   return <div className="md-block" dangerouslySetInnerHTML={{ __html: md.renderer.render(tokens, md.options) }} />
 })
@@ -93,7 +96,7 @@ const Markdown = memo(function Markdown({ text, writing, bridge }: {
   }
   return <div className="markdown" data-writing={writing} onClick={follow} onAuxClick={follow}>
     {[...blocks.done, ...(blocks.last ? [blocks.last] : [])].map((tokens, i) =>
-      <Block key={i} tokens={tokens} writing={writing && tokens === blocks.last} />)}
+      <Block key={i} index={i} tokens={tokens} writing={writing && tokens === blocks.last} />)}
   </div>
 })
 
@@ -113,7 +116,7 @@ function firstLine(text: string) {
 }
 
 export function Reasoning({ text, writing, bridge, truncated }: Props) {
-  const [expanded, setExpanded] = useState<boolean>()
+  const [expanded, setExpanded] = useBlockState('thinking', undefined)
   if (!text.trim()) return null
   const open = expanded ?? writing
   const preview = open ? '' : firstLine(text)

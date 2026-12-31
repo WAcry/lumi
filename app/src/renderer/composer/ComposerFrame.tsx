@@ -5,7 +5,7 @@ import { harnessName, instanceName } from '../../shared/sidebar'
 import type { Settings } from '../../shared/messages'
 import { list, type Capability, type Target } from './parts'
 import { DirectoryPicker } from './DirectoryPicker'
-import { place } from './position'
+import { place } from '../position'
 
 import { changeModel, modelDisabled, modelId, modelLabel, permissionPresets, selection } from '../models'
 
@@ -94,7 +94,8 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
     const panel = ref.current?.querySelector<HTMLElement>('.settings-popup')
     if (!trigger || !panel) return
     const cleanup = place(panel, trigger, {
-      align: open in names ? 'right' : 'left', below: !thread && open === 'cwd', limit: open === 'cwd' ? 404 : 350,
+      align: open in names ? 'right' : 'left', below: !thread && open === 'cwd',
+      minimum: open === 'cwd' ? 196 : 124, limit: open === 'cwd' ? 404 : 350,
     })
     if (open === 'cwd') panel.querySelector('input')?.focus({ preventScroll: true })
     return cleanup.dispose

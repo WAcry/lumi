@@ -9,10 +9,10 @@
   background: color-mix(in srgb, var(--ink) 5%, var(--paper));
   box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 12%, transparent);
   color: var(--ink);
-  font: 500 12.5px/20px system-ui, sans-serif;
+  font: 500 12.5px/20px var(--ui-font, var(--system-ui));
   overflow-wrap: anywhere;
 }
-.chip:is([data-kind=file], [data-kind=directory]) { font: 12px/20px ui-monospace, Consolas, monospace; }
+.chip:is([data-kind=file], [data-kind=directory]) { font: 12px/20px var(--mono, var(--system-mono)); }
 .chip svg, .chip .dot { flex: none; }
 .chip[data-kind=thread] { cursor: grab; }
 .chip .dot { width: 6px; height: 6px; border-radius: 50%; }

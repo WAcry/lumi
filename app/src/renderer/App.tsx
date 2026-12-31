@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties }
 import { PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from 'lucide-react'
 import { color } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
-import { Density } from './density'
+import { Reading } from './density'
+import { frameStyle, useReading } from './appearance'
+import { Zoom } from './Zoom'
 import { SettingsDialog } from './settings/SettingsDialog'
 import { ThreadTree } from './ThreadTree'
 import { Strip } from './strip/Strip'
@@ -13,6 +15,18 @@ import type { Target } from './threadStore'
 import { CommandBar } from './commands/CommandBar'
 import type { Destination } from './composer/drafts'
 
+// At higher zoom levels the sidebar floats over the conversation. Keep
+// the saved width and pinned state for when there is space again.
+function subscribeWidth(update: () => void) {
+  window.addEventListener('resize', update)
+  return () => window.removeEventListener('resize', update)
+}
+
+// Leave room for one 360px pane, the gap and both window margins.
+function sidebarLimit() {
+  return Math.min(window.innerWidth - 378, sidebarWidth.max)
+}
+
 type Navigation = Target & Address & { newPane?: boolean, replace?: string }
 
 interface Props {
@@ -22,9 +36,14 @@ interface Props {
 
 export function App({ store, mac }: Props) {
   const preferences = useSyncExternalStore(store.subscribe, store.getPreferences)
+  const reading = useReading(preferences)
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const state = useLayout(store, machines[0].connection.state === 'online')
-  const { layout, setLayout, width, setWidth, collapsed, setCollapsed } = state
+  const { layout, setLayout, setWidth, setCollapsed } = state
+  const limit = useSyncExternalStore(subscribeWidth, sidebarLimit)
+  const narrow = limit < sidebarWidth.min
+  const width = narrow || state.collapsed ? state.width : Math.min(limit, state.width)
+  const collapsed = narrow || state.collapsed
   const [settings, setSettings] = useState(false)
   const showSettings = () => { setPeek(false); setSettings(true) }
   const [target, setTarget] = useState<Navigation>()
@@ -59,6 +78,7 @@ export function App({ store, mac }: Props) {
 
   function toggle() {
     clearTimeout(peekTimer.current)
+    if (narrow) return setPeek(value => !value)
     setPeek(false)
     setCollapsed(prev => !prev)
   }
@@ -100,11 +120,13 @@ export function App({ store, mac }: Props) {
     return null
   }
   const style = {
-    '--accent': accent, '--default-accent': fallback, '--frame-color': accent, '--width': width + 'px',
+    '--accent': accent, '--default-accent': fallback, '--width': width + 'px',
+    ...frameStyle(preferences.frame, reading),
   } as CSSProperties
-  return <Density value={preferences.density}><div className="frame" style={style} data-mac={mac} data-collapsed={collapsed}
+  return <Reading value={reading}><div className="frame" data-frame={preferences.frame} style={style} data-mac={mac} data-collapsed={collapsed}
     data-peek={peek} data-resizing={resizing}>
     <div className="drag-region" />
+    <Zoom store={store} mac={mac} />
     {collapsed && !peek && <>
       <div className="edge" onPointerEnter={() => {
         peekTimer.current = window.setTimeout(() => setPeek(true), 160)
@@ -113,9 +135,9 @@ export function App({ store, mac }: Props) {
     </>}
     <aside aria-label="侧边栏" inert={!visible} onPointerLeave={() => { if (!resizing) setPeek(false) }}>
       <header>
-        <button className="toggle" aria-label={collapsed ? '固定侧边栏' : '折叠侧边栏'}
+        <button className="toggle" aria-label={collapsed && !narrow ? '固定侧边栏' : '折叠侧边栏'}
           title={mac ? '⌘B' : 'Ctrl+B'} onClick={toggle}>
-          {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+          {collapsed && !narrow ? <PanelLeftOpen /> : <PanelLeftClose />}
         </button>
       </header>
       <button className="search" onClick={() => window.dispatchEvent(new Event('lumi-search'))}>
@@ -126,9 +148,9 @@ export function App({ store, mac }: Props) {
         <button aria-label="新建线程" title={'新建线程（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={() => compose()}><Plus size={18} /></button>
         <button aria-label="设置" title={mac ? '⌘,' : 'Ctrl+,'} onClick={showSettings}><Settings /></button>
       </footer>
-      <ResizeHandle className="resize" label="调整侧边栏宽度" min={sidebarWidth.min} max={sidebarWidth.max}
-        width={width} onDragging={setResizing} measure={() => delta => setWidth(fitSidebar(width + delta))}
-        reset={() => setWidth(sidebarWidth.initial)} />
+      {!collapsed && <ResizeHandle className="resize" label="调整侧边栏宽度" min={sidebarWidth.min} max={limit}
+        width={width} onDragging={setResizing} measure={() => delta => setWidth(Math.min(limit, fitSidebar(width + delta)))}
+        reset={() => setWidth(sidebarWidth.initial)} />}
     </aside>
     <main>{state.loading ? <div className="card">正在读取布局…</div> :
       <Strip store={store} machines={machines} state={state} target={target}
@@ -138,5 +160,5 @@ export function App({ store, mac }: Props) {
       compose={compose} toggle={toggle} destination={destination} settings={showSettings} />
     <SettingsDialog store={store} machines={machines} mac={mac} open={settings} close={() => setSettings(false)} />
     {error && <div className="error" role="alert">{error}</div>}
-  </div></Density>
+  </div></Reading>
 }

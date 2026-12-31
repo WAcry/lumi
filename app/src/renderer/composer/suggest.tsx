@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { ChevronRight, Server } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
 import { fuzzy, score } from '../fuzzy'
-import { place } from './position'
+import { place } from '../position'
 import { byActivity, color, instanceName, mainThread } from '../../shared/sidebar'
 import { flags, icons as chipIcons, label, list, replace, type Chip, type Target } from './parts'
 

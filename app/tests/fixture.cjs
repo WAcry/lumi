@@ -109,7 +109,7 @@ async function snapshot(dir, topic, draft) {
   try { return await promise } finally { clearTimeout(timer); client.close() }
 }
 
-async function fixture(t, count = 0, devURL = '', prepare, { relations = false, columns = false, idleUnloadSeconds, instances = [] } = {}) {
+async function fixture(t, count = 0, devURL = '', prepare, { relations = false, columns = false, idleUnloadSeconds, instances = [], scale = 1 } = {}) {
   const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
   const dir = tmp.path
   let app
@@ -149,7 +149,7 @@ async function fixture(t, count = 0, devURL = '', prepare, { relations = false, 
   async function launch() {
     await app?.close()
     app = await _electron.launch({
-      args: ['--force-device-scale-factor=1', '--user-data-dir=' + join(dir, 'profile'), '.'], env, timeout: 25000,
+      args: ['--force-device-scale-factor=' + scale, '--user-data-dir=' + join(dir, 'profile'), '.'], env, timeout: 25000,
     })
     const page = await app.firstWindow()
     page.setDefaultTimeout(10000)

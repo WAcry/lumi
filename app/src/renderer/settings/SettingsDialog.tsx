@@ -4,9 +4,10 @@ import type { MachineIndex } from '../../shared/sidebar'
 import { actionKey, formatKey, shortcuts } from '../../shared/shortcuts'
 import type { IndexStore } from '../indexStore'
 import { machineName } from '../commands/search'
-import { Row, Segments, useActions } from './controls'
-import { MachineSettings } from './MachineSettings'
+import { Row, useActions } from './controls'
 import './settings.css'
+import { Appearance } from './Appearance'
+import { MachineSettings } from './MachineSettings'
 
 interface Props {
   store: IndexStore
@@ -42,9 +43,9 @@ export function SettingsDialog({ store, machines, mac, open, close }: Props) {
         {nav.map(({ id, label, icon: Icon }, i) => <button key={id}
           aria-current={active.id === id || undefined} tabIndex={active.id === id ? 0 : -1}
           onClick={() => select(id)} onKeyDown={e => {
-            if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return
+            if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return
             e.preventDefault()
-            const next = (i + (e.key === 'ArrowUp' ? -1 : 1) + nav.length) % nav.length
+            const next = (i + (e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 1) + nav.length) % nav.length
             select(nav[next].id)
             const button = e.currentTarget.parentElement!.children[next] as HTMLButtonElement
             button.focus()
@@ -54,7 +55,7 @@ export function SettingsDialog({ store, machines, mac, open, close }: Props) {
       </nav>
       <div className="settings-content" key={active.id}>
         <h2>{active.label}</h2>
-        {active.id === 'appearance' && <Appearance store={store} />}
+        {active.id === 'appearance' && <Appearance store={store} mac={mac} />}
         {active.id === 'machines' && <Machines machines={machines} store={store} select={select} />}
         {machine && <MachineSettings store={store} index={machine} status={state(machine, store.info.version)} />}
         {active.id === 'shortcuts' && <Shortcuts mac={mac} />}
@@ -63,20 +64,6 @@ export function SettingsDialog({ store, machines, mac, open, close }: Props) {
       <button className="settings-close" aria-label="关闭" onClick={close}><X /></button>
     </>}
   </dialog>
-}
-
-function Appearance({ store }: Pick<Props, 'store'>) {
-  const { errors, run } = useActions()
-  return <div className="settings-card">
-    <Row label="主题" error={errors.theme}>
-      <Segments label="主题" options={{ system: '跟随系统', light: '浅色', dark: '深色' }} value={store.getPreferences().theme}
-        change={theme => run('theme', () => store.change({ theme }))} />
-    </Row>
-    <Row label="密度" description="调整行高、间距和正文字号，宽度和布局不变。" error={errors.density}>
-      <Segments label="密度" options={{ compact: '紧凑', default: '默认', comfortable: '宽松' }} value={store.getPreferences().density}
-        change={density => run('density', () => store.change({ density }))} />
-    </Row>
-  </div>
 }
 
 function state({ connection, host, status }: MachineIndex, version: string) {

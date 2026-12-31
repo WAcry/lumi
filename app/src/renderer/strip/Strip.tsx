@@ -5,6 +5,7 @@ import type { IndexStore } from '../indexStore'
 import type { Target } from '../threadStore'
 import { Composer } from '../composer/Composer'
 import type { Destination } from '../composer/drafts'
+import { BlockMemory } from '../pane/blockState'
 import { Header, Pane } from '../pane/Pane'
 import { source } from './drag'
 import { close, focus, key, minWidth, replace, resetWidths, resize, type Address, type Pair } from './layout'
@@ -79,7 +80,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
             data-new={pane.thread === null || undefined} data-focused={active} tabIndex={-1}
             onPointerDownCapture={() => { if (!active) setLayout(focus(layout, i)) }}
             onFocusCapture={() => { if (!active) setLayout(focus(layout, i)) }}>
-            {pane.thread === null ? <>
+            <BlockMemory>{pane.thread === null ? <>
               <div className="pane-header">
                 <strong>新建线程</strong>
                 {panes.length > 1 && <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>}
@@ -101,7 +102,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
               autoFocus={active && (created === id || !!thread.forkMode && thread.turn === 0)}
               target={target && key(target) === id ? target : undefined}
               anchor={anchors.get(id)} remember={value => remember(id, value)} />
-              : <Header thread={thread} index={index} store={store} close={dismiss} />}
+              : <Header thread={thread} index={index} store={store} close={dismiss} />}</BlockMemory>
           </section>
           {drop && <div className="drop-preview" aria-hidden="true"><span>
             {drop === 'replace' ? <><Replace size={14} />替换</> : drop === 'swap' ? <><ArrowLeftRight size={14} />交换</>

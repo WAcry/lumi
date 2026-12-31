@@ -1,3 +1,4 @@
+import type { Frame, Typography, ZoomStep, densities } from './appearance'
 export interface Machine {
   id: string
   name: string
@@ -96,10 +97,14 @@ export interface Status { version: string, instances: Instance[], default: strin
 
 export interface Preferences {
   theme: 'system' | 'light' | 'dark'
-  density: 'compact' | 'default' | 'comfortable'
+  density: keyof typeof densities
+  frame: Frame
+  zoom: number
+  typography: Typography
   machines: string[]
 }
 export type PreferenceChange = { theme: Preferences['theme'] } | { density: Preferences['density'] }
+  | { frame: Frame } | { zoomBy: ZoomStep } | { typography: Partial<Typography> }
   | { add: string } | { remove: string }
 export interface AppInfo { version: string, home: string, log: string }
 export interface ConfigInstance extends Instance {

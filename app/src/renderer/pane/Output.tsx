@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react'
-import { CopyButton } from './Content'
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { ReadingMark } from './reading'
+import { useBlockState } from './blockState'
+import { CopyButton, useBlockWrap } from './Content'
 
 interface Line {
   text: string
@@ -39,13 +41,45 @@ function Patch({ lines, page, folded }: { lines: Line[], page: number, folded?: 
     <span key={first + i} className="patch-line" data-prefix={prefix} data-line={number}>{text || '\n'}</span>)
 }
 
+// Long outputs scroll independently of the transcript. Stick to the final
+// line if the reader was there, otherwise follow the visible text on reflow.
+function Preview({ children }: { children: ReactNode }) {
+  const body = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const content = body.current!
+    const view = content.parentElement!
+    const mark = new ReadingMark()
+    let fraction = 0
+    function record() {
+      const max = view.scrollHeight - view.clientHeight
+      fraction = max <= 0 ? 0 : max - view.scrollTop < 1 ? 1 : view.scrollTop / max
+      mark.track(view, content, view.scrollTop)
+    }
+    const observer = new ResizeObserver(() => {
+      if (!fraction) return
+      if (fraction === 1 || !mark.resized(view, value => { view.scrollTop = value }, true)) {
+        view.scrollTop = fraction * (view.scrollHeight - view.clientHeight)
+      }
+    })
+    observer.observe(view)
+    observer.observe(content)
+    view.addEventListener('scroll', record)
+    return () => {
+      view.removeEventListener('scroll', record)
+      observer.disconnect()
+    }
+  }, [])
+  return <pre tabIndex={0}><span className="preview-body" ref={body}>{children}</span></pre>
+}
+
 // Keep both the beginning and end visible. For command logs the exception
 // and the process exit message are often at opposite ends.
 export function Output({ text, tail, omitted, diff, truncated }: {
   text: string, tail?: string, omitted?: number, diff?: boolean, truncated?: boolean
 }) {
-  const [open, setOpen] = useState(false)
-  const [page, setPage] = useState(0)
+  const wrap = useBlockWrap()
+  const [open, setOpen] = useBlockState('full', false)
+  const [page, setPage] = useBlockState('page', 0)
   const gap = omitted ? '\n⋯ 已省略 ' + Math.ceil(omitted / 1024) + ' KiB ⋯\n' : ''
   const full = text + gap + (tail ?? '')
   const patch = useMemo(() => diff ? patchLines(full) : undefined, [diff, full])
@@ -60,14 +94,14 @@ export function Output({ text, tail, omitted, diff, truncated }: {
     if (part === 'tail') return count > 16 ? log.slice(-5).join('\n').slice(-700) : full.slice(-700)
     return full
   }
-  return <div className="tool-output">
-    <pre tabIndex={0} key={page}>{folded ? <>
+  return <div className="tool-output" data-wrap={wrap.active}>
+    <Preview key={page}>{folded ? <>
       {piece('head')}
       <button className="output-gap" onClick={() => setOpen(true)}>
         {count > 16 ? '展开更多 · ' + count + ' 行' : '展开完整预览'}{preview ? ' · 已截短' : ''}
       </button>
       {piece('tail')}
-    </> : piece()}</pre>
+    </> : piece()}</Preview>
     {open && <div className="output-nav">
       {chunked && <>
         <button disabled={page === 0} onClick={() => setPage(page - 1)}>上一段</button>
@@ -76,6 +110,9 @@ export function Output({ text, tail, omitted, diff, truncated }: {
       </>}
       <button className="output-less" onClick={() => { setPage(0); setOpen(false) }}>收起</button>
     </div>}
-    <CopyButton label={(diff ? '复制改动' : '复制输出') + (preview ? '预览' : '')} text={full} />
+    <div className="output-controls">
+      {wrap.button}
+      <CopyButton label={(diff ? '复制改动' : '复制输出') + (preview ? '预览' : '')} text={full} />
+    </div>
   </div>
 }

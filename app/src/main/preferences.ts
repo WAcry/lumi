@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PreferenceChange, Preferences } from '../shared/messages'
+import { densities, frames, nextZoom, typography, zoomLevels } from '../shared/appearance'
 import { hosts, validHost } from './transport'
 
 const themes = ['system', 'light', 'dark']
-const densities = ['compact', 'default', 'comfortable']
 
 // A profile keeps its preferences and remote upload references when
 // the computer is renamed. Two computers can also share a host name.
@@ -27,18 +27,26 @@ export function readPreferences(dir: string): Preferences {
     const p = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))
     return {
       theme: themes.includes(p.theme) ? p.theme : 'system',
-      density: densities.includes(p.density) ? p.density : 'default',
+      density: Object.hasOwn(densities, p.density) ? p.density : 'default',
+      zoom: zoomLevels.includes(p.zoom) ? p.zoom : 100,
+      frame: Object.hasOwn(frames, p.frame) ? p.frame : 'rose',
+      typography: typography(p.typography ?? {}),
       machines: Array.isArray(p.machines) ? hosts(p.machines).slice(1) : [],
     }
   } catch {
-    return { theme: 'system', density: 'default', machines: [] }
+    return { theme: 'system', density: 'default', zoom: 100, frame: 'rose', typography: typography(), machines: [] }
   }
 }
 
 export function savePreferences(dir: string, previous: Preferences, change: PreferenceChange) {
   const p = { ...previous }
   if ('theme' in change && themes.includes(change.theme)) p.theme = change.theme
-  else if ('density' in change && densities.includes(change.density)) p.density = change.density
+  else if ('density' in change && Object.hasOwn(densities, change.density)) p.density = change.density
+  else if ('zoomBy' in change && [-1, 0, 1].includes(change.zoomBy)) {
+    p.zoom = nextZoom(previous.zoom, change.zoomBy)
+    if (p.zoom === previous.zoom) return previous
+  } else if ('frame' in change && Object.hasOwn(frames, change.frame)) p.frame = change.frame
+  else if ('typography' in change) p.typography = typography({ ...p.typography, ...change.typography })
   else if ('add' in change) {
     if (!validHost(change.add)) throw new Error('SSH 主机无效')
     if (p.machines.includes(change.add)) throw new Error('这台机器已添加')

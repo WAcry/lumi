@@ -1,26 +1,28 @@
 import { createContext, useContext, useLayoutEffect, useRef } from 'react'
 import type { Virtualizer } from '@tanstack/react-virtual'
-import type { Preferences } from '../shared/messages'
+import type { ReadingOptions } from './appearance'
+import { defaultType, densities } from '../shared/appearance'
 
-export const Density = createContext<Preferences['density']>('default')
-const sizes = {
-  compact: { row: 28, turn: 40, user: 46, record: 56 },
-  default: { row: 32, turn: 48, user: 56, record: 64 },
-  comfortable: { row: 36, turn: 56, user: 66, record: 72 },
-}
-export const useSizes = () => sizes[useContext(Density)]
+export const Reading = createContext<ReadingOptions>({
+  density: 'default', zoom: 100, typography: defaultType,
+})
+export const useSizes = () => densities[useContext(Reading).density]
 
 // Drop stale offscreen measurements, then measure mounted records in the
 // new font before restoring the top record's pixel offset in the same paint.
-export function useDensityAnchor<S extends HTMLElement, T extends Element>(v: Virtualizer<S, T>, follow = false) {
-  const density = useContext(Density)
-  const previous = useRef(density)
+export function useReadingAnchor<S extends HTMLElement, T extends Element>(
+  v: Virtualizer<S, T>, follow = false, within?: (row: T, offset: number) => number,
+) {
+  const reading = useContext(Reading)
+  const previous = useRef(reading)
   useLayoutEffect(() => {
-    if (previous.current === density) return
-    previous.current = density
+    if (previous.current === reading) return
+    previous.current = reading
     const top = v.scrollElement?.scrollTop ?? 0
     const item = v.getVirtualItemForOffset(top)
-    const offset = top - (item?.start ?? 0)
+    const row = item && !follow ? v.elementsCache.get(item.key) : undefined
+    const pixel = top - (item?.start ?? 0)
+    const offset = row && within ? within(row, pixel) : pixel
     v.measure()
     if (!item || !v.scrollElement) return
     // We make one correction for the entire batch. A correction per row
@@ -43,5 +45,5 @@ export function useDensityAnchor<S extends HTMLElement, T extends Element>(v: Vi
     v.scrollOffset = Math.min(target, Math.max(0, height - v.scrollElement.clientHeight))
     if (follow) v.scrollToEnd()
     else v.scrollToOffset(v.scrollOffset)
-  }, [density, v, follow])
+  }, [reading, v, follow, within])
 }

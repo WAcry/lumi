@@ -1,0 +1,85 @@
+// scrollHeight and clientHeight round to CSS pixels independently. At
+// fractional zoom the browser can report a gap of 1 even at its true limit,
+// or 0 a physical pixel above it. Compare the timeline and viewport on the
+// same device grid that Chromium uses to clamp scrollTop.
+export function atEnd(view: HTMLElement) {
+  const gap = view.scrollHeight - view.clientHeight - view.scrollTop
+  const ratio = window.devicePixelRatio
+  if (ratio === 1 || gap > 2) return gap < 1
+  const content = view.firstElementChild!
+  // DOMRect comes from a float. Restore that precision after scaling so
+  // a half pixel (e.g. 483.5 at 175% × 150%) still rounds up.
+  const pixels = (el: Element) => Math.round(Math.fround(el.getBoundingClientRect().height * ratio))
+  return Math.round(view.scrollTop * ratio) >= pixels(content) - pixels(view)
+}
+
+// On a long answer the same pixel offset may be a dozen paragraphs away
+// after rewrapping. Keep a character in the first visible line as well as
+// the virtual list's record anchor. This only exists while reading that row.
+interface Line {
+  row: Element
+  text: Text
+  index: number
+  inset: number
+  width: number
+  offset: number
+}
+
+function lineTop(text: Text, index: number) {
+  const range = document.createRange()
+  range.setStart(text, index)
+  range.setEnd(text, index + 1)
+  return range.getClientRects()[0]?.top
+}
+
+export class ReadingMark {
+  private line?: Line
+
+  clear() { this.line = undefined }
+
+  track(view: HTMLElement, row: Element | undefined, offset: number) {
+    if (!row || offset < 24 || row.clientHeight < view.clientHeight / 2) return this.clear()
+    const saved = this.line
+    if (saved?.row === row) {
+      // Ignore the scroll caused by our own correction. Recapturing the
+      // first character of a newly wrapped line would creep backwards.
+      if (row.clientWidth !== saved.width || Math.abs(offset - saved.offset) < 1.5) return
+    } else this.clear()
+
+    const top = view.getBoundingClientRect().top
+    const x = row.getBoundingClientRect().left + 12
+    const caret = document.caretPositionFromPoint(x, top + 10)
+    const text = caret?.offsetNode
+    // An open dialog may obscure the transcript. Retain the previous
+    // bookmark so a second change in the dialog still uses the same line.
+    if (!caret || !(text instanceof Text) || !text.length || !row.contains(text)) return
+    // A scrollable command preview keeps its own position.
+    const inner = text.parentElement?.closest('pre')
+    if (inner && inner !== view && inner.scrollHeight > inner.clientHeight) return this.clear()
+    const index = Math.min(caret.offset, text.length - 1)
+    const y = lineTop(text, index)
+    if (y === undefined || Math.abs(y - top) > 50) return
+    this.line = { row, text, index, inset: y - top, width: row.clientWidth, offset }
+  }
+
+  offset = (row: Element, fallback: number) => {
+    const line = this.line
+    if (!line || row !== line.row || !row.contains(line.text) || line.index >= line.text.length) return fallback
+    const y = lineTop(line.text, line.index)
+    if (y === undefined) return fallback
+    line.width = row.clientWidth
+    line.offset = y - row.getBoundingClientRect().top - line.inset
+    return line.offset
+  }
+
+  // The outer transcript virtualizer handles height changes separately.
+  // A scrollable output also needs a correction when only its height changes.
+  resized(view: HTMLElement, scroll: (top: number) => void, includeHeight = false) {
+    const line = this.line
+    if (!line || !line.row.isConnected || !includeHeight && line.row.clientWidth === line.width) return false
+    const delta = line.row.getBoundingClientRect().top - view.getBoundingClientRect().top
+    const correction = this.offset(line.row, -delta) + delta
+    if (Math.abs(correction) >= .5) scroll(view.scrollTop + correction)
+    return true
+  }
+}
