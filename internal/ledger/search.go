@@ -46,6 +46,9 @@ func indexEvent(tx *sql.Tx, record Record) error {
 	switch e.Kind {
 	case core.EvMessage, core.EvSent:
 		return add(e.Text, "assistant", "", "")
+	case core.EvToolCompleted:
+		body, role := toolSearchText(e.Tool)
+		return add(body, role, "", "")
 	case core.EvRequestResolved:
 		if e.Request == nil || e.Request.Kind != core.RequestQuestion || e.Resolution == nil {
 			return nil
@@ -80,6 +83,39 @@ func indexEvent(tx *sql.Tx, record Record) error {
 		}
 	}
 	return nil
+}
+
+// Only index the command shown in the transcript or confirmed changes.
+// Other tool titles can contain arbitrary arguments, including MCP inputs.
+func toolSearchText(tool *core.ToolCall) (string, string) {
+	if tool == nil || tool.Status == "denied" {
+		return "", ""
+	}
+	switch tool.Name {
+	case "commandExecution", "Bash", "PowerShell":
+		if tool.Command != "" {
+			return tool.Command, "command"
+		}
+		title := strings.TrimSpace(tool.Title)
+		if label := strings.TrimSuffix(title, ":"); label != tool.Name && label != "Shell" {
+			return title, "command"
+		}
+	case "fileChange", "Edit", "Write", "MultiEdit", "NotebookEdit":
+		if tool.Status != "ok" {
+			return "", ""
+		}
+		// One completion is one jump target, even for a multi-file patch.
+		paths := make([]string, 0, len(tool.Changes))
+		for _, change := range tool.Changes {
+			path := change.Path
+			if change.MoveTo != "" {
+				path += " → " + change.MoveTo
+			}
+			paths = append(paths, path)
+		}
+		return strings.Join(paths, "\n"), "file"
+	}
+	return "", ""
 }
 
 func cjk(r rune) bool {
