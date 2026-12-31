@@ -14,21 +14,20 @@ import (
 )
 
 func (*adapter) Title(ctx context.Context, spec core.SessionSpec, text string) (string, error) {
-	for _, model := range spec.Instance.DisabledModels {
-		if strings.Contains(strings.ToLower(model), "haiku") {
-			return "", nil
-		}
-	}
-	env, dir := environment(spec)
-	if alt := getenv(env, "ANTHROPIC_DEFAULT_HAIKU_MODEL"); alt != "" && !strings.Contains(strings.ToLower(alt), "haiku") {
+	model := spec.Instance.NamingModel()
+	if spec.Instance.ModelDisabled(model) {
 		return "", nil
 	}
+	env, dir := environment(spec)
 	if dir != "" {
 		env = append(env, "CLAUDE_CONFIG_DIR="+dir)
 	}
 	// --bare would also bypass the instance's ordinary subscription login.
 	args := append([]string{}, spec.Instance.Args...)
-	args = append(args, "-p", "--model", "haiku", "--effort", "low", "--max-turns", "1",
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	args = append(args, "-p", "--safe-mode", "--effort", "low", "--max-turns", "1",
 		"--output-format", "json", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
 		"--no-session-persistence", "--permission-mode", "dontAsk", "--settings", `{"disableAllHooks":true,"autoMemoryEnabled":false,"claudeMdExcludes":["**"]}`,
 		"--system-prompt", core.TitleInstructions)
@@ -41,7 +40,9 @@ func (*adapter) Title(ctx context.Context, spec core.SessionSpec, text string) (
 	defer p.Close()
 	stop := context.AfterFunc(ctx, func() { p.Kill() })
 	defer stop()
-	if _, err = io.WriteString(p.Stdin, text); err != nil {
+	// The CLI expands @file even with no tools. Use a literal fullwidth
+	// sign in the title copy alone. The conversation keeps the original.
+	if _, err = io.WriteString(p.Stdin, strings.ReplaceAll(text, "@", "＠")); err != nil {
 		return "", err
 	}
 	p.Stdin.Close()

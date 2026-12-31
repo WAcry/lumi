@@ -249,30 +249,82 @@ func TestClaudePublicSummary(t *testing.T) {
 	h.close()
 }
 
-func TestClaudeTitle(t *testing.T) {
+func TestClaudeTitleMatchesRuntimeDefault(t *testing.T) {
 	h := setup(t)
-	var calls atomic.Int32
+	h.spec.Settings = core.Settings{}
+	var regular, naming atomic.Value
 	h.observe = func(body string) {
-		calls.Add(1)
-		var req struct {
-			Model string
-			Tools []struct{ Name string }
+		var req struct{ Model string }
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Error(err)
 		}
-		if err := json.Unmarshal([]byte(body), &req); err != nil || !strings.Contains(req.Model, "haiku") ||
-			len(req.Tools) > 0 || !strings.Contains(body, "TITLE_MARKER") || strings.Contains(body, "UNRELATED_DOC") {
-			t.Errorf("unexpected Claude title request: %s %v %v", req.Model, req.Tools, err)
+		if strings.Contains(body, "TITLE_MARKER") {
+			naming.Store(req.Model)
+		} else if strings.Contains(body, "CHAT_MARKER") && !strings.Contains(body, "Write the title") {
+			regular.Store(req.Model)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(h.spec.Cwd, "CLAUDE.md"), []byte("UNRELATED_DOC"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	h.open()
+	h.submit(core.Input{Origin: core.OriginUser, Text: "CHAT_MARKER"})
+	h.finish()
+	h.close()
 	title, err := h.adapter.(core.Titler).Title(t.Context(), h.spec, "TITLE_MARKER Write the title")
-	if err != nil || title != "Lumi test" || calls.Load() != 1 {
-		t.Fatal(err, title, calls.Load())
+	if err != nil || title != "Lumi test" || regular.Load() == nil || regular.Load() != naming.Load() {
+		t.Fatalf("title %q sent to %v, default %v, error %v", title, naming.Load(), regular.Load(), err)
 	}
-	h.spec.Instance.DisabledModels = []string{"haiku"}
-	title, err = h.adapter.(core.Titler).Title(t.Context(), h.spec, "TITLE_MARKER Write the title")
-	if err != nil || title != "" || calls.Load() != 1 {
-		t.Fatal(err, title, calls.Load())
+}
+
+func TestClaudeTitle(t *testing.T) {
+	for _, tc := range []struct {
+		name, defaults, pinned, want string
+	}{
+		{"native", "", "", "claude-sonnet-5-5"},
+		{"instance", "opus", "", "opus"},
+		{"pinned", "sonnet", "claude-opus-5-5", "claude-opus-5-5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := setup(t)
+			if err := os.WriteFile(filepath.Join(h.spec.Instance.ConfigDir, "settings.json"), []byte(`{"env":{"ANTHROPIC_MODEL":"claude-sonnet-5-5"}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			h.spec.Instance.Defaults.Model, h.spec.Instance.TitleModel = tc.defaults, tc.pinned
+			if tc.defaults != "" {
+				h.spec.Instance.DisabledModels = []string{"haiku"}
+			}
+			var calls atomic.Int32
+			h.observe = func(body string) {
+				calls.Add(1)
+				var req struct {
+					Model string
+					Tools []struct{ Name string }
+				}
+				if err := json.Unmarshal([]byte(body), &req); err != nil || !strings.Contains(req.Model, tc.want) ||
+					len(req.Tools) > 0 || strings.Count(body, core.TitleInstructions) != 1 ||
+					!strings.Contains(body, "TITLE_MARKER") || strings.Contains(body, "UNRELATED_DOC") {
+					t.Errorf("unexpected Claude title request: %s %v %v", req.Model, req.Tools, err)
+				}
+			}
+			// A literal file mention in the typed text must not attach its contents.
+			for _, path := range []string{
+				filepath.Join(h.spec.Cwd, "notes.txt"),
+				filepath.Join(h.spec.Cwd, "CLAUDE.md"),
+				filepath.Join(h.spec.Instance.ConfigDir, "CLAUDE.md"),
+			} {
+				if err := os.WriteFile(path, []byte("UNRELATED_DOC"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			title, err := h.adapter.(core.Titler).Title(t.Context(), h.spec, "TITLE_MARKER Write the title @notes.txt")
+			if err != nil || title != "Lumi test" || calls.Load() != 1 {
+				t.Fatal(err, title, calls.Load())
+			}
+			if tc.defaults != "" {
+				h.spec.Instance.DisabledModels = []string{h.spec.Instance.NamingModel()}
+				title, err = h.adapter.(core.Titler).Title(t.Context(), h.spec, "TITLE_MARKER Write the title")
+				if err != nil || title != "" || calls.Load() != 1 {
+					t.Fatal(err, title, calls.Load())
+				}
+			}
+		})
 	}
 }

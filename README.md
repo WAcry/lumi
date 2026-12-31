@@ -22,7 +22,7 @@ The first pane starts in the machine's home directory. Within a project, new con
 
 Type `@` for files and conversations, `$` for skills and MCP tools, or `/` at the start for skills. Plain slash text goes to the native client, which may interpret it. The context meter opens usage details and the **压缩上下文** action. Tool results show commands and file changes in place. Public thinking summaries appear only when supplied by the client.
 
-Long or multiline opening messages can trigger a separate title request using Luna or Haiku on the selected account. Choose **会话标题 → 使用首行** to skip that request.
+Long or multiline opening messages can trigger a separate title request on the selected account. Titles follow the model for new threads. In **设置 → 机器**, open an instance to pick a specific **命名模型** or choose **会话标题 → 使用首行** to skip the request.
 
 ## Organize a busy workspace
 

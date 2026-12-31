@@ -102,21 +102,24 @@ with `answerTo` or individual entries of kind `answer` in a delivery batch.
 `config.get` returns `home` (the absolute Lumi data directory), `path` (the
 configuration file), `version`, `default`, `wakeBudget`, `archiveAfterDays`,
 `idleUnloadSeconds` and `instances`. Each entry has `id`, `harness`, `name`,
-`color`, `configDir`, `defaults`, `disabledModels`, `firstLineTitle`, `builtin` and `threads`. Counts include archived and
-stopped threads. An empty color uses the harness color.
+`color`, `configDir`, `defaults`, `disabledModels`, `firstLineTitle`, `titleModel`, `builtin` and
+`threads`. Counts include archived and stopped threads. An empty color uses the harness color.
 
 `config.set` takes the patch directly as `args`. Supply any of the following.
 
 - `default` must identify an instance in the resulting configuration.
 - `wakeBudget` is an integer from 1 to 1000. `archiveAfterDays` and
   `idleUnloadSeconds` are nonnegative integers. Zero disables the respective timer.
-- `instance: {id?, harness, name, color, configDir, defaults?, disabledModels?, firstLineTitle?}` adds an instance with a
+- `instance: {id?, harness, name, color, configDir, defaults?, disabledModels?, firstLineTitle?, titleModel?}` adds an instance with a
   unique name-derived id or edits an existing id. Colors use `#rrggbb`.
   Harnesses are `claude` and `codex`, plus `fake` on a test daemon.
   `defaults` is a template for new threads with optional `model`, `effort` and
   `permission`. Disable a model by listing its selectors in `disabledModels`.
   Select an enabled default model when using this list. Send an empty array
-  to re-enable everything. Set `firstLineTitle:true` to skip title requests.
+  to re-enable everything. Set `titleModel` to an enabled model for automatic
+  titles. Omit it on edits to keep the existing choice. Send `titleModel:""`
+  to follow `defaults.model` or the native default when unset. Set
+  `firstLineTitle:true` to skip title requests.
 - `remove` names an instance id. Built-ins and instances in use cannot be removed.
   To remove the default, choose a different default in the same patch.
 

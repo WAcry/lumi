@@ -10,12 +10,9 @@ import (
 	"github.com/WAcry/lumi/internal/core"
 )
 
-// Codex TUI uses Luna for titles. Keep the first line when this instance
-// cannot use it, even if a larger foreground model is available.
-const titleModel = "gpt-5.6-luna"
-
 func (*adapter) Title(ctx context.Context, spec core.SessionSpec, text string) (string, error) {
-	if spec.Instance.ModelDisabled(titleModel) {
+	model := spec.Instance.NamingModel()
+	if spec.Instance.ModelDisabled(model) {
 		return "", nil
 	}
 	// Isolate the short request from the shared instance dispatcher: waiting
@@ -34,18 +31,30 @@ func (*adapter) Title(ctx context.Context, spec core.SessionSpec, text string) (
 	if err := p.models(ctx, cfg, &models); err != nil {
 		return "", err
 	}
-	if !slices.ContainsFunc(models.Items, func(m core.Capability) bool { return m.Name == titleModel }) {
+	// Leave the native default unset on the request. A configured model
+	// must still be available, even when the client offers a replacement.
+	selected := slices.IndexFunc(models.Items, func(m core.Capability) bool {
+		return m.Name == model || model == "" && m.Default
+	})
+	if model != "" && selected < 0 {
 		return "", nil
 	}
 	// An isolated thread takes exactly the supplied tools and instructions.
 	// Disabling individual features still exposes model-provided Code Mode
 	// declarations on clients which advertise them in additional_tools.
-	config := object{"model_reasoning_effort": "low", "model_reasoning_summary": "none", "features.hooks": false}
+	config := object{"model_reasoning_summary": "none", "features.hooks": false}
 	params := object{
-		"model": titleModel, "config": config, "ephemeral": true, "isolatedDynamicTools": true, "threadSource": "thread_title",
-		"baseInstructions": core.TitleInstructions, "developerInstructions": "Return only the title.",
+		"config": config, "ephemeral": true, "isolatedDynamicTools": true, "threadSource": "thread_title",
+		// Codex can repeat custom base instructions in the developer messages.
+		"baseInstructions": "", "developerInstructions": core.TitleInstructions,
 		"permissions": ":read-only", "approvalPolicy": "never", "environments": []string{},
 		"runtimeWorkspaceRoots": []string{}, "selectedCapabilityRoots": []string{}, "dynamicTools": []string{},
+	}
+	if model != "" {
+		params["model"] = model
+	}
+	if selected >= 0 && slices.Contains(models.Items[selected].Efforts, "low") {
+		config["model_reasoning_effort"] = "low"
 	}
 	if spec.Cwd != "" {
 		params["cwd"] = spec.Cwd
@@ -65,12 +74,15 @@ func (*adapter) Title(ctx context.Context, spec core.SessionSpec, text string) (
 		return "", errors.New("codex: no title isolation")
 	}
 	id := opened.Thread.ID
-	if id == "" || opened.Model != titleModel || cmp.Or(opened.Sandbox.Type, opened.SandboxPolicy.Type) != "readOnly" {
-		return "", errors.New("codex: unavailable title model or read-only profile")
+	if id == "" || cmp.Or(opened.Sandbox.Type, opened.SandboxPolicy.Type) != "readOnly" {
+		return "", errors.New("codex: no read-only title session")
+	}
+	if opened.Model == "" || model != "" && opened.Model != model || spec.Instance.ModelDisabled(opened.Model) {
+		return "", nil
 	}
 	var started struct{ Turn turn }
 	err = p.call(ctx, "turn/start", object{
-		"threadId": id, "environments": []string{}, "effort": "low", "permissions": ":read-only", "runtimeWorkspaceRoots": []string{},
+		"threadId": id, "environments": []string{}, "permissions": ":read-only", "runtimeWorkspaceRoots": []string{},
 		"input": []object{{"type": "text", "text": text}},
 	}, &started)
 	if err != nil {

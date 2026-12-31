@@ -139,10 +139,17 @@ func TestSettings(t *testing.T) {
 	if !got.Instances[0].Builtin || got.Instances[0].Name != "橙" {
 		t.Fatal(got)
 	}
-	set(`{"instance":{"id":"work","harness":"fake","name":"Custom","color":"#112233","defaults":{"model":"echo-plus","effort":"high","permission":"edits"},"disabledModels":["echo"],"firstLineTitle":true}}`)
+	set(`{"instance":{"id":"work","harness":"fake","name":"Custom","color":"#112233","defaults":{"model":"echo-plus","effort":"high","permission":"edits"},"disabledModels":["echo"],"firstLineTitle":true,"titleModel":"custom-title"}}`)
 	set(`{"instance":{"id":"work","harness":"fake","name":"Custom 2","color":"#112233"}}`)
-	if i := got.Instances[3]; i.Defaults == nil || i.Defaults.Model != "echo-plus" || i.Defaults.Permission != core.PermissionEdits || i.Defaults.Effort != "high" || len(i.DisabledModels) != 1 || i.DisabledModels[0] != "echo" || i.FirstLineTitle == nil || !*i.FirstLineTitle {
+	if i := got.Instances[3]; i.Defaults == nil || i.Defaults.Model != "echo-plus" || i.Defaults.Permission != core.PermissionEdits || i.Defaults.Effort != "high" ||
+		len(i.DisabledModels) != 1 || i.DisabledModels[0] != "echo" || i.FirstLineTitle == nil || !*i.FirstLineTitle ||
+		i.TitleModel == nil || *i.TitleModel != "custom-title" {
 		t.Fatalf("instance options were lost: %+v", i)
+	}
+	set(`{"instance":{"id":"work","harness":"fake","name":"Custom 2","color":"#112233","titleModel":"","firstLineTitle":false}}`)
+	get()
+	if i := got.Instances[3]; i.TitleModel == nil || *i.TitleModel != "" || i.Defaults.Model != "echo-plus" || i.FirstLineTitle == nil || *i.FirstLineTitle {
+		t.Fatalf("clearing the title model must restore following the instance: %+v", i)
 	}
 	add := `{"instance":{"harness":"fake","name":"Work","color":"#112233"}}`
 	set(add)
@@ -174,7 +181,15 @@ func TestSettings(t *testing.T) {
 			t.Fatal(want, string(f))
 		}
 	}
-	for _, bad := range []string{`{"instance":{"id":"work","harness":"fake","name":"custom","color":"#112233","defaults":{"model":"echo"}}}`, `{"instance":{"harness":"fake","name":"bad","color":"#112233","defaults":{"permission":"unrecognized"}}}`, `{"default":"missing"}`, `{"wakeBudget":0}`, `{"wakeBudget":1001}`, `{"archiveAfterDays":-1}`, `{"idleUnloadSeconds":-1}`, `{"remove":"claude"}`, `{"instance":{"harness":"bad","name":"bad","color":"#112233"}}`, `{"instance":{"harness":"fake","name":"bad","color":"#abc"}}`, `{"instance":{"harness":"fake","name":"bad","color":"#112233","args":[]}}`, `{"env":{}}`} {
+	for _, bad := range []string{
+		`{"instance":{"id":"work","harness":"fake","name":"custom","color":"#112233","titleModel":"Echo"}}`,
+		`{"instance":{"id":"work","harness":"fake","name":"custom","color":"#112233","titleModel":"bad\nmodel"}}`,
+		`{"instance":{"id":"work","harness":"fake","name":"custom","color":"#112233","defaults":{"model":"echo"}}}`,
+		`{"instance":{"harness":"fake","name":"bad","color":"#112233","defaults":{"permission":"unrecognized"}}}`,
+		`{"default":"missing"}`, `{"wakeBudget":0}`, `{"wakeBudget":1001}`, `{"archiveAfterDays":-1}`, `{"idleUnloadSeconds":-1}`, `{"remove":"claude"}`,
+		`{"instance":{"harness":"bad","name":"bad","color":"#112233"}}`, `{"instance":{"harness":"fake","name":"bad","color":"#abc"}}`,
+		`{"instance":{"harness":"fake","name":"bad","color":"#112233","args":[]}}`, `{"env":{}}`,
+	} {
 		if err := c.Call("config.set", json.RawMessage(bad), nil); err == nil {
 			t.Fatal(bad)
 		}

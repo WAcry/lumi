@@ -111,7 +111,8 @@ export type PreferenceChange = { theme: Preferences['theme'] } | { density: Pref
   | { add: string } | { remove: string }
 export interface AppInfo { version: string, home: string, log: string }
 export interface ConfigInstance extends Instance {
-  name: string, color: string, configDir: string, builtin: boolean, threads: number, firstLineTitle?: boolean
+  name: string, color: string, configDir: string, builtin: boolean, threads: number
+  firstLineTitle?: boolean, titleModel?: string
 }
 export interface Config {
   home: string, path: string, version: string, instances: ConfigInstance[]

@@ -40,6 +40,7 @@ type Instance struct {
 	Defaults       Settings `json:"defaults,omitzero"`
 	DisabledModels []string `json:"disabledModels,omitempty"`
 	FirstLineTitle bool     `json:"firstLineTitle,omitempty"`
+	TitleModel     string   `json:"titleModel,omitempty"`
 
 	// Env is added to the inherited environment. Values of the form
 	// "secret:<name>" are resolved by lumid on the machine it runs on and
@@ -64,16 +65,25 @@ func (i Instance) ValidateDefaults() error {
 	default:
 		return errors.New("权限模式无效")
 	}
-	if len(i.DisabledModels) != 0 && (i.Defaults.Model == "" || i.ModelDisabled(i.Defaults.Model) ||
-		i.Harness == HarnessClaude && strings.EqualFold(i.Defaults.Model, "default")) {
-		return errors.New("请选择已启用的模型")
+	if len(i.DisabledModels) != 0 {
+		for _, model := range []string{i.Defaults.Model, i.NamingModel()} {
+			if model == "" || i.ModelDisabled(model) || i.Harness == HarnessClaude && strings.EqualFold(model, "default") {
+				return errors.New("请选择已启用的模型")
+			}
+		}
 	}
-	for _, name := range append(slices.Clone(i.DisabledModels), i.Defaults.Model, i.Defaults.Effort) {
+	for _, name := range append(slices.Clone(i.DisabledModels), i.Defaults.Model, i.Defaults.Effort, i.TitleModel) {
 		if strings.TrimSpace(name) != name || strings.ContainsAny(name, "\x00\r\n") || len(name) > 512 {
 			return errors.New("模型或推理强度无效")
 		}
 	}
 	return nil
+}
+
+// NamingModel follows the new-thread default until a model is pinned.
+// An empty selector leaves the choice to the harness in the thread's directory.
+func (i Instance) NamingModel() string {
+	return cmp.Or(i.TitleModel, i.Defaults.Model)
 }
 
 // The instance stores both invocation aliases and resolved model IDs.

@@ -36,7 +36,7 @@ npm test
 - 主进程在创建窗口前读取 Electron `userData/settings.json`。`theme` 为 `system`、`light` 或 `dark`，`density` 为 `compact`、`default` 或 `comfortable`。`frame`、`typography` 和 `zoom` 记录该桌面的配色、排版和缩放。`machines` 按显示顺序保存 SSH 主机，本机始终在最前面。移除机器只断开连接并移除本机记录。
 - 安装和更新调用本机 `lumid remote install HOST`，成功后重新连接。开发环境先在仓库根目录执行 `go run ./scripts/dist`，让 CLI 能在根目录的 `dist/` 中找到 Linux 和 macOS 目标程序。分发时把这些程序放在本机 lumid 旁边。正在运行的旧版守护进程继续使用原进程，重启后才会报告新版本。
 - 每台机器通过 `config.get` 和 `config.set` 管理自己的 `config.json`。可改实例名、颜色、默认实例、自动归档、空闲释放和唤醒上限。每个实例可以选择新线程的模型、推理强度、权限和可用模型。未指定的选项由对应客户端提供，Claude 的版本号来自该账户返回的模型列表。MCP 和技能沿用客户端的配置。高级启动选项手动修改后重启该机器上的 lumid。
-- 首条正文超过 36 个字符或含多行时，自动命名会尝试用这个账户的 Luna 或 Haiku 请求一次标题。可选“会话标题 → 使用首行”关闭。手动命名优先，分支沿用原名加“的分叉”，委派用父线程给出的名称。
+- 首条正文超过 36 个字符或含多行时，自动命名会额外请求一次标题。命名模型跟随该实例的新线程模型，未指定时沿用客户端的选择。在“设置 → 机器”展开实例，可单独指定“命名模型”，也可选“会话标题 → 使用首行”跳过请求。手动命名优先，分支沿用原名加“的分叉”，委派用父线程给出的名称。
 - `LUMI_SCREENSHOTS=1` 下运行 `node --test tests/settings.test.cjs` 可更新设置的明暗两套截图。测试使用私有用户目录、两个独立的 lumid 和测试 SSH 程序。
 
 ## 目录

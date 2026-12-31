@@ -131,7 +131,7 @@
   .instance-edit .setting-line { flex-wrap: wrap; }
 }
 
-.instance-edit > .setting-row input, .instance-models select { width: 182px; }
+.instance-edit > .setting-row input, .instance-models select { width: 204px; max-width: 60%; }
 .instance-models .models-unavailable { margin-bottom: 10px; }
 .instance-add .model-catalog, .instance-add .models-unavailable { padding-inline: 16px; }
 .model-catalog summary, .model-list label, .model-search {

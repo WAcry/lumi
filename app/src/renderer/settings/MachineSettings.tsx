@@ -165,7 +165,8 @@ function Instance({ store, index, instance: i, primary, open, toggle, save, busy
         <Palette tint={tint} change={value => edit('color', value)} />
       </Row>
       <InstanceModels store={store} index={index} harness={i.harness} instance={i.id} configDir={i.configDir}
-        defaults={i.defaults} disabledModels={i.disabledModels} firstLineTitle={i.firstLineTitle} error={errors['models' + i.id]}
+        defaults={i.defaults} disabledModels={i.disabledModels} firstLineTitle={i.firstLineTitle} titleModel={i.titleModel}
+        error={errors['models' + i.id]}
         change={async patch => {
           await save('models' + i.id, { instance: {
             id: i.id, name: draft ?? i.name, harness: i.harness, configDir: i.configDir, color: tint, ...patch,

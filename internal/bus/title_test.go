@@ -53,6 +53,35 @@ func TestGeneratedTitle(t *testing.T) {
 	})
 }
 
+func TestTitleFollowsInstanceAcrossChanges(t *testing.T) {
+	run(t, func(r *rig) {
+		r.cfg.Title = func(_ context.Context, inst core.Instance, _, _ string) string {
+			return inst.NamingModel()
+		}
+		for _, tc := range []struct{ defaults, pinned, want string }{
+			{"original", "", "original"},
+			{"new", "", "new"},
+			{"new", "dedicated", "dedicated"},
+			{"latest", "dedicated", "dedicated"},
+			{"latest", "", "latest"},
+		} {
+			inst := r.cfg.Instances["fake"]
+			inst.Defaults.Model, inst.TitleModel = tc.defaults, tc.pinned
+			r.cfg.Instances["fake"] = inst
+			id, err := r.Create(User, Spawn{Task: "first line\nmore details", Model: "one-off"}, "")
+			check(t, err)
+			s := r.ready(id)
+			in := r.input(s)
+			ack(s, in)
+			done(s, "done")
+			synctest.Wait()
+			if got := r.summary(id).Name; got != tc.want || in.Settings.Model != "one-off" {
+				t.Fatalf("defaults=%q pinned=%q: title %q, conversation %q", tc.defaults, tc.pinned, got, in.Settings.Model)
+			}
+		}
+	})
+}
+
 func TestTitleKeepsManualChoiceAndRespectsScope(t *testing.T) {
 	run(t, func(r *rig) {
 		var calls int

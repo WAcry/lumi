@@ -44,11 +44,24 @@ alias and the resolved version when the client reports both. Pickers and
 new delegations honor this list. Saved threads retain their choices.
 
 With automatic titles, the first line appears immediately. Multiline openings
-or openings longer than 36 characters are eligible for one extra request to
-the same instance's GPT-5.6 Luna or Claude Haiku, using up to 2,000 characters
-of typed text. The daemon allows two title jobs at a time with a 20-second
-timeout. A manual name wins. Set `firstLineTitle` to `true` to avoid title
-requests. File, image, skill and tool parts are excluded from the title input.
+or openings longer than 36 characters are eligible for one extra request on
+the same account using up to 2,000 characters of typed text. File, image,
+skill and tool parts are excluded. Each title gets a separate, tool-free
+session with one short instruction. It receives no chat history, Lumi agent
+instructions or project instruction files. Claude Code adds its own environment
+description, including the working directory. Lumi uses fullwidth `＠` in the
+Claude title input so typed file mentions stay plain text. The conversation
+itself keeps the original message.
+
+Titles follow the instance's `defaults.model` or the native client's default
+in the working directory when that field is empty. A model chosen for one
+conversation only affects that conversation. Set `titleModel` on an instance
+to pin a separate model for titles. Omit it or use `""` to follow the
+new-thread model. Set `firstLineTitle` to `true` to skip title requests.
+
+The daemon allows two title jobs at a time with a 20-second timeout. If a
+job fails or the selected model is unavailable, the first line stays in
+place. A manual name wins.
 
 Claude Code runs as a persistent `claude` subprocess per loaded thread.
 It inherits the user's settings, CLAUDE.md, MCP servers, plugins, skills and

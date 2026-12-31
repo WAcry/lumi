@@ -61,6 +61,7 @@ type publicInstance struct {
 	Defaults       *core.Settings `json:"defaults,omitempty"`
 	DisabledModels []string       `json:"disabledModels,omitempty"`
 	FirstLineTitle *bool          `json:"firstLineTitle,omitempty"`
+	TitleModel     *string        `json:"titleModel,omitempty"`
 }
 type instanceInfo struct {
 	publicInstance
@@ -87,7 +88,12 @@ func bindSettings(s *proto.Server, home string, registry map[core.Harness]core.A
 		for _, id := range slices.Sorted(maps.Keys(cfg.Instances)) {
 			i := cfg.Instances[id]
 			out.Instances = append(out.Instances, instanceInfo{
-				publicInstance{ID: id, Harness: i.Harness, Name: i.Name, Color: i.Color, ConfigDir: i.ConfigDir, Defaults: &i.Defaults, DisabledModels: i.DisabledModels, FirstLineTitle: &i.FirstLineTitle}, builtin(id), counts[id],
+				publicInstance: publicInstance{
+					ID: id, Harness: i.Harness, Name: i.Name, Color: i.Color, ConfigDir: i.ConfigDir,
+					Defaults: &i.Defaults, DisabledModels: i.DisabledModels,
+					FirstLineTitle: &i.FirstLineTitle, TitleModel: &i.TitleModel,
+				},
+				Builtin: builtin(id), Threads: counts[id],
 			})
 		}
 		return out
@@ -228,6 +234,13 @@ func patchConfig(data, raw []byte, counts map[string]int, builtin func(string) b
 			}
 			if i.DisabledModels != nil {
 				row["disabledModels"] = ledger.JSON(i.DisabledModels)
+			}
+			if i.TitleModel != nil {
+				if *i.TitleModel == "" {
+					delete(row, "titleModel")
+				} else {
+					row["titleModel"] = ledger.JSON(*i.TitleModel)
+				}
 			}
 			if i.FirstLineTitle != nil {
 				row["firstLineTitle"] = ledger.JSON(*i.FirstLineTitle)
