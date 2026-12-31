@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -55,13 +56,15 @@ func main() {
 			t.Name, t.Turn = sample.name, 1
 			t.Activity = start.Add(time.Duration(55-i) * time.Minute)
 			topic := "thread/" + string(id)
-			for _, ev := range []core.Event{
+			for _, ev := range slices.Concat([]core.Event{
 				{Kind: core.EvTurnStarted, At: t.Activity.Add(-sample.duration)},
 				{Kind: core.EvInput, Origin: core.OriginUser, Text: sample.question},
+			}, sample.work, []core.Event{
 				{Kind: core.EvMessage, ItemID: "answer", Text: sample.reply},
-				{Kind: core.EvUsage, Usage: &core.Usage{ContextTokens: sample.tokens, ContextWindow: 128000}},
+				{Kind: core.EvUsage, Usage: &core.Usage{ContextTokens: sample.tokens, ContextWindow: 128000,
+					Last: &core.Tokens{Input: sample.tokens - 380, Cached: 12800, Output: 380, Reasoning: new(int64(92))}}},
 				{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone, At: t.Activity},
-			} {
+			}) {
 				if ev.At.IsZero() {
 					ev.At = t.Activity
 				}
@@ -117,17 +120,29 @@ var columns = []struct {
 	name, question, reply string
 	duration              time.Duration
 	tokens                int64
+	work                  []core.Event
 }{
 	{"免运费规则", "为什么刚好满 73.51 元还会收运费？",
 		"结算页把门槛写成了严格大于，刚好达到门槛的订单被排除在外。\n\n" +
 			"### 临界值核对\n\n| 实付金额 | 当前 | 修正后 |\n|---|---|---|\n| 73.50 元 | 收费 | 收费 |\n| 73.51 元 | 收费 | **免运费** |\n| 73.52 元 | 免运费 | 免运费 |\n\n" +
-			"只需改结算时的比较条件。商品页展示的规则已经正确。", 19 * time.Second, 24314},
+			"只需改结算时的比较条件。商品页展示的规则已经正确。", 19 * time.Second, 24314,
+		[]core.Event{{Kind: core.EvReasoning, ItemID: "compare", Text: "核对临界金额和优惠券的计算顺序。"}}},
 	{"核对实现", "把修正后的代码和原因放在一起。",
 		"运费计算统一使用分，直接比较两个整数。\n\n" +
 			"```ts\nconst threshold = 7351\n\nfunction shipsFree(cents: number) {\n  return cents >= threshold\n}\n```\n\n" +
-			"### 先算优惠，再判门槛\n\n优惠券会改变实付金额。传入折扣后的 `cents`，购物车和结算页就会显示相同的运费。", 14 * time.Second, 15798},
+			"### 先算优惠，再判门槛\n\n优惠券会改变实付金额。传入折扣后的 `cents`，购物车和结算页就会显示相同的运费。", 14 * time.Second, 15798, nil},
 	{"发布前验证", "补完边界测试，再列一下上线前要查的地方。",
-		"三个金额的测试都通过了，另加了一条优惠券用例。\n\n" +
+		"三个临界金额和优惠券用例都通过了。\n\n" +
 			"### 还要在预发环境验证\n\n1. 购物车实付 **73.51 元** 时，结算页显示免运费。\n2. 使用一张 1 元券，确认实付和运费一起刷新。\n3. 移除优惠券，确认运费恢复为零。\n\n" +
-			"最后用同一订单对照支付页的实付总额。", 36 * time.Second, 30625},
+			"最后用同一订单对照支付页的实付总额。", 36 * time.Second, 30625,
+		[]core.Event{
+			{Kind: core.EvToolCompleted, ItemID: "test-cases", Tool: &core.ToolCall{
+				Name: "fileChange", Status: "ok", Title: "Edit: shipping.test.ts",
+				Changes: []core.FileChange{core.NewChange("shipping.test.ts", "update", "",
+					"@@ -8,3 +8,4 @@\n   [7350, false],\n-  [7351, false],\n+  [7351, true],\n+  [7352, true],\n   [7451 - 100, true],\n")},
+			}},
+			{Kind: core.EvToolCompleted, ItemID: "tests", Tool: &core.ToolCall{
+				Name: "commandExecution", Status: "ok", Title: "Run tests", Command: "npm test -- shipping", Output: "✓ shipping.test.ts (4 tests)",
+			}},
+		}},
 }

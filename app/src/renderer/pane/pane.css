@@ -163,9 +163,16 @@
   gap: 7px; max-width: 100%; height: 26px; justify-content: start; padding: 0 8px 0 4px; margin-left: -4px;
   font-size: 12.5px; white-space: nowrap;
 }
-.reasoning > button span { color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+.reasoning > button span { overflow: hidden; text-overflow: ellipsis; }
+.reasoning[data-open=true] { display: grid; grid-template-columns: 20px minmax(0, 1fr); }
+.pane .reasoning[data-open=true] > button {
+  flex-direction: column; width: 23px; height: auto; min-height: 26px;
+  margin-left: -5px; padding: 6px 0 4px; gap: 5px;
+}
+.reasoning[data-open=true] > button::after { content: ""; flex: 1; width: 2px; border-radius: 1px; background: var(--line); }
+.reasoning[data-live=true] > button::after { background: color-mix(in srgb, var(--accent) 32%, transparent); }
 .reasoning-body {
-  margin: 6px 0 4px 6px; padding: 0 14px; border-left: 2px solid var(--line); line-height: 1.65;
+  padding: 2px 14px 3px 0; line-height: 1.65;
   max-height: min(42vh, 360px); overflow: auto;
 }
 .reasoning-body[data-follow=true] { display: flex; flex-direction: column-reverse; max-height: 7.8em; }

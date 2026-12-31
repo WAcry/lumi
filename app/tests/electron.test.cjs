@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { test } = require('node:test')
-const { fixture, settle, pasteImage, screenshots, screenshotStyle } = require('./fixture.cjs')
+const { fixture, settle, startResize, pasteImage, screenshots, screenshotStyle } = require('./fixture.cjs')
 
 // Tracked files: rewrite them only when asked (LUMI_SCREENSHOTS=1).
 const shots = process.env.LUMI_SCREENSHOTS === '1'
@@ -80,19 +80,25 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   await page.locator('[data-collapsed=false]').waitFor()
   await settle(page)
   assert.equal((await page.locator('aside').boundingBox()).width, 240)
-  for (const [x, w] of [[470, 400], [120, 200], [246, 240]]) {
-    const handle = page.getByRole('separator')
-    await handle.hover()
-    await page.mouse.down()
+  const handle = page.getByRole('separator')
+  for (const [delta, w] of [[230, 400], [-280, 200], [40, 240]]) {
+    const { x, y } = await handle.boundingBox()
+    await page.mouse.move(x + 2, y + 150)
+    await startResize(f)
     await page.locator('[data-resizing=true]').waitFor()
-    await page.mouse.move(x, 400)
-    // Pointer moves can be coalesced until the next frame. Keep capture
-    // until the drag's final coordinate has been applied.
-    await page.locator('[role=separator][aria-valuenow="' + w + '"]').waitFor()
+    await page.mouse.move(x + 2 + delta, y + 150)
     await page.mouse.up()
     await page.locator('[data-resizing=false]').waitFor()
     assert.equal((await page.locator('aside').boundingBox()).width, w)
   }
+  await handle.press('ArrowRight')
+  await handle.press('Shift+ArrowRight')
+  assert.equal(await handle.getAttribute('aria-valuenow'), '300')
+  await handle.press('Enter')
+  assert.equal(await handle.getAttribute('aria-valuenow'), '240')
+  await handle.press('ArrowLeft')
+  await handle.dblclick()
+  assert.equal(await handle.getAttribute('aria-valuenow'), '240')
 
   await group.click()
   assert.equal(await parent.count(), 0)
@@ -704,7 +710,7 @@ test('Electron tail paint, three history prepends, deep search jump and streamin
   t.diagnostic(JSON.stringify(metrics))
   assert.ok(metrics.complete && metrics.changes > 50)
   const streamed = box.locator('.assistant-record').filter({ hasText: '第 50 组' })
-  assert.equal(await streamed.locator('.expand-text').getAttribute('aria-expanded'), 'true')
+  assert.equal(await streamed.locator('.expand-text').count(), 0)
   assert.ok(metrics.p95 < 16.7)
   assert.deepEqual(metrics.tasks, [])
   assert.ok(metrics.maxGap <= 1, 'stream lost bottom')
@@ -723,7 +729,7 @@ test('Electron tail paint, three history prepends, deep search jump and streamin
   assert.deepEqual(errors, [])
 })
 
-test('reasoning, folded replies, command previews, distinct file counts and context controls', async t => {
+test('reasoning, complete replies, command previews, distinct file counts and context controls', async t => {
   const f = await fixture(t, 2)
   const { page, cli, seeded, errors } = f
   const id = seeded[0].id
@@ -733,10 +739,20 @@ test('reasoning, folded replies, command previews, distinct file counts and cont
   await pane.locator('.turn').last().waitFor()
   assert.doesNotMatch(await pane.locator('.turn').last().innerText(), /token/i)
   const summary = pane.locator('.reasoning > button')
-  assert.match(await summary.innerText(), /思考摘要.*验证订单门槛/s)
+  const firstLine = '验证订单门槛与运费的关系。'
+  assert.equal(await summary.innerText(), firstLine)
   assert.equal(await summary.getAttribute('aria-expanded'), 'false')
   await summary.click()
-  await pane.locator('.reasoning-body').waitFor()
+  const body = pane.locator('.reasoning-body')
+  await body.waitFor()
+  assert.equal(await summary.innerText(), '')
+  assert.equal(await summary.getAttribute('aria-label'), '收起思考内容')
+  assert.equal((await pane.locator('.reasoning').textContent()).split(firstLine).length, 2)
+  assert.equal(await body.locator('strong').innerText(), '验证订单门槛')
+  assert.ok(await body.evaluate(el => el.scrollHeight > el.clientHeight))
+  await summary.press('Enter')
+  await body.waitFor({ state: 'detached' })
+  assert.equal(await summary.innerText(), firstLine)
   const group = pane.locator('.tools > .tool-head').last()
   assert.match(await group.innerText(), /修改了 1 个文件/)
   await group.click()
@@ -766,9 +782,8 @@ test('reasoning, folded replies, command previews, distinct file counts and cont
   await file.getByRole('button', { name: '收起', exact: true }).click()
   assert.equal(await file.locator('.patch-line').count(), 12)
   assert.doesNotMatch(await pane.innerText(), /没有输出/)
-  const expand = pane.locator('.assistant-record .expand-text').last()
-  await expand.click()
-  assert.equal(await expand.innerText(), '收起全文')
+  assert.equal(await pane.locator('.assistant-record .expand-text').count(), 0)
+  assert.match(await pane.locator('.assistant-record').last().innerText(), /最后一条说明/)
   await pane.getByRole('button', { name: '上下文用量' }).click()
   const panel = pane.getByRole('dialog', { name: '上下文详情' })
   assert.match(await panel.innerText(), /36,000[\s\S]*27,000[\s\S]*1,000[\s\S]*75%[\s\S]*2,720[\s\S]*1,050/)
@@ -796,7 +811,34 @@ test('small file changes lay out vertically and do not imply unread activity', a
   assert.deepEqual(errors, [])
 })
 
-test('multi-line input is one edit and search reveals matches in a long folded reply', async t => {
+test('only prompts taller than 32 lines and one and a half viewports get a preview', async t => {
+  const { page, errors } = await fixture(t)
+  await send(page, Array.from({ length: 32 }, (_, i) => '要求 ' + i).join('\n'))
+  const prompt = page.locator('.user-message')
+  await prompt.waitFor()
+  const box = page.locator('.transcript')
+  await box.evaluate(el => { el.style.height = '360px' })
+  await settle(page)
+  assert.equal(await prompt.locator('.expand-text').count(), 0)
+  await send(page, Array.from({ length: 40 }, (_, i) => '任务 ' + i).join('\n'))
+  const second = prompt.last()
+  const toggle = second.locator('.expand-text')
+  await toggle.waitFor()
+  const lines = await second.locator('.fold-body').evaluate(el =>
+    el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))
+  assert.ok(Math.abs(lines - 16) < 0.1)
+  await box.evaluate(el => { el.style.height = '960px' })
+  await toggle.waitFor({ state: 'detached' })
+  await box.evaluate(el => { el.style.height = '360px' })
+  await toggle.click()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  await toggle.click()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  assert.equal(await page.locator('.assistant-record .expand-text').count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('multi-line input is one edit and search reveals matches in open replies and folded prompts', async t => {
   const { page, errors } = await fixture(t)
   const mod = process.platform === 'darwin' ? 'Meta+' : 'Control+'
   const editor = page.locator('.cm-content')
@@ -811,28 +853,63 @@ test('multi-line input is one edit and search reveals matches in a long folded r
   await editor.locator('.cm-placeholder').waitFor({ state: 'detached' })
   await page.keyboard.press('Enter')
   const reply = page.locator('.assistant-record')
-  const toggle = reply.locator('.expand-text')
-  await toggle.waitFor()
-  assert.ok(await reply.locator('p').count() < 100)
-  await toggle.click()
-  assert.ok((await reply.textContent()).includes('最后一条记录'))
-  for (const term of ['最后一条记录', '已经确认']) {
-    await toggle.click()
-    assert.ok(!(await reply.textContent()).includes(term))
-    await page.locator('.tile').evaluate(el => { el.style.maxWidth = '360px' })
+  await reply.getByText('最后一条记录', { exact: true }).waitFor()
+  assert.equal(await reply.locator('.expand-text').count(), 0)
+  assert.ok(await reply.locator('p').count() >= 640)
+  const prompt = page.locator('.user-message')
+  const toggle = prompt.locator('.expand-text')
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  await page.locator('.tile').evaluate(el => { el.style.maxWidth = '360px' })
+  for (const [term, user] of [['最后一条记录', false], ['已经确认', false], ['已经确认', true]]) {
     await page.keyboard.press(mod + 'f')
     await page.getByRole('combobox').fill(term)
-    await page.locator('.command-messages [role=option]').first().click()
+    const hits = page.locator('.command-messages [role=option]')
+    await (user ? hits.last() : hits.first()).click()
     await page.waitForFunction(term => CSS.highlights.get('lumi-search')?.values().next().value?.toString() === term &&
       document.querySelector('.transcript').ariaBusy !== 'true', term)
     await settle(page)
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
-    assert.ok(await reply.evaluate(el => {
+    if (user) assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+    assert.ok(await (user ? prompt : reply).evaluate(el => {
       const [range] = CSS.highlights.get('lumi-search')
       const bounds = el.closest('.transcript').getBoundingClientRect()
       const hit = range.getBoundingClientRect()
-      return hit.top >= bounds.top && hit.bottom <= bounds.bottom
+      return el.contains(range.startContainer) && hit.top >= bounds.top && hit.bottom <= bounds.bottom
     }))
   }
+  await page.reload()
+  await reply.getByText('最后一条记录', { exact: true }).waitFor()
+  assert.equal(await reply.locator('.expand-text').count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('live reasoning follows new lines, then folds to its first line without an extra label', async t => {
+  const { page, errors } = await fixture(t)
+  await send(page, 'script:thinking')
+  const thought = page.locator('.reasoning')
+  const body = thought.locator('.reasoning-body')
+  const toggle = thought.locator('button[aria-expanded]')
+  await body.getByText(/第 15 组/).waitFor()
+  assert.equal(await thought.count(), 1)
+  assert.equal(await toggle.innerText(), '')
+  assert.ok(await body.evaluate(el => {
+    const bounds = el.getBoundingClientRect()
+    const tail = el.querySelector('.markdown').lastElementChild
+    return el.scrollHeight > el.clientHeight && tail.getBoundingClientRect().bottom <= bounds.bottom + 1
+  }))
+  await page.locator('.assistant-record').getByText('边界检查完成。').waitFor()
+  await body.waitFor({ state: 'detached' })
+  assert.equal(await thought.count(), 1)
+  assert.equal(await toggle.innerText(), '第 1 组 · 正在检查边界条件，通过。')
+  await toggle.click()
+  assert.match(await body.textContent(), /第 50 组/)
+  assert.ok(await body.evaluate(el => el.scrollTop === 0))
+  await body.hover()
+  await page.mouse.wheel(0, 2000)
+  await page.waitForFunction(() => document.querySelector('.reasoning-body').scrollTop > 0)
+  await body.locator('strong').last().dblclick()
+  assert.ok(await page.evaluate(() => !!window.getSelection().toString().trim()))
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  await toggle.click()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
   assert.deepEqual(errors, [])
 })

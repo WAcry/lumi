@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { placement } = require('../dist/main/window')
-const { fixture } = require('./fixture.cjs')
+const { fixture, settle, startResize } = require('./fixture.cjs')
 
 test('window width fits three columns on a laptop, and restored bounds follow the available screens', () => {
   const primary = { x: 0, y: 0, width: 1366, height: 728 }
@@ -19,12 +19,17 @@ test('window dimensions and sidebar survive a full desktop restart', async t => 
   await page.locator('.row[data-kind=thread]').first().click()
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(980, 610))
   await page.waitForFunction(() => innerWidth === 980 && innerHeight === 610)
+  await settle(page)
   const bar = page.getByRole('separator', { name: '调整侧边栏宽度' })
-  await bar.hover()
-  await page.mouse.down()
-  await page.mouse.move(306, 310, { steps: 4 })
-  await page.locator('[aria-valuenow="300"]').waitFor()
+  const { x, y, width } = await bar.boundingBox()
+  // Start near the far edge of the hit target, then move exactly 60 px.
+  const grab = x + width - 2
+  await page.mouse.move(grab, y + 100)
+  await startResize({ page, app })
+  await page.locator('[data-resizing=true]').waitFor()
+  await page.mouse.move(grab + 60, y + 100, { steps: 4 })
   await page.mouse.up()
+  await page.locator('[aria-valuenow="300"]').waitFor()
   await page.keyboard.press('Control+b')
   await page.locator('[data-collapsed=true]').waitFor()
   await page.waitForTimeout(650)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { ArrowLeftRight, Columns2, Replace, X } from 'lucide-react'
 import { color, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -10,6 +10,7 @@ import { source } from './drag'
 import { close, focus, key, minWidth, replace, resetWidths, resize, type Address, type Pair } from './layout'
 import type { useLayout } from './useLayout'
 import { useDrop } from './useDrop'
+import { ResizeHandle } from './ResizeHandle'
 import { useViewport } from './useViewport'
 import './strip.css'
 
@@ -54,7 +55,6 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
   }, [created, panes, focused])
   const { strip, indicator, mounted } = useViewport(layout, scroll)
   const { hint, handlers } = useDrop(strip, store, setLayout)
-  const start = useRef<{ x: number, pair: Pair }>(undefined)
   const origin = machines.find(m => m.host === source?.host)
   const tint = source && origin ? color(origin.threads.get(source.thread), origin.status) : 'var(--accent)'
 
@@ -77,7 +77,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
           data-drop={drop}>
           <section className="card pane" data-host={pane.host} data-thread={pane.thread ?? undefined}
             data-new={pane.thread === null || undefined} data-focused={active} tabIndex={-1}
-            onPointerDownCapture={() => setLayout(focus(layout, i))}
+            onPointerDownCapture={() => { if (!active) setLayout(focus(layout, i)) }}
             onFocusCapture={() => { if (!active) setLayout(focus(layout, i)) }}>
             {pane.thread === null ? <>
               <div className="pane-header">
@@ -107,30 +107,18 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
             {drop === 'replace' ? <><Replace size={14} />替换</> : drop === 'swap' ? <><ArrowLeftRight size={14} />交换</>
               : <><Columns2 size={14} />并排</>}
           </span></div>}
-          {i < panes.length - 1 && <div className="gap" role="separator" aria-label="调整窗格宽度"
-            tabIndex={0} title="拖动调整宽度，双击恢复自动布局"
-            aria-orientation="vertical" aria-valuemin={minWidth} aria-valuenow={pane.width ?? undefined}
-            onPointerDown={e => {
-              if (e.button !== 0) return
-              e.currentTarget.setPointerCapture(e.pointerId)
-              start.current = { x: e.clientX, pair: measure(e.currentTarget) }
+          {i < panes.length - 1 && <ResizeHandle className="gap" label="调整窗格宽度"
+            min={minWidth} width={pane.width ?? undefined}
+            measure={gap => {
+              const pair = measure(gap)
+              const right = key(panes[i + 1])
+              return delta => setLayout(current => {
+                const next = current.panes[i + 1]
+                if (!next || key(current.panes[i]) !== id || key(next) !== right) return current
+                return resize(current, i, pair, delta)
+              })
             }}
-            onPointerMove={e => {
-              const drag = start.current
-              if (drag && e.currentTarget.hasPointerCapture(e.pointerId)) {
-                setLayout(resize(layout, i, drag.pair, e.clientX - drag.x))
-              }
-            }}
-            onKeyDown={e => {
-              if (e.ctrlKey || e.altKey || e.metaKey) return
-              if (e.key === 'Enter') setLayout(resetWidths(layout, i))
-              else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                const delta = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 48 : 12)
-                setLayout(resize(layout, i, measure(e.currentTarget), delta))
-              } else return
-              e.preventDefault()
-            }}
-            onDoubleClick={() => setLayout(resetWidths(layout, i))}
+            reset={() => setLayout(resetWidths(layout, i))}
           />}
         </div>
       })}

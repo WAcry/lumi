@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import MarkdownIt, { type Token } from 'markdown-it'
 import { ChevronRight } from 'lucide-react'
-import { CopyButton, Fold, longText } from './Content'
+import { CopyButton } from './Content'
 import type { Bridge } from '../bridge'
 import { Diff } from './Tools'
 
@@ -68,10 +68,9 @@ function Code({ code, lang, writing }: { code: string, lang: string, writing: bo
   </div>
 }
 
-const Block = memo(function Block({ tokens, writing, partial }: { tokens: Token[], writing: boolean, partial: boolean }) {
+const Block = memo(function Block({ tokens, writing }: { tokens: Token[], writing: boolean }) {
   const token = tokens[0]
   if (token.type === 'fence' || token.type === 'code_block') {
-    if (partial) return <pre className="code-block"><code>{token.content}</code></pre>
     const lang = token.info.trim().split(/\s+/)[0].toLowerCase()
     if (!writing && (lang === 'diff' || lang === 'patch')) return <Diff code={token.content} />
     return <Code code={token.content} lang={lang} writing={writing} />
@@ -79,8 +78,8 @@ const Block = memo(function Block({ tokens, writing, partial }: { tokens: Token[
   return <div className="md-block" dangerouslySetInnerHTML={{ __html: md.renderer.render(tokens, md.options) }} />
 })
 
-const Markdown = memo(function Markdown({ text, writing, bridge, preview }: {
-  text: string, writing: boolean, bridge: Bridge, preview?: boolean
+const Markdown = memo(function Markdown({ text, writing, bridge }: {
+  text: string, writing: boolean, bridge: Bridge
 }) {
   const previous = useRef<Blocks>(undefined)
   const blocks = useMemo(() => parse(text, previous.current), [text])
@@ -94,51 +93,39 @@ const Markdown = memo(function Markdown({ text, writing, bridge, preview }: {
   }
   return <div className="markdown" data-writing={writing} onClick={follow} onAuxClick={follow}>
     {[...blocks.done, ...(blocks.last ? [blocks.last] : [])].map((tokens, i) =>
-      <Block key={i} tokens={tokens} writing={writing && tokens === blocks.last} partial={!!preview && tokens === blocks.last} />)}
+      <Block key={i} tokens={tokens} writing={writing && tokens === blocks.last} />)}
   </div>
 })
 
-interface Props { text: string, writing: boolean, bridge: Bridge, reveal?: string[], truncated?: boolean }
+interface Props { text: string, writing: boolean, bridge: Bridge, truncated?: boolean }
 
-// Keep the common case height-based. A very large reply shouldn't need a
-// full Markdown parse, code highlighting and DOM layout just to fold it.
-function excerpt(text: string) {
-  let end = Math.min(text.length, 8192)
-  for (let i = 0, lines = 0; i < end; i++) {
-    if (text[i] === '\n' && ++lines === 96) {
-      end = i
-      break
-    }
-  }
-  if (end === text.length) return
-  if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--
-  return text.slice(0, end)
-}
-
-export function Answer({ text, writing, bridge, reveal, truncated }: Props) {
-  const brief = writing ? undefined : excerpt(text)
-  const content = <Markdown text={text} writing={writing} bridge={bridge} />
-  const preview = brief !== undefined ? <Markdown text={brief} writing={false} bridge={bridge} preview /> : undefined
+export function Answer({ text, writing, bridge, truncated }: Props) {
   return <div className="assistant-record">
-    {writing || longText(text) ? <Fold live={writing} reveal={reveal} preview={preview}>{content}</Fold> : content}
+    <Markdown text={text} writing={writing} bridge={bridge} />
     {truncated && <small>内容过长，已截短</small>}
     {!writing && !!text && <CopyButton text={text} label={truncated ? '复制回复预览' : '复制回复'} />}
   </div>
+}
+
+function firstLine(text: string) {
+  const line = text.trimStart().slice(0, 240).split('\n', 1)[0].replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+)/, '')
+  return md.parseInline(line, {})[0]?.children?.map(t => t.content).join('').trim() || '…'
 }
 
 export function Reasoning({ text, writing, bridge, truncated }: Props) {
   const [expanded, setExpanded] = useState<boolean>()
   if (!text.trim()) return null
   const open = expanded ?? writing
-  const preview = text.slice(0, 180).replace(/^[\s#*>-]+/, '').replace(/[*_`]+/g, '').split('\n')[0]
-  return <div className="reasoning" data-live={writing}>
-    <button aria-expanded={open} onClick={() => setExpanded(!open)}>
-      <ChevronRight size={13} />{writing ? '正在思考' : '思考摘要'}
+  const preview = open ? '' : firstLine(text)
+  return <div className="reasoning" data-live={writing} data-open={open}>
+    <button aria-expanded={open} aria-label={open ? '收起思考内容' : '展开思考内容，' + preview}
+      onClick={() => setExpanded(!open)}>
+      <ChevronRight size={13} />
       {!open && <span>{preview}</span>}
     </button>
     {open && <div className="reasoning-body" data-follow={writing && expanded === undefined}>
       <div><Markdown text={text} writing={writing} bridge={bridge} />
-        {truncated && <small>摘要过长，已截短</small>}
+        {truncated && <small>内容过长，已截短</small>}
       </div>
     </div>}
   </div>

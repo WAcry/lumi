@@ -162,6 +162,21 @@ async function fixture(t, count = 0, devURL = '', prepare, { relations = false, 
   return { get app() { return app }, page, launch, start, stop, cli, errors, seeded, dir, home }
 }
 
+async function startResize({ app, page }) {
+  // A real cursor moving over or leaving the Electron window reports no
+  // buttons and releases Chromium's capture mid-drag. Playwright's moves
+  // carry the left button. Isolate just this gesture from desktop motion.
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].webContents
+    function isolate(event, mouse) {
+      if (mouse.type === 'mouseUp') contents.off('before-mouse-event', isolate)
+      if (mouse.button === 'none' && (mouse.type === 'mouseMove' || mouse.type === 'mouseLeave')) event.preventDefault()
+    }
+    contents.on('before-mouse-event', isolate)
+  })
+  await page.mouse.down()
+}
+
 async function settle(page) {
   await page.evaluate(async () => {
     await document.fonts.ready
@@ -237,4 +252,4 @@ async function pasteImage(page, wait = true) {
   if (wait) await page.locator('.composer .chip[data-kind=image] img').waitFor()
 }
 
-module.exports = { daemon, fixture, snapshot, settle, pasteImage, screenshots, screenshotStyle, holdReply }
+module.exports = { daemon, fixture, snapshot, settle, startResize, pasteImage, screenshots, screenshotStyle, holdReply }

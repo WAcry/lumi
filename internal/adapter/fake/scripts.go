@@ -41,7 +41,7 @@ func (s *Session) script(ctx context.Context, prompt string) bool {
 	switch prompt {
 	case "script:inspect":
 		s.Emit(usage)
-		s.Emit(core.Event{Kind: core.EvReasoning, ItemID: "plan", Text: "验证订单门槛与运费的关系。\n\n" + strings.Repeat("核对临界金额。\n\n", 48)})
+		s.Emit(core.Event{Kind: core.EvReasoning, ItemID: "plan", Text: "**验证订单门槛**与运费的关系。\n\n" + strings.Repeat("核对临界金额。\n\n", 48)})
 		long := core.ToolCall{Name: "commandExecution", Title: "Shell: echo", Command: "echo " + strings.Repeat("界", 7000), Status: "ok"}
 		s.Emit(core.Event{Kind: core.EvToolCompleted, ItemID: "long", Tool: long.Preview()})
 		cmd := `"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command "Get-Content shipping.ts"`
@@ -82,7 +82,9 @@ func (s *Session) script(ctx context.Context, prompt string) bool {
 			{ID: "b", Header: "正式", Text: "继续吗？", Options: options},
 		}
 	case "script:stream":
-		s.stream(ctx)
+		s.stream(ctx, core.EvTextDelta)
+	case "script:thinking":
+		s.stream(ctx, core.EvReasoningDelta)
 	default:
 		n, err := strconv.Atoi(strings.TrimPrefix(prompt, "script:long "))
 		if err != nil || n < 1 {
@@ -110,7 +112,12 @@ func (s *Session) script(ctx context.Context, prompt string) bool {
 	return true
 }
 
-func (s *Session) stream(ctx context.Context) {
+func (s *Session) stream(ctx context.Context, kind core.EventKind) {
+	item := "result"
+	if kind == core.EvReasoningDelta {
+		item = "plan"
+		s.Emit(core.Event{Kind: core.EvReasoning, ItemID: "blank", Text: "   "})
+	}
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	var text strings.Builder
@@ -121,9 +128,14 @@ func (s *Session) stream(ctx context.Context) {
 			return
 		case <-ticker.C:
 			part := []string{fmt.Sprintf("**第 %d 组**", i/4+1), " · 正在检查", "边界条件", "，通过。\n\n"}[i%4]
-			s.Emit(core.Event{Kind: core.EvTextDelta, ItemID: "result", Text: part, Offset: text.Len()})
+			s.Emit(core.Event{Kind: kind, ItemID: item, Text: part, Offset: text.Len()})
 			text.WriteString(part)
 		}
+	}
+	if kind == core.EvReasoningDelta {
+		s.Emit(core.Event{Kind: core.EvReasoning, ItemID: item, Text: text.String()})
+		s.finish("边界检查完成。")
+		return
 	}
 	s.finish(text.String())
 }

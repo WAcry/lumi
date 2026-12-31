@@ -3,6 +3,11 @@ import type { IndexStore } from '../indexStore'
 import type { Anchor } from '../threadStore'
 import { initial, key, restore, type Layout, type Pane } from './layout'
 
+export const sidebarWidth = { min: 200, initial: 240, max: 400 }
+export function fitSidebar(width: number) {
+  return Math.min(sidebarWidth.max, Math.max(sidebarWidth.min, Math.round(width)))
+}
+
 interface Saved extends Layout {
   panes: (Pane & { anchor?: Anchor })[]
   scroll: number
@@ -12,7 +17,7 @@ interface Saved extends Layout {
 export function useLayout(store: IndexStore, online: boolean) {
   const [empty] = useState(initial)
   const [layout, setLayout] = useState(empty)
-  const [width, setWidth] = useState(240)
+  const [width, setWidth] = useState(sidebarWidth.initial)
   const [collapsed, setCollapsed] = useState(false)
   const sidebar = useRef({ width, collapsed })
   const [loading, setLoading] = useState(true)
@@ -31,7 +36,7 @@ export function useLayout(store: IndexStore, online: boolean) {
         for (const pane of value.panes) if (pane.anchor) anchors.current.set(key(pane), pane.anchor)
         scroll.current = value.scroll
         if (value.sidebar) {
-          setWidth(Math.min(400, Math.max(200, value.sidebar.width)))
+          setWidth(fitSidebar(value.sidebar.width))
           setCollapsed(value.sidebar.collapsed)
         }
         setLayout(saved)

@@ -8,7 +8,7 @@ import { threadStore, type Anchor, type Resolution, type Row, type Target, type 
 import { useDensityAnchor, useSizes } from '../density'
 import { dragThread } from '../strip/drag'
 import { Answer, Reasoning } from './Markdown'
-import { Fold, longText } from './Content'
+import { UserMessage } from './Content'
 import { ContextUsage } from './ContextUsage'
 import { Tools } from './Tools'
 import { PendingRequest, RequestCard } from './RequestCard'
@@ -132,7 +132,7 @@ const RecordView = memo(function RecordView({ row, partial, ctx, reveal }: { row
           aria-label="重新编辑" disabled={offline || busy} onClick={() => ctx.revise(seq)}>
           <PencilLine size={13} />
         </button>}
-        <div className="user-message">{longText(row.text) ? <Fold limit={240} reveal={reveal}>{body}</Fold> : body}</div>
+        <UserMessage reveal={reveal}>{body}</UserMessage>
       </div>
     }
     case 'sent':
@@ -147,14 +147,14 @@ const RecordView = memo(function RecordView({ row, partial, ctx, reveal }: { row
         <button style={{ color: accent }} onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
           detail: { host: index.host, thread: peer, ...target },
         }))}>{sent ? '发给' : '来自'} {contact?.name || peer}{harness && '（' + harness + '）'}<ArrowUpRight size={13} /></button>
-        <Fold limit={280} reveal={reveal}>{sent ? row.text : row.message.text}</Fold>
+        {sent ? row.text : row.message.text}
       </div>
     }
     case 'reasoning':
     case 'text': {
       const Content = row.kind === 'reasoning' ? Reasoning : Answer
       return <Content bridge={store.bridge} text={partial ?? row.text} writing={partial !== undefined}
-        truncated={row.truncated} reveal={reveal} />
+        truncated={row.truncated} />
     }
     case 'tools': return <Tools tools={row.tools} cwd={thread.cwd} />
     case 'notice': return <div className="notice" title={row.text}>{row.text}</div>
@@ -395,10 +395,10 @@ function Conversation({ history, data, ctx, remember, terms }: {
           })
         }
       }}
-      onPointerDown={e => {
+      onPointerDownCapture={e => {
+        // The enclosing pane takes focus in the capture phase. Stop following
+        // in the same commit, before it can scroll the pressed control away.
         v.cancelScroll()
-        // Browser focus/scrollIntoView can move the viewport before its
-        // scroll event. A pane focus render must not undo that interaction.
         const el = e.currentTarget
         if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) setReading(true)
       }}>

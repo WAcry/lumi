@@ -121,7 +121,7 @@ func (s *Session) Submit(ctx context.Context, in core.Input) error {
 			return ctx.Err()
 		}
 	}
-	if in.Text == "script:stream" || strings.HasPrefix(in.Text, "script:long ") {
+	if in.Text == "script:stream" || in.Text == "script:thinking" || strings.HasPrefix(in.Text, "script:long ") {
 		s.mu.Lock()
 		ctx, s.stop = context.WithCancel(ctx)
 		s.mu.Unlock()

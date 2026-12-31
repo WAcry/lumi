@@ -7,7 +7,8 @@ import { SettingsDialog } from './settings/SettingsDialog'
 import { ThreadTree } from './ThreadTree'
 import { Strip } from './strip/Strip'
 import { blank, insert, open, replace, restore, type Address } from './strip/layout'
-import { useLayout } from './strip/useLayout'
+import { useLayout, fitSidebar, sidebarWidth } from './strip/useLayout'
+import { ResizeHandle } from './strip/ResizeHandle'
 import type { Target } from './threadStore'
 import { CommandBar } from './commands/CommandBar'
 import type { Destination } from './composer/drafts'
@@ -125,18 +126,9 @@ export function App({ store, mac }: Props) {
         <button aria-label="新建线程" title={'新建线程（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={() => compose()}><Plus size={18} /></button>
         <button aria-label="设置" title={mac ? '⌘,' : 'Ctrl+,'} onClick={showSettings}><Settings /></button>
       </footer>
-      <div className="resize" role="separator" aria-orientation="vertical" aria-label="调整侧边栏宽度"
-        aria-valuemin={200} aria-valuemax={400} aria-valuenow={width}
-        onPointerDown={e => {
-          if (e.button !== 0) return
-          e.currentTarget.setPointerCapture(e.pointerId)
-          setResizing(true)
-        }}
-        onPointerMove={e => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(Math.max(200, Math.min(400, e.clientX - 6)))
-        }}
-        onLostPointerCapture={() => setResizing(false)}
-      />
+      <ResizeHandle className="resize" label="调整侧边栏宽度" min={sidebarWidth.min} max={sidebarWidth.max}
+        width={width} onDragging={setResizing} measure={() => delta => setWidth(fitSidebar(width + delta))}
+        reset={() => setWidth(sidebarWidth.initial)} />
     </aside>
     <main>{state.loading ? <div className="card">正在读取布局…</div> :
       <Strip store={store} machines={machines} state={state} target={target}

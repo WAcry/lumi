@@ -7,7 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { address } = require('../dist/main/transport')
 const { Client } = require('../dist/main/client')
 const { profileID } = require('../dist/main/preferences')
-const { daemon, fixture, settle, screenshots, holdReply, pasteImage } = require('./fixture.cjs')
+const { daemon, fixture, settle, startResize, screenshots, holdReply, pasteImage } = require('./fixture.cjs')
 
 const row = (page, id) => page.locator('.row[data-kind=thread][data-thread="' + id + '"]').last()
 const pane = (page, id) => page.locator('.pane[data-thread="' + id + '"]')
@@ -58,10 +58,15 @@ async function anchor(box) {
 }
 
 async function drag(page, source, x, y) {
+  // Cross Chromium's drag threshold while the pointer is still over
+  // the source. Enter the target before sending the final dragover.
   const rect = await source.boundingBox()
-  await page.mouse.move(rect.x + 42, rect.y + 14)
+  const startX = rect.x + Math.min(42, rect.width / 2)
+  const startY = rect.y + Math.min(14, rect.height / 2)
+  await page.mouse.move(startX, startY)
   await page.mouse.down()
-  await page.mouse.move(x, y, { steps: 10 })
+  await page.mouse.move(startX + (x < startX ? -8 : 8), startY)
+  await page.mouse.move(x - 1, y, { steps: 10 })
   await page.mouse.move(x, y)
 }
 
@@ -71,18 +76,7 @@ async function resize({ page, app }, i, delta) {
   const { x, width } = await gap.boundingBox()
   const before = (await widths(page))[i]
   await page.mouse.move(x + width / 2, 300)
-  // A real cursor moving over or leaving the Electron window reports no
-  // buttons and releases Chromium's capture mid-drag. Playwright's moves
-  // carry the left button. Isolate just this gesture from desktop motion.
-  await app.evaluate(({ BrowserWindow }) => {
-    const contents = BrowserWindow.getAllWindows()[0].webContents
-    function isolate(event, mouse) {
-      if (mouse.type === 'mouseUp') contents.off('before-mouse-event', isolate)
-      if (mouse.button === 'none' && (mouse.type === 'mouseMove' || mouse.type === 'mouseLeave')) event.preventDefault()
-    }
-    contents.on('before-mouse-event', isolate)
-  })
-  await page.mouse.down()
+  await startResize({ app, page })
   await page.mouse.move(x + width / 2 + delta, 300, { steps: 5 })
   await page.waitForFunction(([i, w]) => document.querySelectorAll('.pane')[i].getBoundingClientRect().width === w,
     [i, Math.max(360, before + delta)])
@@ -201,6 +195,16 @@ test('three columns share one screen, side drops split and title swaps keep draf
   assert.equal(await page.locator('.strip-indicator').isVisible(), false)
   await pane(page, b).locator('.shiki').waitFor()
   await left.locator('.markdown table').waitFor()
+  const thought = left.locator('.reasoning > button')
+  assert.equal(await thought.getAttribute('aria-expanded'), 'false')
+  assert.equal(await thought.innerText(), '核对临界金额和优惠券的计算顺序。')
+  const center = pane(page, c)
+  await center.locator('.tools > .tool-head').click()
+  await center.locator('.diff .tool-head').click()
+  await center.locator('.patch-line').last().waitFor()
+  assert.equal(await center.locator('.patch-line').count(), 6)
+  assert.ok(await page.locator('.composer-settings').evaluateAll(bars => bars.length === 3 && bars.every(bar =>
+    bar.scrollWidth <= bar.clientWidth && bar.offsetHeight < 40)))
   await page.mouse.move(720, 20)
   await screenshots(f, 'strip-three', 1580)
   const before = await widths(page)

@@ -47,7 +47,7 @@
   background: color-mix(in srgb, var(--ink) 36%, transparent);
   pointer-events: none;
 }
-.gap::after {
+:is(.gap, .resize)::after {
   content: "";
   position: absolute;
   inset: calc(50% - 20px) 5px;
@@ -56,9 +56,10 @@
   opacity: 0;
   transition: opacity var(--t-hover);
 }
-.gap:focus-visible { outline: none; }
-.gap:is(:hover, :focus-visible, :active)::after { opacity: 1; }
-.gap:is(:focus-visible, :active)::after { background: var(--accent); }
+.resize::after { inset-inline: 2px; }
+:is(.gap, .resize):focus-visible { outline: none; }
+:is(.gap, .resize):is(:hover, :focus-visible, :active)::after { opacity: 1; }
+:is(.gap, .resize):is(:focus-visible, :active)::after { background: var(--accent); }
 .drop-preview {
   position: absolute;
   pointer-events: none;
@@ -102,7 +103,7 @@
   flex: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .drop-preview, .gap::after { transition: none; }
+  .drop-preview, :is(.gap, .resize)::after { transition: none; }
 }
 .pin-target { display: none; padding: 8px 12px; margin: 0 4px; background: var(--hover); border-radius: var(--r-row); }
 [data-dragging-thread] .pin-target { display: block; }
