@@ -40,6 +40,7 @@ function writer<T>(save: (value: T, id: string) => Promise<unknown>,
   function notify() { changed({ current, latest }) }
   async function drain() {
     if (writing) return
+    const replay = !!current
     if (!current) {
       current = latest
       latest = undefined
@@ -52,9 +53,10 @@ function writer<T>(save: (value: T, id: string) => Promise<unknown>,
       await save(attempt.value, attempt.id)
       current = undefined
     } catch (error) {
-      if (!(error as { uncertain?: boolean })?.uncertain) {
-        // The server declined this write or the connection was already
-        // offline. A newer edit can safely replace it.
+      // Only a definitive refusal can retire a previously submitted
+      // command. A failed attempt to reconnect says nothing about it.
+      const uncertain = (error as { uncertain?: boolean })?.uncertain ?? replay
+      if (!uncertain) {
         latest ??= attempt
         current = undefined
       }

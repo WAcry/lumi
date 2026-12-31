@@ -1,7 +1,10 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { PassThrough } = require('node:stream')
-const { readFileSync } = require('node:fs')
+const { readFileSync, mkdtempDisposableSync } = require('node:fs')
+const { join } = require('node:path')
+const { tmpdir } = require('node:os')
+const { profileID } = require('../dist/main/preferences')
 const { Client, Unconfirmed } = require('../dist/main/client')
 const { frame, control, Decoder } = require('../dist/main/frames')
 const { hosts, sshArgs, pipeName, attach } = require('../dist/main/transport')
@@ -45,6 +48,14 @@ test('pipe suffix, host list, SSH flags and exact Go release selection', () => {
   ])
 })
 
+test('the preference device follows the desktop profile across restarts', t => {
+  const dir = mkdtempDisposableSync(join(tmpdir(), 'lumi-profile-'))
+  t.after(() => dir.remove())
+  const main = profileID(dir.path)
+  assert.equal(profileID(dir.path), main)
+  assert.notEqual(profileID(join(dir.path, 'other')), main)
+})
+
 function harness(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const updates = [], sent = []
@@ -56,7 +67,7 @@ function harness(t) {
     const decoder = new Decoder()
     output.on('data', bytes => decoder.push(bytes, (ch, data) => sent.push(ch ? [ch, data] : JSON.parse(data))))
     return { input, output, close() { input.destroy(); output.destroy() } }
-  }, m => updates.push(m))
+  }, m => updates.push(m), 'my-profile')
   t.after(() => client.close())
   const receive = packet => input.write(control(packet))
   const welcome = (id = 'm1') => receive({ t: 'welcome', machine: { id }, protocol: 2 })
@@ -65,6 +76,7 @@ function harness(t) {
   client.start()
   assert.deepEqual(sent[0].protocol, [2, 2])
   assert.equal(sent[0].t, 'hello')
+  assert.equal(sent[0].device, 'my-profile')
   return { client, sent, updates, receive, welcome, drop, attempts: () => attempts }
 }
 
@@ -220,6 +232,7 @@ test('a logical draft write keeps its id across a two minute timeout, even after
   drop()
   t.mock.timers.tick(120_001)
   await assert.rejects(first, Unconfirmed)
+  await assert.rejects(save(), Unconfirmed)
   welcome()
   const retry = save()
   assert.deepEqual(sent.at(-1), cmd)
@@ -229,6 +242,6 @@ test('a logical draft write keeps its id across a two minute timeout, even after
   t.mock.timers.tick(250)
   welcome('replacement')
   const count = sent.length
-  await assert.rejects(save(), /目标机器/)
+  await assert.rejects(save(), e => e instanceof Unconfirmed && /目标机器/.test(e.message))
   assert.equal(sent.length, count)
 })

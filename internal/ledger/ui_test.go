@@ -75,12 +75,17 @@ func TestDelayedDraftReplayAfterCacheExpiry(t *testing.T) {
 	}
 	base := save("A", "uncertain", "", "not acknowledged")
 	expire()
-	if version := save("A", "uncertain", "", "not acknowledged"); version != base {
+	// Recover through a renamed device with the original version still
+	// present. Re-inserting that revision must never abort the ledger.
+	if version := save("renamed", "uncertain", "", "not acknowledged"); version != base {
 		t.Fatal(version)
 	}
 	current := save("B", "other", base, "continued on B")
 	expire()
-	// A's last write was already incorporated into B's newer draft.
+	// A second editor using the original device name consumes B's edit,
+	// then goes offline before the first editor's retry.
+	current = save("A", "alias", current, "continued via another host alias")
+	expire()
 	if version := save("A", "uncertain", "", "not acknowledged"); version != base {
 		t.Fatal(version)
 	}
@@ -142,7 +147,7 @@ func TestOpenLeavesIncompatibleLedgerUntouched(t *testing.T) {
         INSERT INTO drafts VALUES ('thread','hold on to this')`); err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []string{"0", "99"} {
+	for _, version := range []string{"0", "1", "99"} {
 		if _, err := original.Exec("PRAGMA user_version=" + version); err != nil {
 			t.Fatal(err)
 		}

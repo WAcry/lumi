@@ -6,6 +6,7 @@ const { createConnection } = require('node:net')
 const { setTimeout: delay } = require('node:timers/promises')
 const { address } = require('../dist/main/transport')
 const { Client } = require('../dist/main/client')
+const { profileID } = require('../dist/main/preferences')
 const { daemon, fixture, settle, screenshots, holdReply } = require('./fixture.cjs')
 
 const row = (page, id) => page.locator('.row[data-kind=thread][data-thread="' + id + '"]').last()
@@ -22,7 +23,7 @@ async function connect(t, dir) {
   }, update => {
     if (update.state === 'online') ready.resolve()
     if (update.error) ready.reject(Error(update.error))
-  })
+  }, profileID(resolve(dir, 'profile')))
   t.after(() => client.close())
   client.start()
   await ready.promise

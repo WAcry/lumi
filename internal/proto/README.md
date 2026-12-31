@@ -218,9 +218,9 @@ produce independent drafts. Reads prefer the current device's draft and
 otherwise return the most recent one. Send `[]` to clear the loaded version.
 Clearing a stale version leaves newer edits intact. Serialize saves per
 device and thread. Retry an unacknowledged save with its original id and
-arguments, then use the returned version for the next edit. The last save
-for each device and thread retains its receipt beyond the 24-hour command
-cache. References are validated at send time.
+arguments, then use the returned version for the next edit. The ledger
+retains draft command ids beyond the 24-hour reply cache so a late retry
+cannot recreate a consumed version. References are validated at send time.
 
 ### Binary image upload
 

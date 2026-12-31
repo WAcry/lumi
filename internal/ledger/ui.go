@@ -39,12 +39,10 @@ func (d *DB) PutDraft(cmd string, thread core.ThreadID, device string, draft Dra
 		return "", err
 	}
 	defer tx.Rollback()
-	// Each editor serializes saves. Remember its most recent receipt even
-	// after the ordinary command cache expires, including when a different
-	// device has since replaced or cleared the saved draft.
-	receipt, err := tx.Exec(`INSERT INTO draft_receipts(thread,device,command) VALUES(?,?,?)
-		ON CONFLICT(thread,device) DO UPDATE SET command=excluded.command
-		WHERE command!=excluded.command`, thread, device, cmd)
+	// Editors can reconnect under another device name, and separate
+	// connections can share a name. Retain only the command id so even
+	// a consumed revision stays idempotent after the reply cache expires.
+	receipt, err := tx.Exec(`INSERT INTO draft_receipts(command) VALUES(?) ON CONFLICT DO NOTHING`, cmd)
 	if err != nil {
 		return "", err
 	}

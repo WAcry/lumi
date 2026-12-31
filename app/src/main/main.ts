@@ -3,11 +3,12 @@ import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { Client, Unconfirmed } from './client'
 import { rememberWindow, windowBounds } from './window'
-import { readPreferences, savePreferences } from './preferences'
+import { profileID, readPreferences, savePreferences } from './preferences'
 import { dial, home, hosts } from './transport'
 import type { MainMessage, ToMain } from '../shared/messages'
 
 const preferencesDir = app.getPath('userData')
+const device = profileID(preferencesDir)
 let preferences = readPreferences(preferencesDir)
 nativeTheme.themeSource = preferences.theme
 const background = () => nativeTheme.shouldUseDarkColors ? '#272126' : '#f6d8c6'
@@ -80,7 +81,7 @@ function connect(win: BrowserWindow) {
     }
     for (const host of machines) {
       if (clients.has(host)) continue
-      const client = new Client(dial(host, binary), update => send({ t: 'update', host, update }))
+      const client = new Client(dial(host, binary), update => send({ t: 'update', host, update }), device)
       clients.set(host, client)
       client.start()
     }

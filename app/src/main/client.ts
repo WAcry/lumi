@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { hostname } from 'node:os'
 import type { DraftWrite, Machine, Snapshot, Update } from '../shared/messages'
 import { control, Decoder, frame } from './frames'
 import type { Transport } from './transport'
@@ -55,7 +54,7 @@ export class Client {
   private retry?: NodeJS.Timeout
   private delay = 250
 
-  constructor(private dial: () => Transport, private emit: (update: Update) => void) {}
+  constructor(private dial: () => Transport, private emit: (update: Update) => void, private device: string) {}
 
   reconnectNow() {
     if (this.transport) {
@@ -103,9 +102,10 @@ export class Client {
   }
 
   command(op: string, args: object, upload?: Buffer, write?: DraftWrite): Promise<unknown> {
-    if (!this.online) return Promise.reject(new Error('尚未连接'))
+    // A journalled command may have reached a previous connection.
+    if (!this.online) return Promise.reject(write ? new Unconfirmed('尚未连接') : new Error('尚未连接'))
     if (write && ((op !== 'draft.put' && op !== 'prefs.put') || !/^[0-9a-f-]{36}$/.test(write.id) ||
-      !write.machine || write.machine !== this.machine?.id)) return Promise.reject(new Error('无法确认草稿的目标机器'))
+      !write.machine || write.machine !== this.machine?.id)) return Promise.reject(new Unconfirmed('无法确认草稿的目标机器'))
     const id = write ? 'draft:' + write.id : randomUUID()
     if (this.pending.has(id)) return Promise.reject(new Unconfirmed('草稿正在保存'))
     const frames: Buffer[] = []
@@ -175,7 +175,7 @@ export class Client {
       }
     })
     transport.output.write(control({
-      t: 'hello', protocol: [protocolVersion, protocolVersion], client: 'lumi/0.1.0', device: hostname(),
+      t: 'hello', protocol: [protocolVersion, protocolVersion], client: 'lumi/0.1.0', device: this.device,
     }))
   }
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PreferenceChange, Preferences } from '../shared/messages'
@@ -5,6 +6,21 @@ import { hosts, validHost } from './transport'
 
 const themes = ['system', 'light', 'dark']
 const densities = ['compact', 'default', 'comfortable']
+
+// A profile keeps its preferences and remote upload references when
+// the computer is renamed. Two computers can also share a host name.
+export function profileID(dir: string) {
+  mkdirSync(dir, { recursive: true })
+  const path = join(dir, 'device-id')
+  try {
+    writeFileSync(path, randomUUID(), { flag: 'wx', mode: 0o600 })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+  const id = readFileSync(path, 'utf8').trim()
+  if (!id) throw new Error('无法读取本机标识')
+  return id
+}
 
 export function readPreferences(dir: string): Preferences {
   try {

@@ -222,3 +222,61 @@ test('a new thread draft can be recovered without an online save and restores th
   ])
   assert.equal(disk.restore().length, 0)
 })
+
+test('a failed reconnect cannot forget an unconfirmed save ahead of a clear', async () => {
+  const disk = journal(), log = []
+  let version = 'v0'
+  const bridge = { async command(host, op, args, write) {
+    if (op === 'draft.get') return { version, parts: [] }
+    log.push({ args, write })
+    if (log.length === 1) {
+      version = write.id // committed, but its reply was lost
+      throw Object.assign(Error('timeout'), { uncertain: true })
+    }
+    if (log.length === 2) throw Error('尚未连接')
+    if (args.parts.length) return write.id
+    if (args.version === version) version = ''
+    return ''
+  } }
+  const before = draftStore(bridge, () => {}, disk)
+  before.online('remote', 'server')
+  const draft = await before.open('remote', 'one')
+  draft.save(where, parts('sent'))
+  draft.save(where, [], [])
+  await settle()
+  await before.prepareClose()
+  const after = draftStore(bridge, () => {}, disk)
+  after.online('remote', 'server')
+  await settle()
+  assert.equal(log.length, 2)
+  assert.deepEqual(log[0], log[1])
+  assert.equal(disk.restore().length, 1)
+  after.online('remote', 'server')
+  await settle()
+  assert.deepEqual(log[0], log[2])
+  assert.equal(log[3].args.version, log[0].write.id)
+  assert.equal(version, '')
+  assert.equal(disk.restore().length, 0)
+})
+
+test('a definite refusal on retry allows a corrected draft to replace the rejected write', async () => {
+  const disk = journal(), writes = []
+  const bridge = { async command(host, op, args, write) {
+    if (op === 'draft.get') return { version: 'base', parts: [] }
+    writes.push({ args, write })
+    if (writes.length === 1) throw Object.assign(Error('timeout'), { uncertain: true })
+    if (writes.length === 2) throw Object.assign(Error('too large'), { uncertain: false })
+    return write.id
+  } }
+  const store = draftStore(bridge, () => {}, disk)
+  store.online('remote', 'server')
+  const editor = await store.open('remote', 'one')
+  editor.save(where, parts('invalid'))
+  editor.save(where, parts('corrected'))
+  await settle()
+  store.online('remote', 'server')
+  await settle()
+  assert.deepEqual(writes[0], writes[1])
+  assert.deepEqual(writes[2].args, { thread: 'one', version: 'base', parts: parts('corrected') })
+  assert.equal(disk.restore().length, 0)
+})
