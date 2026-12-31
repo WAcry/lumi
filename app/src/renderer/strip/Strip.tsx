@@ -80,7 +80,6 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
                 <strong>新建线程</strong>
                 {panes.length > 1 && <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>}
               </div>
-              <div className="conversation" />
               {live && <Composer store={store} host="" autoFocus={active} onColor={onNewColor}
                 onDestination={onDestination} prefill={prefill}
                 onCreated={(host, thread) => setLayout(current => {

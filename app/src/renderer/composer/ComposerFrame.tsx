@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Box, Check, ChevronDown, Cpu, Folder, Gauge, Monitor, Shield } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Box, Check, ChevronDown, Cpu, Folder, FolderOpen, Gauge, History, House, Monitor, Shield } from 'lucide-react'
 import { harnessName, instanceName } from '../../shared/sidebar'
 import type { Settings } from '../../shared/messages'
 import { list, type Capability, type Target } from './parts'
 import { DirectoryPicker } from './DirectoryPicker'
+import { place } from './position'
 
 import { changeModel, modelId, modelLabel, permissionPresets, selection } from '../models'
 
+const folderName = (dir: string) => dir.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || dir
 const names = { model: '模型', effort: '推理强度', permission: '权限' }
 type Where = 'host' | 'cwd' | 'instance'
 type Field = Where | keyof Settings
@@ -18,10 +20,11 @@ interface Props {
   settings: Settings
   change(field: Where, value: string): void
   configure(settings: Settings): void
+  editor: ReactNode
   children: ReactNode
 }
 
-export function SettingsRow({ target, wrongMachine, recent, settings, change, configure, children }: Props) {
+export function ComposerFrame({ editor, target, wrongMachine, recent, settings, change, configure, children }: Props) {
   const { host, cwd, instance, thread, store } = target
   const instances = target.status?.instances ?? []
   const [caps, setCaps] = useState<Capability[]>([])
@@ -31,7 +34,8 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
   const [keyboard, setKeyboard] = useState(false)
   const [probe, retry] = useState(0)
   const ref = useRef<HTMLDivElement>(null)
-  const online = !wrongMachine && store.getSnapshot().find(m => m.host === host)?.connection.state === 'online'
+  const connection = store.getSnapshot().find(m => m.host === host)?.connection
+  const online = !wrongMachine && connection?.state === 'online'
 
   useEffect(() => {
     setCaps([])
@@ -63,7 +67,8 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
     setPreview(undefined)
     if (!open) return
     function outside(e: PointerEvent) {
-      if (!ref.current?.contains(e.target as Node)) setOpen(undefined)
+      const hit = (e.target as Element).closest('.composer-pill, .settings-popup')
+      if (!hit || !ref.current?.contains(hit)) setOpen(undefined)
     }
     function key(e: KeyboardEvent) {
       if (e.isComposing) return
@@ -80,6 +85,18 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
       window.removeEventListener('keydown', key)
     }
   }, [open])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const trigger = ref.current?.querySelector<HTMLElement>('.composer-pill[data-field="' + open + '"]')
+    const panel = ref.current?.querySelector<HTMLElement>('.settings-popup')
+    if (!trigger || !panel) return
+    const cleanup = place(panel, trigger, {
+      align: open in names ? 'right' : 'left', below: !thread && open === 'cwd', limit: open === 'cwd' ? 404 : 350,
+    })
+    if (open === 'cwd') panel.querySelector('input')?.focus({ preventScroll: true })
+    return cleanup
+  }, [open, !!thread, wrongMachine])
 
   useEffect(() => {
     if (open && open !== 'cwd' && keyboard) {
@@ -185,19 +202,40 @@ export function SettingsRow({ target, wrongMachine, recent, settings, change, co
     }
   }
 
-  return <div className="composer-settings" ref={ref}>
-    <div className="composer-where">
-      {pill('host', '机器', <Monitor />, host || '本机', { readonly: !!thread })}
-      {!wrongMachine && (cwd || !thread) && pill('cwd', '目录', <Folder />, cwd || '选择目录', { readonly: !!thread })}
-      {!wrongMachine && !thread && pill('instance', '实例', <Box />, instanceName(instance, target.status) || '选择实例')}
-    </div>
-    {!wrongMachine && <div className="composer-how">
-      {how('model', <Cpu />)}
-      {how('effort', <Gauge />)}
-      {how('permission', <Shield />)}
+  const home = cwd === connection?.machine?.home
+  const recents = recent.filter(dir => dir !== cwd).slice(0, 3)
+  return <div className="composer-frame" ref={ref}>
+    {!thread && !wrongMachine && <div className="launch-location">
+      <button className="composer-pill" type="button" data-field="cwd" aria-label="目录" aria-expanded={open === 'cwd'}
+        title={'目录 · ' + cwd} onClick={() => setOpen(open === 'cwd' ? undefined : 'cwd')}>
+        <span className="launch-label">{home ? <House /> : <FolderOpen />}
+          <bdi>{home ? '主目录' : folderName(cwd) || '选择目录'}</bdi><ChevronDown /></span>
+        <span className="launch-path"><bdi>{cwd}</bdi></span>
+      </button>
     </div>}
-    <div className="composer-actions">{children}</div>
-    {open && (!wrongMachine || open === 'host') && <div className="composer-pop settings-popup" data-field={open}
+    <div className="composer-surface">
+      {editor}
+      <div className="composer-settings">
+        <div className="composer-where">
+          {pill('host', '机器', <Monitor />, host || '本机', { readonly: !!thread })}
+          {!wrongMachine && thread && cwd && pill('cwd', '目录', <Folder />, cwd, { readonly: true })}
+          {!wrongMachine && !thread && pill('instance', '实例', <Box />, instanceName(instance, target.status) || '选择实例')}
+        </div>
+        {!wrongMachine && <div className="composer-how">
+          {how('model', <Cpu />)}
+          {how('effort', <Gauge />)}
+          {how('permission', <Shield />)}
+        </div>}
+        <div className="composer-actions">{children}</div>
+      </div>
+    </div>
+    {!thread && !wrongMachine && recents.length > 0 && <div className="launch-recent">
+      <History size={14} />最近
+      {recents.map(dir => <button key={dir} type="button" title={dir} onClick={() => choose('cwd', dir)}>
+        <Folder size={14} /><bdi>{folderName(dir)}</bdi>
+      </button>)}
+    </div>}
+    {open && (!wrongMachine || open === 'host') && <div popover="manual" className="composer-pop settings-popup" data-field={open}
       onKeyDown={e => {
         if (e.nativeEvent.isComposing || open === 'cwd') return
         const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')]

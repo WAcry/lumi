@@ -8,7 +8,7 @@ import { mount, type Editor } from './editor'
 import { destinationIndex, type Destination, type DraftSession } from './drafts'
 import { flags, ImageChip, read, refreshLabels, replace, type Part, type Target } from './parts'
 import { Choices, type Menu } from './suggest'
-import { SettingsRow } from './SettingsRow'
+import { ComposerFrame } from './ComposerFrame'
 import './composer.css'
 
 interface Props {
@@ -250,24 +250,24 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     {wrongMachine ? <div role="alert">{images.length || info?.reference
       ? '请连接原机器，或移除图片和引用后重新选择机器' : '机器已更换，请重新选择目标机器'}</div>
       : (info?.invalid || error) && <div role="alert">{info?.invalid ? '请把一个技能放在消息开头' : error}</div>}
-    <div className="composer-card">
-      {(!!images.length || !!uploads) && <div className="composer-images">
-        {images.map(image => <ImageChip key={image.id} image={image}>
-          <button aria-label="移除图片" onClick={() => {
-            sessionStorage.removeItem(image.id)
-            draft.remove(image.id)
-          }}><X size={12} /></button>
-        </ImageChip>)}
-        {!!uploads && <small>正在上传…</small>}
-      </div>}
-      <div ref={root} className="composer-editor" />
-      <input type="file" multiple hidden ref={picker} onChange={e => {
-        if (e.target.files) editor.current?.addFiles(e.target.files)
-        e.target.value = ''
-      }} />
-      <button className="composer-attach" aria-label="添加附件" disabled={!!wrongMachine} onClick={() => picker.current?.click()}><Paperclip /></button>
-    </div>
-    <SettingsRow target={target} wrongMachine={wrongMachine} recent={recent} settings={settings} change={change} configure={configure}>
+    <ComposerFrame target={target} wrongMachine={wrongMachine} recent={recent} settings={settings} change={change} configure={configure}
+      editor={<div className="composer-card">
+          {(!!images.length || !!uploads) && <div className="composer-images">
+            {images.map(image => <ImageChip key={image.id} image={image}>
+              <button aria-label="移除图片" onClick={() => {
+                sessionStorage.removeItem(image.id)
+                draft.remove(image.id)
+              }}><X size={12} /></button>
+            </ImageChip>)}
+            {!!uploads && <small>正在上传…</small>}
+          </div>}
+          <div ref={root} className="composer-editor" />
+          <input type="file" multiple hidden ref={picker} onChange={e => {
+            if (e.target.files) editor.current?.addFiles(e.target.files)
+            e.target.value = ''
+          }} />
+          <button className="composer-attach" aria-label="添加附件" disabled={!!wrongMachine} onClick={() => picker.current?.click()}><Paperclip /></button>
+        </div>}>
       {running &&
         <button className="composer-steer" role="switch" aria-checked={steer} onClick={() => {
           setSteer(!steer)
@@ -278,7 +278,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
           .catch(() => setError('无法停止，当前回合可能已经结束'))}><Square fill="currentColor" size={12} /></button>
         : <button className="composer-send" aria-label="发送" title="发送（Enter）" disabled={disabled}
           onClick={send}><ArrowUp size={18} /></button>}
-    </SettingsRow>
+    </ComposerFrame>
     {menu && <Choices menu={menu} />}
   </div>
 }

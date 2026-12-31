@@ -21,12 +21,44 @@
   flex-direction: column;
   position: relative;
   background: var(--paper);
-  box-shadow: var(--lift);
-  border-radius: var(--r-card);
-  padding: 12px 44px 12px 12px;
+  border-radius: 16px;
+  padding: 14px 48px 14px 16px;
   max-height: 40cqh;
 }
-.composer-card:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, var(--edge)), 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px -8px rgb(0 0 0 / 14%); }
+.composer-surface {
+  background: color-mix(in srgb, var(--ink) 2%, var(--paper)); border-radius: 17px;
+  box-shadow: var(--lift); padding: 1px;
+}
+.composer-surface:has(.cm-focused) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, var(--edge)), 0 8px 24px -8px rgb(0 0 0 / 12%);
+}
+.composer-surface .composer-card { box-shadow: 0 1px 5px rgb(0 0 0 / 5%), 0 .5px var(--tint); }
+.pane[data-new] .composer { margin-block: auto; max-width: 700px; }
+.pane[data-new] .composer-card { min-height: 92px; }
+.launch-location { display: flex; justify-content: center; margin-bottom: 20px; }
+.launch-location .composer-pill {
+  flex-direction: column; gap: 6px; padding: 6px 14px; max-width: 100%; height: auto;
+  border-radius: var(--r-card); outline-offset: 4px;
+}
+.launch-location .composer-pill .launch-label {
+  color: var(--ink); display: flex; align-items: center; gap: .4em; font-size: 22px;
+  letter-spacing: -.02em; font-weight: 580; line-height: 1.45; max-width: 100%;
+}
+.launch-label bdi, .launch-recent bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.launch-location .launch-label svg { display: block; width: 18px; height: 18px; flex: none; }
+.launch-location .launch-label svg:first-child { width: 23px; height: 23px; color: var(--accent); }
+.launch-location .composer-pill .launch-path { max-width: 100%; font-size: 12.5px; color: var(--muted); direction: rtl; }
+.launch-recent {
+  display: flex; justify-content: center; gap: 6px; align-items: center; margin-top: 16px;
+  color: var(--muted); font-size: 12.5px; white-space: nowrap;
+}
+.launch-recent svg { flex: none; }
+.launch-recent button { padding: 6px 10px; min-width: 0; gap: 6px; font-size: inherit; }
+@container (max-height: 470px) {
+  .launch-location { margin-bottom: 8px; }
+  .launch-recent { display: none; }
+  .pane[data-new] .composer-card { min-height: 62px; }
+}
 .composer-editor { display: flex; min-height: 0; font-size: 14.5px; }
 .composer-editor .cm-editor { width: 100%; outline: none; min-width: 0; }
 .composer-editor .cm-scroller { overflow: auto; font: inherit; }
@@ -57,7 +89,7 @@
   gap: 4px;
   min-width: 0;
 }
-.composer-settings { position: relative; margin-top: 8px; flex-wrap: wrap; justify-content: end; font-size: 12px; color: var(--muted); }
+.composer-settings { padding: 6px 6px 5px; flex-wrap: wrap; justify-content: end; font-size: 12px; color: var(--muted); }
 .composer-where { flex: 1 1 200px; }
 .composer-how { max-width: 100%; }
 .composer-actions, .composer-how .composer-pill:not([data-field=model]) { flex: none; }
@@ -76,7 +108,7 @@
 .composer-pill .dot { background: var(--accent); }
 .composer-how .composer-pill:not([data-inherited]) { color: var(--ink); }
 .composer-where .composer-pill:not([data-field=cwd]) { flex-shrink: 0; max-width: 32%; }
-.composer-pill[data-field=cwd] span { direction: rtl; text-align: left; }
+.composer-where .composer-pill[data-field=cwd] span { direction: rtl; text-align: left; }
 .composer-pill span, .composer-pop button span, .choices [role=option] span, .choices small {
   overflow: hidden;
   white-space: nowrap;
@@ -120,10 +152,12 @@
 .choices .dot { margin-inline: 4px; }
 .choices small { margin-left: auto; max-width: 48%; color: var(--muted); font-size: 12px; }
 .composer-hint { padding: 8px; color: var(--muted); font-size: 12px; }
-.settings-popup { position: absolute; bottom: calc(100% + 8px); right: 0; min-width: 160px; max-width: 100%; max-height: 44dvh; }
-.settings-popup:is([data-field=host], [data-field=cwd], [data-field=instance]) { left: 0; right: auto; }
-.settings-popup[data-field=cwd] { width: min(458px, 100%); overflow: hidden; max-height: none; }
-.directory-picker { display: flex; flex-direction: column; max-height: min(386px, 53dvh); }
+.composer-pop[popover] {
+  position: fixed; margin: 0; inset: auto; border: none; max-width: calc(100vw - 16px); max-height: var(--room);
+}
+.settings-popup { min-width: 172px; width: max-content; }
+.settings-popup[data-field=cwd] { width: 458px; overflow: hidden; }
+.directory-picker { display: flex; flex-direction: column; max-height: calc(var(--room) - 8px); }
 .directory-picker svg { flex-shrink: 0; width: 15px; height: 15px; color: var(--muted); }
 .directory-bar, .directory-footer, .directory-footer > div { display: flex; align-items: center; gap: 2px; }
 .directory-bar { padding: 1px 0 6px; border-bottom: 1px solid var(--edge); }
@@ -141,11 +175,9 @@
 .directory-footer .choose-dir { padding: 0 10px; background: var(--ink); color: var(--paper); font-weight: 500; }
 .directory-footer .choose-dir:hover { opacity: .85; }
 @container (max-width: 310px) { .directory-footer small { display: none; } }
-.settings-popup[data-field=model] { right: min(24%, 180px); max-width: 76%; }
-.settings-popup[data-field=effort] { right: min(16%, 112px); max-width: 84%; }
 .settings-popup > button svg { margin-left: auto; }
 .settings-popup input { width: 100%; padding: 8px; background: var(--tint); outline: none; border-radius: var(--r-row); }
-.settings-popup[data-field=permission] { padding: 12px; }
+.settings-popup[data-field=permission] { padding: 12px; width: 380px; }
 .permission-segments { display: flex; padding: 4px; gap: 4px; border-radius: var(--r-card); background: var(--tint); }
 .permission-segments button { flex: auto; padding: 4px 12px; border-radius: var(--r-row); white-space: nowrap; }
 .permission-segments button[aria-pressed=true] { box-shadow: var(--shadow); background: var(--paper); }
@@ -153,9 +185,12 @@
 .permission-caption button { margin-left: auto; white-space: nowrap; padding: 4px; }
 @container (max-width: 640px) {
   .composer-where { flex-basis: 100%; }
+  .launch-recent button:nth-of-type(n+3) { display: none; }
   .permission-segments { flex-wrap: wrap; }
 }
 @container (max-width: 420px) {
-  .composer-pill svg { display: none; }
+  .composer-settings .composer-pill svg { display: none; }
+  .launch-location .composer-pill .launch-label { font-size: 18px; }
+  .launch-recent button:nth-of-type(n+2) { display: none; }
   .composer-pill, .composer-steer { padding-inline: 4px; }
 }

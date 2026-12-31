@@ -590,7 +590,7 @@ test('a remote image stays on the original machine and removing it survives a re
     await composer.locator('[data-field=host]').click()
     await composer.locator('.settings-popup').getByText('remote', { exact: true }).click()
     await composer.getByText('询问', { exact: true }).waitFor()
-    await composer.locator('button[data-field=cwd]').getByText(/.+/).waitFor()
+    await composer.locator('button[data-field=cwd]').getByText(nextHome, { exact: true }).waitFor()
     const rebound = await saved(local, value => value.machine === nextID, 'composer.new')
     assert.deepEqual(rebound.settings, { permission: 'ask' })
     assert.equal(rebound.cwd, nextHome)
