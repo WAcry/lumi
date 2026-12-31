@@ -134,7 +134,7 @@ func exercise(t *testing.T, coordinator, worker, questionTool string, followUp b
 	}
 	source := turn("", "Orchid launch. The one approved depot is DOVE-71.")
 	turn(source, "No booking yet. Confirm a service level before issuing a label.")
-	branch, err := b.Fork(source, 0, "branch", "")
+	branch, err := b.Fork(source, bus.Fork{Mode: "branch"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ You are the dispatcher. Keep the choice to yourself until the planner asks, then
 	shipment := branch
 	var nextAssignment string
 	if followUp {
-		side, err := b.Fork(branch, 0, "side", "")
+		side, err := b.Fork(branch, bus.Fork{Mode: "side"}, "")
 		if err != nil {
 			t.Fatal(err)
 		}

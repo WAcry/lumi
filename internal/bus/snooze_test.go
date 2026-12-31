@@ -110,7 +110,7 @@ func TestTriageVersionProtectsNewAttention(t *testing.T) {
 			if err := r.Snooze(id, "forever", &version, ""); err != errTriageChanged {
 				r.Fatal("stale snooze", err)
 			}
-			if err := r.Archive(id, true, &version, ""); err != errTriageChanged {
+			if err := r.Archive(id, Archive{Archived: true, Expected: &version}, ""); err != errTriageChanged {
 				r.Fatal("stale archive", err)
 			}
 			if got := r.summary(id); got.Archived || got.SnoozedUntil != "" || got.TriageVersion != version+1 {
@@ -238,7 +238,7 @@ func TestManualArchiveAndUndoAreLocal(t *testing.T) {
 		root, _, _ := r.begin(User)
 		hidden, _, _ := r.begin(root)
 		later, _, _ := r.begin(root)
-		check(r.T, r.Archive(hidden, true, nil, ""))
+		check(r.T, r.Archive(hidden, Archive{Archived: true}, ""))
 		r.snooze(later, "forever")
 		r.snooze(root, "forever")
 		hiddenVersion := r.summary(hidden).TriageVersion
@@ -254,12 +254,12 @@ func TestManualArchiveAndUndoAreLocal(t *testing.T) {
 		}
 		prior := r.summary(root)
 		version := prior.TriageVersion
-		check(r.T, r.Archive(root, true, &version, ""))
+		check(r.T, r.Archive(root, Archive{Archived: true, Expected: &version}, ""))
 		when := r.summary(root).ArchivedAt
 		if got := r.summary(root); when.IsZero() || got.Activity != prior.Activity || got.Turn != prior.Turn {
 			r.Fatal("archive changed session activity", got)
 		}
-		check(r.T, r.Archive(root, true, nil, ""))
+		check(r.T, r.Archive(root, Archive{Archived: true}, ""))
 		if r.summary(root).ArchivedAt != when {
 			r.Fatal("repeated archive moved a thread")
 		}
@@ -272,7 +272,7 @@ func TestManualArchiveAndUndoAreLocal(t *testing.T) {
 		}
 		r.snooze(root, "")
 		version++
-		check(r.T, r.Archive(root, false, &version, ""))
+		check(r.T, r.Archive(root, Archive{Expected: &version}, ""))
 		if !r.summary(root).ArchivedAt.IsZero() {
 			r.Fatal("restore kept the old archive date")
 		}
@@ -280,8 +280,8 @@ func TestManualArchiveAndUndoAreLocal(t *testing.T) {
 		if got := r.summary(root); got.Archived || got.TriageVersion != version+1 {
 			r.Fatal(got)
 		}
-		check(r.T, r.Archive(root, true, nil, ""))
-		check(r.T, r.Archive(hidden, false, &hiddenVersion, ""))
+		check(r.T, r.Archive(root, Archive{Archived: true}, ""))
+		check(r.T, r.Archive(hidden, Archive{Expected: &hiddenVersion}, ""))
 		if !r.summary(root).Archived || r.summary(hidden).Archived {
 			r.Fatal("restoring a child changed its parent", r.Index())
 		}
@@ -332,7 +332,7 @@ func TestRestoreStartsNewIdleIntervalWithoutChangingActivity(t *testing.T) {
 		if !r.summary(id).Archived {
 			r.Fatal("expected idle archive")
 		}
-		check(r.T, r.Archive(id, false, nil, ""))
+		check(r.T, r.Archive(id, Archive{}, ""))
 		check(r.T, r.AutoArchive())
 		time.Sleep(7 * 24 * time.Hour)
 		check(r.T, r.AutoArchive())
@@ -358,13 +358,13 @@ func TestStalePinCannotUndoAnotherDevicesChoice(t *testing.T) {
 		}
 		r.wantSnooze(id, "forever")
 		old = r.summary(id).TriageVersion
-		check(r.T, r.Archive(id, true, &old, ""))
+		check(r.T, r.Archive(id, Archive{Archived: true, Expected: &old}, ""))
 		if err := r.Pin(id, true, 1, &old, ""); err != errTriageChanged || !r.summary(id).Archived {
 			r.Fatal("stale pin restored thread", err)
 		}
 		old = r.summary(id).TriageVersion
 		check(r.T, r.Pin(id, true, 1, &old, ""))
-		if err := r.Archive(id, true, &old, ""); err != errTriageChanged || r.summary(id).Archived {
+		if err := r.Archive(id, Archive{Archived: true, Expected: &old}, ""); err != errTriageChanged || r.summary(id).Archived {
 			r.Fatal("stale archive hid pin", err)
 		}
 	})
@@ -378,18 +378,72 @@ func TestSnoozePinAndRevision(t *testing.T) {
 		check(r.T, r.Pin(id, true, 4, nil, ""))
 		r.wantSnooze(id, "")
 		r.snooze(id, "forever")
-		branch, err := r.Fork(id, 0, "branch", "")
+		branch, err := r.Fork(id, Fork{Mode: "branch"}, "")
 		check(r.T, err)
 		r.wantSnooze(id, "forever")
 		r.wantSnooze(branch, "")
 		seq, err := r.db.ContextSeq(id, in.Markers[0])
 		check(r.T, err)
-		edit, err := r.Fork(id, seq, "edit", "")
+		edit, err := r.Fork(id, Fork{Seq: seq, Mode: "edit"}, "")
 		check(r.T, err)
 		r.wantSnooze(id, "")
 		r.wantSnooze(edit, "")
 		if !r.summary(id).Archived || !r.summary(edit).Pinned || r.summary(edit).Order != 4 {
 			r.Fatal(r.Index())
+		}
+	})
+}
+
+func TestUndoArchiveRestoresTheExactReminder(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		done(s, "finished")
+		for _, until := range []string{time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano), "forever"} {
+			r.snooze(id, until)
+			check(t, r.Archive(id, Archive{Archived: true}, ""))
+			r.wantSnooze(id, "")
+			version := r.summary(id).TriageVersion
+			time.Sleep(time.Second)
+			if err := r.Archive(id, Archive{Expected: &version, RestoreReminder: "invalid"}, ""); err == nil || !r.summary(id).Archived {
+				t.Fatal("invalid reminder partially restored the thread")
+			}
+			undo := Archive{Expected: &version, RestoreReminder: until}
+			check(t, r.Archive(id, undo, ""))
+			r.wantSnooze(id, until)
+			if r.summary(id).Archived {
+				t.Fatal("undo left the thread archived")
+			}
+			check(t, r.Archive(id, Archive{Archived: true}, ""))
+			if err := r.Archive(id, undo, ""); err != errTriageChanged || !r.summary(id).Archived {
+				t.Fatalf("stale undo: %v", err)
+			}
+			check(t, r.Archive(id, Archive{}, ""))
+			r.wantSnooze(id, "")
+		}
+	})
+}
+
+func TestStaleRevisionAndPromotionLeaveTheOriginalAlone(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, in := r.begin(User)
+		done(s, "finished")
+		seq, err := r.db.ContextSeq(id, in.Markers[0])
+		check(t, err)
+		seen := r.summary(id).TriageVersion
+		r.snooze(id, "forever")
+		if _, err := r.Fork(id, Fork{Seq: seq, Mode: "edit", Expected: &seen}, ""); err != errTriageChanged {
+			t.Fatalf("stale edit: %v", err)
+		}
+		r.wantSnooze(id, "forever")
+		side, err := r.Fork(id, Fork{Mode: "side", Expected: &seen}, "")
+		check(t, err)
+		version := r.summary(side).TriageVersion
+		check(t, r.Archive(side, Archive{Archived: true}, ""))
+		if err := r.Promote(side, &version, ""); err != errTriageChanged {
+			t.Fatalf("stale promotion: %v", err)
+		}
+		if t := r.summary(side); !t.Archived || t.SideOf != id {
+			r.Fatal(t)
 		}
 	})
 }

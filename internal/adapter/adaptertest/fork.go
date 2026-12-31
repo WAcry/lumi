@@ -43,7 +43,7 @@ func (p *ForkProbe) Check(t *testing.T, a core.Adapter, spec core.SessionSpec) {
 
 	fork := func(seq int64, mode string) core.ThreadID {
 		t.Helper()
-		id, err := h.Fork(h.ID, seq, mode, "")
+		id, err := h.Fork(h.ID, bus.Fork{Seq: seq, Mode: mode}, "")
 		if err != nil {
 			t.Fatal(err)
 		}

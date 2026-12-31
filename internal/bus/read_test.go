@@ -113,7 +113,7 @@ func TestReadNestedForksAcrossPages(t *testing.T) {
 		r.send(User, source, "after A")
 		ack(root, r.input(root))
 		done(root, "source-B")
-		fork, err := r.Fork(source, a, "branch", "")
+		fork, err := r.Fork(source, Fork{Seq: a, Mode: "branch"}, "")
 		check(r.T, err)
 		r.restart()
 		if inherited := r.page(Read{Thread: fork}); !strings.Contains(inherited, "source-A") || strings.Contains(inherited, "source-B") {
@@ -124,7 +124,7 @@ func TestReadNestedForksAcrossPages(t *testing.T) {
 		branch.Emit(core.Event{Kind: core.EvNotice, Text: "client startup warning"})
 		ack(branch, r.input(branch))
 		done(branch, "branch-C")
-		leaf, err := r.Fork(fork, 0, "branch", "")
+		leaf, err := r.Fork(fork, Fork{Mode: "branch"}, "")
 		check(r.T, err)
 		r.send(User, fork, "after C")
 		ack(branch, r.input(branch))
@@ -187,11 +187,11 @@ func TestSearchPinnedHistory(t *testing.T) {
 			return s, m
 		}
 		_, a := write(root, parent, "A")
-		fork, err := r.Fork(root, 0, "branch", "")
+		fork, err := r.Fork(root, Fork{Mode: "branch"}, "")
 		check(r.T, err)
 		write(root, parent, "hidden later on root")
 		branch, b := write(fork, nil, "B")
-		leaf, err := r.Fork(fork, 0, "side", "")
+		leaf, err := r.Fork(fork, Fork{Mode: "side"}, "")
 		check(r.T, err)
 		write(fork, branch, "hidden later on branch")
 		_, c := write(leaf, nil, "C")
@@ -235,19 +235,19 @@ func TestForkIsAnIndependentConversation(t *testing.T) {
 	run(t, func(r *rig) {
 		parent, p, _ := r.begin(User)
 		child, s, _ := r.begin(parent)
-		if _, err := r.Fork(child, 0, "branch", ""); err == nil {
+		if _, err := r.Fork(child, Fork{Mode: "branch"}, ""); err == nil {
 			r.Fatal("forked incomplete turn")
 		}
 		s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone, ForkPoint: "native-A", Text: "A"})
 		synctest.Wait()
 		_, end, err := r.db.Bounds("thread/" + string(child))
 		check(r.T, err)
-		if _, err := r.Fork(child, end-1, "branch", ""); err == nil {
+		if _, err := r.Fork(child, Fork{Seq: end-1, Mode: "branch"}, ""); err == nil {
 			r.Fatal("forked at arbitrary event")
 		}
 		r.send(User, child, "private")
 		ack(s, r.input(s))
-		f, err := r.Fork(child, 0, "branch", "")
+		f, err := r.Fork(child, Fork{Mode: "branch"}, "")
 		check(r.T, err)
 		branch, live, err := r.Lookup(f)
 		check(r.T, err)
@@ -321,10 +321,10 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		id, s, first := r.begin(User)
 		firstInput, err := r.db.ContextSeq(id, first.Markers[0])
 		check(r.T, err)
-		if _, err := r.Fork(id, firstInput, "edit", ""); err == nil {
+		if _, err := r.Fork(id, Fork{Seq: firstInput, Mode: "edit"}, ""); err == nil {
 			r.Fatal("edited a running turn")
 		}
-		side, err := r.Fork(id, 0, "side", "")
+		side, err := r.Fork(id, Fork{Mode: "side"}, "")
 		check(r.T, err)
 		if f := r.state.Threads[side].Fork; f.Through != 0 || f.Native.Session != "" || f.Mode != "side" || f.Source != id {
 			r.Fatal(f)
@@ -348,16 +348,16 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		done(s, "discarded answer")
 		_, err = r.db.PutDraft("old-draft", id, "here", ledger.Draft{Parts: ledger.JSON([]core.Part{{Kind: core.PartText, Text: "kept draft"}})})
 		check(r.T, err)
-		if _, err = r.Fork(id, steered, "edit", ""); err == nil {
+		if _, err = r.Fork(id, Fork{Seq: steered, Mode: "edit"}, ""); err == nil {
 			r.Fatal("steer treated as turn start")
 		}
-		if _, err = r.Fork(id, point.Through, "edit", ""); err == nil {
+		if _, err = r.Fork(id, Fork{Seq: point.Through, Mode: "edit"}, ""); err == nil {
 			r.Fatal("copied assistant as a draft")
 		}
-		if _, err = r.Fork(id, point.Through, "unknown", ""); err == nil {
+		if _, err = r.Fork(id, Fork{Seq: point.Through, Mode: "unknown"}, ""); err == nil {
 			r.Fatal("accepted unknown mode")
 		}
-		edit, err := r.Fork(id, input, "edit", "edit-once")
+		edit, err := r.Fork(id, Fork{Seq: input, Mode: "edit"}, "edit-once")
 		check(r.T, err)
 		if !r.state.Threads[id].Archived || r.state.Threads[id].Pinned || !r.state.Threads[edit].Pinned || r.state.Threads[edit].Order != 7 {
 			r.Fatal("revision lost pin or archived wrong version")
@@ -368,8 +368,8 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		if r.state.Threads[edit].Loaded || len(r.adapter.Opened) != 0 {
 			r.Fatal("charged a model turn for editing")
 		}
-		check(r.T, r.Promote(side, ""))
-		if r.state.Threads[side].SideOf != "" || r.state.Threads[side].Fork.Mode != "side" || r.Promote(side, "") == nil {
+		check(r.T, r.Promote(side, nil, ""))
+		if r.state.Threads[side].SideOf != "" || r.state.Threads[side].Fork.Mode != "side" || r.Promote(side, nil, "") == nil {
 			r.Fatal("side chat promotion")
 		}
 		r.restart()
@@ -389,10 +389,10 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		if !strings.Contains(r.page(Read{Thread: id}), "discarded answer") {
 			r.Fatal("old history lost")
 		}
-		if _, err := r.Fork(id, point.Through, "rollback", ""); err == nil {
+		if _, err := r.Fork(id, Fork{Seq: point.Through, Mode: "rollback"}, ""); err == nil {
 			r.Fatal("accepted an unknown revision mode")
 		}
-		fresh, err := r.Fork(id, firstInput, "edit", "")
+		fresh, err := r.Fork(id, Fork{Seq: firstInput, Mode: "edit"}, "")
 		check(r.T, err)
 		if got := r.page(Read{Thread: fresh}); strings.Contains(got, "hello") || strings.Contains(got, "first answer") {
 			r.Fatal(got)
@@ -402,7 +402,7 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		if string(plain.Parts) != `[{"kind":"text","text":"hello"}]` {
 			r.Fatal(string(plain.Parts))
 		}
-		forked, err := r.Fork(id, point.Through, "branch", "")
+		forked, err := r.Fork(id, Fork{Seq: point.Through, Mode: "branch"}, "")
 		check(r.T, err)
 		r.send(User, forked, "first local")
 		next := r.ready(forked)
@@ -411,7 +411,7 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		done(next, "local answer")
 		seq, err := r.db.ContextSeq(forked, start.Markers[0])
 		check(r.T, err)
-		redo, err := r.Fork(forked, seq, "edit", "")
+		redo, err := r.Fork(forked, Fork{Seq: seq, Mode: "edit"}, "")
 		check(r.T, err)
 		if page := r.page(Read{Thread: redo}); !strings.Contains(page, "first answer") || strings.Contains(page, "local answer") || r.state.Threads[redo].Fork.Native != point.Native {
 			r.Fatal(page)
@@ -441,7 +441,7 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 		for _, owner := range []ID{parent, id} {
 			point, err := r.db.ForkAt(owner, 0)
 			check(r.T, err)
-			if _, err := r.Fork(owner, point.Through, "edit", ""); err == nil {
+			if _, err := r.Fork(owner, Fork{Seq: point.Through, Mode: "edit"}, ""); err == nil {
 				r.Fatal("archived a thread with a live assignment")
 			}
 			if r.summary(owner).CanRevise {
@@ -451,7 +451,7 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 		r.reply(id, parent, task, "report")
 		last, err := r.db.ForkAt(parent, 0)
 		check(r.T, err)
-		if _, err := r.Fork(parent, last.Through, "edit", ""); err == nil || r.summary(parent).CanRevise {
+		if _, err := r.Fork(parent, Fork{Seq: last.Through, Mode: "edit"}, ""); err == nil || r.summary(parent).CanRevise {
 			r.Fatal("allowed revision before a queued reply arrived")
 		}
 		time.Sleep(debounce)
@@ -462,12 +462,12 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 		done(child, "revised")
 		point, err := r.db.ContextSeq(id, msg)
 		check(r.T, err)
-		rev, err := r.Fork(id, point, "edit", "")
+		rev, err := r.Fork(id, Fork{Seq: point, Mode: "edit"}, "")
 		check(r.T, err)
 		if got := r.state.Threads[rev]; got.Parent != parent || got.Root != parent || got.Depth != 1 || got.Fork.Source != id {
 			r.Fatal(got)
 		}
-		side, err := r.Fork(parent, 0, "side", "")
+		side, err := r.Fork(parent, Fork{Mode: "side"}, "")
 		check(r.T, err)
 		r.send(User, side, "side comment")
 		thread := r.ready(side)
@@ -476,7 +476,7 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 		done(thread, "side result")
 		input, err := r.db.ContextSeq(side, in.Markers[0])
 		check(r.T, err)
-		updated, err := r.Fork(side, input, "edit", "")
+		updated, err := r.Fork(side, Fork{Seq: input, Mode: "edit"}, "")
 		check(r.T, err)
 		check(r.T, r.Stop(User, parent, "", ""))
 		r.restart()
@@ -490,7 +490,7 @@ func TestRevisionPreservesRelationships(t *testing.T) {
 		if text := r.page(Read{Thread: updated}); !strings.Contains(text, "received") || strings.Contains(text, "side comment") {
 			r.Fatal(text)
 		}
-		check(r.T, r.Promote(updated, ""))
+		check(r.T, r.Promote(updated, nil, ""))
 		if r.state.Threads[updated].SideOf != "" || r.state.Threads[updated].Fork.Source != side {
 			r.Fatal("promotion corrupted the fork point")
 		}
@@ -508,7 +508,7 @@ func TestRevisionRequiresNativeAgentsToFinish(t *testing.T) {
 		point, err := r.db.ContextSeq(p, first.Markers[0])
 		check(r.T, err)
 		for _, agent := range []*core.Agent{a, b} {
-			if _, err := r.Fork(p, point, "edit", ""); err == nil || r.summary(p).CanRevise {
+			if _, err := r.Fork(p, Fork{Seq: point, Mode: "edit"}, ""); err == nil || r.summary(p).CanRevise {
 				r.Fatal("revised while agent active")
 			}
 			s.Emit(core.Event{Kind: core.EvTurnCompleted, Agent: agent, Outcome: core.OutcomeDone})
@@ -517,7 +517,7 @@ func TestRevisionRequiresNativeAgentsToFinish(t *testing.T) {
 		if !r.summary(p).CanRevise {
 			r.Fatal("agent did not unblock revision")
 		}
-		_, err = r.Fork(p, point, "edit", "")
+		_, err = r.Fork(p, Fork{Seq: point, Mode: "edit"}, "")
 		check(r.T, err)
 	})
 }
@@ -537,17 +537,17 @@ func TestSideChatPreservesLastUsableNativePoint(t *testing.T) {
 		}
 		_, last, err := r.db.Bounds("thread/" + string(id))
 		check(r.T, err)
-		if _, err := r.Fork(id, last, "branch", ""); err == nil {
+		if _, err := r.Fork(id, Fork{Seq: last, Mode: "branch"}, ""); err == nil {
 			r.Fatal("silently moved an explicit boundary")
 		}
-		side, err := r.Fork(id, 0, "side", "")
+		side, err := r.Fork(id, Fork{Mode: "side"}, "")
 		check(r.T, err)
 		if got := r.state.Threads[side].Fork; got.Through != first.Through || got.Native != first.Native {
 			r.Fatal(got)
 		}
 		other, _, _ := r.begin(User)
 		r.event(other, r.live[other], core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone, Text: "no point"})
-		if _, err = r.Fork(other, 0, "side", ""); err == nil {
+		if _, err = r.Fork(other, Fork{Mode: "side"}, ""); err == nil {
 			r.Fatal("silently discarded all completed history")
 		}
 	})

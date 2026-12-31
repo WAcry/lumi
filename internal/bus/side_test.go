@@ -15,7 +15,7 @@ func TestLiveSideStartsAtFirstQuestion(t *testing.T) {
 		id, main, _ := r.begin(User)
 		// Opening during the first turn and typing a question must both
 		// leave the source running.
-		side, err := r.Fork(id, 0, "side", "")
+		side, err := r.Fork(id, Fork{Mode: "side"}, "")
 		check(t, err)
 		main.Emit(core.Event{Kind: core.EvMessage, Text: "measured while typing"})
 		main.Emit(core.Event{Kind: core.EvReasoning, Text: "irrelevant reasoning"})
@@ -64,7 +64,7 @@ func TestSideSlashLineLeavesIntroForFirstQuestion(t *testing.T) {
 		check(t, err)
 		main := r.ready(source)
 		ack(main, r.input(main))
-		side, err := r.Fork(source, 0, "side", "")
+		side, err := r.Fork(source, Fork{Mode: "side"}, "")
 		check(t, err)
 		const line = "/native-action keep these arguments"
 		_, err = r.SendUser(UserSend{Send: Send{To: side}, Parts: []core.Part{{Kind: core.PartText, Text: line}}}, "")
@@ -98,11 +98,11 @@ func TestSideChatHonorsBoundaryAndReplaysFrozenIntro(t *testing.T) {
 		done(main, "inherited reply")
 		point, err := r.db.ForkAt(id, 0)
 		check(t, err)
-		side, err := r.Fork(id, 0, "side", "")
+		side, err := r.Fork(id, Fork{Mode: "side"}, "")
 		check(t, err)
-		historical, err := r.Fork(id, point.Through, "side", "")
+		historical, err := r.Fork(id, Fork{Seq: point.Through, Mode: "side"}, "")
 		check(t, err)
-		branch, err := r.Fork(id, point.Through, "branch", "")
+		branch, err := r.Fork(id, Fork{Seq: point.Through, Mode: "branch"}, "")
 		check(t, err)
 		if r.summary(branch).Name != "worker的分叉" {
 			r.Fatal(r.summary(branch))
@@ -163,7 +163,7 @@ func TestSideContextBudgetAndSkill(t *testing.T) {
 func TestEditFirstSideQuestionReusesOnlyOriginalActivity(t *testing.T) {
 	run(t, func(r *rig) {
 		id, main, _ := r.begin(User)
-		side, err := r.Fork(id, 0, "side", "")
+		side, err := r.Fork(id, Fork{Mode: "side"}, "")
 		check(t, err)
 		main.Emit(core.Event{Kind: core.EvMessage, Text: "first clue"})
 		synctest.Wait()
@@ -180,7 +180,7 @@ func TestEditFirstSideQuestionReusesOnlyOriginalActivity(t *testing.T) {
 		for _, word := range []string{"reworded", "revised again"} {
 			seq, err := r.db.ContextSeq(side, question)
 			check(t, err)
-			side, err = r.Fork(side, seq, "edit", "")
+			side, err = r.Fork(side, Fork{Seq: seq, Mode: "edit"}, "")
 			check(t, err)
 			r.restart()
 			question = r.send(User, side, word)
@@ -202,7 +202,7 @@ func TestEditFirstSideQuestionReusesOnlyOriginalActivity(t *testing.T) {
 func TestRejectedSideQuestionKeepsIntroUntilReceipt(t *testing.T) {
 	run(t, func(r *rig) {
 		id, main, _ := r.begin(User)
-		side, err := r.Fork(id, 0, "side", "")
+		side, err := r.Fork(id, Fork{Mode: "side"}, "")
 		check(t, err)
 		results := r.submitResults()
 		parts := []core.Part{{Kind: core.PartSkill, Name: "missing"}, {Kind: core.PartText, Text: " first"}}
@@ -252,7 +252,7 @@ func TestSideSeesDeliveredAssignmentAndResultWithoutInstructions(t *testing.T) {
 		parent, p, _ := r.begin(User)
 		child, s, task := r.begin(parent)
 		done(p, "waiting")
-		side, err := r.Fork(child, 0, "side", "")
+		side, err := r.Fork(child, Fork{Mode: "side"}, "")
 		check(t, err)
 		r.send(User, side, "what is the child doing?")
 		in := r.input(r.ready(side))
@@ -263,7 +263,7 @@ func TestSideSeesDeliveredAssignmentAndResultWithoutInstructions(t *testing.T) {
 		done(s, "done")
 		time.Sleep(debounce)
 		ack(p, r.input(p))
-		side, err = r.Fork(parent, 0, "side", "")
+		side, err = r.Fork(parent, Fork{Mode: "side"}, "")
 		check(t, err)
 		r.send(User, side, "what came back?")
 		in = r.input(r.ready(side))

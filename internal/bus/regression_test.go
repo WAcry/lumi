@@ -739,7 +739,7 @@ func TestIndexEventsMatchSnapshot(t *testing.T) {
 		ack(parent, r.input(parent))
 		done(parent, "done")
 		verify("settled")
-		check(r.T, r.Archive(id, true, nil, ""))
+		check(r.T, r.Archive(id, Archive{Archived: true}, ""))
 		verify("archived")
 	})
 }
@@ -779,7 +779,7 @@ func TestNativeTranscriptLifecycle(t *testing.T) {
 		if err := r.Configure(id, SettingsPatch{}, ""); !errors.Is(err, errNativeAgent) {
 			r.Fatal("configured native transcript", err)
 		}
-		if _, err := r.Fork(id, 0, "side", ""); !errors.Is(err, errNativeAgent) {
+		if _, err := r.Fork(id, Fork{Mode: "side"}, ""); !errors.Is(err, errNativeAgent) {
 			r.Fatal("forked native transcript", err)
 		}
 		if err := r.Stop(User, id, "", ""); !errors.Is(err, errNativeAgent) {

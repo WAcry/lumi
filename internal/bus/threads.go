@@ -34,10 +34,17 @@ func canRevise(t Thread, work threadWork) bool {
 		(t.State != ledger.Stopped || t.Parent == "")
 }
 
+type Fork struct {
+	Seq      int64
+	Mode     string
+	Expected *uint64 // editing archives the original thread
+}
+
 // Fork creates an independent session at a durable conversation boundary.
 // A side chat is discoverable from its source. A revision archives the old
 // version, preserving its messages, native session and unsent draft.
-func (b *Bus) Fork(source ID, seq int64, mode, cmd string) (ID, error) {
+func (b *Bus) Fork(source ID, a Fork, cmd string) (ID, error) {
+	seq, mode := a.Seq, a.Mode
 	id := core.NewThreadID()
 	err := b.update(func(c *change) error {
 		src, ok := c.lookup(source)
@@ -48,6 +55,9 @@ func (b *Bus) Fork(source ID, seq int64, mode, cmd string) (ID, error) {
 			return errNativeAgent
 		}
 		revision := mode == "edit"
+		if revision && a.Expected != nil && src.TriageVersion != *a.Expected {
+			return errTriageChanged
+		}
 		if revision && (seq <= 0 || !canRevise(src, pendingWork(c.Pending, map[ID]bool{source: true})[source])) {
 			return errors.New("choose a message after the thread has finished")
 		}
@@ -112,8 +122,8 @@ func (b *Bus) Fork(source ID, seq int64, mode, cmd string) (ID, error) {
 	return id, err
 }
 
-func (b *Bus) Promote(id ID, cmd string) error {
-	return b.editThread(id, cmd, func(t *Thread) error {
+func (b *Bus) Promote(id ID, expected *uint64, cmd string) error {
+	return b.editTriage(id, expected, cmd, func(t *Thread) error {
 		if t.SideOf == "" {
 			return errors.New("choose a side chat")
 		}
@@ -193,11 +203,19 @@ func (b *Bus) Rename(id ID, name, cmd string) error {
 	})
 }
 
-func (b *Bus) Pin(id ID, pinned bool, order int, expected *uint64, cmd string) error {
+var errTriageChanged = errors.New("thread triage changed")
+
+func (b *Bus) editTriage(id ID, expected *uint64, cmd string, edit func(*Thread) error) error {
 	return b.editThread(id, cmd, func(t *Thread) error {
 		if expected != nil && *expected != t.TriageVersion {
 			return errTriageChanged
 		}
+		return edit(t)
+	})
+}
+
+func (b *Bus) Pin(id ID, pinned bool, order int, expected *uint64, cmd string) error {
+	return b.editTriage(id, expected, cmd, func(t *Thread) error {
 		t.Pinned, t.Order = pinned, order
 		if pinned {
 			t.Archived = false
@@ -211,8 +229,6 @@ func (b *Bus) Pin(id ID, pinned bool, order int, expected *uint64, cmd string) e
 // such as +24:00. Keep the wire format readable by the desktop's Date parser.
 var snoozeTime = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
 
-var errTriageChanged = errors.New("thread triage changed")
-
 // A stale visit may quietly acknowledge an obsolete reminder. A stale menu
 // must never hide a newer request or overwrite another device's deadline.
 func (b *Bus) Snooze(id ID, until string, expected *uint64, cmd string) error {
@@ -223,37 +239,52 @@ func (b *Bus) Snooze(id ID, until string, expected *uint64, cmd string) error {
 			}
 			return errTriageChanged
 		}
-		if until == "" {
-			t.SnoozedUntil = ""
-			return nil
-		}
-		if t.Archived {
-			return errors.New("cannot snooze an archived thread")
-		}
-		for _, q := range t.Requests {
-			if q.Kind != core.RequestQuestion {
-				return errors.New("cannot snooze a pending approval")
-			}
-		}
-		if until != "forever" {
-			at, err := time.Parse(time.RFC3339Nano, until)
-			if err != nil || !snoozeTime.MatchString(until) || !at.After(time.Now()) || at.UTC().Year() > 9999 {
-				return errors.New("until must be a future RFC3339 timestamp, forever or an empty string")
-			}
-			until = at.UTC().Format(time.RFC3339Nano)
-		}
-		t.SnoozedUntil = until
-		return nil
+		return setReminder(t, until, false)
 	})
 }
 
-func (b *Bus) Archive(id ID, archived bool, expected *uint64, cmd string) error {
-	return b.editThread(id, cmd, func(t *Thread) error {
-		if expected != nil && *expected != t.TriageVersion {
-			return errTriageChanged
+func setReminder(t *Thread, until string, restoring bool) error {
+	if until == "" {
+		t.SnoozedUntil = ""
+		return nil
+	}
+	if t.Archived {
+		return errors.New("cannot snooze an archived thread")
+	}
+	for _, q := range t.Requests {
+		if q.Kind != core.RequestQuestion {
+			return errors.New("cannot snooze a pending approval")
 		}
-		t.Archived = archived
-		if archived {
+	}
+	if until != "forever" {
+		at, err := time.Parse(time.RFC3339Nano, until)
+		// Undo may bring back a reminder that came due while it was hidden.
+		if err != nil || !snoozeTime.MatchString(until) || at.UTC().Year() > 9999 || !restoring && !at.After(time.Now()) {
+			return errors.New("until must be a future RFC3339 timestamp, forever or an empty string")
+		}
+		until = at.UTC().Format(time.RFC3339Nano)
+	}
+	t.SnoozedUntil = until
+	return nil
+}
+
+type Archive struct {
+	Archived        bool
+	Expected        *uint64
+	RestoreReminder string
+}
+
+func (b *Bus) Archive(id ID, a Archive, cmd string) error {
+	return b.editTriage(id, a.Expected, cmd, func(t *Thread) error {
+		if a.RestoreReminder != "" {
+			if a.Expected == nil || !t.Archived || a.Archived {
+				return errors.New("restoring a reminder requires the archived version")
+			}
+			t.Archived = false
+			return setReminder(t, a.RestoreReminder, true)
+		}
+		t.Archived = a.Archived
+		if a.Archived {
 			t.SnoozedUntil = ""
 		}
 		return nil

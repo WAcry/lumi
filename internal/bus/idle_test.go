@@ -49,7 +49,7 @@ func TestIdleUnloadResume(t *testing.T) {
 		id, first, _ := r.begin(User)
 		done(first, "first")
 		activity := r.after(0, id, true).Activity
-		check(r.T, r.Archive(id, true, nil, ""))
+		check(r.T, r.Archive(id, Archive{Archived: true}, ""))
 		r.after(idleDelay-time.Second, id, true)
 		th := r.after(time.Second, id, false)
 		if th.State != ledger.Idle || !th.Archived || th.Activity != activity || th.NativeID != first.NativeID() {
@@ -266,7 +266,7 @@ func TestViewsKeepIdleSessionsAndReopenWithoutATurn(t *testing.T) {
 		r.SetViews(panes, panes)
 		second := r.ready(id)
 		// Archiving a warm view leaves its existing session alone.
-		check(t, r.Archive(id, true, nil, ""))
+		check(t, r.Archive(id, Archive{Archived: true}, ""))
 		if second.Spec.NativeID != first.NativeID() {
 			r.Fatal("did not resume original session")
 		}
@@ -296,7 +296,7 @@ func TestArchivedViewsReadHistoryWithoutOpeningTheProvider(t *testing.T) {
 				id, first, _ := r.begin(User)
 				done(first, "first")
 				r.restart()
-				check(t, r.Archive(id, true, nil, ""))
+				check(t, r.Archive(id, Archive{Archived: true}, ""))
 				r.SetViews(nil, []ID{id})
 				r.SetViews(nil, []ID{id})
 				r.SetViews([]ID{id}, nil)
@@ -306,7 +306,7 @@ func TestArchivedViewsReadHistoryWithoutOpeningTheProvider(t *testing.T) {
 				}
 				switch action {
 				case "restore":
-					check(t, r.Archive(id, false, nil, ""))
+					check(t, r.Archive(id, Archive{}, ""))
 				case "pin":
 					check(t, r.Pin(id, true, 1, nil, ""))
 				}
