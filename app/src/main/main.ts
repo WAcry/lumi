@@ -20,7 +20,7 @@ const overlay = () => ({
 // Only allowlisted operations can cross the renderer boundary.
 const OPS = new Set([
   'status', 'config.get', 'config.set', 'thread.create', 'thread.fork', 'thread.promote', 'thread.send', 'thread.configure', 'thread.rename', 'thread.pin',
-  'thread.archive', 'thread.snooze', 'thread.page', 'thread.around', 'thread.compact', 'thread.steer', 'thread.interrupt', 'thread.stop', 'budget.reset',
+  'thread.archive', 'thread.snooze', 'thread.page', 'thread.around', 'thread.preview', 'thread.compact', 'thread.steer', 'thread.interrupt', 'thread.stop', 'budget.reset',
   'request.resolve', 'request.read', 'search', 'caps.list', 'fs.search', 'fs.directories', 'draft.get', 'draft.put', 'prefs.get', 'prefs.put',
 ])
 const TOPIC = /^(index|thread\/thr_[0-9A-HJKMNP-TV-Z]{26})$/

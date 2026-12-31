@@ -86,6 +86,45 @@ func TestTailAndPage(t *testing.T) {
 	}
 }
 
+func TestThreadPreviewReadOnly(t *testing.T) {
+	s := setup(t)
+	id, err := s.Bus.Create(bus.User, bus.Spawn{Task: "still queued"}, "")
+	must(t, err)
+	c := connect(t, s)
+	preview := func(thread core.ThreadID, want string) {
+		t.Helper()
+		var got json.RawMessage
+		must(t, c.CallID("preview", "thread.preview", CommandArgs{Thread: thread}, &got))
+		if string(got) != want {
+			t.Fatalf("preview: got %s, want %s", got, want)
+		}
+	}
+	preview(id, `{}`)
+	topic := "thread/" + string(id)
+	must(t, s.DB.Commit(ledger.State{}, ledger.State{}, nil, []ledger.Record{
+		{Topic: topic, Data: ledger.JSON(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: "delivered"})},
+		{Topic: topic, Data: ledger.JSON(core.Event{Kind: core.EvMessage, Text: "answer"})},
+		{Topic: topic, Data: ledger.JSON(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone, ForkSession: "s", ForkPoint: "p"})},
+	}, "", nil))
+	preview(id, `{"user":"delivered","assistant":"answer"}`)
+	fork, err := s.Bus.Fork(id, bus.Fork{Seq: 3}, "")
+	must(t, err)
+	preview(fork, `{}`)
+	th, session, err := s.Bus.Lookup(fork)
+	must(t, err)
+	if th.Loaded || session != nil {
+		t.Fatal("preview opened a fork")
+	}
+	if cached, err := s.DB.Command("preview"); err != nil || cached != nil {
+		t.Fatal("cached preview", err)
+	}
+	for _, unknown := range []core.ThreadID{"", "missing"} {
+		if c.Call("thread.preview", CommandArgs{Thread: unknown}, nil) == nil {
+			t.Fatal("accepted unknown thread", unknown)
+		}
+	}
+}
+
 func TestAroundAndFrameBudget(t *testing.T) {
 	s, start := sessions(t)
 	session := start()
