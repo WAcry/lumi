@@ -53,11 +53,11 @@ export function SettingsDialog({ store, machines, mac, open, close }: Props) {
           {Icon && <Icon />}<span>{label}</span>
         </button>)}
       </nav>
+      <h2 title={active.label}>{active.label}</h2>
       <div className="settings-content" key={active.id}>
-        <h2>{active.label}</h2>
         {active.id === 'appearance' && <Appearance store={store} mac={mac} />}
         {active.id === 'machines' && <Machines machines={machines} store={store} select={select} />}
-        {machine && <MachineSettings store={store} index={machine} status={state(machine, store.info.version)} />}
+        {machine && <MachineSettings key={machine.connection.machine?.id} store={store} index={machine} status={state(machine, store.info.version)} />}
         {active.id === 'shortcuts' && <Shortcuts mac={mac} />}
         {active.id === 'about' && <About store={store} machines={machines} />}
       </div>

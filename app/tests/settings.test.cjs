@@ -3,7 +3,7 @@ const { test } = require('node:test')
 const { execFileSync } = require('node:child_process')
 const { copyFileSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
-const { fixture, screenshots, settle, daemon } = require('./fixture.cjs')
+const { fixture, screenshots, settle, daemon, holdReply } = require('./fixture.cjs')
 const { commandKeys, commandKey, actionKey, shortcuts, formatKey } = require('../dist/shared/shortcuts')
 
 const mac = process.platform === 'darwin'
@@ -158,7 +158,7 @@ test('live instance editor, thread options, failed change rollback and screensho
   await name.fill('助理')
   await name.press('Enter')
   await instances.filter({ hasText: '助理' }).waitFor()
-  await button(d, '青').click()
+  await d.getByRole('radio', { name: '青', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('.frame').style.getPropertyValue('--accent') === '#2fa39a')
   assert.equal(await row.locator('.dot').first().getAttribute('title'), '助理')
   assert.equal(await row.locator('.dot').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(47, 163, 154)')
@@ -302,7 +302,7 @@ test('model choices retain alias and version, and effort belongs to the chosen m
   assert.deepEqual(changeModel(sonnet, 'high'), { model: sonnet.resolved, effort: 'low' })
 })
 
-test('instance choices reach the composer and new sessions, switches remove models from the picker', async t => {
+test('instance choices reach the composer and new sessions, the model checklist filters the picker', async t => {
   const f = await fixture(t)
   const { page, dir, errors } = f
   const d = dialog(page)
@@ -317,7 +317,7 @@ test('instance choices reach the composer and new sessions, switches remove mode
     await field(name).selectOption(value)
     await page.waitForFunction(([name, value]) => {
       const node = [...document.querySelectorAll('.instance-edit select')].find(el => el.ariaLabel === name)
-      return node && !node.matches(':disabled') && node.value === value
+      return node && !node.matches(':disabled') && !node.closest('[aria-busy=true]') && node.value === value
     }, [name, value])
   }
   await select('新线程推理强度', 'high')
@@ -327,16 +327,29 @@ test('instance choices reach the composer and new sessions, switches remove mode
   await select('新线程权限', 'edits')
   await select('会话标题', 'first')
   await d.locator('.model-catalog summary').click()
-  await d.getByRole('switch', { name: 'echo', exact: true }).click()
-  await d.locator('.model-catalog [aria-checked=false]').waitFor()
+  const list = d.getByRole('group', { name: '可用模型' })
+  const echo = list.getByRole('checkbox', { name: 'echo', exact: true })
+  const primary = list.getByRole('checkbox', { name: 'echo-plus', exact: true })
+  assert.ok(await primary.isChecked() && await primary.isDisabled())
+  assert.ok(await echo.isChecked() && await echo.isEnabled())
+  await list.getByText('echo', { exact: true }).click()
+  await list.locator('input:not(:checked):enabled').waitFor()
+  await d.locator('.instance[aria-busy=false] .model-list').waitFor()
+  assert.ok(!await echo.isChecked())
   assert.deepEqual(saved().disabledModels, ['echo'])
   assert.deepEqual(saved().defaults, { model: 'echo-plus', effort: 'high', permission: 'edits' })
   assert.equal(saved().firstLineTitle, true)
   await page.mouse.move(5, 5)
   await d.locator('.instance-summary').first().evaluate(el => el.scrollIntoView({ block: 'start' }))
+  await d.locator('.settings-content').evaluate(el => el.scrollTop -= 8)
+  const rows = await list.locator('label').evaluateAll(rows => rows.map(row => ({
+    fill: getComputedStyle(row).backgroundColor, height: row.getBoundingClientRect().height
+  })))
+  assert.equal(rows.length, 2)
+  assert.ok(rows.every(row => row.fill === 'rgba(0, 0, 0, 0)' && row.height >= 32))
   await screenshots(f, 'settings-machine')
-  await button(d, '天蓝').click()
-  await d.getByLabel('天蓝').and(d.locator('[aria-pressed=true]')).waitFor()
+  await d.getByRole('radio', { name: '天蓝' }).click()
+  await d.getByRole('radio', { name: '天蓝', checked: true }).waitFor()
   assert.equal(saved().defaults.model, 'echo-plus')
   await close(page)
   const visible = key => page.locator('.pane[data-focused=true] .composer-pill[data-field=' + key + ']')
@@ -352,5 +365,88 @@ test('instance choices reach the composer and new sessions, switches remove mode
   await visible('model').getByText('echo-plus').waitFor()
   await visible('effort').getByText('high').waitFor()
   await visible('permission').getByText('自动接受编辑').waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('model checklist keeps focus and combines quick edits across slow saves', async t => {
+  const { app, page, dir, errors } = await fixture(t)
+  const d = dialog(page)
+  await open(page)
+  await section(page, '本机')
+  // Expand only the capability response. All writes go to the fake instance
+  // in the isolated daemon and must be reflected on disk.
+  await page.evaluate(() => {
+    const post = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function(msg, ...args) {
+      if (msg?.op === 'caps.list' && msg.args.instance === 'fake') {
+        MessagePort.prototype.postMessage = post
+        const original = this.onmessage
+        this.onmessage = event => {
+          const r = event.data
+          if (r.t === 'res' && r.id === msg.id) {
+            this.onmessage = original
+            for (let i = 0; i < 15; i++) r.result.items.push({ kind: 'model', name: 'studio-' + i })
+            r.result.items.push({ kind: 'model', name: 'opus', resolved: 'claude-opus-5-5' })
+          }
+          return original.call(this, event)
+        }
+      }
+      post.call(this, msg, ...args)
+    }
+  })
+  const row = d.locator('.instance').filter({ hasText: 'fake' })
+  await row.click({ position: { x: 10, y: 3 } })
+  await row.locator('.model-catalog summary').click()
+  const filter = row.getByRole('searchbox')
+  await filter.fill('CLAUDE-OPUS')
+  const boxes = row.getByRole('checkbox')
+  assert.equal(await boxes.count(), 1)
+  assert.equal(await boxes.first().getAttribute('aria-label'), 'Opus 5.5')
+  await filter.fill('no_result')
+  await row.getByText('没有匹配的模型').waitFor()
+  await filter.press('Escape')
+  assert.equal(await filter.inputValue(), '')
+  assert.equal(await boxes.count(), 18)
+  assert.ok(await row.locator('.model-list').evaluate(el => el.clientHeight < el.scrollHeight))
+  await filter.fill('studio')
+  await filter.press('Tab')
+  const focus = () => page.evaluate(() => document.activeElement?.ariaLabel)
+  assert.equal(await focus(), 'studio-0')
+  await holdReply(page, 'config.set')
+  await page.keyboard.press('Space')
+  await page.waitForFunction(() => !!window.release)
+  assert.equal(await focus(), 'studio-0')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Space')
+  assert.equal(await focus(), 'studio-1')
+  await row.and(d.locator('[aria-busy=false]')).waitFor()
+  await page.evaluate(() => window.release())
+  await settle(page)
+  assert.deepEqual(await boxes.evaluateAll(elements => elements.filter(el => !el.checked).map(el => el.ariaLabel)), ['studio-0', 'studio-1'])
+  assert.deepEqual(config(dir).instances.find(i => i.id === 'fake').disabledModels, ['studio-0', 'studio-1'])
+  await row.locator('summary').click()
+  const name = row.getByLabel('名称')
+  await name.focus()
+  await page.keyboard.press('Tab')
+  assert.equal(await focus(), '橙')
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await focus(), '珊瑚')
+  await page.keyboard.press('Tab')
+  assert.equal(await focus(), '新线程模型')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(640, 500))
+  const colors = row.getByRole('radio')
+  await page.waitForFunction(() => document.querySelector('.palette').offsetHeight > 40)
+  assert.equal(await colors.evaluateAll(els => els.filter(el => el.offsetTop === els[0].offsetTop).length), 6)
+  await colors.nth(1).press('ArrowDown')
+  assert.equal(await focus(), '青')
+  await row.and(d.locator('[aria-busy=false]')).waitFor()
+  assert.equal(config(dir).instances.find(i => i.id === 'fake').color, '#2fa39a')
+  const permission = row.getByLabel('新线程权限')
+  if (process.platform === 'win32') {
+    await permission.press('End')
+    await page.keyboard.press('Escape')
+    assert.equal(await permission.inputValue(), 'ask')
+    assert.ok(await d.isVisible())
+  }
   assert.deepEqual(errors, [])
 })

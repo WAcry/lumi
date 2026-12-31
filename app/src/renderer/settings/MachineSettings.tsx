@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, Plus } from 'lucide-react'
 import type { Config, ConfigInstance } from '../../shared/messages'
 import { color, harnessName, harnessNames, type MachineIndex } from '../../shared/sidebar'
@@ -30,17 +30,37 @@ export function MachineSettings({ store, index, status }: { store: IndexStore, i
   const [expanded, expand] = useState('')
   const [adding, add] = useState(false)
   const { errors, run } = useActions()
+  // A second keystroke can arrive before the previous edit has made a round
+  // trip over SSH. Build it against what the user sees, including pending edits.
+  const [pending, setPending] = useState<{ seq: number, edit: InstanceEdit }[]>([])
+  const requested = useRef(0)
+  const applied = useRef(0)
+  function accept(seq: number, result: Config) {
+    if (seq <= applied.current) return
+    applied.current = seq
+    setConfig(result)
+    setPending(changes => changes.filter(change => change.seq > seq))
+  }
   useEffect(() => {
     if (!online) return
     let active = true
     setError('')
-    store.bridge.command<Config>(host, 'config.get').then(
-      result => { if (active) setConfig(result) },
-      err => { if (active) setError(err.message) })
+    const seq = ++requested.current
+    store.bridge.command<Config>(host, 'config.get', {}, { machine: connection.machine!.id }).then(
+      result => { if (active) accept(seq, result) },
+      err => { if (active && seq > applied.current) setError(err.message) })
     return () => { active = false }
   }, [store, host, connection, index.status, index.threads.size, online])
   const save: Save = (id, patch) => run(id, async () => {
-    setConfig(await store.bridge.command<Config>(host, 'config.set', patch, { machine: connection.machine!.id }))
+    const seq = ++requested.current
+    const edit = patch.instance
+    if (edit?.id) setPending(changes => [...changes, { seq, edit }])
+    try {
+      accept(seq, await store.bridge.command<Config>(host, 'config.set', patch, { machine: connection.machine!.id }))
+    } catch (err) {
+      setPending(changes => changes.filter(change => change.seq !== seq))
+      throw err
+    }
   })
   const version = config?.version || index.status?.version
   const archive = config?.archiveAfterDays ?? 7
@@ -55,11 +75,15 @@ export function MachineSettings({ store, index, status }: { store: IndexStore, i
     {error && <small role="alert">{error}</small>}
     <fieldset disabled={!online || !config || !!error}>
       <h3>实例</h3>
-      <p>每个实例对应一套 Claude Code 或 Codex 的账号配置。实例的颜色就是窗口外框和线程色点的颜色。</p>
+      <p>每个实例对应一套 Claude Code 或 Codex 账号配置。点开实例可设置模型和权限。</p>
       <div className="settings-card">
-        {config?.instances.map(i => <Instance store={store} index={index} key={i.id} instance={i} primary={config.default === i.id}
-          open={expanded === i.id} toggle={() => { expand(expanded === i.id ? '' : i.id); add(false) }}
-          errors={errors} save={save} />)}
+        {config?.instances.map(i => {
+          const edits = pending.filter(change => change.edit.id === i.id)
+          const instance = edits.reduce((last, { edit }) => ({ ...last, ...edit }), i)
+          return <Instance store={store} index={index} key={i.id} instance={instance} primary={config.default === i.id}
+            open={expanded === i.id} toggle={() => { expand(expanded === i.id ? '' : i.id); add(false) }}
+            busy={edits.length > 0} errors={errors} save={save} />
+        })}
         {adding ? <AddInstance store={store} index={index} save={save} error={errors.add} close={() => add(false)} /> :
           <div className="setting-row"><button className="flat" onClick={() => { add(true); expand('') }}>
             <Plus size={14} />添加实例
@@ -108,8 +132,8 @@ function Budget({ value, save }: { value: number, save: Save }) {
     onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
 }
 
-function Instance({ store, index, instance: i, primary, open, toggle, save, errors }: Account & {
-  instance: ConfigInstance, primary: boolean, open: boolean, toggle(): void, save: Save, errors: Record<string, string>
+function Instance({ store, index, instance: i, primary, open, toggle, save, busy, errors }: Account & {
+  instance: ConfigInstance, primary: boolean, open: boolean, toggle(): void, save: Save, busy: boolean, errors: Record<string, string>
 }) {
   const harness = harnessName(i.harness)
   const tint = i.color || color({ harness: i.harness }, undefined, palette.橙)
@@ -118,8 +142,8 @@ function Instance({ store, index, instance: i, primary, open, toggle, save, erro
     id: i.id, harness: i.harness, configDir: i.configDir, name: draft ?? i.name, color: tint, [field]: value,
   } })
   const reason = i.threads ? '还有 ' + i.threads + ' 个线程在用这个实例，不能删除' : undefined
-  return <div className="setting-row instance">
-    <button className="instance-summary flat" aria-expanded={open} onClick={toggle}>
+  return <div className="setting-row instance" aria-busy={busy}>
+    <button className="instance-summary" aria-expanded={open} onClick={toggle}>
       <span className="swatch" style={{ background: tint }} />
       <span className="instance-label">
         <span>{i.name}</span>{i.name !== harness && <small>{harness}</small>}
@@ -138,11 +162,7 @@ function Instance({ store, index, instance: i, primary, open, toggle, save, erro
           }} />
       </Row>
       <Row label="颜色" error={errors['color' + i.id]}>
-        <div className="palette" role="group" aria-label="颜色">
-          {Object.entries(palette).map(([label, hex]) => <button key={hex} aria-label={label}
-            title={label} style={{ background: hex }} aria-pressed={tint.toLowerCase() === hex}
-            onClick={() => edit('color', hex)}>{tint.toLowerCase() === hex && <Check size={14} />}</button>)}
-        </div>
+        <Palette tint={tint} change={value => edit('color', value)} />
       </Row>
       <InstanceModels store={store} index={index} harness={i.harness} instance={i.id} configDir={i.configDir}
         defaults={i.defaults} disabledModels={i.disabledModels} firstLineTitle={i.firstLineTitle} error={errors['models' + i.id]}
@@ -157,6 +177,30 @@ function Instance({ store, index, instance: i, primary, open, toggle, save, erro
         {errors['remove' + i.id] && <small role="alert">{errors['remove' + i.id]}</small>}
       </div>}
     </div>}
+  </div>
+}
+
+function Palette({ tint, change }: { tint: string, change(hex: string): void }) {
+  const selected = Object.values(palette).indexOf(tint.toLowerCase())
+  return <div className="palette" role="radiogroup" aria-label="颜色">
+    {Object.entries(palette).map(([label, hex], i) =>
+      <button type="button" key={hex} role="radio" aria-label={label} title={label} style={{ background: hex }}
+        aria-checked={selected === i} tabIndex={Math.max(0, selected) === i ? 0 : -1}
+        onClick={() => change(hex)}
+        onKeyDown={e => {
+          const group = e.currentTarget.parentElement!
+          const cols = getComputedStyle(group).gridTemplateColumns.split(' ').length
+          const step = cols < group.children.length ? cols : 1
+          const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -step, ArrowDown: step }[e.key]
+          if (!delta) return
+          e.preventDefault()
+          const n = group.children.length
+          const next = group.children[(i + n + delta) % n] as HTMLButtonElement
+          next.focus()
+          next.click()
+        }}>
+        {selected === i && <Check size={14} />}
+      </button>)}
   </div>
 }
 

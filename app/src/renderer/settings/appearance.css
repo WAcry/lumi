@@ -1,4 +1,4 @@
-.settings-content:has(.appearance) { padding-bottom: 22px; }
+.settings-content:has(.appearance) { padding-bottom: 4px; }
 .appearance { container-type: inline-size; }
 .font-picker small { white-space: nowrap; margin-left: auto; }
 .appearance .setting-row { padding-block: 8px; }

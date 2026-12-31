@@ -77,7 +77,7 @@ export function Appearance({ store, mac }: { store: IndexStore, mac: boolean }) 
     </h3>
     <div className="settings-card typography">
       <div className="font-preview">
-        <div>在 Lumi 中阅读对话，查看 12 处文件改动。</div>
+        <div>这次改动涉及 12 个文件。<br />我会先检查布局，再验证缩放和换行。</div>
         <code><span>const</span> minWidth = panel.width <span>??</span> 1_024</code>
       </div>
       <Row label="界面字体">
