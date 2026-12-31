@@ -271,6 +271,24 @@ test('add and remove SSH hosts, offline controls, install, upgrade and reconnect
   } finally { await remote.stop() }
 })
 
+test('model choices retain alias and version, and effort belongs to the chosen model', () => {
+  const { modelDisabled, toggleModel, selection, changeModel, modelLabel } = require('../src/renderer/models.ts')
+  const opus = { kind: 'model', name: 'opus', resolved: 'claude-opus-5-5', default: true, efforts: ['high', 'medium'], defaultEffort: 'medium' }
+  const sonnet = { kind: 'model', name: 'sonnet', resolved: 'claude-sonnet-5-5', efforts: ['low', 'medium'], defaultEffort: 'low' }
+  const caps = [opus, sonnet]
+  const disabled = toggleModel(opus, ['unrelated'])
+  assert.deepEqual(disabled, ['unrelated', 'claude-opus-5-5', 'opus'])
+  assert.ok(modelDisabled(opus, disabled))
+  assert.ok(!modelDisabled(sonnet, disabled))
+  assert.deepEqual(toggleModel(opus, disabled), ['unrelated'])
+  assert.equal(modelLabel('opus', opus), 'Opus 5.5')
+  assert.equal(selection(caps, {}, { effort: 'high' }).effort, 'high')
+  assert.equal(selection(caps, { model: 'sonnet' }, { effort: 'medium' }).effort, 'low')
+  assert.equal(selection(caps, { model: sonnet.resolved }, { model: 'sonnet', effort: 'high' }).effort, 'low')
+  assert.equal(selection(caps, { model: 'opus' }, { model: opus.resolved, effort: 'high' }).effort, 'high')
+  assert.deepEqual(changeModel(sonnet, 'high'), { model: sonnet.resolved, effort: 'low' })
+})
+
 test('instance choices reach the composer and new sessions, switches remove models from the picker', async t => {
   const f = await fixture(t)
   const { page, dir, errors } = f
@@ -289,6 +307,8 @@ test('instance choices reach the composer and new sessions, switches remove mode
       return node && !node.matches(':disabled') && node.value === value
     }, [name, value])
   }
+  await select('新线程推理强度', 'high')
+  assert.deepEqual(saved().defaults, { model: 'echo', effort: 'high' })
   await select('新线程模型', 'echo-plus')
   await select('新线程推理强度', 'high')
   await select('新线程权限', 'edits')

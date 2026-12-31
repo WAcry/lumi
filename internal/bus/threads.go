@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -145,7 +144,8 @@ func permission(p core.Permission) error {
 	return fmt.Errorf("unknown permission %q (expected ask, edits, auto or full)", p)
 }
 
-// Omitted fields retain their choices. An explicit empty string resets one.
+// An empty string resets a choice. Changing model also resets the
+// model-specific effort unless the caller chose one in the same patch.
 type SettingsPatch struct {
 	Model      *string          `json:"model,omitempty"`
 	Effort     *string          `json:"effort,omitempty"`
@@ -159,10 +159,13 @@ func (b *Bus) Configure(id ID, s SettingsPatch, cmd string) error {
 		}
 		if s.Model != nil {
 			inst := b.cfg.Instances[t.Instance]
-			if slices.Contains(inst.DisabledModels, *s.Model) {
-				return fmt.Errorf("model %q is disabled for %s", *s.Model, t.Instance)
+			next := inst.NewSettings(core.Settings{Model: *s.Model})
+			if inst.ModelDisabled(next.Model) {
+				return fmt.Errorf("model %q is disabled for %s", next.Model, t.Instance)
 			}
-			t.Model = *s.Model
+			if next.Model != t.Model || *s.Model == "" {
+				t.Model, t.Effort = next.Model, next.Effort
+			}
 		}
 		if s.Effort != nil {
 			t.Effort = *s.Effort

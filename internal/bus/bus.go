@@ -422,7 +422,7 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 		}
 		t.Harness = inst.Harness
 		t.Settings = inst.NewSettings(t.Settings)
-		if slices.Contains(inst.DisabledModels, t.Model) {
+		if inst.ModelDisabled(t.Model) {
 			return fmt.Errorf("model %q is disabled for %s", t.Model, t.Instance)
 		}
 		if t.Name == "" {

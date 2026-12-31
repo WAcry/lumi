@@ -379,6 +379,41 @@ func TestInstanceDefaultsOnlyApplyToNewThreads(t *testing.T) {
 	})
 }
 
+func TestAliasesAndEffortAcrossInstanceChoices(t *testing.T) {
+	run(t, func(r *rig) {
+		cfg := r.cfg.Instances["fake"]
+		cfg.Harness = core.HarnessClaude
+		cfg.Defaults = core.Settings{Model: "sonnet", Effort: "medium"}
+		cfg.DisabledModels = []string{"claude-opus-5-5", "opus"}
+		r.cfg.Instances["fake"] = cfg
+		id, _, _ := r.begin(User)
+		for _, model := range []string{"opus", "OPUS", "claude-opus-5-5"} {
+			if _, err := r.Create(id, Spawn{Model: model, Task: "question"}, ""); err == nil {
+				r.Fatal("delegated to disabled model", model)
+			}
+			if err := r.Configure(id, SettingsPatch{Model: &model}, ""); err == nil {
+				r.Fatal("switched to disabled model", model)
+			}
+		}
+		for _, model := range []string{"", "default"} {
+			other := "haiku"
+			check(t, r.Configure(id, SettingsPatch{Model: &other}, ""))
+			if got := r.summary(id).Settings; got.Model != other || got.Effort != "" {
+				r.Fatal("carried the old effort to another model", got)
+			}
+			check(t, r.Configure(id, SettingsPatch{Model: &model}, ""))
+			if got := r.summary(id).Settings; got != cfg.Defaults {
+				r.Fatal("reset ignored the enabled default", got)
+			}
+		}
+		cfg.Defaults = core.Settings{Effort: "high"}
+		cfg.DisabledModels = nil
+		if cfg.NewSettings(core.Settings{Model: "other"}).Effort != "" || cfg.NewSettings(core.Settings{}).Effort != "high" {
+			r.Fatal("an effort-only preference belongs to the native default")
+		}
+	})
+}
+
 func TestCompactIsAnActionOnAnIdleTurn(t *testing.T) {
 	run(t, func(r *rig) {
 		id, s, _ := r.begin(User)

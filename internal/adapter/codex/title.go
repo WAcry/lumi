@@ -15,7 +15,7 @@ import (
 const titleModel = "gpt-5.6-luna"
 
 func (*adapter) Title(ctx context.Context, spec core.SessionSpec, text string) (string, error) {
-	if slices.Contains(spec.Instance.DisabledModels, titleModel) {
+	if spec.Instance.ModelDisabled(titleModel) {
 		return "", nil
 	}
 	// Isolate the short request from the shared instance dispatcher: waiting

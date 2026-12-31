@@ -64,7 +64,8 @@ func (i Instance) ValidateDefaults() error {
 	default:
 		return errors.New("权限模式无效")
 	}
-	if len(i.DisabledModels) != 0 && (i.Defaults.Model == "" || slices.Contains(i.DisabledModels, i.Defaults.Model)) {
+	if len(i.DisabledModels) != 0 && (i.Defaults.Model == "" || i.ModelDisabled(i.Defaults.Model) ||
+		i.Harness == HarnessClaude && strings.EqualFold(i.Defaults.Model, "default")) {
 		return errors.New("请选择已启用的模型")
 	}
 	for _, name := range append(slices.Clone(i.DisabledModels), i.Defaults.Model, i.Defaults.Effort) {
@@ -75,11 +76,22 @@ func (i Instance) ValidateDefaults() error {
 	return nil
 }
 
+// The instance stores both invocation aliases and resolved model IDs.
+func (i Instance) ModelDisabled(id string) bool {
+	return slices.ContainsFunc(i.DisabledModels, func(disabled string) bool {
+		return strings.EqualFold(disabled, id)
+	})
+}
+
 func (i Instance) NewSettings(chosen Settings) Settings {
 	next := chosen
 	next.Model = cmp.Or(chosen.Model, i.Defaults.Model)
+	// The CLI's floating "default" can resolve to a disabled model.
+	if i.Harness == HarnessClaude && len(i.DisabledModels) > 0 && strings.EqualFold(next.Model, "default") {
+		next.Model = i.Defaults.Model
+	}
 	// Effort names and ranges differ between models.
-	if i.Defaults.Model == "" || next.Model == i.Defaults.Model {
+	if next.Model == i.Defaults.Model {
 		next.Effort = cmp.Or(chosen.Effort, i.Defaults.Effort)
 	}
 	next.Permission = cmp.Or(chosen.Permission, i.Defaults.Permission)

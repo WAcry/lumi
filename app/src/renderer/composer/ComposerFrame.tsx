@@ -7,7 +7,7 @@ import { list, type Capability, type Target } from './parts'
 import { DirectoryPicker } from './DirectoryPicker'
 import { place } from './position'
 
-import { changeModel, modelId, modelLabel, permissionPresets, selection } from '../models'
+import { changeModel, modelDisabled, modelId, modelLabel, permissionPresets, selection } from '../models'
 
 const folderName = (dir: string) => dir.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || dir
 const names = { model: '模型', effort: '推理强度', permission: '权限' }
@@ -116,7 +116,7 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
   const effective = thread ? thread.effective : config?.defaults
   const choices = selection(caps, settings, effective)
   const { current, model, efforts, permissions, permission } = choices
-  const models = choices.models.filter(m => !config?.disabledModels?.some(name => name === modelId(m) || name === m.name))
+  const models = choices.models.filter(m => !modelDisabled(m, config?.disabledModels))
   const presets = permissionPresets(thread?.harness || config?.harness)
   const preset = presets.find(p => p[0] === permission)
   const PermissionIcon = permission === 'full' ? ShieldOff : permission === 'edits' ? PencilLine

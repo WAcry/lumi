@@ -13,6 +13,18 @@ export function permissionPresets(harness?: string) {
 
 export const modelId = (m: Capability) => m.resolved || m.name
 
+export function modelDisabled(m: Capability, disabled: string[] = []) {
+  return disabled.includes(m.name) || disabled.includes(modelId(m))
+}
+
+// A Claude model can be selected by its CLI alias or its resolved version.
+// Keep both selectors so UI choices also apply to thread_spawn and the CLI.
+export function toggleModel(m: Capability, disabled: string[]) {
+  return modelDisabled(m, disabled)
+    ? disabled.filter(id => id !== modelId(m) && id !== m.name)
+    : [...new Set([...disabled, modelId(m), m.name])]
+}
+
 export function findModel(models: Capability[], id?: string) {
   return id ? models.find(m => m.name === id || m.resolved === id) : models.find(m => m.default)
 }
@@ -39,7 +51,8 @@ export function selection(caps: Capability[], settings: Settings, fallback?: Set
   const current = findModel(models, model)
   const id = current ? modelId(current) : model
   const efforts = current?.efforts ?? []
-  const inherited = fallback?.effort && (!fallback.model || fallback.model === id || current?.name === fallback.model)
+  const sameModel = fallback?.model ? fallback.model === id || current?.name === fallback.model : !settings.model || current?.default
+  const inherited = sameModel && fallback?.effort && (!efforts.length || efforts.includes(fallback.effort))
     ? fallback.effort : undefined
   const effort = settings.effort || inherited || current?.defaultEffort
   const permission = settings.permission || fallback?.permission || permissions.find(c => c.default)?.name

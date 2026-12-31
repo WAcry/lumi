@@ -4,7 +4,7 @@ import type { ConfigInstance, Settings } from '../../shared/messages'
 import type { MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import type { Capability } from '../composer/parts'
-import { changeModel, modelId, modelLabel, permissionPresets, selection } from '../models'
+import { changeModel, modelDisabled, modelId, modelLabel, permissionPresets, selection, toggleModel } from '../models'
 import { Row } from './controls'
 
 export type Preferences = Pick<ConfigInstance, 'defaults' | 'disabledModels' | 'firstLineTitle'>
@@ -43,7 +43,7 @@ export function InstanceModels({ store, index, instance, harness, configDir, def
   }, [store, host, connection.state, machine?.id, cwd, instance, harness, configDir, attempt])
 
   const { models, permissions, efforts, model, effort, permission } = selection(caps, defaults)
-  const disabled = (m: Capability) => disabledModels.includes(m.name) || disabledModels.includes(modelId(m))
+  const disabled = (m: Capability) => modelDisabled(m, disabledModels)
   const available = models.filter(m => !disabled(m))
   const presets = permissionPresets(harness).filter(([key]) => !permissions.length || permissions.some(p => p.name === key))
   const caption = presets.find(([key]) => key === permission)?.[2]
@@ -55,8 +55,7 @@ export function InstanceModels({ store, index, instance, harness, configDir, def
     void update({ defaults: { ...defaults, ...patch } })
   }
   function toggle(m: Capability) {
-    const disabledNext = disabled(m) ? disabledModels.filter(id => id !== modelId(m) && id !== m.name) : [...disabledModels, modelId(m)]
-    if (model) void update({ defaults: { ...defaults, model }, disabledModels: disabledNext })
+    if (model) void update({ defaults: { ...defaults, model }, disabledModels: toggleModel(m, disabledModels) })
   }
   return <fieldset className="instance-models" disabled={busy}>
     <Row label="新线程模型" error={error}>
@@ -72,7 +71,7 @@ export function InstanceModels({ store, index, instance, harness, configDir, def
     </Row>
     {failed && <small className="models-unavailable">暂时读不到模型列表，请检查客户端和配置目录。</small>}
     {efforts.length > 0 && <Row label="推理强度">
-      <select aria-label="新线程推理强度" value={effort || ''} onChange={e => select({ effort: e.target.value })}>
+      <select aria-label="新线程推理强度" value={effort || ''} onChange={e => select({ model, effort: e.target.value })}>
         {!efforts.includes(effort ?? '') && <option disabled value={effort || ''}>{effort || '选择强度'}</option>}
         {efforts.map(value => <option key={value}>{value}</option>)}
       </select>
