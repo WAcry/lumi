@@ -3,10 +3,11 @@ import { ArrowLeftRight, Columns2, Replace, X } from 'lucide-react'
 import { color, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import type { Target } from '../threadStore'
-import { Composer, type Destination } from '../composer/Composer'
+import { Composer } from '../composer/Composer'
+import type { Destination } from '../composer/drafts'
 import { Header, Pane } from '../pane/Pane'
 import { source } from './drag'
-import { close, focus, key, minWidth, replace, resetWidths, resize, type Address } from './layout'
+import { close, focus, key, minWidth, replace, resetWidths, resize, type Address, type Pair } from './layout'
 import type { useLayout } from './useLayout'
 import { useDrop } from './useDrop'
 import { useViewport } from './useViewport'
@@ -23,12 +24,21 @@ interface Props {
   onNewColor(color: string): void
 }
 
+function measure(gap: HTMLElement): Pair {
+  const left = gap.parentElement!
+  return {
+    left: left.getBoundingClientRect().width,
+    right: left.nextElementSibling!.getBoundingClientRect().width,
+    viewport: left.parentElement!.parentElement!.clientWidth,
+  }
+}
+
 export function Strip({ store, machines, state, target, newColor, onNewColor, onDestination, prefill }: Props) {
   const { layout, setLayout, scroll, scrolled, anchors, remember } = state
   const { panes, focused } = layout
   const { strip, indicator, mounted } = useViewport(layout, scroll)
   const { hint, handlers } = useDrop(strip, store, setLayout)
-  const start = useRef(0)
+  const start = useRef<{ x: number, pair: Pair }>(undefined)
   const origin = machines.find(m => m.host === source?.host)
   const tint = source && origin ? color(origin.threads.get(source.thread), origin.status) : 'var(--accent)'
 
@@ -83,17 +93,20 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
             onPointerDown={e => {
               if (e.button !== 0) return
               e.currentTarget.setPointerCapture(e.pointerId)
-              start.current = e.currentTarget.parentElement!.getBoundingClientRect().width - e.clientX
+              start.current = { x: e.clientX, pair: measure(e.currentTarget) }
             }}
             onPointerMove={e => {
-              if (e.currentTarget.hasPointerCapture(e.pointerId)) setLayout(resize(layout, i, start.current + e.clientX))
+              const drag = start.current
+              if (drag && e.currentTarget.hasPointerCapture(e.pointerId)) {
+                setLayout(resize(layout, i, drag.pair, e.clientX - drag.x))
+              }
             }}
             onKeyDown={e => {
               if (e.ctrlKey || e.altKey || e.metaKey) return
               if (e.key === 'Enter') setLayout(resetWidths(layout, i))
               else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                const width = e.currentTarget.parentElement!.getBoundingClientRect().width
-                setLayout(resize(layout, i, width + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 48 : 12)))
+                const delta = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 48 : 12)
+                setLayout(resize(layout, i, measure(e.currentTarget), delta))
               } else return
               e.preventDefault()
             }}

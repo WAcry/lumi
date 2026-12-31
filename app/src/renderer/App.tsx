@@ -10,7 +10,7 @@ import { blank, insert, open, replace, restore, type Address } from './strip/lay
 import { useLayout } from './strip/useLayout'
 import type { Target } from './threadStore'
 import { CommandBar } from './commands/CommandBar'
-import { draftKey, type Destination } from './composer/Composer'
+import type { Destination } from './composer/drafts'
 
 type Navigation = Target & Address & { newPane?: boolean, replace?: string }
 
@@ -43,8 +43,8 @@ export function App({ store, mac }: Props) {
   const online = machines[0].connection.state === 'online'
   useEffect(() => {
     if (!online || destination) return
-    store.bridge.command<Destination | null>('', 'prefs.get', { key: draftKey }).then(value => {
-      if (value) setDestination(current => current ?? value)
+    store.drafts.open('').then(draft => {
+      setDestination(current => current ?? draft.data)
     }, () => setError('读取新建线程设置失败'))
   }, [store, online, destination])
 
@@ -79,7 +79,7 @@ export function App({ store, mac }: Props) {
         const i = current.panes.findIndex(p => p.host === item.host && p.thread === item.replace)
         return i < 0 ? open(current, item, true) : replace(current, i, item)
       })
-      setTarget(item.message || item.seq || item.request ? item : undefined)
+      setTarget(item.message || item.seq !== undefined || item.request ? item : undefined)
       setPeek(false)
     }
     window.addEventListener('lumi-open', navigate)

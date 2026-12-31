@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -29,7 +30,7 @@ type Client struct {
 func Connect(rw io.ReadWriteCloser) (*Client, error) {
 	c := &Client{stream: newStream(rw, timeout), frames: make(chan Frame, 64)}
 	device, _ := os.Hostname()
-	if err := c.send(control(map[string]any{"t": "hello", "protocol": [2]int{1, 1}, "client": "lumid-cli/" + Version, "device": device})); err != nil {
+	if err := c.send(control(map[string]any{"t": "hello", "protocol": [2]int{protocolVersion, protocolVersion}, "client": "lumid-cli/" + Version, "device": device})); err != nil {
 		return nil, err
 	}
 	f, err := c.read()
@@ -39,7 +40,7 @@ func Connect(rw io.ReadWriteCloser) (*Client, error) {
 	if err == nil && c.Welcome.Error != nil {
 		err = c.Welcome.Error
 	}
-	if err == nil && (c.Welcome.T != "welcome" || c.Welcome.Protocol != 1) {
+	if err == nil && (c.Welcome.T != "welcome" || c.Welcome.Protocol != protocolVersion) {
 		err = errors.New("invalid welcome")
 	}
 	if err != nil {
@@ -151,6 +152,26 @@ func (c *Client) Index() (bus.Index, error) {
 		x.Inbox = append(x.Inbox, page.Inbox...)
 		if !p.More {
 			return x, nil
+		}
+	}
+}
+
+// Request expands an abbreviated inbox entry using the live request.
+func (c *Client) Request(key string) (core.Request, error) {
+	var detail strings.Builder
+	for {
+		var page RequestPage
+		if err := c.Call("request.read", CommandArgs{Request: key, Offset: detail.Len()}, &page); err != nil {
+			return core.Request{}, err
+		}
+		detail.WriteString(page.Request.Detail)
+		if page.Next == 0 {
+			page.Request.ID = key
+			page.Request.Detail = detail.String()
+			return page.Request, nil
+		}
+		if page.Next != detail.Len() || page.Request.Detail == "" {
+			return core.Request{}, errors.New("incomplete request details")
 		}
 	}
 }

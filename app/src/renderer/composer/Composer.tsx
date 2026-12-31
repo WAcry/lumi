@@ -5,6 +5,7 @@ import type { Settings, Summary } from '../../shared/messages'
 import { byActivity, color } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { mount, type Editor } from './editor'
+import type { Destination, DraftSession } from './drafts'
 import { flags, ImageChip, read, refreshLabels, replace, type Part, type Target } from './parts'
 import { Choices, type Menu } from './suggest'
 import { SettingsRow } from './SettingsRow'
@@ -20,15 +21,6 @@ interface Props {
   prefill?: { text: string, done(): void }
   onCreated?(host: string, id: string): void
 }
-export interface Destination {
-  host: string
-  cwd: string
-  instance: string
-  settings: Settings
-}
-interface Draft extends Destination { parts: Part[] }
-
-export const draftKey = 'composer.new'
 const steerKey = 'composer.steer'
 
 export function Composer(props: Props) {
@@ -37,18 +29,16 @@ export function Composer(props: Props) {
 
 function LoadDraft(props: Props) {
   const { store, host, thread } = props
-  const [draft, setDraft] = useState<Draft>()
+  const [draft, setDraft] = useState<DraftSession>()
   const [failed, setFailed] = useState(false)
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const online = machines.find(m => m.host === (thread ? host : ''))?.connection.state === 'online'
   useEffect(() => {
     if (!online || draft || failed) return
     let live = true
-    const empty: Draft = { host, cwd: '', instance: '', settings: {}, parts: [] }
-    const load = thread
-      ? store.bridge.command<Part[]>(host, 'draft.get', { thread: thread.id }).then(parts => ({ ...empty, parts }))
-      : store.bridge.command<Draft | null>('', 'prefs.get', { key: draftKey })
-    load.then(result => { if (live) setDraft(result ?? empty) }, () => { if (live) setFailed(true) })
+    store.drafts.open(host, thread?.id).then(result => {
+      if (live) setDraft(result)
+    }, () => { if (live) setFailed(true) })
     return () => { live = false }
   }, [store, host, thread?.id, online, draft, failed])
   if (draft) return <Input {...props} draft={draft} />
@@ -68,18 +58,16 @@ async function preview(file: File, id: string) {
   sessionStorage.setItem(id, canvas.toDataURL('image/webp'))
 }
 
-function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestination, prefill }: Props & { draft: Draft }) {
+function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestination, prefill }: Props & { draft: DraftSession }) {
   const { bridge } = store
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const [where, setWhere] = useState(draft)
+  const [where, setWhere] = useState<Destination>(draft.data)
   const { host } = where
   const machine = machines.find(m => m.host === host)
   const online = machine?.connection.state === 'online'
   const status = machine?.status
   const [steer, setSteer] = useState(true)
-  const [images, setImages] = useState(() => draft.parts.filter(p => p.kind === 'image'))
-  const [uploads, setUploads] = useState(0)
-  const remoteImages = useRef(false)
+  const { images, uploads } = useSyncExternalStore(draft.subscribe, draft.snapshot)
   const [menu, setMenu] = useState<Menu>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -131,28 +119,15 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
     return () => clearTimeout(id)
   }, [error])
 
-  // A new conversation's draft is local, even when its uploads live on
-  // another machine. Mirror only image IDs until sent or removed.
-  useEffect(() => {
-    if (thread || !host || !images.length && !remoteImages.current) return
-    remoteImages.current = !!images.length
-    const parts = images.map(({ id, kind }) => ({ id, kind }))
-    bridge.command(host, 'prefs.put', { key: 'composer.uploads', value: { parts } })
-      .catch(() => setError('无法保存远程图片引用，请检查连接'))
-  }, [bridge, thread, host, images])
-
-  function save(parts: Part[]) {
-    const write = thread
-      ? bridge.command(host, 'draft.put', { thread: thread.id, parts })
-      : bridge.command('', 'prefs.put', { key: draftKey, value: { host, cwd, instance, settings, parts } })
-    write.catch(() => setError('草稿保存失败，请检查连接和大小（上限 256 KiB）'))
+  function save(parts: Part[], clear = false) {
+    draft.save({ host, cwd, instance, settings }, parts, clear ? [] : undefined)
   }
   function flush() {
     if (!doc || timer.current === undefined) return
     clearTimeout(timer.current)
     timer.current = undefined
     // A slash choice can edit and unmount in the same React commit.
-    save([...read(editor.current?.view.state ?? doc), ...images])
+    save(read(editor.current?.view.state ?? doc))
   }
   function schedule() {
     clearTimeout(timer.current)
@@ -160,18 +135,18 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   }
 
   async function attach(file: File) {
-    setUploads(n => n + 1)
+    flush()
     try {
-      const { id } = await bridge.upload(host, file)
-      await preview(file, id).catch(() => {})
-      setImages(prev => [...prev, { kind: 'image', name: file.name, id }])
-      schedule()
+      await draft.attach(bridge.upload(host, file).then(async ({ id }) => {
+        await preview(file, id).catch(() => {})
+        return { kind: 'image', name: file.name, id }
+      }), { host, cwd, instance, settings })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       setError(message.includes('matching extension')
         ? '图片上传失败：仅支持 PNG、JPEG、GIF 和 WebP，且扩展名要与实际格式一致'
         : '图片上传失败：' + message)
-    } finally { setUploads(n => n - 1) }
+    }
   }
 
   function change(field: 'host' | 'cwd' | 'instance', value: string) {
@@ -209,10 +184,9 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
       // A slow remote reply must not erase anything typed in the meantime.
       if (editor.current === edit && edit.view.state.doc === state.doc && latest.current.images === images) {
         edit.reset()
-        setImages([])
         clearTimeout(timer.current)
         timer.current = undefined
-        save([])
+        save([], true)
       }
       if (!thread && editor.current === edit) onCreated?.(host, id)
     } catch (e) {
@@ -223,7 +197,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   const latest = useRef({ target, attach, send, flush, images })
   latest.current = { target, attach, send, flush, images }
   useLayoutEffect(() => {
-    const edit = mount(root.current!, draft.parts.filter(p => p.kind !== 'image'), () => latest.current.target, {
+    const edit = mount(root.current!, draft.data.parts.filter(p => p.kind !== 'image'), () => latest.current.target, {
       send: () => void latest.current.send(), attach: file => void latest.current.attach(file),
       error: setError, menu: setMenu, changed(state) { setDoc(state); schedule() },
     })
@@ -259,8 +233,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
         {images.map(image => <ImageChip key={image.id} image={image}>
           <button aria-label="移除图片" onClick={() => {
             sessionStorage.removeItem(image.id)
-            setImages(images.filter(i => i.id !== image.id))
-            schedule()
+            draft.remove(image.id)
           }}><X size={12} /></button>
         </ImageChip>)}
         {!!uploads && <small>正在上传…</small>}

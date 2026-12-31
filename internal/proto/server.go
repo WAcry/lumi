@@ -96,11 +96,11 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 		Protocol [2]int `json:"protocol"`
 		Device   string `json:"device"`
 	}
-	if json.Unmarshal(f.Data, &hello) != nil || hello.T != "hello" || hello.Protocol[0] > 1 || hello.Protocol[1] < 1 {
+	if json.Unmarshal(f.Data, &hello) != nil || hello.T != "hello" || hello.Protocol[0] > protocolVersion || hello.Protocol[1] < protocolVersion {
 		WriteFrame(p, control(map[string]any{"t": "error", "error": Error{"protocol", "no common protocol", "connection"}}))
 		return
 	}
-	if WriteFrame(p, control(Welcome{T: "welcome", Protocol: 1, Server: Version, Machine: s.Machine})) != nil {
+	if WriteFrame(p, control(Welcome{T: "welcome", Protocol: protocolVersion, Server: Version, Machine: s.Machine})) != nil {
 		return
 	}
 	s.connections.Add(1)
@@ -233,6 +233,7 @@ type Status struct {
 type CommandArgs struct {
 	Mode       string                `json:"mode,omitempty"`
 	Thread     core.ThreadID         `json:"thread"`
+	Offset     int                   `json:"offset,omitempty"`
 	Before     int64                 `json:"before,omitempty"`
 	Seq        int64                 `json:"seq,omitempty"`
 	Cursor     int64                 `json:"cursor,omitempty,string"`
@@ -250,6 +251,7 @@ type CommandArgs struct {
 	Query      string                `json:"query,omitempty"`
 	Key        string                `json:"key,omitempty"`
 	Value      json.RawMessage       `json:"value,omitempty"`
+	Version    string                `json:"version,omitempty"`
 	Parts      json.RawMessage       `json:"parts,omitempty"`
 	Turn       int                   `json:"turn,omitempty"`
 	Request    string                `json:"request"`
@@ -284,7 +286,7 @@ func (p *peer) command(ctx context.Context, m Packet) {
 		return
 	}
 	switch m.Op {
-	case "config.get", "thread.page", "thread.around", "search", "caps.list", "fs.search", "prefs.get", "draft.get":
+	case "status", "config.get", "thread.page", "thread.around", "request.read", "search", "caps.list", "fs.search", "prefs.get", "draft.get":
 		r, _ := p.execute(ctx, m)
 		reply(r)
 
@@ -356,7 +358,7 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		}
 		return result(s.ConfigSet(m.Args))
 	case "status":
-		threads := len(b.Index().Threads)
+		threads := b.ThreadCount()
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return result(Status{
@@ -386,6 +388,8 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		return result(nil, err)
 	}
 	switch m.Op {
+	case "request.read":
+		return result(s.requestPage(a.Request, a.Offset))
 	case "thread.page", "thread.around":
 		return result(s.history(m.Op, a))
 	case "search":
@@ -414,14 +418,18 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 			return result(nil, err)
 		}
 		if m.Op == "draft.get" {
-			return result(s.DB.Draft(a.Thread))
+			return result(s.DB.Draft(a.Thread, p.device))
 		}
 		if len(a.Parts) == 0 || a.Parts[0] != '[' || len(a.Parts) > bus.MaxMessage {
 			return result(nil, errors.New("draft parts must be an array up to 256 KiB"))
 		}
-		return committed(true, b.Persist(func(db *ledger.DB) error {
-			return db.PutDraft(m.ID, a.Thread, a.Parts)
-		}))
+		var version string
+		err := b.Persist(func(db *ledger.DB) error {
+			var err error
+			version, err = db.PutDraft(m.ID, a.Thread, p.device, ledger.Draft{Version: a.Version, Parts: a.Parts})
+			return err
+		})
+		return committed(version, err)
 	case "prefs.get", "prefs.put":
 		if p.device == "" || a.Key == "" {
 			return result(nil, errors.New("device and preference key required"))

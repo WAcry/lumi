@@ -86,12 +86,15 @@ func TestBinaryUploadAndExpiration(t *testing.T) {
 		}
 	}
 	draftParts := []core.Part{{Kind: core.PartImage, ID: draft.ID, Name: "draft.png"}}
-	must(t, c.Call("draft.put", map[string]any{"thread": id, "parts": draftParts}, nil))
+	var version string
+	must(t, c.Call("draft.put", map[string]any{"thread": id, "parts": draftParts}, &version))
 	check(23*time.Hour, unused, true)
 	check(25*time.Hour, unused, false)
 	check(8*24*time.Hour, used, true)
 	check(8*24*time.Hour, draft, true)
-	must(t, c.Call("draft.put", map[string]any{"thread": id, "parts": []core.Part{}}, nil))
+	must(t, c.Call("draft.put", map[string]any{"thread": id, "version": "stale", "parts": []core.Part{}}, nil))
+	check(8*24*time.Hour, draft, true)
+	must(t, c.Call("draft.put", map[string]any{"thread": id, "version": version, "parts": []core.Part{}}, nil))
 	must(t, c.Call("prefs.put", map[string]any{"key": "composer.uploads", "value": map[string]any{"parts": draftParts}}, nil))
 	check(8*24*time.Hour, draft, true)
 	must(t, c.Call("prefs.put", map[string]any{"key": "composer.uploads", "value": map[string]any{"parts": []core.Part{}}}, nil))

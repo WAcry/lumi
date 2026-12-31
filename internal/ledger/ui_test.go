@@ -1,7 +1,9 @@
 package ledger
 
 import (
+	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -41,10 +43,83 @@ func TestDraftAndCommandAreAtomic(t *testing.T) {
 	if _, err = d.Exec("CREATE TRIGGER fail BEFORE INSERT ON commands BEGIN SELECT RAISE(ABORT,'disk failure'); END"); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.PutDraft("retry", "thread", JSON([]string{"new"})); err == nil {
+	if _, err = d.PutDraft("retry", "thread", "A", Draft{Parts: JSON([]string{"new"})}); err == nil {
 		t.Fatal("ignored failure")
 	}
-	if data, err := d.Draft("thread"); err != nil || string(data) != "[]" {
-		t.Fatal("draft changed without command", err, string(data))
+	if data, err := d.Draft("thread", "A"); err != nil || string(data.Parts) != "[]" {
+		t.Fatal("draft changed without command", err, string(data.Parts))
+	}
+}
+
+func TestDraftConflictPreservesBothVersions(t *testing.T) {
+	d, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	save := func(device, cmd, base, text string) string {
+		t.Helper()
+		parts := []core.Part{}
+		if text != "" {
+			parts = append(parts, core.Part{Kind: core.PartText, Text: text})
+		}
+		version, err := d.PutDraft(cmd, "thread", device, Draft{Version: base, Parts: JSON(parts)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return version
+	}
+	check := func(device, version string) {
+		t.Helper()
+		draft, err := d.Draft("thread", device)
+		if err != nil || draft.Version != version {
+			t.Fatal(device, draft, err)
+		}
+	}
+	initial := save("A", "first", "", "old")
+	check("B", initial)
+	b := save("B", "second", initial, "new draft and attachments")
+	save("A", "stale-send", initial, "")
+	check("B", b)
+	check("A", b)
+	a := save("A", "third", initial, "different concurrent edit")
+	check("B", b)
+	check("A", a)
+	check("C", a)
+	save("A", "send-A", a, "")
+	check("B", b)
+	save("B", "send-B", b, "")
+	check("C", "")
+}
+
+func TestOpenLeavesIncompatibleLedgerUntouched(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lumi.db")
+	original, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer original.Close()
+	if _, err := original.Exec(`CREATE TABLE drafts(thread TEXT PRIMARY KEY,parts TEXT);
+        INSERT INTO drafts VALUES ('thread','hold on to this')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"0", "99"} {
+		if _, err := original.Exec("PRAGMA user_version=" + version); err != nil {
+			t.Fatal(err)
+		}
+		db, err := Open(path)
+		if db != nil {
+			db.Close()
+			t.Fatal("opened an incompatible database")
+		}
+		if err == nil || !strings.Contains(err.Error(), "LUMI_HOME") {
+			t.Fatal(err)
+		}
+		var tables int
+		var text, stored string
+		if err := original.QueryRow(`SELECT (SELECT count(*) FROM sqlite_schema WHERE type='table'),parts,user_version
+            FROM drafts,pragma_user_version`).Scan(&tables, &text, &stored); err != nil || tables != 1 || text != "hold on to this" || stored != version {
+			t.Fatal(tables, text, stored, err)
+		}
 	}
 }

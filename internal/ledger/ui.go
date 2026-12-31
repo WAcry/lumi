@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -10,12 +11,50 @@ import (
 	"github.com/WAcry/lumi/internal/core"
 )
 
-func (d *DB) Draft(thread core.ThreadID) (json.RawMessage, error) {
-	return value(d.QueryRow("SELECT parts FROM drafts WHERE thread=?", thread), "[]")
+type Draft struct {
+	Version string          `json:"version"`
+	Parts   json.RawMessage `json:"parts"`
 }
 
-func (d *DB) PutDraft(cmd string, thread core.ThreadID, parts json.RawMessage) error {
-	return d.save(cmd, []byte(`{"result":true}`), "INSERT OR REPLACE INTO drafts VALUES(?,?)", thread, string(parts))
+// Prefer this device's copy after a concurrent edit. Otherwise a draft
+// follows the user to whichever device opens the thread next.
+func (d *DB) Draft(thread core.ThreadID, device string) (Draft, error) {
+	var draft Draft
+	var parts []byte
+	err := d.QueryRow(`SELECT version,parts FROM drafts WHERE thread=?
+        ORDER BY device=? DESC,rowid DESC LIMIT 1`, thread, device).Scan(&draft.Version, &parts)
+	draft.Parts = parts
+	if errors.Is(err, sql.ErrNoRows) {
+		return Draft{Parts: json.RawMessage("[]")}, nil
+	}
+	return draft, err
+}
+
+// Only replace the revision the editor actually read. If another device
+// saved first, a new edit branches and clearing the old revision is a no-op.
+// The command id doubles as the new version, also on a reconnect replay.
+func (d *DB) PutDraft(cmd string, thread core.ThreadID, device string, draft Draft) (string, error) {
+	tx, err := d.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	if draft.Version != "" {
+		if _, err = tx.Exec("DELETE FROM drafts WHERE thread=? AND version=?", thread, draft.Version); err != nil {
+			return "", err
+		}
+	}
+	version := ""
+	if len(draft.Parts) > 2 && len(bytes.TrimSpace(draft.Parts[1:len(draft.Parts)-1])) > 0 {
+		version = cmd
+		if _, err = tx.Exec("INSERT INTO drafts(thread,version,device,parts) VALUES(?,?,?,?)", thread, version, device, string(draft.Parts)); err != nil {
+			return "", err
+		}
+	}
+	if err = storeCommand(tx, cmd, JSON(map[string]string{"result": version})); err != nil {
+		return "", err
+	}
+	return version, tx.Commit()
 }
 
 func (d *DB) Pref(device, key string) (json.RawMessage, error) {

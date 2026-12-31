@@ -28,14 +28,14 @@ export function ThreadRow({ row, now, store }: Props) {
     .filter(Boolean).join('\n')
   const dot = <span className="dot" style={{ backgroundColor: color(t, row.index?.status) }} title={instanceName(t.instance, row.index?.status)} />
   if (attention) {
-    // Two lines: who, then what they need. Approvals are answered in place.
+    // Only offer inline approval when the complete request fits in the preview.
     return <>
       {dot}
       <span className="name" title={title}>{label}</span>
       {!approval && <span className="age">{age(t, now)}</span>}
       <span className="what" title={title}>{approval ? q.title : attentionText(attention)}</span>
       {approval && <span className="actions">
-        {[false, true].map(allow =>
+        {attention.truncated ? <span>查看详情</span> : [false, true].map(allow =>
           <button key={String(allow)} className={allow ? 'allow' : ''}
             onClick={e => {
               e.stopPropagation()

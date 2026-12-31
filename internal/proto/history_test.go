@@ -327,3 +327,52 @@ func TestAroundQuestionAndFork(t *testing.T) {
 		t.Fatal(th)
 	}
 }
+
+func TestLiveApprovalPages(t *testing.T) {
+	s, start := sessions(t)
+	sess := start()
+	detail := strings.Repeat("<界>", 230000) + "完整命令"
+	q := core.Request{ID: "very/long", Kind: core.RequestPermission, Title: "Review", Detail: detail}
+	sess.Emit(core.Event{Kind: core.EvRequest, Request: &q})
+	waitFor(t, func() bool { return len(s.Bus.Index().Inbox) > 0 })
+	preview := s.Bus.Index().Inbox[0]
+	if !preview.Truncated || preview.Request.Detail == detail {
+		t.Fatal("unmarked preview")
+	}
+	c := connect(t, s)
+	key := string(sess.Spec.Thread) + "/" + q.ID
+	var got strings.Builder
+	for offset := 0; ; {
+		var page RequestPage
+		must(t, c.CallID("same-id", "request.read", CommandArgs{Request: key, Offset: offset}, &page))
+		if page.Request.ID != q.ID || page.Request.Title != q.Title || page.Request.Kind != q.Kind {
+			t.Fatal("mismatched request")
+		}
+		got.WriteString(page.Request.Detail)
+		if page.Next == 0 {
+			break
+		}
+		if page.Next != got.Len() || page.Next <= offset {
+			t.Fatal("non-contiguous page", offset, page.Next)
+		}
+		offset = page.Next
+	}
+	if got.String() != detail {
+		t.Fatal("approval lost text")
+	}
+	full, err := c.Request(key)
+	must(t, err)
+	if full.ID != key || full.Title != q.Title || full.Detail != detail {
+		t.Fatal("CLI did not receive the full request")
+	}
+	for _, offset := range []int{-1, 2, len(detail) + 1} {
+		if c.Call("request.read", CommandArgs{Request: key, Offset: offset}, nil) == nil {
+			t.Fatal("invalid offset", offset)
+		}
+	}
+	sess.Emit(core.Event{Kind: core.EvRequestResolved, Request: &q})
+	waitFor(t, func() bool { return len(s.Bus.Index().Inbox) == 0 })
+	if c.Call("request.read", CommandArgs{Request: key}, nil) == nil {
+		t.Fatal("stale request")
+	}
+}

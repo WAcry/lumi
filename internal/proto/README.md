@@ -1,12 +1,12 @@
-# Lumi protocol 1
+# Lumi protocol 2
 
 Both directions use the same byte stream. A frame begins with a big-endian
 uint32 length (4 to 1048576 inclusive, excluding itself), then a big-endian
 uint32 channel and the payload. Channel 0 carries UTF-8 JSON, one object per
 frame. Channel 4294967295 carries image uploads. All other channels are reserved. Ignore unknown fields.
 
-Send `{"t":"hello","protocol":[1,1],"client":"lumid-cli/0.1.0","device":"name"}`.
-The range is inclusive. Expect `{"t":"welcome","protocol":1,"server":"0.1.0","machine":{"id":"…","name":"…","os":"…","arch":"…"}}`
+Send `{"t":"hello","protocol":[2,2],"client":"lumid-cli/0.1.0","device":"name"}`.
+The range is inclusive. Expect `{"t":"welcome","protocol":2,"server":"0.1.0","machine":{"id":"…","name":"…","os":"…","arch":"…"}}`
 or `{"t":"error","error":{"code":"protocol","message":"…","layer":"connection"}}` and EOF.
 Use a stable device id for preferences. Answer `{"t":"ping"}` with `{"t":"pong"}`.
 The server pings every 10 seconds. Either end closes after 30 seconds without
@@ -18,7 +18,7 @@ Send `{"t":"cmd","id":"unique","op":"thread.send","args":{"to":"thr_…","messag
 Receive `{"t":"res","id":"unique","ok":true,"result":"msg_…"}` or `ok:false` and an
 `error` object as above. Responses may arrive out of order. Match them by id.
 Retry mutations with the same id and arguments within 24 hours. Subscriptions, `thread.page`, `thread.around`, `search`, `caps.list`, `fs.search`,
-`draft.get`, `prefs.get` and `config.get` bypass the command cache.
+`request.read`, `draft.get`, `prefs.get`, `status` and `config.get` bypass the command cache.
 
 | op | args | result |
 |---|---|---|
@@ -39,14 +39,22 @@ Retry mutations with the same id and arguments within 24 hours. Subscriptions, `
 | thread.interrupt | thread, turn (the number observed in the snapshot or summary) | true |
 | budget.reset | thread | true |
 | thread.stop | thread, optional reason | true |
+| request.read | request (full inbox id), optional offset in bytes | request with a detail fragment, next? |
 | request.resolve | request (full inbox id), resolution {allow, message?, answers?} | true |
 | caps.list | instance and cwd, or thread, optional kinds and server | items, partial? |
 | fs.search | cwd, query, optional limit | array of {path, type} |
 | blob.put | name, size, sha256, then binary frames | id, path |
-| draft.get | thread | parts array, initially [] |
-| draft.put | thread, parts | true |
+| draft.get | thread | {version, parts}, initially {"version":"","parts":[]} |
+| draft.put | thread, version, parts | new version string, empty on clear |
 | prefs.get | key | JSON value, initially null |
 | prefs.put | key, value | true |
+
+Request previews in the inbox and large events on the thread topic can carry
+`truncated:true`. Read the live request with `request.read` before presenting
+approval controls for abbreviated input. Start at offset zero and repeat with
+the returned `next` until omitted. Concatenate `request.detail` from each page
+in order. Each page carries the same local request id and metadata. Use the
+full inbox id for `request.resolve`. A withdrawn request can no longer be read.
 
 Each question has a required `id`. `resolution.answers` maps it to the answer.
 Codex keeps native ids. Claude uses the zero-based index as a string.
@@ -141,9 +149,12 @@ starts a native session on first input. This operation leaves files unchanged.
 | `edit` | `seq` of the user input that started a turn | previous completed turn plus the selected input as an unsent draft |
 | `rollback` | `seq` of a successful `turn.completed` with a `forkPoint` | conversation through the selected turn |
 
-`canFork` indicates a usable latest completion. `canRevise` indicates the
-thread has no active turn, requests or unsettled assignments preventing a
-revision. Edit and rollback archive the original version with its draft,
+`canFork` indicates at least one usable completion. Without a sequence,
+Lumi uses the newest native fork point. A side chat starts at the beginning
+only when there were no successful local turns. An explicit sequence must
+match the requested boundary exactly.
+`canRevise` requires a quiet thread with no running native agents, open
+requests, outstanding assignments or queued deliveries. Edit and rollback archive the original version with its draft,
 transfer its pin and preserve `parent` or `sideOf`. `thread.promote` clears
 `sideOf` and makes a side chat visible in the main list. It preserves the
 history, original `forkMode` and thread ID.
@@ -162,8 +173,8 @@ Omitted fields retain their values. Set a string to `""` to use the harness
 default. Permission presets are `ask`, `edits`, `auto` and `full`. Changes apply
 on the next turn. `ready` and `turn.started` events may carry the actual
 `settings` reported by the adapter. The adapter reports native settings
-changes in a `settings` event. The index reflects these updates and
-preserves any pending selection for the next delivery.
+changes in a `settings` event. An effective permission report never
+changes the user's chosen permission preset.
 
 ### Discovery and storage
 
@@ -192,7 +203,12 @@ same connection. Discard replies for superseded ids.
 Drafts belong to threads on their hosting daemon. Preferences belong to the
 handshake device on the local daemon. Use a nonempty key such as `layout`.
 A draft parts array or a preference value may contain up to 256 KiB of JSON.
-Save `[]` to clear a draft. References are validated at send time.
+Send the version from the last successful read or write with each edit.
+Only that version is replaced. Concurrent edits from a stale version
+produce independent drafts. Reads prefer the current device's draft and
+otherwise return the most recent one. Send `[]` to clear the loaded version.
+Clearing a stale version leaves newer edits intact. References are validated
+at send time.
 
 ### Binary image upload
 
@@ -238,13 +254,14 @@ pages or handling errors. Frames from a replaced subscription may still be in fl
 Index data contains `threads` and `inbox` arrays. Join the two arrays
 separately across pages. Each index event replaces one summary by id including
 all its inbox entries (absent means empty). Request titles and details are
-previews. The thread topic carries the full request.
+previews. Use `request.read` for the complete pending request.
 
 `parent` identifies a delegated thread or native agent. `nativeAgent: true`
 means a read-only transcript whose requests and execution belong to its
 parent. A client may page or search the transcript and open the owner.
 The main list omits children and side chats unless explicitly pinned.
-All pending requests remain in the inbox.
+Pinning a conversation also takes it out of the archive. All pending requests
+remain in the inbox.
 
 Each summary includes `id`, optional `parent`, `name` (up to 100 characters),
 `harness`, `instance`, `cwd`, `state`, `status`, `turn`, `loaded`, optional `inbox`,

@@ -22,6 +22,7 @@
   max-width: 100%;
 }
 .tile:only-child { width: 100%; }
+.strip:not(:has(> [data-auto])) > .tile:last-child { flex-grow: 1; }
 @container (min-width: 726px) {
   .strip { --column: calc((100% - 6px) / 2); }
   .strip:not(:has(> :nth-child(3))) > .tile[data-auto] { flex: 1; }

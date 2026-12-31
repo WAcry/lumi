@@ -14,6 +14,8 @@ export interface Question {
 export interface Resolution { by?: string, allow: boolean, message?: string, answers?: Record<string, string> }
 
 export interface Prompt {
+  agent?: string
+  truncated?: boolean
   id: string
   kind: 'permission' | 'question'
   title: string
@@ -42,6 +44,7 @@ export interface Tool {
 export interface Usage { contextTokens?: number, contextWindow?: number }
 
 interface Wire extends ThreadEvent {
+  truncated?: boolean
   at?: string
   to?: string
   answerTo?: string
@@ -155,7 +158,7 @@ class History {
             if (message.kind === 'answer') continue
             rows.push(message.from === 'lumi'
               ? { id: message.id, seq, kind: 'notice', text: message.text }
-              : { id: message.id, seq, kind: 'agent', message })
+              : { id: message.id || id, seq, kind: 'agent', message })
           }
         }
         break
@@ -212,11 +215,12 @@ class History {
       case 'request':
         if (ev.request) {
           requests.set(ev.request.id, rows.length)
-          rows.push({ id, seq, kind: 'request', prompt: ev.request })
+          rows.push({ id, seq, kind: 'request', prompt: ev.truncated ? { ...ev.request, truncated: true } : ev.request })
         }
         break
       case 'request.resolved': {
-        const i = requests.get(ev.request!.id)
+        if (!ev.request) break
+        const i = requests.get(ev.request.id)
         if (i !== undefined) {
           const row = rows[i]
           if (row.kind === 'request') rows[i] = { ...row, resolved: true, resolutionSeq: seq, resolution: ev.resolution }
@@ -253,6 +257,19 @@ class History {
     }
   }
 
+  // A detached window can hold the question while the live subscription
+  // receives its answer. Keep the receipt out of the window's page cursor.
+  syncAnswers(live: History, offset: number) {
+    if (this === live || this.seq <= offset) return
+    for (const [id, i] of this.requests) {
+      const row = this.rows[i]
+      if (row.kind !== 'request' || row.resolved || row.seq <= offset) continue
+      const receipt = live.rows[live.requests.get(id) ?? -1]
+      if (receipt?.kind !== 'request' || !receipt.resolved || receipt.seq <= offset) continue
+      this.rows[i] = { ...row, resolved: true, resolution: receipt.resolution, resolutionSeq: receipt.resolutionSeq ?? receipt.seq }
+    }
+  }
+
   page(page: Page) {
     page.events.forEach((ev, i) => this.append(page.first + i, ev))
   }
@@ -277,6 +294,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
   let position: { id?: string, offset?: number, request?: string, terms?: string[] } = {}
   function read() {
     if (view.dirty) {
+      view.syncAnswers(live, offset)
       rows = view.rows.slice()
       view.dirty = false
     }
@@ -336,6 +354,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           streams.clear()
         }
         live.append(update.seq + offset, event)
+        if (event.kind === 'request.resolved') view.dirty = true
         notify()
         break
       }
@@ -436,25 +455,41 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
   }
 
   async function navigate({ message, seq, request, terms }: Target) {
-    if (!ready || (!message && !seq && !request)) return
+    if (!ready || (!message && seq === undefined && !request)) return
+    // Zero names the boundary before the first local turn. A branch
+    // already has a prefix there, even with no local events of its own.
+    const beginning = seq === 0 && !message && !request
     const token = ++generation
     olderPending = newerPending = false
     try {
       function find(history: History, anchor?: number) {
-        if (request) return history.rows[history.requests.get(request.slice(thread.length + 1)) ?? -1]
-        if (message) return history.rows.find(row => row.id === message || row.seq === anchor && row.kind === 'user')
+        if (beginning) return offset
+          ? history.rows.find(row => row.seq === offset && row.kind === 'turn')
+          : history.first === 1 ? history.rows[0] : undefined
+        if (request) {
+          const row = history.rows[history.requests.get(request.slice(thread.length + 1)) ?? -1]
+          return row && row.seq > offset ? row : undefined
+        }
+        if (message) {
+          const match = history.rows.find(row => row.id === message && row.seq > offset)
+          if (match) return match
+        }
         return history.rows.find(row => row.kind === 'request' && row.resolutionSeq === anchor ||
           row.seq === anchor && (row.kind === 'user' || row.kind === 'text' || row.kind === 'turn' ||
-            row.kind === 'sent' || row.kind === 'request'))
+            row.kind === 'agent' || row.kind === 'sent' || row.kind === 'request'))
       }
       const anchor = seq ? seq + offset : (message ? live.log.find(({ ev }) => ev.markers?.includes(message))?.seq : undefined)
       const target = find(live, anchor)
       if (!target) {
-        const address = request ? { request } : message ? { message } : { seq }
-        const around = shift(await bridge.command<Page>(host, 'thread.around', { thread, ...address, limit }), offset)
+        if (beginning && !live.seq) return show(live)
+        // A search hit's sequence locates the page. The message id
+        // selects the matching row in a batch delivered at that sequence.
+        const address = request ? { request } : seq || beginning ? { seq: seq || 1 } : { message }
+        const around = beginning && offset ? await page(offset + 1)
+          : shift(await bridge.command<Page>(host, 'thread.around', { thread, ...address, limit }), offset)
         if (token !== generation) return
         const next = new History(boundaries)
-        if (around.seq < live.first) next.page(around)
+        if (around.seq + 1 < live.first) next.page(around)
         else {
           // Preserve streamed items interleaved with the subscribed tail.
           next.page({ ...around, events: around.events.slice(0, live.first - around.first) })
@@ -490,7 +525,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         frame = 0
       }
     },
-    older, newer, navigate, locate, inherited: offset,
+    older, newer, navigate, locate,
     latest: () => show(live),
   }
 }

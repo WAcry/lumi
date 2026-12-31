@@ -37,12 +37,13 @@ function Connections({ thread, index, menu, close, store }: Props & {
   const needle = query.toLowerCase().trim()
   const filtered = links.filter(t => !needle || [t.name, t.id, model(t)].some(s => s.toLowerCase().includes(needle)))
   filtered.sort((a, b) => priority(b) - priority(a) || Date.parse(b.activity) - Date.parse(a.activity))
+  const revision = (t: Summary) => t.forkedFrom === thread.id && (t.forkMode === 'edit' || t.forkMode === 'rollback')
   const groups = [
     ['子线程', filtered.filter(t => t.parent === thread.id && !t.nativeAgent)],
     ['原生子代理', filtered.filter(t => t.nativeAgent)],
-    ['分支', filtered.filter(t => t.forkedFrom === thread.id && !t.sideOf && !t.parent)],
+    ['分支', filtered.filter(t => t.forkedFrom === thread.id && !t.sideOf && !t.parent && !revision(t))],
     ['侧聊', filtered.filter(t => t.sideOf === thread.id)],
-    ['修订版本', filtered.filter(t => t.forkedFrom === thread.id && (t.parent || t.sideOf && t.sideOf !== thread.id))],
+    ['修订版本', filtered.filter(revision)],
   ] as const
   const online = connection.state === 'online'
   function link(t: Summary, role?: string) {
@@ -52,7 +53,7 @@ function Connections({ thread, index, menu, close, store }: Props & {
     const accent = color(t, index.status)
     function navigate(beside: boolean) {
       close()
-      openThread(host, t.id, beside, t.id === thread.forkedFrom ? { seq: thread.forkSeq } : undefined)
+      openThread(host, t.id, beside, t.id === thread.forkedFrom ? { seq: thread.forkSeq ?? 0 } : undefined)
     }
     return <div className="relation" key={t.id} data-link={t.id}>
       <button className="relation-link" title={label + '\n' + detail} draggable

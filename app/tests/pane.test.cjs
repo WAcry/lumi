@@ -130,7 +130,8 @@ test('structured deliveries, paired tool lifecycles, interleaved requests, post-
 test('around opens a separate page, fills a byte-limited gap and rejoins the live tail', async t => {
   const h = harness(t, async (host, op, args) => {
     if (op === 'thread.around') {
-      assert.equal(args.message, 'target')
+      assert.equal(args.seq, 3)
+      assert.equal(args.message, undefined)
       return { first: 3, seq: 3, anchor: 3, events: [
         { kind: 'input', origin: 'agent', delivered: [
           { from: 's', id: 'other', text: 'first' }, { from: 's', id: 'target', text: 'task' },
@@ -247,5 +248,67 @@ test('an inherited reading anchor restores without following the source and join
   assert.deepEqual(joined.rows.map(r => r.text), ['source2', 'source3', 'branch1', 'branch2',
     'worker1', 'worker2', 'worker3', 'worker4', 'worker5'])
   assert.ok(!joined.historical)
+  h.stop()
+})
+
+test('an answer reaches the historical question without moving its page or cursor', async t => {
+  const request = { id: 'q', kind: 'question', async: true, title: 'Which?' }
+  const h = harness(t, async (host, op, args) => {
+    if (op === 'thread.around') return { first: 45, anchor: 45, seq: 45, events: [{ kind: 'request', request }] }
+    assert.equal(args.before, 45)
+    return { first: 44, seq: 44, events: [{ kind: 'message', text: 'prior' }] }
+  })
+  h.snapshot(1500, { kind: 'message', text: 'tail' })
+  await h.store.navigate({ request: 'worker/q' })
+  const original = h.flush()
+  assert.equal(original.rows[0].resolved, undefined)
+  const resolution = { allow: true, answers: { a: 'Express' }, by: 'parent' }
+  h.receive({ t: 'ev', seq: 1501, ev: { kind: 'request.resolved', request, resolution } })
+  const answered = h.flush()
+  assert.equal(answered.position, original.position)
+  assert.equal(answered.rows[0].seq, 45)
+  assert.deepEqual(answered.rows[0].resolution, resolution)
+  assert.ok(answered.historical)
+  await h.store.older()
+  assert.deepEqual(h.flush().rows.at(-1).resolution, resolution)
+  h.stop()
+})
+
+test('a native task needs only a sequence, including far outside the live tail', async t => {
+  const h = harness(t, async (host, op, args) => {
+    assert.equal(op, 'thread.around')
+    assert.equal(args.seq, 9)
+    return { first: 9, anchor: 9, seq: 9, events: [{ kind: 'input', origin: 'agent',
+      delivered: [{ id: '', from: 'root', kind: 'task', text: 'review' }] }] }
+  })
+  h.snapshot(501, { kind: 'message', text: 'tail' })
+  await h.store.navigate({ seq: 9 })
+  assert.equal(h.flush().position.id, '9')
+  h.stop()
+})
+
+test('a zero fork boundary opens the first visible row instead of the live tail', async t => {
+  const h = harness(t, async (host, op, args) => {
+    assert.equal(args.seq, 1)
+    return { first: 1, seq: 2, anchor: 1, events: [{ kind: 'turn.started' }, { kind: 'input', origin: 'user', text: 'first' }] }
+  })
+  h.snapshot(501, { kind: 'message', text: 'tail' })
+  await h.store.navigate({ seq: 0 })
+  assert.equal(h.flush().position.id, '2')
+  h.stop()
+})
+
+test('the beginning of a branch is the end of its inherited prefix', async t => {
+  const h = harness(t, async (host, op, args) => {
+    assert.equal(op, 'thread.page')
+    assert.equal(args.thread, 'branch')
+    assert.equal(args.before, 3)
+    return { first: 1, seq: 2, events: [{ kind: 'message', text: 'original' }, { kind: 'turn.completed' }] }
+  }, undefined, ancestry)
+  h.snapshot(1, { kind: 'input', origin: 'user', text: 'local' })
+  await h.store.navigate({ seq: 0 })
+  const next = h.flush()
+  assert.equal(next.position.id, '5')
+  assert.deepEqual(next.rows.map(row => row.seq), [4, 5, 6])
   h.stop()
 })

@@ -40,7 +40,7 @@ function buildApprovalFixture(dir) {
       return nil
     case "long-approval":
       s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
-        ID:"long", Kind:core.RequestPermission, Title:"Inspect generated changes", Detail:strings.Repeat("review ", 300)+"INCLUDE ALL DETAILS"}})
+        ID:"long", Kind:core.RequestPermission, Title:"Inspect generated changes", Detail:strings.Repeat("review 界 ", 110000)+"INCLUDE ALL DETAILS"}})
       return nil
     case "approval":
       s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
@@ -169,11 +169,12 @@ async function screenshots({ app, page }, name) {
 }
 
 // Delay delivery to the renderer, after lumid has already processed the request.
-async function holdReply(page, operation) {
-  await page.evaluate(operation => {
+async function holdReply(page, operation, skip = 0) {
+  await page.evaluate(({ operation, skip }) => {
     const post = MessagePort.prototype.postMessage
     MessagePort.prototype.postMessage = function(message, ...args) {
-      if (message?.op === operation || message?.t === 'sub' && message.topic === operation) {
+      if (message?.op === operation || message?.t === operation || message?.t === 'sub' && message.topic === operation) {
+        if (skip-- > 0) return post.call(this, message, ...args)
         MessagePort.prototype.postMessage = post
         const receive = this.onmessage
         this.onmessage = event => {
@@ -188,10 +189,10 @@ async function holdReply(page, operation) {
       }
       post.call(this, message, ...args)
     }
-  }, operation)
+  }, { operation, skip })
 }
 
-async function pasteImage(page) {
+async function pasteImage(page, wait = true) {
   await page.evaluate(async () => {
     const canvas = document.createElement('canvas')
     canvas.width = 128
@@ -207,7 +208,7 @@ async function pasteImage(page) {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
   })
   await page.keyboard.press('Control+v')
-  await page.locator('.composer .chip[data-kind=image] img').waitFor()
+  if (wait) await page.locator('.composer .chip[data-kind=image] img').waitFor()
 }
 
 module.exports = { daemon, fixture, settle, pasteImage, screenshots, screenshotStyle, holdReply }

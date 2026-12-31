@@ -277,13 +277,15 @@ func TestLargeDeltaOffsets(t *testing.T) {
 }
 
 func TestCommandCacheFailureStopsBus(t *testing.T) {
-	s, start := sessions(t)
-	start()
+	s := setup(t)
+	s.ConfigGet = func() any { return nil }
+	s.ConfigSet = func(json.RawMessage) (any, error) { return true, nil }
 	_, err := s.DB.Exec("CREATE TRIGGER fail BEFORE INSERT ON commands BEGIN SELECT RAISE(ABORT, 'disk failure'); END")
 	must(t, err)
 	c := connect(t, s)
-	if err := c.Call("status", nil, nil); err == nil {
-		t.Fatal("command cache succeeded")
+	must(t, c.Call("status", nil, nil))
+	if err := c.Call("config.set", struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "disk failure") {
+		t.Fatal("expected command cache write failure", err)
 	}
 	if err := s.Bus.Err(); err == nil {
 		t.Fatal("bus still accepting commands")

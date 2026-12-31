@@ -4,14 +4,50 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/WAcry/lumi/internal/bus"
+	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
 
 // Reserve room for the packet envelope and page delimiters, as in ledger.Page.
 const pageLimit = MaxFrame - 1024
+
+// The live request is authoritative. In particular, neither an inbox
+// preview nor a trimmed history event is enough to approve an action.
+type RequestPage struct {
+	Request core.Request `json:"request"`
+	Next    int          `json:"next,omitempty"`
+}
+
+func (s *Server) requestPage(key string, offset int) (RequestPage, error) {
+	thread, id, ok := strings.Cut(key, "/")
+	if !ok || id == "" {
+		return RequestPage{}, errors.New("invalid request id")
+	}
+	t, _, err := s.Bus.Lookup(core.ThreadID(thread))
+	if err != nil {
+		return RequestPage{}, err
+	}
+	for _, q := range t.Requests {
+		if q.ID != id {
+			continue
+		}
+		if offset < 0 || offset > len(q.Detail) || offset > 0 && (offset == len(q.Detail) || !utf8.RuneStart(q.Detail[offset])) {
+			return RequestPage{}, errors.New("invalid request offset")
+		}
+		end := prefixLen(q.Detail, min(len(q.Detail), offset+pageLimit/6))
+		page := RequestPage{Request: q}
+		page.Request.Detail = q.Detail[offset:end]
+		if end < len(q.Detail) {
+			page.Next = end
+		}
+		return page, nil
+	}
+	return RequestPage{}, errors.New("request not pending")
+}
 
 type History struct {
 	First  int64             `json:"first"`

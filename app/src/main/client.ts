@@ -4,12 +4,14 @@ import type { Machine, Snapshot, Update } from '../shared/messages'
 import { control, Decoder, frame } from './frames'
 import type { Transport } from './transport'
 
+const protocolVersion = 2
+
 type Packet =
   | (Exclude<Update, { t: 'connection' }> & { gen: number })
   | { t: 'welcome', protocol: number, machine: Machine }
   | { t: 'ping' }
   | { t: 'res', id: string, ok: boolean, result?: unknown, error?: { message: string } }
-  | { t: 'error', error: { message: string } }
+  | { t: 'error', error: { code?: string, message: string } }
   | { t: 'error', error: { message: string }, topic: string, gen: number }
 
 interface Pending {
@@ -167,7 +169,7 @@ export class Client {
       }
     })
     transport.output.write(control({
-      t: 'hello', protocol: [1, 1], client: 'lumi/0.1.0', device: hostname(),
+      t: 'hello', protocol: [protocolVersion, protocolVersion], client: 'lumi/0.1.0', device: hostname(),
     }))
   }
 
@@ -189,9 +191,12 @@ export class Client {
     const sub = 'topic' in m ? this.topics.get(m.topic) : undefined
     // Pages and errors from a previous subscription can still be in flight.
     if ('topic' in m && (!sub || m.gen !== sub.gen)) return
-    if (m.t === 'error') throw new Error(m.error.message)
+    if (m.t === 'error') {
+      if ('code' in m.error && m.error.code === 'protocol') throw new Error('协议版本不匹配，请更新并重启目标机器的 lumid')
+      throw new Error(m.error.message)
+    }
     if (!this.online) {
-      if (m.t !== 'welcome' || m.protocol !== 1 || !m.machine?.id) throw new Error('invalid welcome')
+      if (m.t !== 'welcome' || m.protocol !== protocolVersion || !m.machine?.id) throw new Error('invalid welcome')
       if (this.machine && this.machine.id !== m.machine.id) {
         // A host alias can point to a different ledger after reconnecting.
         for (const command of this.pending.values()) command.finish(new Error('目标 Lumi 已重置或更换，原操作的结果未知'))

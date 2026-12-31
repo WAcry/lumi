@@ -20,7 +20,7 @@ const overlay = () => ({
 const OPS = new Set([
   'status', 'config.get', 'config.set', 'thread.create', 'thread.fork', 'thread.promote', 'thread.send', 'thread.configure', 'thread.rename', 'thread.pin',
   'thread.archive', 'thread.page', 'thread.around', 'thread.interrupt', 'thread.stop', 'budget.reset',
-  'request.resolve', 'search', 'caps.list', 'fs.search', 'draft.get', 'draft.put', 'prefs.get', 'prefs.put',
+  'request.resolve', 'request.read', 'search', 'caps.list', 'fs.search', 'draft.get', 'draft.put', 'prefs.get', 'prefs.put',
 ])
 const TOPIC = /^(index|thread\/thr_[0-9A-HJKMNP-TV-Z]{26})$/
 

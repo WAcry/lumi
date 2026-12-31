@@ -70,9 +70,19 @@ export function open(layout: Layout, address: Address, newPane = false): Layout 
     : replace(layout, layout.focused, address)
 }
 
-export function resize(layout: Layout, i: number, width: number): Layout {
+export interface Pair { left: number, right: number, viewport: number }
+
+// The divider transfers exactly the same width between neighbours. The
+// pointer-down measurements stay stable while CSS redistributes free space.
+export function resize(layout: Layout, i: number, pair: Pair, delta: number): Layout {
+  const total = pair.left + pair.right
+  const lower = Math.max(minWidth, total - pair.viewport)
+  const upper = Math.min(total - minWidth, pair.viewport)
+  if (upper <= lower) return layout
+  const left = Math.min(upper, Math.max(lower, pair.left + delta))
   const panes = layout.panes.slice()
-  panes[i] = { ...panes[i], width: Math.max(minWidth, width) }
+  panes[i] = { ...panes[i], width: left }
+  panes[i + 1] = { ...panes[i + 1], width: total - left }
   return { ...layout, panes }
 }
 

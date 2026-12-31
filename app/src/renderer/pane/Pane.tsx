@@ -9,7 +9,7 @@ import { useDensityAnchor, useSizes } from '../density'
 import { dragThread } from '../strip/drag'
 import { Markdown } from './Markdown'
 import { Tools, Diff } from './Tools'
-import { RequestCard } from './RequestCard'
+import { PendingRequest, RequestCard } from './RequestCard'
 import { Relations, openThread } from './Relations'
 import { ChildApprovals } from './ChildApprovals'
 import { highlightMessage } from './search'
@@ -71,7 +71,7 @@ export function Header({ thread, usage, store, index, close }: {
       <strong title="双击改名" onDoubleClick={() => setEditing(true)}>{thread.name || thread.id}</strong>}
     {thread.forkedFrom && <button title={'回到分叉点 · ' + (index.threads.get(thread.forkedFrom)?.name || thread.forkedFrom)}
       aria-label="回到分叉点" onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
-        detail: { host, thread: thread.forkedFrom, seq: thread.forkSeq, newPane: true },
+        detail: { host, thread: thread.forkedFrom, seq: thread.forkSeq ?? 0, newPane: true },
       }))}><GitFork size={14} /></button>}
     <span className="pane-status" data-icon={current.icon}>{current.text}</span>
     <div className="usage" title={label} aria-label={label}>
@@ -210,7 +210,10 @@ const RecordView = memo(function RecordView({ row, partial, ctx }: { row: Row, p
         </div>
       }
       const responders = row.prompt.responders?.map(id => index.threads.get(id)?.name || id).join('、')
-      return <RequestCard prompt={row.prompt} responders={responders} resolve={(answer, result) => ctx.resolve(id, answer, result)} />
+      const resolve = (answer: Resolution, result: string) => ctx.resolve(id, answer, result)
+      return row.prompt.truncated
+        ? <PendingRequest key={id} bridge={store.bridge} host={index.host} request={id} kind={row.prompt.kind} responders={responders} resolve={resolve} />
+        : <RequestCard prompt={row.prompt} responders={responders} resolve={resolve} />
     }
   }
 })
@@ -342,16 +345,18 @@ function Conversation({ history, data, ctx, remember, terms }: {
   // Recheck the bottom after measurements or a composer resize, even if
   // the user flung to the end and there is no further scroll event.
   useLayoutEffect(() => {
-    if (!follow && !historical) return
     const el = box.current!
     const observer = new ResizeObserver(() => {
       if (follow) stick()
-      else if (el.scrollHeight - el.clientHeight - el.scrollTop < 240) void history.newer()
+      // Seeking can cancel an earlier page load. Recheck the actual
+      // viewport after navigation even when there was no scroll event.
+      if (!historical && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight) void history.older()
+      if (historical && el.scrollHeight - el.clientHeight - el.scrollTop < 240) void history.newer()
     })
     observer.observe(el)
     observer.observe(el.firstElementChild!)
     return () => observer.disconnect()
-  }, [follow, historical, history])
+  }, [follow, historical, history, data.first, position])
 
   return <div className="conversation">
     <div className="transcript" ref={box} role="region" aria-label="对话" tabIndex={0}
@@ -420,13 +425,6 @@ export function Pane({ host, threadId, store, target, autoFocus, close, anchor, 
       } catch (e) { fail(e as Error) }
     },
   }), [index, thread, store, host, outcomes, history])
-  useEffect(() => {
-    // A fresh fork can be completely empty. Fill the first screen from the
-    // frozen prefix before the reader has any content they can scroll.
-    if (history.inherited && data.ready && !data.restoring && !data.historical && data.first > 1 && data.rows.length < 16) {
-      void history.older()
-    }
-  }, [history, data.ready, data.restoring, data.historical, data.first, data.rows.length])
   useEffect(() => {
     if (data.ready && !data.restoring && target) void history.navigate(target)
   }, [target, data.ready, data.restoring, history])

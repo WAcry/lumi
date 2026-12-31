@@ -15,7 +15,7 @@ async function snapshot(dir, topic, draft) {
     const socket = createConnection(address(dir))
     return { input: socket, output: socket, close: () => socket.destroy() }
   }, update => {
-    if (draft && update.state === 'online') resolve(client.command('draft.get', { thread: draft }))
+    if (draft && update.state === 'online') resolve(client.command('draft.get', { thread: draft }).then(value => value.parts))
     if (update.t === 'snapshot') resolve(update.data)
     if (update.t === 'connection' && update.error) reject(Error(update.error))
   })
@@ -177,6 +177,33 @@ test('composer menus, chips, atomic undo, image paste, draft reload and durable 
   assert.equal(await preview.innerText(), image.name)
   assert.equal(await preview.locator('img').count(), 0)
   assert.deepEqual(f.errors, [])
+})
+
+test('an upload follows its draft across unmount, edits and a second close', async t => {
+  const { page, id, other, open, text, press, dir, box, errors } = await setup(t)
+  await text('original')
+  await holdReply(page, 'upload')
+  await pasteImage(page, false)
+  await page.waitForFunction(() => !!window.release)
+  await open(other)
+  await open()
+  await page.getByText('正在上传…', { exact: true }).waitFor()
+  await box.focus()
+  await press('Control+a')
+  await text('最新草稿')
+  await open(other)
+  await page.evaluate(() => window.release())
+  const draft = await until(async () => {
+    const parts = await snapshot(dir, null, id)
+    return parts.some(part => part.kind === 'image') && parts
+  })
+  assert.equal(draft[0].text, '最新草稿')
+  assert.equal(draft.length, 2)
+  assert.deepEqual(await snapshot(dir, null, other), [])
+  await open()
+  await page.locator('.composer .chip[data-kind=image] img').waitFor()
+  assert.equal(await box.innerText(), '最新草稿')
+  assert.deepEqual(errors, [])
 })
 
 test('a late send receipt cannot clear the remounted editor draft or its preview', async t => {

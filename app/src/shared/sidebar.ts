@@ -146,7 +146,7 @@ export function mainThread(t: Summary) {
 
 export function visibleOwner(index: MachineIndex, id: string) {
   let current = index.threads.get(id)
-  while (current && !current.pinned && !mainThread(current)) {
+  while (current && (!current.pinned || current.archived) && !mainThread(current)) {
     current = index.threads.get(current.parent || current.sideOf || '')
   }
   return current?.id

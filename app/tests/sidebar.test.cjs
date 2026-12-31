@@ -64,6 +64,8 @@ test('children, native agents and side chats stay in the relationship panel unle
   assert.deepEqual(names(), ['置顶', 'side', '本机 · box', 'root', 'fork'])
   assert.equal(visibleOwner(local, 'native'), 'side')
   assert.equal(related(local, 'root')[1].pinned, true)
+  applyUpdate(local, { t: 'ev', topic: 'index', ev: { ...items[2], pinned: true, archived: true } })
+  assert.equal(visibleOwner(local, 'native'), 'root')
   applyUpdate(local, { t: 'ev', topic: 'index', ev: { ...items[2], sideOf: undefined } })
   assert.deepEqual(names(), ['本机 · box', 'root', 'fork', 'side'])
   assert.equal(related(local, 'root')[1].sideOf, undefined)

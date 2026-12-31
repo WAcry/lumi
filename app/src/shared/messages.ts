@@ -6,6 +6,7 @@ export interface Machine {
 }
 
 export interface Attention {
+  truncated?: boolean
   thread: string
   title: string
   request?: {

@@ -188,6 +188,12 @@ func TestArchiveTree(t *testing.T) {
 		if !r.state.Threads[root].Archived || !r.state.Threads[child].Archived {
 			r.Fatal("tree still visible", r.Index())
 		}
+		check(r.T, r.Pin(child, true, 9, ""))
+		if item := r.state.Threads[child]; !item.Pinned || item.Archived || !r.state.Threads[root].Archived {
+			r.Fatal("pin should reveal only the archived child", r.Index())
+		}
+		check(r.T, r.Pin(child, false, 0, ""))
+		check(r.T, r.Archive(child, true, ""))
 		session.Emit(core.Event{Kind: core.EvNotice, Text: "activity"})
 		synctest.Wait()
 		check(r.T, archive(7))

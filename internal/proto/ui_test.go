@@ -35,38 +35,97 @@ func TestStatusPublicInstances(t *testing.T) {
 	}
 }
 
+func deviceCommand(t *testing.T, s *Server, device, op, cmd string, args any) json.RawMessage {
+	t.Helper()
+	conn := pipe(t, s)
+	defer conn.Close()
+	must(t, WriteFrame(conn, control(map[string]any{"t": "hello", "protocol": [2]int{protocolVersion, protocolVersion}, "device": device})))
+	_, err := ReadFrame(conn)
+	must(t, err)
+	must(t, WriteFrame(conn, control(Packet{T: "cmd", Op: op, ID: cmd, Args: ledger.JSON(args)})))
+	f, err := ReadFrame(conn)
+	must(t, err)
+	var p Packet
+	must(t, json.Unmarshal(f.Data, &p))
+	if p.Error != nil {
+		t.Fatal(p.Error)
+	}
+	return p.Result
+}
+
+func TestConcurrentDraftDevices(t *testing.T) {
+	s := setup(t)
+	c := connect(t, s)
+	var thread core.ThreadID
+	var status Status
+	must(t, c.CallID("connection-status", "status", nil, &status))
+	if status.Threads != 0 {
+		t.Fatal(status)
+	}
+	must(t, c.Call("thread.create", bus.Spawn{Task: "shared"}, &thread))
+	must(t, c.CallID("connection-status", "status", nil, &status))
+	if status.Threads != 1 {
+		t.Fatal("stale connection status", status)
+	}
+	put := func(device, cmd, version, text string) string {
+		t.Helper()
+		parts := []core.Part{}
+		if text != "" {
+			parts = append(parts, core.Part{Kind: core.PartText, Text: text})
+		}
+		var saved string
+		result := deviceCommand(t, s, device, "draft.put", cmd, CommandArgs{Thread: thread, Version: version, Parts: ledger.JSON(parts)})
+		must(t, json.Unmarshal(result, &saved))
+		return saved
+	}
+	get := func(device string) string {
+		t.Helper()
+		var draft ledger.Draft
+		must(t, json.Unmarshal(deviceCommand(t, s, device, "draft.get", "read", CommandArgs{Thread: thread}), &draft))
+		return draft.Version
+	}
+	base := put("A", "start", "", "one")
+	if base == "" || get("B") != base {
+		t.Fatal("draft not shared with B")
+	}
+	b := put("B", "save-on-B", base, "B's edit")
+	put("A", "clear-on-A", base, "")
+	if get("B") != b || get("A") != b {
+		t.Fatal("stale send erased another device's draft")
+	}
+	a := put("A", "save-on-A", base, "A's edit")
+	if put("B", "save-on-B", base, "B's edit") != b || get("A") != a || get("B") != b || get("C") != a || a == b {
+		t.Fatal("concurrent drafts did not survive reconnect and replay")
+	}
+	put("B", "clear-on-B", b, "")
+	if get("A") != a || get("B") != a {
+		t.Fatal("wrong version cleared")
+	}
+}
+
 func TestDraftAndDevicePreferences(t *testing.T) {
 	s := setup(t)
 	c := connect(t, s)
 	var id core.ThreadID
 	must(t, c.Call("thread.create", bus.Spawn{Task: "draft"}, &id))
-	var got []core.Part
+	var got struct {
+		Version string
+		Parts   []core.Part
+	}
 	must(t, c.CallID("get", "draft.get", CommandArgs{Thread: id}, &got))
-	if got == nil || len(got) != 0 {
+	if got.Parts == nil || len(got.Parts) != 0 || got.Version != "" {
 		t.Fatal("missing draft", got)
 	}
 	want := []core.Part{{Kind: core.PartText, Text: "unfinished"}, {Kind: core.PartThread, ID: "not-yet-valid"}}
-	must(t, c.Call("draft.put", map[string]any{"thread": id, "parts": want}, nil))
+	var version string
+	must(t, c.Call("draft.put", map[string]any{"thread": id, "parts": want}, &version))
 	must(t, connect(t, s).CallID("get", "draft.get", CommandArgs{Thread: id}, &got))
-	if !slices.Equal(got, want) {
+	if version == "" || got.Version != version || !slices.Equal(got.Parts, want) {
 		t.Fatal(got)
 	}
 	device := func(device, op, value string) string {
 		t.Helper()
-		conn := pipe(t, s)
-		defer conn.Close()
-		must(t, WriteFrame(conn, control(map[string]any{"t": "hello", "protocol": [2]int{1, 1}, "device": device})))
-		_, err := ReadFrame(conn)
-		must(t, err)
-		must(t, WriteFrame(conn, control(Packet{T: "cmd", Op: "prefs." + op, ID: op, Args: ledger.JSON(map[string]any{"key": "layout", "value": []string{value}})})))
-		f, err := ReadFrame(conn)
-		must(t, err)
-		var p Packet
-		must(t, json.Unmarshal(f.Data, &p))
-		if p.Error != nil {
-			t.Fatal(p.Error)
-		}
-		return string(p.Result)
+		return string(deviceCommand(t, s, device, "prefs."+op, op, map[string]any{"key": "layout", "value": []string{value}}))
 	}
 	if device("a", "get", "") != "null" || device("a", "put", "one") != "true" || device("b", "put", "two") != "true" || device("a", "get", "") != `["one"]` || device("b", "get", "") != `["two"]` {
 		t.Fatal("preferences crossed devices")

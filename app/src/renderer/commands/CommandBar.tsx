@@ -4,7 +4,7 @@ import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, GitFork, MessageSquareP
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, harnessName, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
-import type { Destination } from '../composer/Composer'
+import type { Destination } from '../composer/drafts'
 import { close, focus, open, type Layout } from '../strip/layout'
 import { fuzzy } from '../fuzzy'
 import { useRecent } from './recent'

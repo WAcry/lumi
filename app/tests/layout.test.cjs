@@ -22,7 +22,7 @@ test('sidebar opens, duplicate focus, singleton new pane and creation in place',
 })
 
 test('gaps move existing panes, centre replaces at the target width without duplicates', () => {
-  const layout = resize(three(), 0, 501)
+  const layout = resize(three(), 0, { left: 500, right: 500, viewport: 1512 }, 1)
   const moved = insert(layout, 3, a)
   check(moved, [b, c, a], 2)
   assert.equal(moved.panes[2].width, 501)
@@ -57,11 +57,16 @@ test('dragging an open title swaps centres, sides reorder and new centres replac
   check(layout, [a, b, c], 2)
 })
 
-test('resize clamps the left width, reset restores both adjacent auto widths', () => {
-  const layout = resize(resize(three(), 0, 240), 1, 481)
-  assert.deepEqual(layout.panes.map(p => p.width), [360, 481, null])
-  assert.deepEqual(resetWidths(layout, 0).panes.map(p => p.width), [null, null, null])
-  assert.deepEqual(resetWidths(layout, 1).panes.map(p => p.width), [360, null, null])
+test('resize trades width only between neighbours, with minimums on both sides', () => {
+  const pair = { left: 460, right: 460, viewport: 1392 }
+  const layout = resize(three(), 1, pair, 60)
+  assert.deepEqual(layout.panes.map(p => p.width), [null, 520, 400])
+  assert.deepEqual(resize(three(), 1, pair, 300).panes.map(p => p.width), [null, 560, 360])
+  assert.deepEqual(resize(three(), 1, pair, -300).panes.map(p => p.width), [null, 360, 560])
+  assert.deepEqual(resetWidths(layout, 0).panes.map(p => p.width), [null, null, 400])
+  assert.deepEqual(resetWidths(layout, 1).panes.map(p => p.width), [null, null, null])
+  const narrow = three()
+  assert.equal(resize(narrow, 0, { left: 320, right: 320, viewport: 320 }, 100), narrow)
 })
 
 test('restore keeps configured offline hosts, tracks focus and discards removed hosts', () => {

@@ -59,14 +59,22 @@ function harness(t) {
   }, m => updates.push(m))
   t.after(() => client.close())
   const receive = packet => input.write(control(packet))
-  const welcome = (id = 'm1') => receive({ t: 'welcome', machine: { id }, protocol: 1 })
+  const welcome = (id = 'm1') => receive({ t: 'welcome', machine: { id }, protocol: 2 })
   const drop = () => input.emit('error', new Error('test disconnect'))
   client.subscribe('index')
   client.start()
-  assert.deepEqual(sent[0].protocol, [1, 1])
+  assert.deepEqual(sent[0].protocol, [2, 2])
   assert.equal(sent[0].t, 'hello')
   return { client, sent, updates, receive, welcome, drop, attempts: () => attempts }
 }
+
+test('an incompatible daemon cannot receive commands using the new draft format', t => {
+  const { sent, receive, updates } = harness(t)
+  receive({ t: 'error', error: { code: 'protocol', message: 'no common protocol' } })
+  assert.equal(updates.at(-1).state, 'reconnecting')
+  assert.match(updates.at(-1).error, /协议版本不匹配/)
+  assert.equal(sent.length, 1)
+})
 
 test('welcome, heartbeat, 30s frame deadline and exponential reconnect', t => {
   const { updates, sent, receive, welcome, attempts } = harness(t)

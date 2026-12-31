@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"time"
@@ -114,10 +115,23 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	// Only an empty database can be initialized. Check the layout before
+	// switching journal modes or allowing any writes to an existing ledger.
+	var version int
+	var initialized bool
+	err = db.QueryRow(`SELECT user_version, EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table') FROM pragma_user_version`).Scan(&version, &initialized)
+	if err == nil && version != 1 && (initialized || version != 0) {
+		err = fmt.Errorf("unsupported Lumi database format %d at %s, use a fresh LUMI_HOME", version, path)
+	}
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	_, err = db.Exec(`
  PRAGMA journal_mode=WAL;
  PRAGMA synchronous=FULL;
  PRAGMA busy_timeout=5000;
+ BEGIN;
  CREATE TABLE IF NOT EXISTS machine(id TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS threads(
   id TEXT PRIMARY KEY, data TEXT NOT NULL,
@@ -140,10 +154,13 @@ func Open(path string) (*DB, error) {
   tokenize='unicode61 remove_diacritics 2');
  CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,result BLOB,expires INTEGER);
  CREATE INDEX IF NOT EXISTS expiry ON commands(expires);
- CREATE TABLE IF NOT EXISTS drafts(thread TEXT PRIMARY KEY,parts TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS drafts(thread TEXT NOT NULL,version TEXT NOT NULL,device TEXT NOT NULL,
+    parts TEXT NOT NULL,PRIMARY KEY(thread,version));
  CREATE TABLE IF NOT EXISTS prefs(device TEXT,key TEXT,value TEXT NOT NULL,PRIMARY KEY(device,key));
  CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,expires INTEGER);
  INSERT INTO machine SELECT ? WHERE NOT EXISTS (SELECT 1 FROM machine);
+ PRAGMA user_version=1;
+ COMMIT;
  `, core.NewMachineID())
 	d := &DB{DB: db, BlobDir: filepath.Join(filepath.Dir(path), "blobs")}
 	if err == nil {
@@ -234,9 +251,9 @@ func (d *DB) Commit(old, next State, changed []Thread, events []Record, cmd stri
 	// draft here, before a renderer or a retry can observe an empty editor.
 	for _, t := range changed {
 		if t.Fork != nil && t.Fork.Edit > 0 && old.Threads[t.ID].ID == "" {
-			if _, err = tx.Exec(`INSERT INTO drafts(thread,parts)
-				SELECT ?, coalesce(data->'parts',json_array(json_object('kind','text','text',data->>'text')))
-				FROM events WHERE topic=? AND seq=?`, t.ID, "thread/"+string(t.Fork.Source), t.Fork.Edit); err != nil {
+			if _, err = tx.Exec(`INSERT INTO drafts(thread,version,device,parts)
+                SELECT ?, ?, '', coalesce(data->'parts',json_array(json_object('kind','text','text',data->>'text')))
+				FROM events WHERE topic=? AND seq=?`, t.ID, t.ID, "thread/"+string(t.Fork.Source), t.Fork.Edit); err != nil {
 				return err
 			}
 		}

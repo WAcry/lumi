@@ -99,7 +99,11 @@ func TestThreadCommands(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	run("send", id, "script:ask-same")
-	run("answer", get(3, "running").Inbox[0].Request.ID, "Yes", "No")
+	request := get(3, "running").Inbox[0].Request.ID
+	if inbox := run("inbox"); !strings.Contains(inbox, request) || !strings.Contains(inbox, "继续吗？") {
+		t.Fatal(inbox)
+	}
+	run("answer", request, "Yes", "No")
 	get(3, "idle")
 	if log := run("log", id); !strings.Contains(log, "map[a:Yes b:No]") {
 		t.Fatal(log)

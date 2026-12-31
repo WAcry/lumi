@@ -98,14 +98,14 @@ func next(t *testing.T, c *Client) Packet {
 	return m
 }
 func hello(t *testing.T, c net.Conn) {
-	must(t, WriteFrame(c, control(map[string]any{"t": "hello", "protocol": [2]int{1, 1}})))
+	must(t, WriteFrame(c, control(map[string]any{"t": "hello", "protocol": [2]int{protocolVersion, protocolVersion}})))
 	_, err := ReadFrame(c)
 	must(t, err)
 }
 func TestHandshakeAndHeartbeat(t *testing.T) {
 	s := setup(t)
 	conn := pipe(t, s)
-	must(t, WriteFrame(conn, control(map[string]any{"t": "hello", "protocol": [2]int{2, 3}})))
+	must(t, WriteFrame(conn, control(map[string]any{"t": "hello", "protocol": [2]int{1, 1}})))
 	f, err := ReadFrame(conn)
 	must(t, err)
 	if !bytes.Contains(f.Data, []byte("no common protocol")) {
@@ -250,7 +250,7 @@ func TestClientHeartbeatTimeout(t *testing.T) {
 		defer server.Close()
 		go func() {
 			ReadFrame(server)
-			WriteFrame(server, control(Welcome{T: "welcome", Protocol: 1}))
+			WriteFrame(server, control(Welcome{T: "welcome", Protocol: protocolVersion}))
 		}()
 		c, err := Connect(client)
 		must(t, err)

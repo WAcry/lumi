@@ -1,4 +1,4 @@
-// Package proto implements Lumi protocol 1 over any full-duplex byte stream.
+// Package proto implements Lumi protocol over any full-duplex byte stream.
 package proto
 
 import (
@@ -15,6 +15,7 @@ import (
 )
 
 const Version = "0.1.0"
+const protocolVersion = 2
 const MaxFrame = 1 << 20
 const timeout = 30 * time.Second
 

@@ -299,7 +299,8 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		steered, err := r.db.ContextSeq(id, steer)
 		check(r.T, err)
 		done(s, "discarded answer")
-		check(r.T, r.db.PutDraft("old-draft", id, ledger.JSON([]core.Part{{Kind: core.PartText, Text: "kept draft"}})))
+		_, err = r.db.PutDraft("old-draft", id, "here", ledger.Draft{Parts: ledger.JSON([]core.Part{{Kind: core.PartText, Text: "kept draft"}})})
+		check(r.T, err)
 		if _, err = r.Fork(id, steered, "edit", ""); err == nil {
 			r.Fatal("steer treated as turn start")
 		}
@@ -328,15 +329,15 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		if got := r.page(Read{Thread: edit}); !strings.Contains(got, "first answer") || strings.Contains(got, "revision") || strings.Contains(got, "later steering") {
 			r.Fatal(got)
 		}
-		draft, err := r.db.Draft(edit)
+		draft, err := r.db.Draft(edit, "here")
 		check(r.T, err)
-		if string(draft) != string(ledger.JSON(parts)) {
-			r.Fatal(string(draft))
+		if string(draft.Parts) != string(ledger.JSON(parts)) {
+			r.Fatal(string(draft.Parts))
 		}
-		old, err := r.db.Draft(id)
+		old, err := r.db.Draft(id, "here")
 		check(r.T, err)
-		if !strings.Contains(string(old), "kept draft") {
-			r.Fatal(string(old))
+		if !strings.Contains(string(old.Parts), "kept draft") {
+			r.Fatal(string(old.Parts))
 		}
 		if !strings.Contains(r.page(Read{Thread: id}), "discarded answer") {
 			r.Fatal("old history lost")
@@ -351,10 +352,10 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		if got := r.page(Read{Thread: fresh}); strings.Contains(got, "hello") || strings.Contains(got, "first answer") {
 			r.Fatal(got)
 		}
-		plain, err := r.db.Draft(fresh)
+		plain, err := r.db.Draft(fresh, "here")
 		check(r.T, err)
-		if string(plain) != `[{"kind":"text","text":"hello"}]` {
-			r.Fatal(string(plain))
+		if string(plain.Parts) != `[{"kind":"text","text":"hello"}]` {
+			r.Fatal(string(plain.Parts))
 		}
 		r.send(User, rolled, "first local")
 		next := r.ready(rolled)

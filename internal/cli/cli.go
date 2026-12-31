@@ -1,4 +1,4 @@
-// Package cli is the phase 0 client. All views and commands use protocol 1.
+// Package cli runs the command-line client over the Lumi protocol.
 package cli
 
 import (
@@ -283,7 +283,7 @@ func execute(c *proto.Client, op string, args []string, isRemote bool, out io.Wr
 		if op == "ls" {
 			tree(out, x.Threads, "", "")
 		} else {
-			inbox(out, x.Inbox)
+			return inbox(out, c, x.Inbox)
 		}
 		return nil
 	case "log":
@@ -316,10 +316,19 @@ func tree(out io.Writer, threads []bus.Summary, parent core.ThreadID, indent str
 		tree(out, threads, t.ID, indent+"  ")
 	}
 }
-func inbox(out io.Writer, items []bus.Attention) {
+func inbox(out io.Writer, c *proto.Client, items []bus.Attention) error {
 	for _, a := range items {
+		r := a.Request
+		if r != nil && a.Truncated {
+			full, err := c.Request(r.ID)
+			if err != nil {
+				return fmt.Errorf("read pending request %s: %w", r.ID, err)
+			}
+			a.Title = strings.TrimSuffix(a.Title, r.Title) + full.Title
+			r = &full
+		}
 		fmt.Fprintln(out, a.Thread, a.Title)
-		if r := a.Request; r != nil {
+		if r != nil {
 			fmt.Fprintln(out, " ", r.ID, r.Detail)
 			for _, q := range r.Questions {
 				fmt.Fprintln(out, " ", q.Text)
@@ -329,4 +338,5 @@ func inbox(out io.Writer, items []bus.Attention) {
 			}
 		}
 	}
+	return nil
 }

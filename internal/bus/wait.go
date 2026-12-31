@@ -38,9 +38,10 @@ type Summary struct {
 	Inbox       []Attention   `json:"inbox,omitempty"`
 }
 type Attention struct {
-	Thread  ID            `json:"thread"`
-	Title   string        `json:"title"`
-	Request *core.Request `json:"request,omitempty"`
+	Truncated bool          `json:"truncated,omitempty"`
+	Thread    ID            `json:"thread"`
+	Title     string        `json:"title"`
+	Request   *core.Request `json:"request,omitempty"`
 }
 type Index struct {
 	Threads []Summary   `json:"threads"`
@@ -161,6 +162,7 @@ func summary(t Thread, work threadWork, get func(ID) Thread) Summary {
 	}
 	for _, q := range t.Requests {
 		q.ID = string(t.ID) + "/" + q.ID
+		titleLen, detailLen := len(q.Title), len(q.Detail)
 		q.Title = shorten(q.Title, 160)
 		q.Detail = shorten(q.Detail, 1024)
 		title := "waiting for user approval: " + q.Title
@@ -171,10 +173,19 @@ func summary(t Thread, work threadWork, get func(ID) Thread) Summary {
 			}
 		}
 		a.Status = title
-		a.Inbox = append(a.Inbox, Attention{t.ID, title, &q})
+		a.Inbox = append(a.Inbox, Attention{Thread: t.ID, Title: title, Request: &q, Truncated: len(q.Title) != titleLen || len(q.Detail) != detailLen})
 	}
 	return a
 }
+
+// ThreadCount lets the connection status query skip sorting and describing
+// every session a second time during initial subscription.
+func (b *Bus) ThreadCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.state.Threads)
+}
+
 func (b *Bus) Index() Index {
 	b.mu.Lock()
 	defer b.mu.Unlock()
