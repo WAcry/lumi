@@ -33,6 +33,7 @@ func TestClaudeCompactionAndRawSlashText(t *testing.T) {
 		if err := h.Submit(t.Context(), in); err != nil {
 			t.Fatal(err)
 		}
+		h.wait(core.EvTurnStarted)
 		if name == "compact" {
 			h.wait(core.EvCompacted)
 		} else {
@@ -45,7 +46,6 @@ func TestClaudeCompactionAndRawSlashText(t *testing.T) {
 		if e := h.wait(core.EvInput); !slices.Equal(e.Markers, in.Markers) {
 			t.Fatal(e)
 		}
-		h.wait(core.EvTurnStarted)
 		h.finish()
 		h.close()
 		h.open()
@@ -178,6 +178,63 @@ func TestClaudeFullAndReset(t *testing.T) {
 	if b, err := os.ReadFile(path); err != nil || string(b) != settings {
 		t.Fatal("persisted settings", string(b), err)
 	}
+}
+
+func TestClaudeInterruptBeforeFirstResponse(t *testing.T) {
+	h := setup(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	defer close(release)
+	h.observe = func(body string) {
+		if strings.Contains(body, "WAIT_FOR_INTERRUPT") {
+			select {
+			case started <- struct{}{}:
+			case <-ctx.Done():
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+	}
+	h.open()
+	id := core.NewMessageID()
+	done := make(chan error, 1)
+	go func() {
+		done <- h.Submit(ctx, core.Input{Origin: core.OriginUser, Text: "WAIT_FOR_INTERRUPT",
+			Markers: []core.MessageID{id}, Settings: h.spec.Settings})
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	start := h.wait(core.EvTurnStarted, core.EvInput)
+	if start.Kind != core.EvTurnStarted || start.Origin != core.OriginUser || start.TurnID == "" {
+		t.Fatal(start)
+	}
+	select {
+	case err := <-done:
+		t.Fatal("command start acknowledged delivery before replay", err)
+	default:
+	}
+	if err := h.Interrupt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	in := h.wait(core.EvInput, core.EvTurnStarted)
+	if in.Kind != core.EvInput || in.TurnID != start.TurnID || !slices.Equal(in.Markers, []core.MessageID{id}) {
+		t.Fatal(in)
+	}
+	end := h.wait(core.EvTurnCompleted, core.EvTurnStarted)
+	if end.Outcome != core.OutcomeInterrupted || end.TurnID != start.TurnID {
+		t.Fatal(end)
+	}
+	h.close()
 }
 
 func TestUnreadSteer(t *testing.T) {

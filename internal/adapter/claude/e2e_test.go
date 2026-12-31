@@ -94,14 +94,14 @@ func (h *harness) submit(in core.Input) {
 	if err := h.Submit(ctx, in); err != nil {
 		h.Fatalf("submit: %v", err)
 	}
-	e := h.wait(core.EvInput)
-	if e.Origin != in.Origin || !slices.Equal(e.Markers, in.Markers) || e.Text != in.Text {
-		h.Fatalf("input %+v", e)
-	}
 	if !in.Steer {
 		if start := h.wait(core.EvTurnStarted); start.Origin != in.Origin {
 			h.Fatalf("start %+v", start)
 		}
+	}
+	e := h.wait(core.EvInput)
+	if e.Origin != in.Origin || !slices.Equal(e.Markers, in.Markers) || e.Text != in.Text {
+		h.Fatalf("input %+v", e)
 	}
 }
 
@@ -289,8 +289,8 @@ func testSteer(t *testing.T, in core.Input) {
 	if err := h.Submit(t.Context(), core.Input{Origin: core.OriginUser, Text: "Run Bash sleep 4", Settings: h.spec.Settings}); err != nil {
 		t.Fatal(err)
 	}
-	h.wait(core.EvInput)
 	id := h.wait(core.EvTurnStarted).TurnID
+	h.wait(core.EvInput)
 	if e := h.wait(core.EvToolStarted); e.Tool.Name != "Bash" {
 		t.Fatalf("unexpected tool %+v", e)
 	}

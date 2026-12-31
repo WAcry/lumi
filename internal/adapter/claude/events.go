@@ -107,8 +107,8 @@ func (s *session) confirm(id string) {
 		return
 	}
 	delete(s.pending, id)
-	s.emit(core.Event{Kind: core.EvInput, TurnID: cmp.Or(s.turn, id), Origin: sub.Origin, Text: sub.Text, Markers: sub.Markers})
 	s.begin(id, sub.Origin)
+	s.emit(core.Event{Kind: core.EvInput, TurnID: s.turn, Origin: sub.Origin, Text: sub.Text, Markers: sub.Markers})
 	sub.ack <- nil
 }
 
@@ -148,10 +148,17 @@ func (s *session) handle(m packet) {
 	case "control_cancel_request":
 		s.resolved(m.RequestID, nil)
 	case "command_lifecycle":
-		if m.State == "cancelled" {
+		switch m.State {
+		case "started":
+			// The replay can arrive with the first output token. Expose the
+			// running turn now so it can be interrupted, but only the replay
+			// or a result naming this input can acknowledge delivery.
+			if sub := s.pending[m.CommandID]; sub != nil && !sub.Steer {
+				s.begin(m.CommandID, sub.Origin)
+			}
+		case "cancelled":
 			s.unread(m.CommandID)
-		}
-		if m.State == "completed" {
+		case "completed":
 			if sub := s.pending[m.CommandID]; sub != nil {
 				delete(s.pending, m.CommandID)
 				sub.ack <- fmt.Errorf("claude completed input %s without acknowledging it", m.CommandID)
@@ -255,7 +262,7 @@ func (s *session) handle(m packet) {
 				s.unread(id)
 			}
 		}
-		if s.turn == "" && len(s.pending) > 0 {
+		if len(s.pending) > 0 && (s.turn == "" || s.pending[s.turn] != nil) {
 			// A startup failure may arrive before any echo.
 			for id, sub := range s.pending {
 				delete(s.pending, id)

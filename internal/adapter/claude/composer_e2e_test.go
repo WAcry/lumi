@@ -95,13 +95,13 @@ func TestClaudeComposer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("case %d submit: %v", i, err)
 		}
-		e := h.wait(core.EvInput)
-		if e.Text != in.Text || !slices.Equal(e.Markers, in.Markers) {
-			t.Fatalf("input %+v", e)
-		}
 		start := h.wait(core.EvTurnStarted, core.EvInput)
 		if start.Kind != core.EvTurnStarted || start.Origin != core.OriginUser || start.Settings == nil || start.Settings.Permission != test.settings.Permission || start.Settings.Effort != test.settings.Effort {
 			t.Fatalf("unexpected %+v settings %+v", start, start.Settings)
+		}
+		e := h.wait(core.EvInput)
+		if e.Text != in.Text || !slices.Equal(e.Markers, in.Markers) {
+			t.Fatalf("input %+v", e)
 		}
 		if end := h.wait(core.EvTurnCompleted, core.EvInput); end.Kind != core.EvTurnCompleted || end.Outcome != core.OutcomeDone {
 			t.Fatal(end)
