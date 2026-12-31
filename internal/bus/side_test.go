@@ -57,6 +57,41 @@ func TestLiveSideStartsAtFirstQuestion(t *testing.T) {
 	})
 }
 
+func TestSideSlashLineLeavesIntroForFirstQuestion(t *testing.T) {
+	run(t, func(r *rig) {
+		r.cfg.Instances["claude"] = core.Instance{ID: "claude", Harness: core.HarnessClaude}
+		source, err := r.Create(User, Spawn{Task: "work", Harness: "claude"}, "")
+		check(t, err)
+		main := r.ready(source)
+		ack(main, r.input(main))
+		side, err := r.Fork(source, 0, "side", "")
+		check(t, err)
+		const line = "/native-action keep these arguments"
+		_, err = r.SendUser(UserSend{Send: Send{To: side}, Parts: []core.Part{{Kind: core.PartText, Text: line}}}, "")
+		check(t, err)
+		s := r.ready(side)
+		raw := r.input(s)
+		if raw.Text != line || len(raw.Parts) != 1 || raw.Parts[0].Text != line || raw.Compact {
+			t.Fatalf("altered plain slash line: %+v", raw)
+		}
+		main.Emit(core.Event{Kind: core.EvMessage, Text: "arrived before question"})
+		synctest.Wait()
+		r.send(User, side, "/tmp/src/file.go needs attention")
+		ack(s, raw)
+		done(s, "handled")
+		next := r.input(s)
+		if !strings.Contains(next.Text, "arrived before question") || !strings.HasSuffix(next.Text, "/tmp/src/file.go needs attention") {
+			t.Fatalf("lost side context: %q", next.Text)
+		}
+		ack(s, next)
+		done(s, "answer")
+		r.send(User, side, "continue")
+		if got := r.input(s).Text; got != "continue" {
+			t.Fatal(got)
+		}
+	})
+}
+
 func TestSideChatHonorsBoundaryAndReplaysFrozenIntro(t *testing.T) {
 	run(t, func(r *rig) {
 		id, main, _ := r.begin(User)

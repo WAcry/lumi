@@ -298,7 +298,7 @@ func (c *change) input(t Thread, batch []int) core.Input {
 			in.Text = m.Text
 			in.Parts = slices.Clone(m.Parts)
 			in.Answers = slices.Clone(m.Answers)
-			if t.PendingIntro != nil && m.Kind == "message" {
+			if sideQuestion(&t, m) {
 				attachSideContext(&in, *t.PendingIntro)
 			}
 			return in

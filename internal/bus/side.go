@@ -32,6 +32,23 @@ func (p *partialAnswer) append(e core.Event) {
 	}
 }
 
+// Preserve Claude's handling of a typed slash line, including its
+// arguments. Save the intro for the next question. A path or a structured
+// skill can still carry context.
+func sideQuestion(t *Thread, m *Message) bool {
+	if t.PendingIntro == nil || m.Kind != "message" {
+		return false
+	}
+	if t.Harness != core.HarnessClaude || len(m.Parts) > 0 && m.Parts[0].Kind != core.PartText {
+		return true
+	}
+	word, slash := strings.CutPrefix(m.Text, "/")
+	if i := strings.IndexAny(word, " \t\r\n"); i >= 0 {
+		word = word[:i]
+	}
+	return !slash || strings.ContainsAny(word, `/\`)
+}
+
 const sideBudget = 8000
 
 // Freeze the latest visible activity in the same transaction that queues
