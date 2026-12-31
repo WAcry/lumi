@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { Check, CheckSquare, ChevronDown, ChevronRight, Clock3, Columns2, Ellipsis, Folder, FolderOpen,
-  GitFork, History, Inbox, Layers2, Pin, Square } from 'lucide-react'
+  GitFork, History, Inbox, Layers2, Pin, Plus, Square } from 'lucide-react'
 import { useReadingAnchor, useSizes } from '../density'
 import { canSnooze, reminderLabel } from '../../shared/reminders'
 import { threadRef } from '../../shared/sidebar'
-import type { Row, Entry, Catalog, Filter } from '../../shared/catalog'
+import { filters, type Row, type Entry, type Catalog, type Filter } from '../../shared/catalog'
 import type { IndexStore } from '../indexStore'
 import { ThreadRow } from './ThreadRow'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
@@ -37,7 +37,8 @@ const icons = { pinned: Pin, snoozed: Clock3, attention: Inbox, recent: History,
 function Heading({ row, menu }: { row: Row, menu(point: Point): void }) {
   const Icon = row.kind === 'project' ? row.expanded ? FolderOpen : Folder : icons[row.kind as keyof typeof icons]
   const project = row.project
-  const title = [project?.cwd || row.label, row.latest && '最新 · ' + row.latest.label,
+  const shortcut = project && !row.count
+  const title = [project?.cwd || row.label, shortcut && '在此项目新建', row.latest && '最新 · ' + row.latest.label,
     row.working && row.working + ' 个进行中', row.unread && '有未读消息'].filter(Boolean).join('\n')
   const tone = project && [...project.cwd].reduce((h, char) => (31 * h + char.charCodeAt(0)) | 0, 0)
   return <>
@@ -48,7 +49,7 @@ function Heading({ row, menu }: { row: Row, menu(point: Point): void }) {
     {project?.detail && <small className="remote-label" title={project.cwd}>{project.detail}</small>}
     {project?.index.host && <small className="remote-label">{project.index.host}</small>}
     {project?.pinned && <Pin size={11} className="project-pin" aria-label="已固定" />}
-    <span className={row.kind === 'attention' ? 'badge' : 'section-count'}>{row.count ?? ''}</span>
+    {!shortcut && <span className={row.kind === 'attention' ? 'badge' : 'section-count'}>{row.count ?? ''}</span>}
     {row.latest && <span className="folded-detail" data-unread={row.unread || undefined}
       title={title}>{row.working ? row.working + ' 进行中' : row.latest.label}</span>}
     {(project || row.group) && <button className="section-menu" tabIndex={-1}
@@ -56,7 +57,8 @@ function Heading({ row, menu }: { row: Row, menu(point: Point): void }) {
       onClick={e => { e.stopPropagation(); menu(at(e.currentTarget)) }}>
       <Ellipsis size={15} />
     </button>}
-    <ChevronRight size={12} className="disclosure" />
+    {shortcut ? <Plus size={14} className="disclosure" aria-label="在此项目新建" /> :
+      <ChevronRight size={12} className="disclosure" />}
   </>
 }
 
@@ -261,8 +263,11 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
           </div>
         })}
       </div>
-      {!rows.length && <div className="library-empty">
-        {filter === 'unread' ? '已全部读完' : filter === 'working' ? '暂无进行中的会话' : '这里还没有会话'}
+      {(!rows.length || filter !== 'all' && !rows.some(r =>
+        r.kind === 'recent' || r.kind === 'project' || r.kind === 'group' || r.kind === 'pinned' ||
+        r.kind === 'thread' && r.parent !== 'snoozed'
+      )) && <div className="library-empty">
+        {filters[filter].empty}
         {filter !== 'all' && <button onClick={clearFilter}>查看全部</button>}
       </div>}
     </div>

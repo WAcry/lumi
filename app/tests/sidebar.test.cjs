@@ -302,3 +302,27 @@ test('a renamed or edited pin keeps its manual rank through several revisions', 
   const l = { ...emptyLibrary(), pins: ['c', 'a', 'b'].map(id => identity(m, id)) }
   assert.deepEqual(catalog([m], l, 0).pinned.map(t => t.thread.id), ['now', 'a', 'b', 'fork'])
 })
+
+test('a project pin survives the last archive, snooze and task group move on its original machine only', () => {
+  const l = emptyLibrary()
+  const m = items => machine('one', '', items)
+  const cwd = '/workspace/ui'
+  const key = projectKey(m([]), cwd)
+  l.projectPins = [key]
+  l.projectNames.set(key, '界面')
+  const now = Date.now()
+  for (const flags of [{ archived: true }, { snoozedUntil: 'forever' }, { pinned: true }, {}]) {
+    const local = m([summary('a', { cwd, ...flags })])
+    const grouped = arrange(l, [local], new Set([identity(local, 'a')]), { id: 'g', name: '发布' })
+    const data = catalog([local], grouped, now)
+    const rows = sidebarRows(data, grouped)
+    const shortcut = rows.find(row => row.key === key)
+    assert.equal(shortcut.label, '界面')
+    assert.equal(shortcut.count, 0)
+    assert.equal(shortcut.expanded, undefined)
+    assert.equal(rows.filter(r => r.item?.thread.id === 'a').length, flags.archived || flags.snoozedUntil ? 0 : 1)
+    assert.ok(!sidebarRows(data, grouped, 'unread').some(r => r.key === key))
+  }
+  const moved = machine('two', '', [summary('a', { cwd, archived: true })])
+  assert.equal(catalog([moved], l, now).projects.size, 0)
+})

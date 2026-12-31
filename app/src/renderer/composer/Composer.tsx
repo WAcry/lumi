@@ -246,7 +246,11 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     prefill.done()
   }, [prefill])
 
-  return <div className="composer" data-thread={thread?.id}>
+  return <div className="composer" data-thread={thread?.id} onBlur={e => {
+    // A project picker or draft filter opened right after typing should
+    // already see this draft. Keep normal typing and IME edits debounced.
+    if (e.relatedTarget instanceof HTMLElement && !e.currentTarget.contains(e.relatedTarget) && !editor.current?.blocked()) flush()
+  }}>
     {wrongMachine ? <div role="alert">{images.length || info?.reference
       ? '请连接原机器，或移除图片和引用后重新选择机器' : '机器已更换，请重新选择目标机器'}</div>
       : (info?.invalid || error) && <div role="alert">{info?.invalid ? '请把一个技能放在消息开头' : error}</div>}

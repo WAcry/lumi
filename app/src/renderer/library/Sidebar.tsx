@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
-  Archive, Check, ChevronDown, ChevronRight, Folder, FolderInput, FolderPlus, Layers3, ListChecks, ListFilter,
+  Archive, Check, ChevronDown, ChevronRight, Ellipsis, Folder, FolderInput, FolderPlus, Layers3, ListChecks, ListFilter,
   PanelLeftClose, PanelLeftOpen, Pin, Search, Settings, SquarePen, Undo2, Workflow, X,
 } from 'lucide-react'
-import { catalog, sidebarRows, type Entry, type Filter, type Row } from '../../shared/catalog'
-import { identity } from '../../shared/library'
+import { catalog, filters, sidebarRows, type Entry, type Filter, type Row } from '../../shared/catalog'
+import { identity, projectRef } from '../../shared/library'
 import { visibleOwner, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import type { Layout } from '../strip/layout'
@@ -68,7 +68,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
   })
   const drag = useOrganizeDrag(store, library, machines, data, show)
   const project = library.project ? data.projects.get(library.project.id) : undefined
-  const projectName = project?.name ?? library.project?.name ?? '全部项目'
+  const projectName = library.project ? project?.name ?? library.projectNames.get(library.project.id) ?? library.project.name : '全部项目'
   const local = machines[0].connection
   const online = data.origins.filter(m => m.connection.state === 'online')
   const single = data.origins.length === 1
@@ -85,7 +85,15 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
     return () => window.removeEventListener('keydown', cancel)
   }, [selected])
 
-  function fold(row: Row) {
+  function toggleSection(row: Row) {
+    if (row.project && !row.count) {
+      const project = projectRef(row.project)
+      setFilter('all')
+      setReview(false)
+      store.library.update(prev => ({ ...prev, project }))
+      compose()
+      return
+    }
     const key = row.kind === 'thread' ? 'family:' + row.item!.family : row.kind === 'more' ? row.parent! : row.key
     store.library.update(prev => ({ ...prev, fold: new Map(prev.fold).set(key, row.expanded ?? false) }))
   }
@@ -94,8 +102,8 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
   }
   function clearScope() {
     setReview(false)
-    setFilter('all')
-    store.library.update(prev => ({ ...prev, project: undefined }))
+    if (filter !== 'all') setFilter('all')
+    else store.library.update(prev => ({ ...prev, project: undefined }))
   }
 
   return <>
@@ -121,11 +129,15 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
       </button>
       <div className="pin-target" {...drag.pin}><Pin size={14} />拖到这里置顶</div>
     </div>
-    {(library.project || filter !== 'all') && <button className="scope-clear" title="显示全部项目和会话" onClick={clearScope}>
-      <span>{filter === 'working' ? '只看进行中' : filter === 'unread' ? '只看未读' :
-        [project?.index.host ?? library.project?.host, library.project?.cwd || library.project?.name].filter(Boolean).join(' · ')}</span>
-      <X size={13} />
-    </button>}
+    {(library.project || filter !== 'all') && <div className="library-scope">
+      <button className="scope-clear" title={filter !== 'all' ? '清除筛选' : '显示全部项目'} onClick={clearScope}>
+        <span>{filters[filter].scope ||
+          [project?.index.host ?? library.project?.host, library.project?.cwd || library.project?.name].filter(Boolean).join(' · ')}</span>
+        <X size={13} />
+      </button>
+      {project && <button title="项目操作" aria-label={projectName + ' 项目操作'} aria-haspopup="dialog"
+        onClick={e => show({ page: 'project', project, point: at(e.currentTarget) })}><Ellipsis size={15} /></button>}
+    </div>}
     {selected && <div className="selection-bar">
       <button title="全选当前列表" aria-label="全选当前列表" disabled={reviewing} onClick={() => multi.include(
         rows.flatMap(r => r.kind === 'thread' && r.item ? [r.item] : []))}><ListChecks size={15} /></button>
@@ -155,7 +167,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
     </div>}
     <SidebarList store={store} mac={mac} rows={visible} current={focused} opened={opened} now={now}
       projects={!library.project || reviewing ? data.projects : undefined} filter={filter} clearFilter={() => setFilter('all')}
-      view={JSON.stringify([library.view, library.project, filter, reviewing])} toggle={fold} show={show} drag={drag} multi={multi} />
+      view={JSON.stringify([library.view, library.project, filter, reviewing])} toggle={toggleSection} show={show} drag={drag} multi={multi} />
     {!!data.archiveCount && <button className="archive-link" data-kind="archive" title="查看在 Lumi 中归档的会话"
       onClick={() => window.dispatchEvent(new CustomEvent('lumi-search', { detail: 'archive' }))}>
       <Archive size={14} />已搞定<span>{data.archiveCount}</span><ChevronRight size={13} />

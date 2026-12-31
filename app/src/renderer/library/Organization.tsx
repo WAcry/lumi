@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Folder, FolderMinus, FolderPlus, Layers3, ListChecks, Pencil, Pin, PinOff, Plus, SquarePen, X } from 'lucide-react'
 import { arrange, dissolve, projectRef, type Group, type Library } from '../../shared/library'
 import type { MachineIndex, ThreadRef } from '../../shared/sidebar'
-import { matches, orderedProjects, type Catalog, type Entry, type Filter, type Project } from '../../shared/catalog'
+import { filters, matches, orderedProjects, type Catalog, type Entry, type Filter, type Project } from '../../shared/catalog'
 import { machineName } from '../commands/search'
 import type { LibraryStore } from './store'
 import { Popup, type Point } from './Popup'
@@ -21,7 +21,6 @@ const titles = {
   view: '侧栏显示', group: '任务组操作', rename: '重命名任务组', dissolve: '解散任务组',
   project: '项目操作', nameProject: '项目显示名称', projects: '切换项目', create: '新建任务组', move: '移到任务组', done: '批量搞定',
 }
-const filters: [Filter, string][] = [['all', '全部会话'], ['working', '进行中'], ['unread', '未读']]
 
 interface Props {
   panel: Panel
@@ -128,8 +127,8 @@ export function Organization({ panel, library, storage, data, machines, filter, 
       }
       case 'view': return <>
         <strong>筛选</strong>
-        {filters.map(([key, label]) => <button key={key} onClick={() => { filterBy(key); updated() }}>
-          {label}{filter === key && <Check size={14} />}</button>)}
+        {(Object.keys(filters) as Filter[]).map(key => <button key={key} onClick={() => { filterBy(key); updated() }}>
+          {filters[key].label}{filter === key && <Check size={14} />}</button>)}
         <hr />
         <strong>全部项目</strong>
         {(['projects', 'recent'] as const).map(view => <button key={view} onClick={() => {

@@ -44,7 +44,13 @@ export interface Row {
   attention?: Attention
 }
 
-export type Filter = 'all' | 'working' | 'unread'
+export const filters = {
+  all: { label: '全部会话', scope: '', empty: '这里还没有会话' },
+  working: { label: '进行中', scope: '只看进行中', empty: '暂无进行中的会话' },
+  unread: { label: '未读', scope: '只看未读', empty: '已全部读完' },
+  drafts: { label: '有草稿', scope: '只看有草稿的会话', empty: '这里还没有会话草稿' },
+}
+export type Filter = keyof typeof filters
 
 // These all share a virtual list. Entries retain just enough machine metadata
 // to render and act, never the Map containing a whole version of the index.
@@ -95,13 +101,7 @@ export function catalog(machines: MachineIndex[], library: Library, now: number)
     const resolve = placements(index, library)
     const titles = projectTitles(index, library)
     const directories = new Map<string, Project>()
-    for (const t of byActivity(index)) {
-      const hidden = snoozed(t, now)
-      const list = !t.archived && (t.pinned || mainThread(t))
-      if (t.archived) archiveCount++
-      const attention = connection.state === 'online' && (t.inbox?.length || t.snoozedUntil) ? attentionItems(t, now) : []
-      if (!list && !hidden && !attention.length) continue
-      const cwd = t.cwd ?? ''
+    function directory(cwd: string) {
       let project = directories.get(cwd)
       if (!project) {
         const title = titles.get(cwd)
@@ -110,6 +110,15 @@ export function catalog(machines: MachineIndex[], library: Library, now: number)
           cwd, index: origin, pinned: projectPins.has(id), total: 0, active: 0, latest: 0 }
         directories.set(cwd, project)
       }
+      return project
+    }
+    for (const t of byActivity(index)) {
+      const hidden = snoozed(t, now)
+      const list = !t.archived && (t.pinned || mainThread(t))
+      if (t.archived) archiveCount++
+      const attention = connection.state === 'online' && (t.inbox?.length || t.snoozedUntil) ? attentionItems(t, now) : []
+      if (!list && !hidden && !attention.length) continue
+      const project = directory(t.cwd ?? '')
       const item = entry(origin, t, resolve(t), project.id, library)
       items.set(item.key, item)
       attention.forEach((a, i) => pending.push({
@@ -129,6 +138,14 @@ export function catalog(machines: MachineIndex[], library: Library, now: number)
         } else threads.push(item)
       }
     }
+    // A pinned directory is a shortcut even after its last conversation
+    // has been archived or put aside. Use the same machine-bound identity.
+    if (library.projectPins.some(id => !projects.has(id))) {
+      for (const cwd of titles.keys()) {
+        const id = projectKey(index, cwd)
+        if (projectPins.has(id) && !projects.has(id)) projects.set(id, directory(cwd))
+      }
+    }
   }
   if (origins.length > 1) threads.sort(byTime)
   pinned.sort((a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity) || a.thread.order - b.thread.order)
@@ -144,8 +161,13 @@ export function orderedProjects(projects: Map<string, Project>, library: Library
 }
 
 export function matches(item: Entry, library: Library, filter: Filter) {
-  return (!library.project || item.project === library.project.id) &&
-    (filter === 'all' || (filter === 'working' ? working(item.thread) : item.unread))
+  if (library.project && item.project !== library.project.id) return false
+  switch (filter) {
+    case 'all': return true
+    case 'working': return working(item.thread)
+    case 'unread': return item.unread
+    case 'drafts': return library.threadDrafts.has(item.key)
+  }
 }
 
 const cachedRows = new WeakMap<Entry, Row>()
@@ -228,7 +250,7 @@ export function sidebarRows(data: Catalog, library: Library, filter: Filter = 'a
     rows.push({ key: 'pinned', kind: 'pinned', label: '置顶', count: favorites.length, expanded: open('pinned'), level: 1 })
     if (open('pinned')) for (const t of favorites) rows.push(row(t, 'pinned'))
   }
-  const perProject = !project && library.view === 'projects' && projects.size > 1
+  const perProject = !project && library.view === 'projects' && (projects.size > 1 || !!projects.values().next().value?.pinned)
   const manual = new Map(library.groups.map(g => [g.id, g]))
   const assigned = new Map<string, Entry[]>(), other = new Map<string, Entry[]>()
   for (const t of threads) {
@@ -266,9 +288,12 @@ export function sidebarRows(data: Catalog, library: Library, filter: Filter = 'a
   // the latest matching activity, even when other projects are busier.
   if (perProject) for (const key of library.projectPins) {
     const list = other.get(key), project = projects.get(key)
-    if (!list || !project) continue
-    section({ key, kind: 'project', label: project.name, project, level: 1 }, list)
-    other.delete(key)
+    if (!project) continue
+    const heading: Row = { key, kind: 'project', label: project.name, project, level: 1 }
+    if (list) {
+      section(heading, list)
+      other.delete(key)
+    } else if (filter === 'all') rows.push({ ...heading, count: 0 })
   }
   for (const [key, list] of other) {
     const p = projects.get(key)
