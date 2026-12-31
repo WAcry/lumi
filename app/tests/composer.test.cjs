@@ -1,30 +1,9 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { createConnection } = require('node:net')
 const { join, resolve } = require('node:path')
 const { readFileSync, writeFileSync, readdirSync } = require('node:fs')
 const { setTimeout: delay } = require('node:timers/promises')
-const { address } = require('../dist/main/transport')
-const { Client } = require('../dist/main/client')
-const { profileID } = require('../dist/main/preferences')
-const { fixture, settle, holdReply, pasteImage, screenshots: capture } = require('./fixture.cjs')
-
-// Read the actual ledger through a second connection, independent of the renderer.
-async function snapshot(dir, topic, draft) {
-  const { promise, resolve, reject } = Promise.withResolvers()
-  const client = new Client(() => {
-    const socket = createConnection(address(dir))
-    return { input: socket, output: socket, close: () => socket.destroy() }
-  }, update => {
-    if (draft && update.state === 'online') resolve(client.command('draft.get', { thread: draft }).then(value => value.parts))
-    if (update.t === 'snapshot') resolve(update.data)
-    if (update.t === 'connection' && update.error) reject(Error(update.error))
-  }, profileID(join(dir, 'profile')))
-  if (topic) client.subscribe(topic)
-  client.start()
-  const timer = setTimeout(() => reject(Error('snapshot timeout')), 5000)
-  try { return await promise } finally { clearTimeout(timer); client.close() }
-}
+const { fixture, snapshot, settle, holdReply, pasteImage, screenshots: capture } = require('./fixture.cjs')
 
 async function until(fn) {
   for (let i = 0; i < 100; i++) {

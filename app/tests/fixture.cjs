@@ -1,3 +1,6 @@
+const { createConnection } = require('node:net')
+const { Client } = require('../dist/main/client')
+const { profileID } = require('../dist/main/preferences')
 const assert = require('node:assert/strict')
 const { execFileSync, spawn } = require('node:child_process')
 const { once } = require('node:events')
@@ -68,7 +71,6 @@ function daemon(env) {
   const { LUMI_HOME: dir, LUMI_BIN: bin } = env
   async function start() {
     server = spawn(bin, ['serve'], { env, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true })
-    const { createConnection } = require('node:net')
     const { setTimeout: delay } = require('node:timers/promises')
     for (let i = 0; i < 200 && server.exitCode === null; i++) {
       const socket = createConnection(address(dir))
@@ -90,7 +92,24 @@ function daemon(env) {
   return { start, stop }
 }
 
-async function fixture(t, count = 0, devURL = '', prepare, { relations = false, columns = false, idleUnloadSeconds } = {}) {
+// Read the actual ledger through a second connection, independent of the renderer.
+async function snapshot(dir, topic, draft) {
+  const { promise, resolve, reject } = Promise.withResolvers()
+  const client = new Client(() => {
+    const socket = createConnection(address(dir))
+    return { input: socket, output: socket, close: () => socket.destroy() }
+  }, update => {
+    if (draft && update.state === 'online') resolve(client.command('draft.get', { thread: draft }).then(value => value.parts))
+    if (update.t === 'snapshot') resolve(update.data)
+    if (update.t === 'connection' && update.error) reject(Error(update.error))
+  }, profileID(join(dir, 'profile')))
+  if (topic) client.subscribe(topic)
+  client.start()
+  const timer = setTimeout(() => reject(Error('snapshot timeout')), 5000)
+  try { return await promise } finally { clearTimeout(timer); client.close() }
+}
+
+async function fixture(t, count = 0, devURL = '', prepare, { relations = false, columns = false, idleUnloadSeconds, instances = [] } = {}) {
   const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
   const dir = tmp.path
   let app
@@ -110,7 +129,7 @@ async function fixture(t, count = 0, devURL = '', prepare, { relations = false, 
   fs.mkdirSync(profile)
   fs.writeFileSync(join(profile, 'window.json'), JSON.stringify({ width: 1200, height: 720 }))
   fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
-    default: 'fake', idleUnloadSeconds, instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }],
+    default: 'fake', idleUnloadSeconds, instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }, ...instances],
   }))
   const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count), relations ? 'relations' : columns ? 'columns' : 'flat'], { env })) : []
   const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()
@@ -215,4 +234,4 @@ async function pasteImage(page, wait = true) {
   if (wait) await page.locator('.composer .chip[data-kind=image] img').waitFor()
 }
 
-module.exports = { daemon, fixture, settle, pasteImage, screenshots, screenshotStyle, holdReply }
+module.exports = { daemon, fixture, snapshot, settle, pasteImage, screenshots, screenshotStyle, holdReply }
