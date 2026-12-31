@@ -155,6 +155,56 @@ func TestEffectiveSettingsAndSidebar(t *testing.T) {
 	})
 }
 
+func TestAutoArchiveKeepsUnsentWork(t *testing.T) {
+	for _, finish := range []string{"send", "manual archive"} {
+		t.Run(finish, func(t *testing.T) {
+			run(t, func(r *rig) {
+				root, parent, _ := r.begin(User)
+				child, session, task := r.begin(root)
+				r.reply(child, root, task, "result")
+				done(session, "result")
+				done(parent, "")
+				ack(parent, r.input(parent))
+				done(parent, "")
+				other, idle, _ := r.begin(User)
+				done(idle, "unrelated")
+				for _, device := range []string{"A", "B"} {
+					_, err := r.db.PutDraft(device, child, device, ledger.Draft{
+						Parts: ledger.JSON([]core.Part{{Kind: core.PartText, Text: "follow up"}}),
+					})
+					check(r.T, err)
+				}
+				r.restart()
+				r.cfg.ArchiveAfterDays = 7
+				time.Sleep(8 * 24 * time.Hour)
+				clearDraft := func(device string) {
+					_, err := r.db.PutDraft("clear-"+device, child, device, ledger.Draft{Version: device, Parts: ledger.JSON([]core.Part{})})
+					check(r.T, err)
+				}
+				clearDraft("A")
+				check(r.T, r.AutoArchive())
+				if r.summary(root).Archived || r.summary(child).Archived || !r.summary(other).Archived {
+					r.Fatal("only the tree with a remaining draft should stay visible")
+				}
+				if finish == "send" {
+					clearDraft("B")
+				} else {
+					check(r.T, r.Archive(child, Archive{Archived: true}, ""))
+					got, err := r.db.Draft(child, "B")
+					check(r.T, err)
+					if got.Version != "B" {
+						r.Fatal("manual archive discarded draft", got)
+					}
+				}
+				check(r.T, r.AutoArchive())
+				if !r.summary(root).Archived || !r.summary(child).Archived {
+					r.Fatal("a cleared or deliberately archived draft kept other work active")
+				}
+			})
+		})
+	}
+}
+
 func TestArchiveTree(t *testing.T) {
 	run(t, func(r *rig) {
 		root, parent, _ := r.begin(User)

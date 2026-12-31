@@ -16,6 +16,25 @@ type Draft struct {
 	Parts   json.RawMessage `json:"parts"`
 }
 
+// DraftThreads uses the (thread, version) index. Neither competing
+// revisions nor large attachments should make the idle sweep read bodies.
+func (d *DB) DraftThreads() ([]core.ThreadID, error) {
+	rows, err := d.Query("SELECT DISTINCT thread FROM drafts")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []core.ThreadID
+	for rows.Next() {
+		var id core.ThreadID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // Prefer this device's copy after a concurrent edit. Otherwise a draft
 // follows the user to whichever device opens the thread next.
 func (d *DB) Draft(thread core.ThreadID, device string) (Draft, error) {

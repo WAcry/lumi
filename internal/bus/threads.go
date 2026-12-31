@@ -360,6 +360,18 @@ func (b *Bus) AutoArchive() error {
 		}
 		cutoff := c.now.AddDate(0, 0, -days)
 		keep := map[ID]bool{}
+		// Drafts are saved outside the scheduler. Read them once, under
+		// the same lock as draft.put. A deliberately archived draft
+		// should not keep an otherwise idle parent in the sidebar.
+		drafts, err := b.db.DraftThreads()
+		if err != nil {
+			return err
+		}
+		for _, id := range drafts {
+			if t, ok := c.Threads[id]; ok && !t.Archived {
+				keep[t.Root] = true
+			}
+		}
 		for _, t := range c.Threads {
 			idle := t.State == ledger.Idle || t.Parent != "" && t.State == ledger.Stopped
 			attention := t.Paused || len(t.Requests) > 0 || t.Problem != "" || t.SnoozedUntil != ""
