@@ -751,6 +751,11 @@ test('reasoning, folded replies, command previews, distinct file counts and cont
   assert.match(await file.innerText(), /\+1.*−1/s)
   await file.locator('.output-gap').click()
   assert.match(await file.innerText(), /-before[\s\S]*\+after/)
+  assert.equal(await file.locator('.patch-line').count(), 300)
+  await file.getByRole('button', { name: '下一段' }).click()
+  assert.equal(await file.locator('.patch-line').first().getAttribute('data-line'), '299')
+  await file.getByRole('button', { name: '收起', exact: true }).click()
+  assert.equal(await file.locator('.patch-line').count(), 12)
   assert.doesNotMatch(await pane.innerText(), /没有输出/)
   const expand = pane.locator('.assistant-record .expand-text').last()
   await expand.click()
@@ -760,5 +765,24 @@ test('reasoning, folded replies, command previews, distinct file counts and cont
   assert.match(await panel.innerText(), /36,000[\s\S]*27,000[\s\S]*1,000[\s\S]*75%[\s\S]*2,720[\s\S]*1,050/)
   await panel.getByRole('button', { name: '压缩上下文' }).click()
   await pane.locator('.notice').filter({ hasText: '上下文已压缩' }).waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('small file changes lay out vertically and do not imply unread activity', async t => {
+  const { page, cli, seeded, errors } = await fixture(t, 2)
+  const id = seeded[0].id
+  cli('send', id, 'script:diff')
+  await threadRow(page, id).click()
+  const pane = page.locator('.pane')
+  await pane.locator('.diff > button').click()
+  await settle(page)
+  const lines = await pane.locator('.patch-line').evaluateAll(rows => rows.map(el => ({
+    y: el.getBoundingClientRect().top, x: el.getBoundingClientRect().left, n: el.dataset.line,
+  })))
+  assert.ok(lines.length >= 7)
+  assert.ok(lines.every(({ x, y }, i) => x === lines[0].x && (i === 0 || y > lines[i - 1].y)))
+  assert.deepEqual(lines.slice(-4).map(line => line.n), ['2', '2', '3', '4'])
+  assert.ok(await pane.locator('.diff pre').evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert.equal(await pane.locator('.latest').count(), 0)
   assert.deepEqual(errors, [])
 })

@@ -189,7 +189,7 @@
 .tool-output > .copy-content { position: absolute; top: 4px; right: 6px; background: var(--paper); }
 .tool-output pre { max-height: min(60vh, 540px); line-height: 1.6; color: var(--ink); }
 .tool .tool-output pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.tool-output .output-gap, .tool-output .output-less {
+.tool-output .output-gap {
   display: flex; height: 26px; width: 100%; margin: 4px 0; color: var(--muted);
   background: var(--wash-ink); font-size: 12px; font-family: system-ui, sans-serif;
 }
@@ -199,7 +199,18 @@
 .diff [data-prefix="-"] { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .diff [data-prefix="+"] { background: light-dark(#dff4e6, #233d30); }
 .diff [data-prefix="@"] { color: var(--muted); }
-.diff pre span { display: inline-block; min-width: 100%; vertical-align: top; }
+.diff pre { padding: 6px 0; tab-size: 4; }
+.diff .patch-line {
+  display: block; width: max-content; min-width: 100%; min-height: 1lh; padding: 0 12px;
+}
+.diff .patch-line[data-line]::before {
+  content: attr(data-line); display: inline-block; min-width: 4ch; padding-right: 1.5ch;
+  text-align: right; color: var(--muted); user-select: none; font-size: .92em;
+}
+.output-nav { display: flex; justify-content: center; align-items: center; gap: 6px; margin: 4px 0; font-size: 12px; }
+.output-nav span { font-variant-numeric: tabular-nums; }
+.pane .output-nav button { height: 26px; padding: 0 8px; background: var(--wash-ink); font-size: inherit; }
+.output-less:only-child { flex: 1; }
 
 .decision {
   border-radius: var(--r-card);

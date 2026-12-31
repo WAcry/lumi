@@ -2,35 +2,11 @@ import { useState } from 'react'
 import { ChevronRight, FileDiff, FileMinus, FilePlus, Terminal } from 'lucide-react'
 import type { FileChange, Tool } from '../threadStore'
 import { CopyButton } from './Content'
+import { Output } from './Output'
 
 function compactPath(path: string, cwd?: string) {
   const dir = cwd?.replace(/[\\/]+$/, '')
   return dir && path.startsWith(dir) && /[\\/]/.test(path[dir.length] ?? '') ? path.slice(dir.length + 1) : path
-}
-
-// Keep both the beginning and end visible. For command logs the exception
-// and the process exit message are often at opposite ends.
-function Output({ text, tail, omitted, diff }: { text: string, tail?: string, omitted?: number, diff?: boolean }) {
-  const [open, setOpen] = useState(false)
-  const gap = omitted ? '\n⋯ 已省略 ' + Math.ceil(omitted / 1024) + ' KiB ⋯\n' : ''
-  const full = text + gap + (tail ?? '')
-  const lines = full.replace(/\r?\n$/, '').split('\n')
-  const large = lines.length > 16 || full.length > 2200
-  const folded = large && !open
-  const head = !folded ? full : lines.length > 16 ? lines.slice(0, 7).join('\n').slice(0, 1100) : full.slice(0, 1100)
-  const end = lines.length > 16 ? lines.slice(-5).join('\n').slice(-700) : full.slice(-700)
-  const render = (code: string) => !diff ? code : code.replace(/\r?\n$/, '').split('\n').map((line, i) =>
-    <span key={i} data-prefix={line[0]}>{line}{'\n'}</span>)
-  return <div className="tool-output">
-    <pre tabIndex={0}>{render(head)}{folded && <>
-      <button className="output-gap" onClick={() => setOpen(true)}>
-        展开{lines.length > 16 ? '更多 · ' + lines.length + ' 行' : '完整预览'}{omitted ? ' · 已截短' : ''}
-      </button>
-      {render(end)}
-    </>}</pre>
-    {open && <button className="output-less" onClick={() => setOpen(false)}>收起</button>}
-    <CopyButton label={diff ? '复制改动' : '复制输出'} text={full} />
-  </div>
 }
 
 export function Diff({ code, change, cwd }: { code: string, change?: FileChange, cwd?: string }) {

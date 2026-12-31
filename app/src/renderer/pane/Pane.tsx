@@ -339,6 +339,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
     const el = box.current!
     const observer = new ResizeObserver(() => {
       if (follow) stick()
+      else if (!historical && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight && !position.id) setReading(false)
       // Seeking can cancel an earlier page load. Recheck the actual
       // viewport after navigation even when there was no scroll event.
       if (!historical && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight) void history.older()
@@ -384,6 +385,12 @@ function Conversation({ history, data, ctx, remember, terms }: {
         if ((e.target as Element).closest('button[aria-expanded=false], .output-gap')) {
           v.cancelScroll()
           setReading(true)
+          // Give the virtualizer a measurement cycle before resuming follow.
+          // Inspecting an entry that already fits is not a scroll away.
+          const el = e.currentTarget
+          requestAnimationFrame(() => {
+            if (box.current === el && !historical && el.scrollHeight <= el.clientHeight) setReading(false)
+          })
         }
       }}
       onPointerDown={e => {
@@ -406,7 +413,7 @@ function Conversation({ history, data, ctx, remember, terms }: {
       </div>
     </div>
     {(historical || away) && <button className="latest" onClick={latest}>
-      <ArrowDown size={14} />新消息
+      <ArrowDown size={14} />回到最新
     </button>}
   </div>
 }

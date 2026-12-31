@@ -45,7 +45,7 @@ func (s *Session) script(ctx context.Context, prompt string) bool {
 		cmd := `"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command "Get-Content shipping.ts"`
 		tool := core.ToolCall{Name: "commandExecution", Title: "Shell: " + cmd, Command: cmd, Output: "first\n" + strings.Repeat("log data\n", 5000) + "最后一行", Status: "ok"}
 		s.Emit(core.Event{Kind: core.EvToolCompleted, ItemID: "log", Tool: tool.Preview()})
-		call("fileChange", "Edit: src/shipping.ts", "@@ -1 +1 @@\n-before\n+after\n"+strings.Repeat(" context\n", 50))
+		call("fileChange", "Edit: src/shipping.ts", "@@ -1,641 +1,641 @@\n-before\n+after\n"+strings.Repeat(" context\n", 640))
 		call("fileChange", "Edit: src/shipping.ts", "@@ -1 +1 @@\n-after\n+final\n")
 		s.finish("处理完成。\n\n" + strings.Repeat("检查通过。\n\n", 50) + "最后一条说明")
 	case "script:markdown":
