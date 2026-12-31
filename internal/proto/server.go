@@ -259,7 +259,7 @@ type CommandArgs struct {
 	Order      int                   `json:"order,omitempty"`
 	Archived   bool                  `json:"archived"`
 	Until      *string               `json:"until,omitempty"`
-	Expected   string                `json:"expected,omitempty"`
+	Expected   *uint64               `json:"expected,omitempty"`
 	Instance   string                `json:"instance,omitempty"`
 	Cwd        string                `json:"cwd,omitempty"`
 	Kinds      []core.CapabilityKind `json:"kinds,omitempty"`
@@ -424,7 +424,7 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	case "thread.pin":
 		return committed(true, b.Pin(a.Thread, a.Pinned, a.Order, m.ID))
 	case "thread.archive":
-		return committed(true, b.Archive(a.Thread, a.Archived, m.ID))
+		return committed(true, b.Archive(a.Thread, a.Archived, a.Expected, m.ID))
 	case "thread.snooze":
 		if a.Until == nil {
 			return result(nil, errors.New("until required"))

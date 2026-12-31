@@ -49,7 +49,7 @@ func TestIdleUnloadResume(t *testing.T) {
 		id, first, _ := r.begin(User)
 		done(first, "first")
 		activity := r.after(0, id, true).Activity
-		check(r.T, r.Archive(id, true, ""))
+		check(r.T, r.Archive(id, true, nil, ""))
 		r.after(idleDelay-time.Second, id, true)
 		th := r.after(time.Second, id, false)
 		if th.State != ledger.Idle || !th.Archived || th.Activity != activity || th.NativeID != first.NativeID() {
@@ -262,7 +262,7 @@ func TestViewsKeepIdleSessionsAndReopenWithoutATurn(t *testing.T) {
 		r.SetViews(panes, nil)
 		r.after(idleDelay-time.Second, id, true)
 		r.after(time.Second, id, false)
-		check(t, r.Archive(id, true, ""))
+		check(t, r.Archive(id, true, nil, ""))
 		r.SetViews(nil, panes)
 		r.SetViews(panes, panes)
 		second := r.ready(id)

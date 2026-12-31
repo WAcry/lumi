@@ -369,15 +369,24 @@ func TestRejectedSubmission(t *testing.T) {
 		if note := r.input(root); !strings.Contains(note.Text, "bad input") || !strings.Contains(note.Text, string(task)) {
 			r.Fatal(note)
 		}
+		sent := time.Now()
 		mid, err := r.SendUser(UserSend{Send: Send{To: id, Message: "bad steer", Steer: true}, Turn: r.summary(id).Turn}, "")
 		check(r.T, err)
 		if !r.input(s).Steer {
 			r.Fatal("expected steer")
 		}
+		time.Sleep(time.Second)
 		results <- rejected
 		r.quiet(s)
 		if r.field(mid, "outcome") != "failed" || r.state.Threads[id].State != ledger.Running || r.field(next.Markers[0], "state") != ledger.InContext {
 			r.Fatal("rejected steer disturbed the active turn")
+		}
+		var raw []byte
+		check(r.T, r.db.QueryRow("SELECT data FROM events WHERE topic=? AND data->>'kind'='notice' ORDER BY seq DESC LIMIT 1", "thread/"+string(id)).Scan(&raw))
+		var notice core.Event
+		check(r.T, json.Unmarshal(raw, &notice))
+		if !notice.Steer || !notice.SentAt.Equal(sent) || !notice.At.After(sent) {
+			r.Fatal("lost rejected message metadata", notice)
 		}
 		done(s, "done")
 		if slices.ContainsFunc(r.state.Pending, func(m Message) bool { return m.Kind == "update" }) {
@@ -730,7 +739,7 @@ func TestIndexEventsMatchSnapshot(t *testing.T) {
 		ack(parent, r.input(parent))
 		done(parent, "done")
 		verify("settled")
-		check(r.T, r.Archive(id, true, ""))
+		check(r.T, r.Archive(id, true, nil, ""))
 		verify("archived")
 	})
 }

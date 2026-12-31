@@ -204,18 +204,21 @@ func (b *Bus) Pin(id ID, pinned bool, order int, cmd string) error {
 // such as +24:00. Keep the wire format readable by the desktop's Date parser.
 var snoozeTime = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
 
-// Snooze only changes the desktop reminder. A pane acknowledging a due
-// reminder echoes its original value so it cannot clear a newer one.
-func (b *Bus) Snooze(id ID, until, expected, cmd string) error {
+var errReminderChanged = errors.New("reminder changed")
+
+// A stale visit may quietly acknowledge an obsolete reminder. A stale menu
+// must never hide a newer request or overwrite another device's deadline.
+func (b *Bus) Snooze(id ID, until string, expected *uint64, cmd string) error {
 	return b.editThread(id, cmd, func(t *Thread) error {
-		if until == "" {
-			if expected == "" || t.SnoozedUntil == expected {
-				t.SnoozedUntil = ""
+		if expected != nil && *expected != t.ReminderVersion {
+			if until == "" {
+				return nil
 			}
-			return nil
+			return errReminderChanged
 		}
-		if expected != "" {
-			return errors.New("expected only applies when clearing a reminder")
+		if until == "" {
+			t.SnoozedUntil = ""
+			return nil
 		}
 		if t.Archived {
 			return errors.New("cannot snooze an archived thread")
@@ -237,24 +240,15 @@ func (b *Bus) Snooze(id ID, until, expected, cmd string) error {
 	})
 }
 
-func (b *Bus) Archive(id ID, archived bool, cmd string) error {
-	return b.update(func(c *change) error {
-		if _, ok := c.lookup(id); !ok {
-			return errors.New("unknown thread")
+func (b *Bus) Archive(id ID, archived bool, expected *uint64, cmd string) error {
+	return b.editThread(id, cmd, func(t *Thread) error {
+		if expected != nil && *expected != t.ReminderVersion {
+			return errReminderChanged
 		}
-		for key, t := range c.Threads {
-			if key == id || descendant(c.State, key, id) {
-				t.Archived = archived
-				if archived {
-					t.SnoozedUntil = ""
-				}
-				c.put(t)
-			}
+		t.Archived = archived
+		if archived {
+			t.SnoozedUntil = ""
 		}
-		if !archived {
-			c.reveal(id)
-		}
-		c.cmd, c.result = cmd, true
 		return nil
 	})
 }

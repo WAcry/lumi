@@ -460,6 +460,11 @@ func TestDeadlock(t *testing.T) {
 		}
 		r.snooze(p, "forever")
 		r.wantSnooze(p, "forever")
+		version := r.summary(p).ReminderVersion
+		check(t, r.Rename(p, "renamed", ""))
+		if r.summary(p).ReminderVersion != version {
+			t.Fatal("rebuilding the same cycle warning changed the reminder version")
+		}
 	})
 }
 func TestRequestAndBudget(t *testing.T) {
@@ -485,8 +490,12 @@ func TestRequestAndBudget(t *testing.T) {
 		if len(r.Index().Inbox) != 1 || !strings.Contains(r.Index().Inbox[0].Title, "budget used up") {
 			t.Fatal(r.Index())
 		}
+		paused := r.summary(p).ReminderVersion
 		r.send(User, a, "reset")
 		ack(child, r.input(child))
+		if got := r.summary(p).ReminderVersion; got != paused+1 {
+			t.Fatal("budget reset did not invalidate the paused menu", paused, got)
+		}
 		if !strings.Contains(r.input(root).Text, "result") {
 			t.Fatal("not resumed")
 		}

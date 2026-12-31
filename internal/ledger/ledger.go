@@ -64,7 +64,6 @@ type Thread struct {
 	Pinned        bool           `json:"pinned"`
 	Order         int            `json:"order"`
 	Archived      bool           `json:"archived"`
-	SnoozedUntil  string         `json:"snoozed_until,omitempty"`
 	Cwd           string         `json:"cwd"`
 	State         string         `json:"state"`
 	Loaded        bool           `json:"loaded"`
@@ -77,6 +76,9 @@ type Thread struct {
 	NativePath    string         `json:"native_path,omitempty"`
 	Turn          int            `json:"turn"`
 	Created       time.Time      `json:"created"`
+
+	SnoozedUntil    string `json:"snoozed_until,omitempty"`
+	ReminderVersion uint64 `json:"reminder_version,omitempty"`
 }
 
 type Message struct {

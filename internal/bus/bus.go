@@ -211,6 +211,26 @@ func (c *change) thread(id ID) Thread {
 
 func (c *change) put(t Thread) { c.writes[t.ID] = t }
 
+// Compare the final state once per commit. Progress may reassert an
+// existing pause or rebuild the same warning while a menu is open.
+func (c *change) updateReminder(t *Thread, before Thread) {
+	failed := t.State == ledger.Failed && before.State != ledger.Failed
+	if failed && t.NativeAgent && t.Problem == "" && before.SnoozedUntil != "" {
+		// Native transcripts have no separate failure alert. Make the
+		// existing reminder due without creating one for every failure.
+		t.SnoozedUntil = c.now.Format(time.RFC3339Nano)
+	} else if failed || t.Paused && !before.Paused || t.Problem != "" && t.Problem != before.Problem {
+		t.SnoozedUntil = ""
+	}
+	requestsChanged := len(t.Requests) != len(before.Requests) ||
+		len(t.Requests) > 0 && !reflect.DeepEqual(t.Requests, before.Requests)
+	if failed || requestsChanged || t.Paused != before.Paused || t.Problem != before.Problem ||
+		t.SnoozedUntil != before.SnoozedUntil || t.Archived != before.Archived {
+		t.ReminderVersion = before.ReminderVersion + 1
+		c.put(*t)
+	}
+}
+
 // A summary also depends on both ends of open requests and the pause flag
 // of its root. Only a change to that flag needs to visit the whole family.
 func (c *change) changes(old ledger.State) []Thread {
@@ -220,14 +240,7 @@ func (c *change) changes(old ledger.State) []Thread {
 	renamed := map[ID]bool{}
 	for id, t := range c.writes {
 		before := old.Threads[id]
-		// Compare committed states. Planning may reassert an existing
-		// pause or rebuild the same cycle warning on an unrelated edit.
-		if t.SnoozedUntil != "" && (t.Paused && !before.Paused ||
-			t.Problem != "" && t.Problem != before.Problem ||
-			t.State == ledger.Failed && before.State != ledger.Failed) {
-			t.SnoozedUntil = ""
-			c.put(t)
-		}
+		c.updateReminder(&t, before)
 		if !reflect.DeepEqual(before, t) {
 			changed = append(changed, t)
 			check[id] = true

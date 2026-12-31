@@ -11,7 +11,7 @@ import (
 
 func (r *rig) snooze(id ID, until string) {
 	r.Helper()
-	check(r.T, r.Snooze(id, until, "", ""))
+	check(r.T, r.Snooze(id, until, nil, ""))
 }
 
 func (r *rig) wantSnooze(id ID, want string) {
@@ -31,12 +31,16 @@ func TestSnoozeDeadlineAndRestart(t *testing.T) {
 		until := at.Format(time.RFC3339Nano)
 		r.snooze(id, at.In(time.FixedZone("test", 19800)).Format(time.RFC3339Nano))
 		r.wantSnooze(id, until)
+		version := r.summary(id).ReminderVersion
+		if version != 1 {
+			r.Fatal("initial reminder version", version)
+		}
 		for _, bad := range []string{
 			" ", "never", time.Now().UTC().Format(time.RFC3339Nano), before.Activity.Format(time.RFC3339Nano),
 			"2099-01-01", "2099-01-01T00:00:00", "2099-02-29T00:00:00Z", "2099-01-01T00:00:00+24:00",
 			"2099-01-01T1:00:00Z", "2099-01-01T00:00:00,5Z", "9999-12-31T23:59:59-01:00",
 		} {
-			if r.Snooze(id, bad, "", "") == nil {
+			if r.Snooze(id, bad, nil, "") == nil {
 				r.Fatalf("accepted %q", bad)
 			}
 		}
@@ -55,7 +59,10 @@ func TestSnoozeDeadlineAndRestart(t *testing.T) {
 		r.SetViews(nil, panes)
 		r.quiet(resumed)
 		r.wantSnooze(id, until)
-		check(r.T, r.Snooze(id, "", until, ""))
+		if r.summary(id).ReminderVersion != version {
+			r.Fatal("restart, expiry or passive restore invalidated the reminder")
+		}
+		check(r.T, r.Snooze(id, "", &version, ""))
 		r.wantSnooze(id, "")
 		if got := r.summary(id); !got.Activity.Equal(before.Activity) || got.State != before.State || got.Turn != before.Turn {
 			r.Fatal(got)
@@ -69,6 +76,7 @@ func TestSnoozeDuringDelivery(t *testing.T) {
 		other, peer, _ := r.begin(User)
 		r.snooze(id, "forever")
 		r.snooze(other, "forever")
+		version := r.summary(id).ReminderVersion
 		s.Emit(core.Event{Kind: core.EvToolStarted})
 		s.Emit(core.Event{Kind: core.EvToolCompleted, Error: "tool error"})
 		s.Emit(core.Event{Kind: core.EvMessage, Text: "progress"})
@@ -78,6 +86,10 @@ func TestSnoozeDuringDelivery(t *testing.T) {
 		ack(s, r.input(s))
 		r.wantSnooze(id, "forever")
 		r.wantSnooze(other, "forever")
+		check(r.T, r.Snooze(id, "forever", &version, ""))
+		if got := r.summary(id).ReminderVersion; got != version {
+			r.Fatal("ordinary progress or an unchanged deadline invalidated the menu", got)
+		}
 		r.send(User, id, "queued")
 		r.wantSnooze(id, "")
 		// A delayed receipt for the earlier send must not cancel a newer reminder.
@@ -87,6 +99,35 @@ func TestSnoozeDuringDelivery(t *testing.T) {
 		done(s, "complete")
 		r.wantSnooze(id, "forever")
 		r.wantSnooze(other, "forever")
+	})
+}
+
+func TestReminderVersionProtectsNewAttention(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		stale := func(version uint64) {
+			r.Helper()
+			if err := r.Snooze(id, "forever", &version, ""); err != errReminderChanged {
+				r.Fatal("stale snooze", err)
+			}
+			if err := r.Archive(id, true, &version, ""); err != errReminderChanged {
+				r.Fatal("stale archive", err)
+			}
+			if got := r.summary(id); got.Archived || got.SnoozedUntil != "" || got.ReminderVersion != version+1 {
+				r.Fatal(got)
+			}
+		}
+		ask(s, true)
+		stale(0)
+		s.Emit(core.Event{Kind: core.EvRequestResolved, Request: &core.Request{ID: "req/1"}})
+		synctest.Wait()
+		stale(1)
+		s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeFailed, Error: "offline"})
+		synctest.Wait()
+		stale(2)
+		r.send(User, id, "retry")
+		ack(s, r.input(s))
+		stale(3) // The previous problem was cleared.
 	})
 }
 
@@ -123,12 +164,12 @@ func TestSnoozeCannotHideApproval(t *testing.T) {
 		r.snooze(id, "forever")
 		until := time.Now().Add(time.Hour).Format(time.RFC3339)
 		result := make(chan error, 1)
-		go func() { result <- r.Snooze(id, until, "", "") }()
+		go func() { result <- r.Snooze(id, until, nil, "") }()
 		s.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{Kind: core.RequestPermission, ID: "approve"}})
 		<-result // Whichever arrived first, the pending approval must remain visible.
 		synctest.Wait()
 		r.wantSnooze(id, "")
-		if len(r.Index().Inbox) != 2 || r.Snooze(id, "forever", "", "") == nil || r.Snooze(id, until, "", "") == nil {
+		if len(r.Index().Inbox) != 2 || r.Snooze(id, "forever", nil, "") == nil || r.Snooze(id, until, nil, "") == nil {
 			r.Fatal("hidden approval", r.Index())
 		}
 		r.snooze(id, "")
@@ -153,7 +194,90 @@ func TestSnoozeFailures(t *testing.T) {
 	})
 }
 
-func TestSnoozeArchiveTree(t *testing.T) {
+func TestNativeFailureMakesOnlyExistingRemindersDue(t *testing.T) {
+	for _, until := range []string{"", "forever", "2099-01-01T00:00:00Z"} {
+		run(t, func(r *rig) {
+			owner, s, _ := r.begin(User)
+			agent := &core.Agent{ID: "worker"}
+			s.Emit(core.Event{Kind: core.EvTurnStarted, Agent: agent})
+			synctest.Wait()
+			var id ID
+			for _, item := range r.Index().Threads {
+				if item.NativeAgent && item.Parent == owner {
+					id = item.ID
+				}
+			}
+			if until != "" {
+				r.snooze(id, until)
+			}
+			version := r.summary(id).ReminderVersion
+			time.Sleep(time.Minute)
+			now := time.Now().UTC()
+			failure := core.Event{Kind: core.EvTurnCompleted, Agent: agent, Outcome: core.OutcomeFailed, At: now.Add(-time.Second)}
+			s.Emit(failure)
+			synctest.Wait()
+			if got := r.summary(id); got.State != ledger.Failed || got.ReminderVersion != version+1 || len(got.Inbox) != 0 {
+				r.Fatal(got)
+			}
+			if until == "" {
+				r.wantSnooze(id, "")
+			} else {
+				r.wantSnooze(id, now.Format(time.RFC3339Nano))
+			}
+			r.wantSnooze(owner, "")
+			r.snooze(id, "forever")
+			s.Emit(failure)
+			synctest.Wait()
+			r.wantSnooze(id, "forever")
+		})
+	}
+}
+
+func TestManualArchiveAndUndoAreLocal(t *testing.T) {
+	run(t, func(r *rig) {
+		root, _, _ := r.begin(User)
+		hidden, _, _ := r.begin(root)
+		later, _, _ := r.begin(root)
+		check(r.T, r.Archive(hidden, true, nil, ""))
+		r.snooze(later, "forever")
+		r.snooze(root, "forever")
+		hiddenVersion := r.summary(hidden).ReminderVersion
+		laterVersion := r.summary(later).ReminderVersion
+		childrenUnchanged := func() {
+			r.Helper()
+			if got := r.summary(hidden); !got.Archived || got.ReminderVersion != hiddenVersion {
+				r.Fatal("changed archived child", got)
+			}
+			if got := r.summary(later); got.Archived || got.SnoozedUntil != "forever" || got.ReminderVersion != laterVersion {
+				r.Fatal("changed child reminder", got)
+			}
+		}
+		version := r.summary(root).ReminderVersion
+		check(r.T, r.Archive(root, true, &version, ""))
+		if got := r.summary(root); !got.Archived || got.SnoozedUntil != "" || got.ReminderVersion != version+1 {
+			r.Fatal(got)
+		}
+		childrenUnchanged()
+		if r.Snooze(root, "forever", nil, "") == nil {
+			r.Fatal("set reminder on archived thread")
+		}
+		r.snooze(root, "")
+		version++
+		check(r.T, r.Archive(root, false, &version, ""))
+		childrenUnchanged()
+		if got := r.summary(root); got.Archived || got.ReminderVersion != version+1 {
+			r.Fatal(got)
+		}
+		check(r.T, r.Archive(root, true, nil, ""))
+		check(r.T, r.Archive(hidden, false, &hiddenVersion, ""))
+		if !r.summary(root).Archived || r.summary(hidden).Archived {
+			r.Fatal("restoring a child changed its parent", r.Index())
+		}
+		r.wantSnooze(later, "forever")
+	})
+}
+
+func TestSnoozeProtectsTreeFromAutoArchive(t *testing.T) {
 	run(t, func(r *rig) {
 		root, parent, _ := r.begin(User)
 		child, s, task := r.begin(root)
@@ -174,16 +298,7 @@ func TestSnoozeArchiveTree(t *testing.T) {
 				r.Fatal("auto-archived a tree with a reminder")
 			}
 		}
-		r.snooze(root, "forever")
-		check(r.T, r.Archive(root, true, ""))
-		for _, id := range []ID{root, child} {
-			r.wantSnooze(id, "")
-			if !r.summary(id).Archived || r.Snooze(id, "forever", "", "") == nil {
-				r.Fatal("set reminder on archived thread")
-			}
-			r.snooze(id, "")
-		}
-		check(r.T, r.Archive(root, false, ""))
+		r.snooze(child, "")
 		check(r.T, r.AutoArchive())
 		if !r.summary(root).Archived || !r.summary(child).Archived {
 			r.Fatal("cleared reminder still blocks auto-archive")

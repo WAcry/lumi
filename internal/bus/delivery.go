@@ -575,7 +575,7 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 				c.settle(i, string(core.OutcomeFailed))
 				c.Pending[i].Error = err.Error()
 				if m.From == User {
-					e.Text, e.Parts = m.Text, m.Parts
+					e.Text, e.Parts, e.Steer, e.SentAt = m.Text, m.Parts, m.Steer, m.StoredAt
 				}
 				if (m.NeedsReply || m.ReplyTo != "") && c.thread(m.From).State != ledger.Stopped {
 					c.note(m.From, fmt.Sprintf("Your message %s could not be delivered to %s: %s", m.ID, label(t), err))

@@ -146,7 +146,7 @@ func TestEffectiveSettingsAndSidebar(t *testing.T) {
 		done(s, "")
 		check(r.T, r.Pin(id, true, 3, ""))
 		check(r.T, r.Rename(id, "renamed", ""))
-		check(r.T, r.Archive(id, true, ""))
+		check(r.T, r.Archive(id, true, nil, ""))
 		r.restart()
 		summary = r.Index().Threads[0]
 		if !summary.Archived || !summary.Pinned || summary.Order != 3 || summary.Name != "renamed" || summary.Instance != "fake" || summary.Effective != applied || summary.Settings != in.Settings {
@@ -204,14 +204,14 @@ func TestArchiveTree(t *testing.T) {
 			r.Fatal("pin should reveal only the archived child", r.Index())
 		}
 		check(r.T, r.Pin(child, false, 0, ""))
-		check(r.T, r.Archive(child, true, ""))
+		check(r.T, r.Archive(child, true, nil, ""))
 		session.Emit(core.Event{Kind: core.EvNotice, Text: "activity"})
 		synctest.Wait()
 		check(r.T, archive(7))
 		if r.state.Threads[child].Archived || r.state.Threads[root].Archived {
 			r.Fatal("activity did not reveal tree")
 		}
-		check(r.T, r.Archive(root, true, ""))
+		check(r.T, r.Archive(root, true, nil, ""))
 		r.send(User, child, "new")
 		if r.state.Threads[child].Archived || r.state.Threads[root].Archived {
 			r.Fatal("message did not reveal tree")
