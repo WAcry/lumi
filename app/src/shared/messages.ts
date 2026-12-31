@@ -54,6 +54,9 @@ export interface Summary {
   pinned: boolean
   order: number
   archived: boolean
+  archivedAt?: string
+  snoozedUntil?: string
+  triageVersion?: number
   unread?: boolean
   settings: Settings
   effective: Settings

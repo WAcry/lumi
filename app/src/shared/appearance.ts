@@ -25,9 +25,9 @@ export const defaultType = {
 export type Typography = typeof defaultType
 
 export const densities = {
-  compact: { row: 28, bodySize: 14, lineHeight: 1.55, turn: 40, user: 46, record: 56 },
-  default: { row: 32, bodySize: 14.5, lineHeight: 1.65, turn: 48, user: 56, record: 64 },
-  comfortable: { row: 36, bodySize: 15, lineHeight: 1.75, turn: 56, user: 66, record: 72 },
+  compact: { row: 28, bodySize: 14, lineHeight: 1.55, turn: 28, user: 74, record: 56 },
+  default: { row: 32, bodySize: 14.5, lineHeight: 1.65, turn: 32, user: 84, record: 64 },
+  comfortable: { row: 36, bodySize: 15, lineHeight: 1.75, turn: 36, user: 94, record: 72 },
 }
 
 export const typeRange = { bodySize: [12, 24], codeSize: [10, 22], lineHeight: [1.25, 2.2] } as const

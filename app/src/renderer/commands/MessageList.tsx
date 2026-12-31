@@ -1,13 +1,16 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { color, type MachineIndex } from '../../shared/sidebar'
+import { Bot, FileDiff, MessagesSquare, Terminal, UserRound } from 'lucide-react'
+import type { MachineIndex } from '../../shared/sidebar'
 import { useReadingAnchor, useSizes } from '../density'
 import { plainSnippet } from './snippet'
 import { matches } from './terms'
 import { metadata, type useMessages } from './useMessages'
 
-const Snippet = memo(function Snippet({ text: source, terms }: { text: string, terms: string[] }) {
-  const text = plainSnippet(source)
+const glyph = { user: UserRound, assistant: Bot, agent: MessagesSquare, file: FileDiff, command: Terminal }
+
+const Snippet = memo(function Snippet({ text: source, terms, literal }: { text: string, terms: string[], literal: boolean }) {
+  const text = literal ? source : plainSnippet(source)
   const spans = matches(text, terms)
   const parts = []
   let offset = 0
@@ -31,43 +34,57 @@ interface Props {
   open(i: number, e: MouseEvent): void
 }
 
-export function MessageList({ messages: { hits, more }, machines, query, offset, active, move, open }: Props) {
-  const terms = useMemo(() => query.trim().split(/\s+/), [query])
+interface WindowProps {
+  count: number
+  cursor: number
+  className?: string
+  extraHeight?: number
+  more?(): void
+  children(i: number): ReactNode
+}
+
+export function WindowedOptions({ count, cursor, more, children, className = '', extraHeight = 0 }: WindowProps) {
   const list = useRef<HTMLDivElement>(null)
   const [margin, setMargin] = useState(0)
   // The preceding groups share this scroll container and can change height.
   useLayoutEffect(() => { setMargin(list.current!.offsetTop) })
   const sizes = useSizes()
   const v = useVirtualizer({
-    count: hits.length, getScrollElement: () => list.current?.parentElement ?? null,
-    estimateSize: () => sizes.row, scrollMargin: margin, overscan: 8,
+    count, getScrollElement: () => list.current?.parentElement ?? null,
+    estimateSize: () => sizes.row + extraHeight, scrollMargin: margin, overscan: 8,
   })
   useReadingAnchor(v)
   const items = v.getVirtualItems()
-  const cursor = active - offset
   useLayoutEffect(() => {
     if (cursor >= 0) v.scrollToIndex(cursor, { align: 'auto' })
   }, [v, cursor, margin])
   const last = Math.max(cursor, v.range?.endIndex ?? -1)
   useEffect(() => {
-    if (last >= hits.length - 6) more?.()
-  }, [last, hits.length, more])
+    if (last >= count - 6) more?.()
+  }, [last, count, more])
 
-  return <div className="command-messages" ref={list} style={{ height: v.getTotalSize() }}>
-    {items.map(item => {
-      const hit = hits[item.index]
+  return <div className={'command-window ' + className} ref={list} style={{ height: v.getTotalSize() }}>
+    {items.map(item => <div key={item.key} style={{ top: item.start - margin }}>{children(item.index)}</div>)}
+  </div>
+}
+
+export function MessageList({ messages: { hits, more }, machines, query, offset, active, move, open }: Props) {
+  const terms = useMemo(() => query.trim().split(/\s+/), [query])
+  return <WindowedOptions className="command-messages" count={hits.length} cursor={active - offset} more={more}>
+    {row => {
+      const hit = hits[row]
       const index = machines.find(m => m.host === hit.host)!
       const detail = metadata(hit, index)
-      const i = offset + item.index
-      return <div key={item.key} role="option" id={'command-' + i} aria-selected={i === active}
-        data-thread={hit.thread} data-seq={hit.seq} data-message={hit.message}
-        style={{ top: item.start - margin }}
+      const Icon = glyph[hit.role]
+      const i = offset + row
+      return <div role="option" id={'command-' + i} aria-selected={i === active}
+        data-thread={hit.thread} data-speaker={hit.role} data-seq={hit.seq} data-message={hit.message}
         onPointerMove={e => { if (e.movementX || e.movementY) move(i) }}
         onMouseDown={e => e.preventDefault()} onClick={e => open(i, e)}>
-        <span className="dot" style={{ background: color(index.threads.get(hit.thread), index.status) }} />
-        <Snippet text={hit.snippet} terms={terms} />
+        <Icon size={15} />
+        <Snippet text={hit.snippet} terms={terms} literal={hit.role === 'command' || hit.role === 'file'} />
         <small title={detail}>{detail}</small>
       </div>
-    })}
-  </div>
+    }}
+  </WindowedOptions>
 }

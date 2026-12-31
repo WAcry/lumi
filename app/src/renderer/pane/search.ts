@@ -8,7 +8,11 @@ export function highlightMessage(row: HTMLElement, terms: string[]) {
   const highlight = new Highlight()
   function paint() {
     // Markdown emphasis and syntax colors can split a term across nodes.
-    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+    // Limit a tool hit to the selected path or invocation. Nearby output
+    // and the other calls in this group weren't part of this search hit.
+    const root = row.querySelector('[data-search-text], .user-message .fold-body, .assistant-record .markdown')
+    if (!root && row.dataset.record === 'tools') return highlight.clear()
+    const walker = document.createTreeWalker(root ?? row, NodeFilter.SHOW_TEXT)
     const nodes: { node: Node, start: number }[] = []
     let text = ''
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -47,12 +51,20 @@ export function revealMatch(view: HTMLElement) {
   const highlight = CSS.highlights.get('lumi-search')
   const first = highlight?.values().next().value
   if (!(first instanceof Range) || !view.contains(first.startContainer)) return
+  const command = first.startContainer.parentElement?.closest<HTMLElement>('.tool-command code')
+  if (command) {
+    const mark = first.getBoundingClientRect()
+    const bounds = command.getBoundingClientRect()
+    if (mark.top < bounds.top || mark.bottom > bounds.bottom) {
+      command.scrollTop += mark.top - bounds.top - (bounds.height - mark.height) / 2
+    }
+  }
   const hit = first.getBoundingClientRect()
   const bounds = view.getBoundingClientRect()
   if (hit.height && (hit.top < bounds.top || hit.bottom > bounds.bottom)) {
     view.scrollTop += hit.top - bounds.top - (bounds.height - hit.height) / 2
   }
-  const block = first.startContainer.parentElement?.closest<HTMLElement>('.md-block, .code-block pre')
+  const block = first.startContainer.parentElement?.closest<HTMLElement>('.md-block, .code-block pre, .tool-command code')
   if (block && block.scrollWidth > block.clientWidth) {
     const box = block.getBoundingClientRect()
     if (hit.left < box.left || hit.right > box.right) {

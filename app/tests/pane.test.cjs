@@ -60,10 +60,16 @@ test('restore seeks directly to an older record and keeps its pixel offset', asy
 test('a rejected submission shows the original chips and error without a turn', t => {
   const h = harness(t)
   const parts = [{ kind: 'skill', name: 'audit' }, { kind: 'text', text: ' extra' }]
-  h.snapshot(1, { kind: 'notice', origin: 'user', text: '$audit extra', parts, error: 'invalid arguments' })
+  const sentAt = '2026-12-31T14:32:51Z'
+  h.snapshot(1, { kind: 'notice', origin: 'user', text: '$audit extra', parts, error: 'invalid arguments',
+    sentAt, at: '2026-12-31T14:34:22Z', steer: true, truncated: true })
   const { rows } = h.flush()
   assert.deepEqual(rows.map(row => row.kind), ['user', 'notice'])
   assert.deepEqual(rows[0].parts, parts)
+  assert.equal(rows[0].at, sentAt)
+  assert.equal(rows[0].steer, true)
+  assert.equal(rows[0].editable, false)
+  assert.equal(rows[0].truncated, true)
   assert.equal(rows[1].text, 'invalid arguments')
   h.stop()
 })
@@ -127,6 +133,32 @@ test('structured deliveries, paired tool lifecycles, interleaved requests, post-
   assert.equal(h.flush().usage.contextTokens, 101)
   assert.equal(rows[4].tokens, undefined)
   h.stop()
+})
+
+test('search maps a completion to its individual tool even across turns and pages', async t => {
+  const events = [
+    { kind: 'tool.started', turn: 'a', item: '1', tool: { name: 'Bash', title: 'first' } },
+    { kind: 'tool.started', turn: 'a', item: '2', tool: { name: 'Bash', title: 'second' } },
+    { kind: 'tool.completed', turn: 'a', item: '2', tool: { name: 'Bash', title: 'second', status: 'ok' } },
+    { kind: 'turn.completed', turn: 'a', outcome: 'done' },
+    { kind: 'tool.completed', turn: 'a', item: '1', tool: { name: 'Bash', title: 'first', status: 'ok' } },
+  ]
+  for (const loaded of [true, false]) {
+    const h = harness(t, async (host, op, args) => {
+      assert.equal(host, 'here')
+      assert.equal(op, 'thread.around')
+      return { first: 7, anchor: args.seq, seq: 11, events }
+    })
+    if (loaded) h.snapshot(7, ...events)
+    else h.snapshot(620, { kind: 'message', text: 'later' })
+    await h.store.navigate({ seq: 11, terms: ['first'] })
+    assert.equal(h.flush().position.toolSeq, 11)
+    assert.equal(h.flush().position.id, '7')
+    await h.store.navigate({ seq: 9, terms: ['second'] })
+    assert.equal(h.flush().position.toolSeq, 9)
+    assert.equal(h.flush().position.id, '7')
+    h.stop()
+  }
 })
 
 test('late command receipts update their original row until the native session ends', t => {

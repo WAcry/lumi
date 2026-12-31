@@ -324,6 +324,15 @@ test('zoom and fonts preserve the passage and highlighted code line inside one l
     '第' + n(i) + '段。这是一段固定的文字，记录最近几条对话中的要点，确保在调整窗口大小和字号时不会偏离。').join('\n\n')
   const code = Array.from({ length: 90 }, (_, i) => "const data" + n(i) + " = '" + 's'.repeat(67) + "'").join('\n')
   await page.locator('.cm-content').focus()
+  // This prompt fits in 21 lines here and folds into a preview when the
+  // body size grows. Both it and the always-folded prompt precede the anchor.
+  await page.keyboard.insertText(Array(21).fill('上下文'.repeat(10) + '边界').join('\n'))
+  await page.keyboard.press('Enter')
+  await page.locator('.markdown p').first().waitFor()
+  const first = page.locator('.user-message').first()
+  const preview = first.getByRole('button', { name: '展开全文' })
+  assert.equal(await preview.count(), 0)
+  await page.locator('.cm-content').focus()
   await page.keyboard.insertText(prose + '\n\n```ts\n' + code + '\n```')
   await page.keyboard.press('Enter')
   const view = page.locator('.transcript')
@@ -353,6 +362,7 @@ test('zoom and fonts preserve the passage and highlighted code line inside one l
     const rule = field === '正文字号' ? '.font-preview' : '.font-preview code'
     await page.waitForFunction(([s, px]) => getComputedStyle(document.querySelector(s)).fontSize === px + 'px', [rule, size])
     await check()
+    if (field === '正文字号') assert.ok(await preview.isVisible())
     await setting(page, field).selectOption(reset)
     await page.waitForFunction(([s, px]) => getComputedStyle(document.querySelector(s)).fontSize !== px + 'px', [rule, size])
     await check()
@@ -386,7 +396,7 @@ test('changing code size keeps the end of a nested log visible and the actions o
 })
 
 test('wheel zoom retains the pane under the pointer when two columns become one', async t => {
-  const f = await fixture(t, 3, '', undefined, { columns: true })
+  const f = await fixture(t, 3, '', undefined, { seed: 'columns' })
   const { page, errors, seeded } = f
   await resize(f, 1020, 620)
   await page.waitForFunction(() => innerWidth === 1020)

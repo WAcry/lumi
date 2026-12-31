@@ -9,7 +9,7 @@ interface Hit {
   thread: string
   seq: number
   message?: string
-  role: 'user' | 'assistant' | 'agent'
+  role: 'user' | 'assistant' | 'agent' | 'file' | 'command'
   sender?: string
   at: string
   snippet: string
@@ -33,7 +33,7 @@ function timestamp(at: string) {
 
 export function metadata(hit: Hit, index: MachineIndex) {
   const t = index.threads.get(hit.thread)
-  const who = hit.role === 'user' ? '你' : hit.role === 'agent'
+  const who = hit.role === 'command' ? '命令' : hit.role === 'file' ? '文件' : hit.role === 'user' ? '你' : hit.role === 'agent'
     ? '来自 ' + (index.threads.get(hit.sender!)?.name || hit.sender)
     : t && instanceName(t.instance || t.harness, index.status)
   return [t?.name || hit.thread, hit.role === 'assistant' && who === t?.name ? '' : who, age({ activity: hit.at }, Date.now()),
@@ -44,7 +44,7 @@ export function useMessages(bridge: Bridge, machines: MachineIndex[], query: str
   const sources = scope ? machines.filter(m => m.host === scope.host) : machines
   const online = sources.filter(m => m.connection.state === 'online')
   // Index traffic changes the summaries, but must not restart the debounce.
-  const hosts = JSON.stringify(online.map(m => m.host))
+  const hosts = JSON.stringify(online.map(m => [m.host, m.connection.machine?.id]))
   const thread = scope?.thread
   const key = useMemo(() => ({ query, hosts, thread }), [query, hosts, thread])
   const [results, setResults] = useState<Results>()
@@ -57,6 +57,7 @@ export function useMessages(bridge: Bridge, machines: MachineIndex[], query: str
     }
     let active = true, pending = 0, slow = false
     let timer: number
+    const targets = new Map(online.map(m => [m.host, m.connection.machine && { machine: m.connection.machine.id }]))
     const hits: Result[] = [], failed: string[] = []
     const next = new Map<string, { cursor: string, time: bigint }>()
     function publish() {
@@ -77,7 +78,7 @@ export function useMessages(bridge: Bridge, machines: MachineIndex[], query: str
       timer = window.setTimeout(() => { slow = true; publish() }, 300)
       for (const host of hosts) {
         const cursor = next.get(host)?.cursor
-        bridge.command<Page>(host, 'search', { query, thread, cursor }).then(page => {
+        bridge.command<Page>(host, 'search', { query, thread, cursor }, targets.get(host)).then(page => {
           if (!active) return
           const batch = page.hits.map(hit => ({ ...hit, host, time: timestamp(hit.at) }))
           hits.push(...batch)
@@ -95,12 +96,13 @@ export function useMessages(bridge: Bridge, machines: MachineIndex[], query: str
         })
       }
     }
-    timer = window.setTimeout(() => load(online.map(m => m.host)), 150)
+    timer = window.setTimeout(() => load([...targets.keys()]), 150)
     return () => { active = false; clearTimeout(timer) }
   }, [bridge, key])
 
   const current = results?.key === key ? results : undefined
   const notices: string[] = []
+  if (query && !enabled) notices.push('再输入一个字符即可搜索消息')
   if (enabled) {
     if (current?.slow) notices.push('正在搜索…')
     if (current && !current.pending && !current.hits.length) notices.push('没有找到消息')
@@ -109,5 +111,5 @@ export function useMessages(bridge: Bridge, machines: MachineIndex[], query: str
       else if (current?.failed.includes(m.host)) notices.push(machineName(m) + ' 搜索失败')
     }
   }
-  return { hits: current?.hits ?? [], notices, more: current?.more }
+  return { hits: current?.hits ?? [], notices, more: current?.more, pending: enabled && (!current || current.pending) }
 }

@@ -1,8 +1,6 @@
 /* Keep the 8px reveal target above positioned transcript rows. */
 .frame .edge { z-index: 1; }
 .card.pane {
-  --wash-ink: color-mix(in srgb, var(--ink) 5%, transparent);
-  --line: color-mix(in srgb, var(--ink) 10%, transparent);
   --hover: var(--wash-ink);
   display: flex;
   align-items: stretch;
@@ -17,6 +15,9 @@
   box-shadow: inset 0 1px var(--pane-light), 0 0 0 1.5px var(--frame-focus), var(--pane-shadow);
 }
 .tile:not(:only-child) .pane[data-focused=false] .pane-header { color: var(--muted); }
+.tile:not(:only-child) .pane[data-focused=true] .pane-header {
+  background: linear-gradient(to right, color-mix(in srgb, var(--frame-focus) 8%, transparent), transparent);
+}
 .pane-header[draggable=true] { cursor: grab; }
 .pane-header strong + button:last-child { margin-left: auto; }
 .pane-header {
@@ -38,6 +39,8 @@
 .pane-header > input { min-width: 0; border-radius: var(--r-control); background: var(--wash-ink); padding: 4px 8px; }
 .pane-header > button, .code-bar button { width: 26px; height: 26px; flex: none; color: var(--muted); transition: background-color var(--t-hover), color var(--t-hover); }
 .pane-header > button:not(:disabled):hover, .code-bar button:not(:disabled):hover { color: var(--ink); }
+.pane-header > button.pane-restore { width: auto; padding: 0 6px; gap: 4px; font-size: 12px; }
+@container (width < 440px) { .pane-restore span { display: none; } }
 .pane-status { color: var(--muted); font-size: 12px; }
 .pane-status[data-icon=attention] { color: var(--amber-text); }
 .pane-status[data-icon=error], .tools b { color: var(--danger); }
@@ -72,33 +75,45 @@
 
 .decision button[aria-disabled=true] { opacity: .4; }
 .conversation { font-size: var(--body-text); line-height: var(--leading); flex: 1; position: relative; min-height: 0; }
-.transcript { height: 100%; overflow: auto; overflow-anchor: none; outline: none; }
+.transcript { container-type: size; height: 100%; overflow: auto; overflow-anchor: none; outline: none; }
 .timeline, .pane .composer { width: min(760px, 100% - 40px); margin: 0 auto; }
 .pane .composer { margin-block: 4px 12px; }
 .timeline { position: relative; user-select: text; }
 .record { position: absolute; top: 0; width: 100%; padding: var(--record-space); overflow-wrap: anywhere; }
 ::highlight(lumi-search) { color: var(--ink); background-color: var(--match); }
 .record:is([data-record=tools], [data-record=notice], [data-record=reasoning]) { padding: 2px 0; }
-.record[data-record=turn] { padding: var(--group-space) 0 var(--turn-bottom); }
+.record[data-record=turn] { padding: 0 0 calc(var(--group-space) - 4px); }
 .user-message, .agent-message, .decision-result, .markdown { font-family: var(--body-font); }
-.user-record { display: flex; justify-content: flex-end; align-items: flex-start; gap: 6px; }
-.user-record > button { margin-top: 4px; width: 24px; height: 24px; }
+.user-record { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.steer-label { display: flex; align-items: center; gap: 4px; padding-right: 4px; color: var(--muted); font-size: 12px; }
 .user-message { width: fit-content; max-width: 82%; padding: var(--card-space); border-radius: var(--r-card); background: color-mix(in srgb, var(--ink) 6%, var(--paper)); white-space: pre-wrap; }
 .agent-message { border-left: 2px solid; padding-left: 12px; white-space: pre-wrap; }
 .agent-message button { justify-content: flex-start; font-size: 12px; font-weight: 600; gap: 4px; margin-bottom: 4px; }
-.notice, .turn { font-size: 12px; color: var(--faint); text-align: center; font-variant-numeric: tabular-nums; }
+.notice { font-size: 12px; color: var(--faint); text-align: center; font-variant-numeric: tabular-nums; }
 .decision-result { white-space: pre-wrap; }
 .decision-result > div { color: var(--muted); }
-.turn { display: flex; align-items: center; gap: 12px; font-size: 11.5px; min-height: 20px; }
-.turn button { width: 24px; height: 22px; margin: -1px -5px; }
-.turn button, .user-record > button { color: var(--muted); opacity: 0; transition: opacity var(--t-hover); }
-.record:is(:hover, :focus-within) :is(.turn, .user-record) > button:enabled { opacity: 1; }
-.record:hover :is(.turn, .user-record) > button:disabled { opacity: .4; }
-@media (hover: none) { :is(.turn, .user-record) > button { opacity: 1; } }
-.inherited-turn { color: var(--muted); display: flex; align-items: center; min-height: 1px; }
-.inherited-turn button { font-size: 11.5px; gap: 5px; max-width: 85%; padding: 3px 8px; overflow-wrap: anywhere; }
+.turn, .past-turn {
+  display: flex; align-items: center; min-height: 24px; gap: 12px;
+  color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.turn-failure { color: var(--danger); }
+.turn-actions, .user-actions {
+  display: flex; align-items: center; gap: 6px; opacity: 0; transition: opacity var(--t-hover);
+}
+.user-actions { min-height: 24px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+:is(.turn-actions, .user-actions) button { width: 24px; height: 24px; }
+.user-actions time { margin-right: 4px; }
+.user-actions > button:last-child { margin-right: -4px; }
+.turn-actions:first-child > button:first-child { margin-left: -5px; }
+.turn-actions time { white-space: nowrap; }
+.record[data-record=turn]:is(:hover, :has(:focus-visible)) .turn-actions,
+.record[data-record=text]:hover + .record[data-record=turn] .turn-actions,
+.user-record:is(:hover, :has(:focus-visible)) .user-actions { opacity: 1; }
+@media (hover: none) { .turn-actions, .user-actions { opacity: 1; } }
+.inherited-turn { min-width: 0; margin-left: auto; }
+.inherited-turn button { font-size: 11.5px; gap: 5px; max-width: 100%; height: 24px; white-space: nowrap; }
+.inherited-turn button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .inherited-turn button svg { flex: none; }
-.inherited-turn::before, .inherited-turn::after, .turn::before, .turn::after { content: ""; flex: 1; height: .5px; background: var(--line); }
 .pane .latest {
   position: absolute;
   bottom: 12px;
@@ -170,7 +185,14 @@
 :is(.assistant-record, .tool-command) > .copy-content { opacity: 0; }
 .assistant-record > .copy-content { position: absolute; right: 0; top: 100%; z-index: 1; background: var(--paper); }
 :is(.assistant-record, .tool-command):is(:hover, :focus-within) > .copy-content { opacity: 1; }
-.fold-body[data-folded=true] { overflow: clip; mask-image: linear-gradient(black calc(100% - 36px), transparent); }
+/* Resolve this in the same layout as the text. A pixel height from a
+   previous ResizeObserver tick would shift every following reply. */
+.fold-body:not([data-tall]) + .expand-text { display: none; }
+.fold-body[data-tall]:not([data-open]) {
+  max-height: clamp(16lh, 75cqh, 24lh);
+  overflow: clip;
+  mask-image: linear-gradient(black calc(100% - 36px), transparent);
+}
 .pane .expand-text { margin: 3px auto 0; gap: 4px; height: 24px; padding: 0 8px; font-size: 12px; color: var(--muted); }
 .reasoning, .tools, .diff { font-size: 13px; color: var(--muted); }
 .pane :is(.tools, .diff) .tool-head, .reasoning > button {
@@ -200,10 +222,16 @@
 .tool-head svg { flex: none; }
 .tool-head span { min-width: 0; }
 .tool-head small, .tools small, .diff small { font-size: 12px; color: var(--faint); }
-.tool .tool-head span, .diff .tool-head span { font: 12px/1.6 var(--mono); }
+.tool .tool-head span, .diff .tool-head span {
+  color: color-mix(in srgb, var(--ink) 70%, var(--muted));
+  font: clamp(12px, var(--code-text), 16px)/1.45 var(--mono);
+}
 .tool .tool-head span { direction: ltr; }
 .diff .tool-head span { direction: rtl; text-align: left; }
-.tool .tool-head b { font-weight: 500; font-size: 12px; }
+.pane .tools .tool-head:has([data-search-text]) { height: auto; min-height: 26px; white-space: normal; }
+.pane .tools .tool-head [data-search-text] { direction: ltr; overflow-wrap: anywhere; }
+.tool-head .command-success { color: light-dark(#307453, #87d8a8); }
+.tool-head small.tool-error { color: var(--danger); font-weight: 500; }
 .tool-details { margin-left: 16px; }
 .tool-details > small { display: block; }
 .tool-command { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; color: var(--ink); }
@@ -240,6 +268,7 @@
 .output-less:only-child { flex: 1; }
 
 .decision {
+  container: decision / inline-size;
   border-radius: var(--r-card);
   padding: var(--group-space) 12px 6px;
   background: color-mix(in srgb, var(--amber) 6%, var(--paper));
@@ -262,18 +291,27 @@
 .decision small { color: var(--muted); font-size: 12px; font-weight: 400; }
 .decision label { display: flex; align-items: center; gap: 8px; }
 .decision input { accent-color: var(--amber); margin: 0; }
-.decision input[type=text], .decision-controls button {
+.decision input:is([type=text], [type=password]), .decision-controls button {
   height: 30px;
   padding: 0 12px;
   background: var(--paper);
-  box-shadow: 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
   border-radius: var(--r-control);
   min-width: 0;
 }
-.decision input[type=text] { flex: 1; outline-color: var(--amber); }
-.decision-controls { display: flex; gap: 8px; justify-content: flex-end; margin: var(--group-space) -6px 0; }
-.decision-controls button { height: 30px; padding: 0 12px; flex: none; transition: background-color var(--t-hover), box-shadow var(--t-hover); }
-.decision-controls button.confirm { background: var(--amber); color: var(--on-amber); box-shadow: none; font-weight: 600; }
+.decision input:is([type=text], [type=password]) { outline-color: var(--amber); }
+.decision-controls {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center;
+  margin: var(--group-space) -6px 0;
+}
+.decision-controls button { transition: background-color var(--t-hover), box-shadow var(--t-hover); }
+.decision-controls button.confirm {
+  grid-column: -2; background: var(--amber); color: var(--on-amber); box-shadow: none; font-weight: 600;
+}
+@container decision (max-width: 255px) {
+  .decision-controls input { grid-column: 1 / -1; }
+  .decision-controls button:not(.confirm) { grid-column: 2; }
+}
 .pane .decision-controls button:not(:disabled):hover { background-color: var(--paper); box-shadow: inset 0 0 0 1px var(--amber); }
 .pane .decision-controls button.confirm:not(:disabled):hover { background-color: color-mix(in srgb, var(--amber), white 12%); }
 

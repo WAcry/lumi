@@ -1,5 +1,4 @@
 .settings {
-  --line: color-mix(in srgb, var(--ink) 10%, transparent);
   --tint: color-mix(in srgb, var(--ink) 5%, transparent);
   --hover: color-mix(in srgb, var(--ink) 8%, transparent);
   width: min(880px, 92vw); height: min(620px, 88vh);
@@ -74,8 +73,8 @@
 .machine-line, .machine-line button:not(.machine-name) { position: relative; }
 .machine-name::after { content: ""; position: absolute; inset: 0; }
 .machine-name > span { min-width: 0; }
-.confirm { margin-top: 8px; }
-.confirm small { flex: 1; white-space: normal; }
+.setting-line.remove-machine { margin-top: 8px; }
+.setting-line.remove-machine small { flex: 1; white-space: normal; }
 .setting-row.instance { padding: 0; container-type: inline-size; }
 .settings-content .instance-summary {
   width: 100%; height: auto; min-height: 44px; padding: 9px 16px; gap: 12px;

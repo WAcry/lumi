@@ -93,6 +93,21 @@ function daemon(env) {
 }
 
 // Read the actual ledger through a second connection, independent of the renderer.
+async function connect(t, dir, desktop = dir) {
+  const ready = Promise.withResolvers()
+  const client = new Client(() => {
+    const socket = createConnection(address(dir))
+    return { input: socket, output: socket, close: () => socket.destroy() }
+  }, update => {
+    if (update.state === 'online') ready.resolve()
+    if (update.error) ready.reject(Error(update.error))
+  }, profileID(resolve(desktop, 'profile')))
+  t.after(() => client.close())
+  client.start()
+  await ready.promise
+  return client
+}
+
 async function snapshot(dir, topic, draft) {
   const { promise, resolve, reject } = Promise.withResolvers()
   const client = new Client(() => {
@@ -109,7 +124,7 @@ async function snapshot(dir, topic, draft) {
   try { return await promise } finally { clearTimeout(timer); client.close() }
 }
 
-async function fixture(t, count = 0, devURL = '', prepare, { relations = false, columns = false, idleUnloadSeconds, instances = [], scale = 1 } = {}) {
+async function fixture(t, count = 0, devURL = '', prepare, { seed = 'flat', idleUnloadSeconds, instances = [], scale = 1 } = {}) {
   const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
   const dir = tmp.path
   let app
@@ -119,7 +134,7 @@ async function fixture(t, count = 0, devURL = '', prepare, { relations = false, 
       tmp.remove()
     }
   })
-  const bin = count === 30 || relations ? buildApprovalFixture(dir) : binary
+  const bin = count === 30 || seed === 'relations' ? buildApprovalFixture(dir) : binary
   const env = {
     ...process.env, LUMI_FAKE: '1', LUMI_HOME: dir, LUMI_BIN: bin,
     LUMI_DEV_URL: devURL,
@@ -131,7 +146,7 @@ async function fixture(t, count = 0, devURL = '', prepare, { relations = false, 
   fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
     default: 'fake', idleUnloadSeconds, instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }, ...instances],
   }))
-  const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count), relations ? 'relations' : columns ? 'columns' : 'flat'], { env })) : []
+  const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count), seed], { env })) : []
   const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()
   // Never browse the developer's home in a screenshot or a picker test.
   const home = join(dir, 'home')
@@ -177,6 +192,27 @@ async function startResize({ app, page }) {
   await page.mouse.down()
 }
 
+async function assertApprovalAlignment(scope) {
+  const rects = await scope.locator('.decision-controls').evaluate(group =>
+    Array.from(group.children, child => {
+      const { top, bottom, left, right } = child.getBoundingClientRect()
+      return { top, bottom, left, right }
+    }))
+  const [input, deny, allow] = rects
+  assert.equal(rects.length, 3)
+  assert.equal(deny.top, allow.top)
+  assert.equal(deny.bottom, allow.bottom)
+  assert.ok(deny.right < allow.left)
+  if (input.bottom <= deny.top) {
+    assert.ok(input.left < deny.left)
+    assert.equal(input.right, allow.right)
+  } else {
+    assert.equal(input.top, deny.top)
+    assert.equal(input.bottom, deny.bottom)
+    assert.ok(input.right < deny.left)
+  }
+}
+
 async function settle(page) {
   await page.evaluate(async () => {
     await document.fonts.ready
@@ -192,6 +228,8 @@ const screenshotStyle = `
   .composer-settings [data-field=host] bdi, .launch-path bdi { display: none }
   .composer-settings [data-field=host] span::after { content: "本机" }
   .launch-path::after { content: "~" }
+  .command-destination bdi { display: none }
+  .command-destination::after { content: "本机 · fake · ~/shipping" }
   .settings .machine-details span, .settings .settings-foot { font-size: 0 }
   .settings .machine-details span::after { content: "~/.lumi"; font-size: 12px }
   .settings .settings-foot::after { content: "环境变量、启动参数等高级选项请在 ~/.lumi/config.json 中编辑，重启 lumid 后生效。"; font-size: 12px }
@@ -252,4 +290,4 @@ async function pasteImage(page, wait = true) {
   if (wait) await page.locator('.composer .chip[data-kind=image] img').waitFor()
 }
 
-module.exports = { daemon, fixture, snapshot, settle, startResize, pasteImage, screenshots, screenshotStyle, holdReply }
+module.exports = { assertApprovalAlignment, connect, daemon, fixture, snapshot, settle, startResize, pasteImage, screenshots, screenshotStyle, holdReply }

@@ -32,7 +32,7 @@ export function ThreadRow({ row, now, store }: Props) {
       {dot}
       <span className="name" title={title}>{label}</span>
       {!approval && <span className="age">{age(t, now)}</span>}
-      <span className="what" title={title}>{approval ? q.title : attentionText(attention)}</span>
+      <span className="what" title={title}>{approval ? q.title : !t.inbox?.length ? attention.title : attentionText(attention)}</span>
       {approval && <span className="actions">
         {attention.truncated ? <span>查看详情</span> : [false, true].map(allow =>
           <button key={String(allow)} className={allow ? 'allow' : ''}
@@ -46,9 +46,9 @@ export function ThreadRow({ row, now, store }: Props) {
   return <>
     {dot}
     <span className="name" title={title}>{label}</span>
-    <span className="status" title={title} data-icon={icon}>
+    {row.parent !== 'snoozed' && <span className="status" title={title} data-icon={icon}>
       {Icon && <Icon size={13} />}
       <span>{text}</span>
-    </span>
+    </span>}
   </>
 }

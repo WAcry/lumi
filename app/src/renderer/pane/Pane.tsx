@@ -1,14 +1,14 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowUpRight, GitFork, MessageSquarePlus, PencilLine, X } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, CornerUpRight, ArchiveRestore, GitFork, MessageSquarePlus, PencilLine, X } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
-import { color, status, type MachineIndex } from '../../shared/sidebar'
+import { color, status, threadRef, type MachineIndex, type ThreadRef } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadStore, type Anchor, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
 import { useReadingAnchor, useSizes } from '../density'
 import { dragThread } from '../strip/drag'
 import { Answer, Reasoning } from './Markdown'
-import { UserMessage } from './Content'
+import { CopyButton, UserMessage } from './Content'
 import { ContextUsage } from './ContextUsage'
 import { Tools } from './Tools'
 import { PendingRequest, RequestCard } from './RequestCard'
@@ -57,7 +57,7 @@ export function Header({ thread, usage, store, index, close }: {
   const { host, connection } = index
   const current = connection.state === 'online' ? status(thread, now) : { text: '状态未知', icon: '' }
   return <div ref={bar} className="pane-header" draggable={!editing}
-    onDragStart={e => dragThread(e.dataTransfer, host, thread.id, thread.name, color(thread, index.status))}>
+    onDragStart={e => dragThread(e.dataTransfer, store, host, thread.id, thread.name, color(thread, index.status))}>
     <span className="dot" style={{ backgroundColor: color(thread, index.status) }} />
     {editing ? <input autoFocus aria-label="线程名" defaultValue={thread.name} maxLength={100}
       onFocus={e => e.target.select()} onBlur={() => setEditing(false)} onKeyDown={e => {
@@ -74,7 +74,10 @@ export function Header({ thread, usage, store, index, close }: {
       aria-label="回到分叉点" onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
         detail: { host, thread: thread.forkedFrom, seq: thread.forkSeq ?? 0, newPane: true },
       }))}><GitFork size={14} /></button>}
-    <span className="pane-status" data-icon={current.icon}>{current.text}</span>
+    {thread.archived ? <button className="pane-restore" aria-label="取消归档" title="在 Lumi 中取消归档"
+      disabled={connection.state !== 'online'} onClick={() => store.archive(threadRef(index, thread), false)}>
+      <ArchiveRestore size={14} /><span>已归档</span>
+    </button> : <span className="pane-status" data-icon={current.icon}>{current.text}</span>}
     <ContextUsage thread={thread} usage={usage} store={store} index={index} />
     <Relations index={index} thread={thread} store={store} />
     <button title="关闭" aria-label="关闭窗格" onClick={close}><X size={15} /></button>
@@ -112,14 +115,27 @@ function Chip({ part, ctx }: { part: Part, ctx: Context }) {
   const content = <ChipContent part={part} target={{ ...index, cwd: ctx.thread.cwd ?? '', store: ctx.store,
     thread: ctx.thread, instance: ctx.thread.instance, machine: index.connection.machine?.id ?? '' }} />
   if (part.kind === 'thread') return <button className="chip" data-kind="thread" title={part.id} draggable
-    onDragStart={e => dragThread(e.dataTransfer, index.host, part.id)}
+    onDragStart={e => dragThread(e.dataTransfer, ctx.store, index.host, part.id)}
     onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
       detail: { host: index.host, thread: part.id },
     }))}>{content}</button>
   return <span className="chip" data-kind={part.kind} title={'path' in part && part.kind !== 'skill' ? part.path : undefined}>{content}</span>
 }
 
-const RecordView = memo(function RecordView({ row, partial, ctx, reveal }: { row: Row, partial?: string, ctx: Context, reveal?: string[] }) {
+const turnTime = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+
+function MessageTime({ at, ms }: { at?: string, ms?: number }) {
+  if (!at) return null
+  const date = new Date(at)
+  const duration = ms != null && ms >= 0 ? ' · 本轮耗时 ' + (ms / 1000).toFixed(1) + ' 秒' : ''
+  return <time dateTime={at} title={date.toLocaleString() + duration}>{turnTime.format(date)}</time>
+}
+
+const RecordView = memo(function RecordView({ row, partial, ctx, reveal, toolSeq, hasFooter, previous }: {
+  row: Row, partial?: string, ctx: Context, reveal?: string[], toolSeq?: number, hasFooter?: boolean, previous?: Row,
+}) {
   const { thread, index, store } = ctx
   const segment = ctx.locate(row.seq)
   const inherited = segment.thread !== thread.id
@@ -130,11 +146,19 @@ const RecordView = memo(function RecordView({ row, partial, ctx, reveal }: { row
     case 'user': {
       const body = row.parts?.length ? row.parts.map((part, i) => <Chip key={i} part={part} ctx={ctx} />) : row.text
       return <div className="user-record">
-        {row.editable && !inherited && !thread.nativeAgent && <button title={busy ? '等当前任务结束后编辑' : '重新编辑'}
-          aria-label="重新编辑" disabled={offline || busy} onClick={() => ctx.revise(seq)}>
-          <PencilLine size={13} />
-        </button>}
+        {row.steer && <div className="steer-label" title="在进行中的回合插话，不能单独编辑">
+          <CornerUpRight size={13} />引导
+        </div>}
         <UserMessage reveal={reveal}>{body}</UserMessage>
+        <div className="user-actions">
+          <MessageTime at={row.at} />
+          {row.editable && !inherited && !thread.nativeAgent && <button
+            title={busy ? '等当前任务结束后编辑' : '重新编辑'} aria-label="重新编辑"
+            disabled={offline || busy} onClick={() => ctx.revise(seq)}>
+            <PencilLine size={14} />
+          </button>}
+          {row.text && <CopyButton text={row.text} label={row.truncated ? '复制消息预览' : '复制消息'} />}
+        </div>
       </div>
     }
     case 'sent':
@@ -156,34 +180,37 @@ const RecordView = memo(function RecordView({ row, partial, ctx, reveal }: { row
     case 'text': {
       const Content = row.kind === 'reasoning' ? Reasoning : Answer
       return <Content bridge={store.bridge} text={partial ?? row.text} writing={partial !== undefined}
-        truncated={row.truncated} />
+        truncated={row.truncated} hasFooter={hasFooter} />
     }
-    case 'tools': return <Tools tools={row.tools} cwd={thread.cwd} />
+    case 'tools': return <Tools tools={row.tools} cwd={thread.cwd} seq={toolSeq} terms={reveal} />
     case 'notice': return <div className="notice" title={row.text}>{row.text}</div>
-    case 'turn':
-      if (inherited) return <div className="inherited-turn">
-        {seq === segment.length && <button title="在来源会话中打开" onClick={() =>
-          openThread(index.host, segment.thread, true, { seq })}>
-          <GitFork size={12} />{index.threads.get(segment.thread)?.name || segment.thread} · 继承至此
-          <ArrowUpRight size={12} />
-        </button>}
-      </div>
-      return <div className="turn" title={row.at && new Date(row.at).toLocaleString()}>
-        {[row.outcome === 'interrupted' ? '已打断' : row.outcome === 'failed' ? '出错' : '',
-          row.at && new Date(row.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-          row.ms != null && row.ms >= 1000 && (row.ms / 1000).toFixed(1) + ' 秒',
-        ].filter(Boolean).join(' · ')}
-        {row.canFork && !thread.nativeAgent && <>
-          <button className="fork-turn" title="从此处分叉" aria-label="从此处分叉"
-            disabled={offline} onClick={() => void store.fork(index.host, thread.id, seq)}>
-            <GitFork size={13} />
+    case 'turn': {
+      return <div className={inherited ? 'past-turn' : 'turn'}>
+        {row.outcome === 'interrupted' && <span>已打断</span>}
+        {row.outcome === 'failed' && <span className="turn-failure">出错</span>}
+        <div className="turn-actions">
+          {previous?.kind === 'text' && !!previous.text &&
+            <CopyButton text={previous.text} label={previous.truncated ? '复制回复预览' : '复制回复'} />}
+          {!inherited && row.canFork && !thread.nativeAgent && <>
+            <button className="fork-turn" title="从此处分叉" aria-label="从此处分叉"
+              disabled={offline} onClick={() => void store.fork(threadRef(index, thread), seq)}>
+              <GitFork size={14} />
+            </button>
+            <button className="side-turn" title="从此处侧聊" aria-label="从此处侧聊"
+              disabled={offline} onClick={() => void store.fork(threadRef(index, thread), seq, 'side')}>
+              <MessageSquarePlus size={14} />
+            </button>
+          </>}
+          <MessageTime at={row.at} ms={row.ms} />
+        </div>
+        {inherited && seq === segment.length && <div className="inherited-turn">
+          <button title="在来源会话中打开" onClick={() => openThread(index.host, segment.thread, true, { seq })}>
+            <GitFork size={12} /><span>{index.threads.get(segment.thread)?.name || segment.thread}</span> · 继承至此
+            <ArrowUpRight size={12} />
           </button>
-          <button className="side-turn" title="从此处侧聊" aria-label="从此处侧聊"
-            disabled={offline} onClick={() => void store.fork(index.host, thread.id, seq, 'side')}>
-            <MessageSquarePlus size={13} />
-          </button>
-        </>}
+        </div>}
       </div>
+    }
     case 'request': {
       const id = thread.id + '/' + row.prompt.id
       const outcome = ctx.outcomes.get(id)
@@ -417,7 +444,11 @@ function Conversation({ history, data, ctx, remember, terms }: {
           return <div className="record" key={item.key} data-id={row.id} data-record={row.kind}
             data-index={item.index} ref={v.measureElement} style={{ transform: 'translateY(' + item.start + 'px)' }}>
             <RecordKey value={row.id}>
-              <RecordView row={row} ctx={ctx} reveal={position.id === row.id ? position.terms : undefined}
+              <RecordView row={row} ctx={ctx}
+                previous={row.kind === 'turn' ? rows[item.index - 1] : undefined}
+                hasFooter={row.kind === 'text' && rows[item.index + 1]?.kind === 'turn'}
+                toolSeq={position.id === row.id ? position.toolSeq : undefined}
+                reveal={position.id === row.id ? position.terms : undefined}
                 partial={'streaming' in row && row.streaming !== undefined ? streams.get(row.streaming) : undefined} />
             </RecordKey>
           </div>
@@ -437,10 +468,11 @@ export function Pane({ host, threadId, store, target, autoFocus, close, anchor, 
   const history = useMemo(() => threadStore(store.bridge, host, threadId, fail, () => saved.current,
     store.getSnapshot().find(m => m.host === host)?.threads), [store, host, threadId])
   const data = useSyncExternalStore(history.subscribe, history.getSnapshot)
-  const [revision, setRevision] = useState<number>()
+  const [revision, setRevision] = useState<{ target: ThreadRef, seq: number }>()
   const [outcomes, setOutcomes] = useState(new Map<string, string>())
   const ctx = useMemo((): Context => ({
-    index, thread: thread!, store, outcomes, revise: setRevision, locate: history.locate,
+    index, thread: thread!, store, outcomes, locate: history.locate,
+    revise(seq) { if (thread) setRevision({ target: threadRef(index, thread), seq }) },
     async resolve(request, resolution, outcome) {
       try {
         await store.bridge.command(host, 'request.resolve', { request, resolution })
@@ -461,7 +493,7 @@ export function Pane({ host, threadId, store, target, autoFocus, close, anchor, 
       }} />}
     {revision !== undefined && <EditDialog cancel={() => setRevision(undefined)} confirm={() => {
       setRevision(undefined)
-      void store.fork(host, threadId, revision, 'edit')
+      void store.fork(revision.target, revision.seq, 'edit')
     }} />}
     {!thread.nativeAgent && <ChildApprovals thread={threadId} index={index} store={store} resolve={ctx.resolve} />}
     {thread.nativeAgent

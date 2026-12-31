@@ -1,3 +1,4 @@
+import { attentionItems, reminderTime, snoozed } from './reminders'
 import type { Attention, Status, Summary, Update } from './messages'
 
 type Connection = Extract<Update, { t: 'connection' }>
@@ -7,8 +8,19 @@ export interface MachineIndex {
   connection: Connection
   threads: Map<string, Summary>
   ordered?: Summary[]
+  archiveRevision?: number
   status?: Status
 }
+
+// Carry the version the user saw all the way from opening a menu or
+// starting a drag to the committing daemon.
+export function threadRef(index: Pick<MachineIndex, 'host' | 'connection'>, t: Summary) {
+  return { host: index.host, machine: index.connection.machine?.id, thread: t.id, expected: t.triageVersion ?? 0 }
+}
+
+export type ThreadRef = ReturnType<typeof threadRef>
+
+export const folderName = (dir = '') => dir.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || dir
 
 export const harnessNames = { claude: 'Claude Code', codex: 'Codex' }
 
@@ -37,6 +49,7 @@ export function applyUpdate(index: MachineIndex, update: Update) {
   }
   if (update.topic !== 'index') return
   links.delete(index)
+  if (update.t === 'reset' || update.t === 'snapshot') index.archiveRevision = (index.archiveRevision ?? 0) + 1
   switch (update.t) {
     case 'status': index.status = update.data; break
     case 'reset':
@@ -61,7 +74,12 @@ export function applyUpdate(index: MachineIndex, update: Update) {
       // An event replaces this thread including its entire inbox.
       if (typeof update.ev.id === 'string') {
         const t = update.ev as Summary
-        if (index.ordered) updateOrder(index.ordered, index.threads.get(t.id), t)
+        const previous = index.threads.get(t.id)
+        // Source titles are searchable even when the parent is active.
+        if (t.archived || previous?.archived || previous?.name !== t.name) {
+          index.archiveRevision = (index.archiveRevision ?? 0) + 1
+        }
+        if (index.ordered) updateOrder(index.ordered, previous, t)
         index.threads.set(t.id, t)
       }
   }
@@ -72,7 +90,7 @@ export interface Row {
   parent?: string
   expanded?: boolean
   count?: number
-  kind: 'attention' | 'pinned' | 'machine' | 'archive' | 'thread' | 'request'
+  kind: 'attention' | 'pinned' | 'machine' | 'snoozed' | 'thread' | 'request'
   label: string
   index?: Pick<MachineIndex, 'connection' | 'status' | 'host'>
   thread?: Summary
@@ -144,17 +162,18 @@ export function mainThread(t: Summary) {
   return !t.parent && !t.sideOf
 }
 
-export function visibleOwner(index: MachineIndex, id: string) {
+export function visibleOwner(index: MachineIndex, id: string, now = Date.now()) {
   let current = index.threads.get(id)
-  while (current && (!current.pinned || current.archived) && !mainThread(current)) {
+  while (current && !snoozed(current, now) && (!current.pinned || current.archived) && !mainThread(current)) {
     current = index.threads.get(current.parent || current.sideOf || '')
   }
   return current?.id
 }
 
-export function flatten(machines: MachineIndex[], closed: Set<string>) {
-  const pending: Row[] = [], pinned: Row[] = [], main: Row[] = [], archived: Row[] = []
-  let archiveCount = 0
+export function flatten(machines: MachineIndex[], closed: Set<string>, now = Date.now()) {
+  const pending: Row[] = [], pinned: Row[] = [], main: Row[] = []
+  const later: Row[] = []
+  let archiveCount = 0, snoozeCount = 0
   for (const index of machines) {
     const { host, connection } = index
     const group = 'machine:' + host
@@ -165,26 +184,25 @@ export function flatten(machines: MachineIndex[], closed: Set<string>) {
       label: host ? machine || host : machine ? '本机 · ' + machine : '本机',
     })
     for (const thread of byActivity(index)) {
-      const { id, name, inbox } = thread
-      if (inbox?.length && connection.state === 'online') {
-        inbox.forEach((attention, i) => pending.push({
+      const { id, name } = thread
+      if (snoozed(thread, now)) {
+        snoozeCount++
+        if (!closed.has('snoozed')) later.push(threadRow(index, thread, 'snoozed'))
+        continue
+      }
+      if ((thread.inbox?.length || thread.snoozedUntil) && connection.state === 'online') {
+        attentionItems(thread, now).forEach((attention, i) => pending.push({
           thread, index, label: name || id, kind: 'request', attention, parent: 'attention',
           key: JSON.stringify(['request', host, id, attention.request?.id ?? i]),
         }))
       }
-      if (thread.pinned && !thread.archived) {
-        pinned.push(threadRow(index, thread, 'pinned'))
-        continue
-      }
-      if (!mainThread(thread)) continue
-      if (thread.archived) {
-        archiveCount++
-        if (!closed.has('archive')) archived.push(threadRow(index, thread, 'archive'))
-      } else if (expanded) main.push(threadRow(index, thread, group))
+      if (thread.archived) archiveCount++
+      else if (thread.pinned) pinned.push(threadRow(index, thread, 'pinned'))
+      else if (mainThread(thread) && expanded) main.push(threadRow(index, thread, group))
     }
   }
   const rows: Row[] = []
-  function section(kind: 'attention' | 'pinned' | 'archive', label: string, items: Row[], count?: number) {
+  function section(kind: 'attention' | 'pinned' | 'snoozed', label: string, items: Row[], count?: number) {
     if (!(count ?? items.length)) return
     const expanded = !closed.has(kind)
     rows.push({ key: kind, kind, label, count, expanded })
@@ -192,10 +210,11 @@ export function flatten(machines: MachineIndex[], closed: Set<string>) {
   }
   section('attention', '等你处理', pending, pending.length)
   pinned.sort((a, b) => a.thread!.order - b.thread!.order)
+  later.sort((a, b) => reminderTime(a.thread!.snoozedUntil) - reminderTime(b.thread!.snoozedUntil))
+  section('snoozed', '稍后处理', later, snoozeCount)
   section('pinned', '置顶', pinned)
   for (const row of main) rows.push(row)
-  section('archive', '归档', archived, archiveCount)
-  return rows
+  return { rows, archiveCount }
 }
 
 export function age(t: Pick<Summary, 'activity'>, now: number) {

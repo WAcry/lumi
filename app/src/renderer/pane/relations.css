@@ -1,4 +1,7 @@
 .relations-button { position: relative; }
+.pane-header > .relations-button:has(span) {
+  width: auto; padding: 0 6px; gap: 4px; font-size: 12px; font-variant-numeric: tabular-nums;
+}
 .relations-button[aria-expanded=true] { background: var(--wash-ink); }
 .relations-button[data-attention]::after {
   content: "";
@@ -50,6 +53,7 @@
 .relation-name { flex: 1; }
 .relation-name, .relation small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .relation small { font-size: 11.5px; color: var(--muted); }
+.relation-name > small { margin-top: 1px; color: color-mix(in srgb, var(--muted) 86%, var(--paper)); }
 .relation small[data-icon] { max-width: 28%; }
 .relation small[data-icon=attention], .relation small[data-icon=error] { color: var(--amber-text); }
 .relation small[data-icon=running] { color: var(--accent); }

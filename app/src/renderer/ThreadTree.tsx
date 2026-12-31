@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { useReadingAnchor, useSizes } from './density'
-import { ChevronRight } from 'lucide-react'
+import { Check, ChevronRight, Clock3, Columns2 } from 'lucide-react'
 import { dragThread, dropped, threadMime } from './strip/drag'
-import { color, flatten, visibleOwner, type Row } from '../shared/sidebar'
+import { key as addressKey, type Layout } from './strip/layout'
+import { color, flatten, threadRef, visibleOwner, type Row } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
+import { canSnooze, reminderLabel } from '../shared/reminders'
+import { useReminderClock } from './useReminderClock'
 import { ThreadRow } from './ThreadRow'
 import { ThreadMenu, type MenuState } from './ThreadMenu'
 
@@ -12,18 +15,20 @@ import { ThreadMenu, type MenuState } from './ThreadMenu'
 const dimensions = (row: Row, size: number) => row.kind === 'request' ? { height: 56, slot: 60 } : { height: size, slot: size }
 const rowId = (key: string) => 'row-' + encodeURIComponent(key)
 
-export function ThreadTree({ store, selected }: {
-  store: IndexStore, selected?: { host: string, thread: string | null }
+export function ThreadTree({ store, layout, mac }: {
+  store: IndexStore, layout: Layout, mac: boolean
 }) {
   const indexes = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const [closed, setClosed] = useState(new Set(['archive']))
-  const rows = useMemo(() => flatten(indexes, closed), [indexes, closed])
+  const selected = layout.panes[layout.focused]
+  const opened = useMemo(() => new Set(layout.panes.map(addressKey)), [layout.panes])
+  const [closed, setClosed] = useState(new Set(['snoozed']))
+  const now = useReminderClock(indexes)
+  const { rows, archiveCount } = useMemo(() => flatten(indexes, closed, now), [indexes, closed, now])
   const owner = indexes.find(index => index.host === selected?.host)
-  const selection = owner && selected?.thread && visibleOwner(owner, selected.thread)
+  const selection = owner && selected?.thread && visibleOwner(owner, selected.thread, now)
   const [cursor, setCursor] = useState('')
   const [drag, setDrag] = useState('')
   const [menu, setMenu] = useState<MenuState>()
-  const [now, setNow] = useState(Date.now)
   const box = useRef<HTMLDivElement>(null)
   const current = cursor ? Math.max(0, rows.findIndex(r => r.key === cursor)) : 0
   const active = rows[current]
@@ -49,14 +54,24 @@ export function ThreadTree({ store, selected }: {
       const item = dropped(e.dataTransfer, store)
       if (!item) return
       e.preventDefault()
-      store.pin(item.host, item.thread)
+      store.pin(item)
     },
   }
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000)
-    return () => clearInterval(timer)
-  }, [])
+  function archive(row: Row) {
+    if (!row.thread || row.thread.archived || row.index?.connection.state !== 'online' ||
+      row.thread.snoozedUntil || !row.thread.canRevise || row.thread.inbox?.length) return
+    store.archive(threadRef(row.index, row.thread), true)
+  }
+
+  function beside(row: Row) {
+    return row.thread && !opened.has(addressKey({ host: row.index!.host, thread: row.thread.id }))
+      ? () => open(row, true) : undefined
+  }
+
+  function context(row: Row, x: number, y: number, snooze = false) {
+    if (row.thread) setMenu({ thread: row.thread, index: row.index!, x, y, beside: beside(row), snooze, rowKey: row.key })
+  }
 
   function activate(i: number) {
     if (!rows[i]) return
@@ -97,11 +112,14 @@ export function ThreadTree({ store, selected }: {
         else if (rows[current + 1]?.parent === active.key) activate(current + 1)
         break
       case 'Enter': open(active, e.ctrlKey || e.metaKey); break
-      case 'Delete':
-        if (active.thread?.archived === false && active.index?.connection.state === 'online') {
-          store.send({ host: active.index.host, op: 'thread.archive', thread: active.thread.id, archived: true })
-        }
+      case 'Delete': archive(active); break
+      case 'ContextMenu':
+      case 'F10': {
+        if (!active.thread || e.key === 'F10' && !e.shiftKey) return
+        const rect = document.getElementById(rowId(active.key))?.getBoundingClientRect()
+        if (rect) context(active, rect.left + 36, rect.bottom)
         break
+      }
       default: return
     }
     e.preventDefault()
@@ -122,8 +140,13 @@ export function ThreadTree({ store, selected }: {
           const connection = row.index?.connection
           const thread = row.thread
           const group = !thread
+          const split = !row.attention && beside(row)
+          const later = thread && connection?.state === 'online' && canSnooze(thread)
+          const scheduled = row.parent === 'snoozed' && thread?.snoozedUntil
+          const done = later && !row.attention && !thread.snoozedUntil && !thread.inbox?.length && thread.canRevise
           return <div key={row.key} id={rowId(row.key)} role="treeitem"
             className={group ? 'row heading' : 'row thread'}
+            data-menu={menu?.rowKey === row.key || undefined} data-later={!!scheduled || undefined}
             data-kind={row.kind} data-active={current === item.index} data-thread={thread?.id}
             // Unloaded is the normal resting state once idle sessions are released.
             data-dim={connection?.state === 'reconnecting'}
@@ -137,7 +160,7 @@ export function ThreadTree({ store, selected }: {
             {...(row.kind === 'pinned' || row.parent === 'pinned' ? pin : {})}
             onDragStart={e => {
               if (!thread) return
-              dragThread(e.dataTransfer, row.index!.host, thread.id, thread.name, color(thread, row.index!.status))
+              dragThread(e.dataTransfer, store, row.index!.host, thread.id, thread.name, color(thread, row.index!.status))
               setDrag(row.key)
             }}
             onDragEnd={() => setDrag('')}
@@ -145,7 +168,7 @@ export function ThreadTree({ store, selected }: {
               if (!thread) return
               e.preventDefault()
               activate(item.index)
-              setMenu({ thread, index: row.index!, x: e.clientX, y: e.clientY })
+              context(row, e.clientX, e.clientY)
             }}
             onClick={e => {
               activate(item.index)
@@ -167,10 +190,36 @@ export function ThreadTree({ store, selected }: {
                   {connection.state === 'connecting' ? '连接中…' : '重连中…'}
                 </span>}
             </> : <ThreadRow row={row} store={store} now={now} />}
+            {(split || later || scheduled) && <div className="row-actions" onClick={e => e.stopPropagation()}>
+              {split && <button type="button" tabIndex={-1} className="row-beside"
+                title={'在右侧打开 · ' + (mac ? '⌘Enter' : 'Ctrl+Enter')} aria-label={'在右侧打开 ' + row.label}
+                onClick={() => { activate(item.index); split() }}>
+                <Columns2 size={14} />
+              </button>}
+              {(later || scheduled) && <button type="button" tabIndex={-1} aria-haspopup="dialog" disabled={!later}
+                data-icon={scheduled ? 'clock' : undefined} aria-label="稍后处理"
+                title={!scheduled ? '稍后处理' : scheduled === 'forever' ? '调整提醒 · 无限期' : '调整提醒 · ' + new Date(scheduled).toLocaleString()}
+                onClick={e => {
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  activate(item.index)
+                  context(row, rect.right - 188, rect.bottom + 4, true)
+                }}>
+                <Clock3 size={14} />
+                {scheduled && <span>{reminderLabel(scheduled, now)}</span>}
+              </button>}
+              {done && <button type="button" className="row-done" tabIndex={-1} aria-label="搞定" title="在 Lumi 中归档"
+                onClick={() => { activate(item.index); archive(row) }}>
+                <Check size={14} /><span>搞定</span>
+              </button>}
+            </div>}
           </div>
         })}
       </div>
     </div>
+    {!!archiveCount && <button className="archive-link" data-kind="archive" title="查看在 Lumi 中归档的会话"
+      onClick={() => window.dispatchEvent(new CustomEvent('lumi-search', { detail: 'archive' }))}>
+      已搞定<span>{archiveCount}</span><ChevronRight size={14} />
+    </button>}
     {menu && <ThreadMenu menu={menu} store={store} dismiss={() => {
       setMenu(undefined)
       box.current?.focus({ preventScroll: true })

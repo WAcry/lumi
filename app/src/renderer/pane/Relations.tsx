@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import { ChevronDown, Columns2, GitFork, MessageSquarePlus, PanelLeftOpen, Search, Workflow } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
-import { color, harnessName, related, status, type MachineIndex } from '../../shared/sidebar'
+import { color, harnessName, related, status, threadRef, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadModelLabel } from '../models'
 import { dragThread } from '../strip/drag'
@@ -64,7 +64,7 @@ function Connections({ thread, index, menu, close, store }: Props & {
         }}
         onDragStart={e => {
           e.stopPropagation()
-          dragThread(e.dataTransfer, host, t.id, label, accent)
+          dragThread(e.dataTransfer, store, host, t.id, label, accent)
         }}
         onDragEnd={close}
         onClick={e => navigate(e.ctrlKey || e.metaKey)}
@@ -82,16 +82,16 @@ function Connections({ thread, index, menu, close, store }: Props & {
       <span>会话关系</span>
       {!thread.nativeAgent && <>
         <button title="从上个完整回合分叉" disabled={!online || !thread.canFork}
-          onClick={() => { close(); void store.fork(host, thread.id) }}><GitFork size={14} />分叉</button>
+          onClick={() => { close(); void store.fork(threadRef(index, thread)) }}><GitFork size={14} />分叉</button>
         <button disabled={!online} onClick={() => {
           close()
-          void store.fork(host, thread.id, undefined, 'side')
+          void store.fork(threadRef(index, thread), undefined, 'side')
         }}><MessageSquarePlus size={14} />新建侧聊</button>
       </>}
     </div>
     {thread.sideOf && <button className="relation-promote" disabled={!online} onClick={() => {
       close()
-      store.send({ host, thread: thread.id, op: 'thread.promote' })
+      store.send({ ...threadRef(index, thread), op: 'thread.promote' })
     }}><PanelLeftOpen size={14} />转为独立会话</button>}
     {links.length > 8 && <label className="relation-search">
       <Search size={14} /><input type="search" placeholder="筛选关联会话" value={query}
@@ -132,7 +132,10 @@ export function Relations(props: Props) {
   const count = links.length + Number(!!owner) + Number(!!thread.forkedFrom && thread.forkedFrom !== owner)
   return <>
     <button className="relations-button" aria-label="会话关系" title={count ? '会话关系 · ' + count : '会话关系'}
-      data-attention={attention || undefined} popoverTarget={id} aria-expanded={open}><Workflow size={15} /></button>
+      aria-description={count ? count + ' 个关联会话' : undefined}
+      data-attention={attention || undefined} popoverTarget={id} aria-expanded={open}>
+      <Workflow size={15} />{count > 0 && <span>{count}</span>}
+    </button>
     <div popover="auto" id={id} ref={panel} className="relations" role="dialog" aria-label="会话关系"
       onBeforeToggle={e => setOpen(e.newState === 'open')}>
       {open && <Connections {...props} menu={setMenu} close={() => panel.current?.hidePopover()} />}

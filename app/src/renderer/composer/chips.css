@@ -13,9 +13,9 @@
   overflow-wrap: anywhere;
 }
 .chip:is([data-kind=file], [data-kind=directory]) { font: 12px/20px var(--mono, var(--system-mono)); }
-.chip svg, .chip .dot { flex: none; }
+.chip svg { flex: none; }
 .chip[data-kind=thread] { cursor: grab; }
-.chip .dot { width: 6px; height: 6px; border-radius: 50%; }
+
 .chip[data-kind=image]:has(img) { padding: 0; overflow: hidden; }
 .chip[data-kind=image] img { height: 56px; max-width: 100px; object-fit: cover; }
 .chip:is([data-kind=skill], [data-kind=tool]) {

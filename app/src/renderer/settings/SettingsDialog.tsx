@@ -125,7 +125,7 @@ function MachineRow({ store, machine, open }: Pick<Props, 'store'> & { machine: 
       <small>{status}</small>
       <ChevronRight size={14} />
     </div>
-    {confirm && <div className="setting-line confirm">
+    {confirm && <div className="setting-line remove-machine">
       <small>移除后不再连接这台机器，远程机器上的线程和数据不受影响。</small>
       <button className="danger" onClick={() => run('remove', () => store.change({ remove: host }))}>移除</button>
       <button onClick={() => setConfirm(false)}>取消</button>

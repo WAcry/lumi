@@ -3,7 +3,7 @@ const { test } = require('node:test')
 const { join, resolve } = require('node:path')
 const { readFileSync, writeFileSync, readdirSync } = require('node:fs')
 const { setTimeout: delay } = require('node:timers/promises')
-const { fixture, snapshot, settle, holdReply, pasteImage, screenshots: capture } = require('./fixture.cjs')
+const { fixture, connect, snapshot, settle, holdReply, pasteImage, screenshots: capture } = require('./fixture.cjs')
 
 async function until(fn) {
   for (let i = 0; i < 100; i++) {
@@ -283,6 +283,30 @@ test('a late send receipt cannot clear the remounted editor draft or its preview
   assert.deepEqual(errors, [])
 })
 
+test('file scans coalesce paths, complete a fast Tab and cancel on a new query or Escape', async t => {
+  const { page, press, text, chip, menu, errors } = await setup(t)
+  await page.evaluate(() => {
+    window.scans = []
+    const post = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function(message, ...args) {
+      if (message?.op === 'fs.search') window.scans.push(message.args.query)
+      post.call(this, message, ...args)
+    }
+  })
+  for (const piece of ['@', 'pack', 'age-', 'lock.']) await text(piece)
+  await press('Tab')
+  await chip('file').getByText('package-lock.json', { exact: true }).waitFor()
+  await text(' @src123')
+  await press('Enter')
+  await text('4')
+  await press('Escape')
+  await delay(200)
+  assert.deepEqual(await page.evaluate(() => window.scans), ['package-lock.'])
+  assert.equal(await chip('file').count(), 1)
+  assert.equal(await menu.count(), 0)
+  assert.deepEqual(errors, [])
+})
+
 test('late file results, debounced draft save and renamed reference', async t => {
   const { page, text, press, menu, pick, chip, cli, other, errors } = await setup(t)
   // Hold the first request at the port. Both responses come from the real daemon.
@@ -297,6 +321,7 @@ test('late file results, debounced draft save and renamed reference', async t =>
     }
   })
   await text('@pack')
+  await page.waitForFunction(() => !!window.release)
   await text('age-lock')
   await menu.getByText('package-lock.json', { exact: true }).waitFor()
   await page.evaluate(() => window.release())
@@ -334,7 +359,8 @@ test('360px settings prioritize the model and keep secondary controls identifiab
       }))
       assert.deepEqual(values, [['echo-plus',true,!running,running], ['high',false,true,running], ['自动接受编辑',false,true,running]])
       assert.equal(await field('permission').getAttribute('aria-description'), '权限 · 自动接受编辑' + (running ? ' · 下一回合生效' : ''))
-      assert.ok(await field('host').locator('span').isVisible())
+      assert.ok(await field('host').locator('svg').isVisible())
+      assert.ok(await field('cwd').locator('span').isVisible())
       assert.equal(await page.locator('.composer-pending').count(), running ? 1 : 0)
       assert.ok(await page.locator('.composer-settings').evaluate(el => {
         const root = el.closest('.composer-surface')
@@ -570,6 +596,15 @@ test('the mouse can queue, advance a queued message or steer without moving the 
   await until(async () => (await inputs()).find(e => e.parts?.[0]?.text === '请检查未完成的测试'))
   const sent = (await inputs()).filter(e => e.parts).map(e => [e.parts[0].text, !!e.steer])
   assert.deepEqual(sent, [['run', true], ['再检查一遍', true], ['请检查未完成的测试', false]])
+  const message = text => page.locator('.user-record').filter({ has: page.getByText(text, { exact: true }) })
+  await message('请检查未完成的测试').getByRole('button', { name: '重新编辑' }).waitFor()
+  assert.equal(await message('请检查未完成的测试').locator('.steer-label').count(), 0)
+  const guided = message('再检查一遍')
+  await guided.getByText('引导', { exact: true }).waitFor()
+  assert.equal(await guided.getByRole('button', { name: '重新编辑' }).count(), 0)
+  assert.equal(await guided.getByRole('button', { name: '复制消息' }).count(), 1)
+  const time = async text => Date.parse(await message(text).locator('time').getAttribute('datetime'))
+  assert.ok(await time('请检查未完成的测试') <= await time('再检查一遍'))
   await queue.waitFor({ state: 'detached' })
   await button('发送').waitFor()
   assert.deepEqual(errors, [])
@@ -694,6 +729,36 @@ test('a late close acknowledgement cannot settle a later attempt after cancellat
   assert.deepEqual(errors, [])
 })
 
+test('directory suggestions debounce typing, wait for IME commit and honor an immediate Enter', async t => {
+  const { page, home, errors } = await fixture(t)
+  const folder = join(home, '项目开发')
+  require('node:fs').mkdirSync(folder)
+  const pill = page.locator('button[data-field=cwd]')
+  await pill.click()
+  await page.getByRole('option', { name: '项目开发' }).waitFor()
+  const cdp = await page.context().newCDPSession(page)
+  await page.evaluate(() => {
+    window.lookups = []
+    const post = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function(message, ...args) {
+      if (message?.op === 'fs.directories') window.lookups.push(message.args.cwd)
+      post.call(this, message, ...args)
+    }
+  })
+  const input = page.getByLabel('工作目录')
+  await input.fill('~')
+  await input.fill('~/')
+  await cdp.send('Input.imeSetComposition', { text: 'xiangmu', selectionStart: 7, selectionEnd: 7 })
+  await delay(220)
+  assert.deepEqual(await page.evaluate(() => window.lookups), [])
+  await cdp.send('Input.insertText', { text: '项目' })
+  await input.press('Enter')
+  await input.waitFor({ state: 'detached' })
+  assert.equal(await pill.getAttribute('title'), '选择工作目录 · ' + folder)
+  assert.deepEqual(await page.evaluate(() => window.lookups), ['~/项目'])
+  assert.deepEqual(errors, [])
+})
+
 test('the first project can be picked from home with the mouse, Tab and Enter', async t => {
   const { mkdirSync, writeFileSync } = require('node:fs')
   const { page, home, errors } = await fixture(t)
@@ -709,7 +774,7 @@ test('the first project can be picked from home with the mouse, Tab and Enter', 
   const choose = page.getByRole('button', { name: '选择此目录' })
   const picked = async expected => {
     await input.waitFor({ state: 'detached' })
-    assert.equal(await pill.getAttribute('title'), '目录 · ' + expected)
+    assert.equal(await pill.getAttribute('title'), '选择工作目录 · ' + expected)
   }
   await pill.getByText(/home/).waitFor()
   await pill.click()
@@ -721,8 +786,13 @@ test('the first project can be picked from home with the mouse, Tab and Enter', 
   await option('项目 2026').click()
   await option('测试').click()
   await page.getByText('没有子目录').waitFor()
+  await input.press('Tab')
+  assert.ok(await page.getByLabel('显示隐藏目录').evaluate(el => el.matches(':focus-visible')))
   await page.getByLabel('上一级').click()
   await option('测试').waitFor()
+  const beforeHover = await choose.evaluate(el => getComputedStyle(el).backgroundColor)
+  await choose.hover()
+  assert.equal(await choose.evaluate(el => getComputedStyle(el).backgroundColor), beforeHover)
   await choose.click()
   await picked(folder)
 
@@ -792,6 +862,45 @@ test('open panes retain native tools, restore after close and reconnect without 
   assert.deepEqual(errors, [])
 })
 
+test('reading an archived transcript stays cold until a picker or the session is opened', async t => {
+  const { page, dir, cli, errors } = await fixture(t, 0, '', undefined, { idleUnloadSeconds: 1 })
+  const id = cli('new', '-H', 'fake', '-C', process.cwd(), '找回旧记录')
+  const thread = async () => (await snapshot(dir, 'index')).threads.find(u => u.id === id)
+  await until(async () => {
+    const current = await thread()
+    return current?.state === 'idle' && !current.loaded
+  })
+  const client = await connect(t, dir)
+  await client.command('thread.archive', { thread: id, archived: true })
+  await page.evaluate(id => {
+    const post = MessagePort.prototype.postMessage
+    window.capCalls = 0
+    MessagePort.prototype.postMessage = function(m, ...args) {
+      if (m?.op === 'caps.list' && m.args?.thread === id) window.capCalls++
+      return post.call(this, m, ...args)
+    }
+  }, id)
+  await page.locator('.archive-link').click()
+  await page.locator('.archive-entry').click()
+  const pane = page.locator('.pane[data-focused=true]')
+  await pane.locator('.markdown').getByText('找回旧记录').waitFor()
+  await pane.locator('.cm-content').waitFor()
+  await settle(page)
+  assert.equal(await page.evaluate(() => capCalls), 0)
+  assert.ok(!(await thread()).loaded)
+  await pane.locator('button[data-field=model]').click()
+  await pane.locator('.settings-popup').getByText('echo-plus').waitFor()
+  assert.equal(await page.evaluate(() => capCalls), 1)
+  assert.ok(!(await thread()).loaded)
+  await page.keyboard.press('Escape')
+  await pane.locator('.pane-restore').click()
+  await until(async () => (await thread()).loaded)
+  const restored = await thread()
+  assert.equal(restored.turn, 1)
+  assert.ok(!restored.archived)
+  assert.deepEqual(errors, [])
+})
+
 test('starting a new task makes the directory visible and offers one-click recent locations', async t => {
   const { page, cli, home, errors } = await fixture(t)
   const { mkdirSync } = require('node:fs')
@@ -804,7 +913,7 @@ test('starting a new task makes the directory visible and offers one-click recen
   const field = pane.locator('.cm-content')
   await field.fill('继续我的项目')
   await pane.locator('.launch-recent').getByRole('button', { name: 'recent-project' }).click()
-  assert.equal(await cwd.getAttribute('title'), '目录 · ' + project)
+  assert.equal(await cwd.getAttribute('title'), '选择工作目录 · ' + project)
   assert.equal(await field.innerText(), '继续我的项目')
   assert.ok(await field.evaluate(el => el.matches(':focus')))
   await cwd.click()

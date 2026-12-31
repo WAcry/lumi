@@ -1,6 +1,7 @@
+import { due } from '../shared/reminders'
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { PanelLeftClose, PanelLeftOpen, Plus, Search, Settings } from 'lucide-react'
-import { color } from '../shared/sidebar'
+import { PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Undo2 } from 'lucide-react'
+import { color, threadRef } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
 import { Reading } from './density'
 import { frameStyle, useReading } from './appearance'
@@ -59,6 +60,14 @@ export function App({ store, mac }: Props) {
   const [error, setError] = useState('')
   const peekTimer = useRef<number>(undefined)
   const visible = !collapsed || peek
+  const archive = useSyncExternalStore(store.subscribe, store.getLastArchive)
+  const owner = archive && machines.find(m => m.host === archive.host && m.connection.machine?.id === archive.machine)
+  const done = archive && owner?.threads.get(archive.thread)
+  const notice = archive && done?.archived && done.triageVersion === archive.expected &&
+    <div className="archive-undo" role="status">
+      <span title={done.name}>已归档 {done.name}</span>
+      <button onClick={() => store.archive(archive, false)}><Undo2 size={14} />撤销</button>
+    </div>
 
   const online = machines[0].connection.state === 'online'
   useEffect(() => {
@@ -95,6 +104,11 @@ export function App({ store, mac }: Props) {
     }
     function navigate(event: Event) {
       const item = (event as CustomEvent<Navigation>).detail
+      const index = store.getSnapshot().find(machine => machine.host === item.host)
+      const thread = item.thread && index?.threads.get(item.thread)
+      if (thread && index?.connection.state === 'online' && due(thread, Date.now())) {
+        store.send({ ...threadRef(index, thread), op: 'thread.snooze', until: '' })
+      }
       setLayout(current => {
         if (!item.replace) return open(current, item, item.newPane)
         const i = current.panes.findIndex(p => p.host === item.host && p.thread === item.replace)
@@ -143,7 +157,8 @@ export function App({ store, mac }: Props) {
       <button className="search" onClick={() => window.dispatchEvent(new Event('lumi-search'))}>
         <Search size={15} />搜索或新建…<kbd>{mac ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
-      <ThreadTree store={store} selected={selected} />
+      <ThreadTree store={store} layout={layout} mac={mac} />
+      {visible && notice}
       <footer>
         <button aria-label="新建线程" title={'新建线程（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={() => compose()}><Plus size={18} /></button>
         <button aria-label="设置" title={mac ? '⌘,' : 'Ctrl+,'} onClick={showSettings}><Settings /></button>
@@ -152,6 +167,7 @@ export function App({ store, mac }: Props) {
         width={width} onDragging={setResizing} measure={() => delta => setWidth(Math.min(limit, fitSidebar(width + delta)))}
         reset={() => setWidth(sidebarWidth.initial)} />}
     </aside>
+    {!visible && notice}
     <main>{state.loading ? <div className="card">正在读取布局…</div> :
       <Strip store={store} machines={machines} state={state} target={target}
         newColor={newColor || fallback} onNewColor={setNewColor} prefill={prefill}

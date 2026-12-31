@@ -38,35 +38,36 @@ export function useBlockWrap() {
 // Only very tall prompts get a preview. Follow actual wrapping, font scale
 // and the available reading area as panes or the composer change size.
 export function UserMessage({ children, reveal }: { children: ReactNode, reveal?: string[] }) {
-  const content = useRef<HTMLDivElement>(null)
-  const [preview, setPreview] = useState<number>()
+  const frame = useRef<HTMLDivElement>(null)
+  const reading = useContext(Reading)
   const [open, setOpen] = useBlockState('full', false)
   useLayoutEffect(() => {
-    const body = content.current!
-    const viewport = body.closest<HTMLElement>('.transcript')!
+    const fold = frame.current!
+    const body = fold.firstElementChild!
+    const viewport = fold.closest<HTMLElement>('.transcript')!
+    // Decide whether to fold before the enclosing virtual list measures its
+    // new positions. A state update in the observer would be one layout late
+    // when a font change wraps a short prompt past the threshold.
     function measure() {
-      const height = viewport.clientHeight
+      const height = body.getBoundingClientRect().height
       const line = parseFloat(getComputedStyle(body).lineHeight)
-      const size = body.getBoundingClientRect().height
-      const tall = Math.round(size / line) > 32 && size > 1.5 * height
-      setPreview(tall ? Math.round(Math.max(16 * line, Math.min(24 * line, height * .75))) : undefined)
+      fold.toggleAttribute('data-tall', Math.round(height / line) > 32 && height > 1.5 * viewport.clientHeight)
     }
     const observer = new ResizeObserver(measure)
     observer.observe(body)
     observer.observe(viewport)
     measure()
     return () => observer.disconnect()
-  }, [])
+  }, [reading])
   useLayoutEffect(() => { if (reveal) setOpen(true) }, [reveal])
-  const folded = preview !== undefined && !open
   return <div className="user-message">
-    <div className="fold-body" data-folded={folded} style={folded ? { maxHeight: preview } : undefined}
-      onFocusCapture={() => { if (folded) setOpen(true) }}>
-      <div ref={content}>{children}</div>
+    <div ref={frame} className="fold-body" data-open={open || undefined}
+      onFocusCapture={e => { if (!open && e.currentTarget.hasAttribute('data-tall')) setOpen(true) }}>
+      <div>{children}</div>
     </div>
-    {preview !== undefined && <button className="expand-text" aria-expanded={open} onClick={() => {
-      if (open) content.current?.scrollIntoView({ block: 'start', inline: 'nearest' })
+    <button className="expand-text" aria-expanded={open} onClick={() => {
+      if (open) frame.current?.scrollIntoView({ block: 'start', inline: 'nearest' })
       setOpen(!open)
-    }}><ChevronRight size={13} />{open ? '收起全文' : '展开全文'}</button>}
+    }}><ChevronRight size={13} />{open ? '收起全文' : '展开全文'}</button>
   </div>
 }

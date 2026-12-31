@@ -2,33 +2,15 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { resolve } = require('node:path')
 const { mkdirSync, writeFileSync } = require('node:fs')
-const { createConnection } = require('node:net')
 const { setTimeout: delay } = require('node:timers/promises')
 const { address } = require('../dist/main/transport')
-const { Client } = require('../dist/main/client')
-const { profileID } = require('../dist/main/preferences')
-const { daemon, fixture, settle, startResize, screenshots, holdReply, pasteImage } = require('./fixture.cjs')
+const { connect, daemon, fixture, settle, startResize, screenshots, holdReply, pasteImage } = require('./fixture.cjs')
 
 const row = (page, id) => page.locator('.row[data-kind=thread][data-thread="' + id + '"]').last()
 const pane = (page, id) => page.locator('.pane[data-thread="' + id + '"]')
 const order = page => page.locator('.pane').evaluateAll(cards => cards.map(card => card.dataset.thread ?? null))
 const focused = page => page.locator('.pane[data-focused=true]').getAttribute('data-thread')
 const widths = page => page.locator('.pane').evaluateAll(cards => cards.map(card => card.getBoundingClientRect().width))
-
-async function connect(t, dir, desktop = dir) {
-  const ready = Promise.withResolvers()
-  const client = new Client(() => {
-    const socket = createConnection(address(dir))
-    return { input: socket, output: socket, close: () => socket.destroy() }
-  }, update => {
-    if (update.state === 'online') ready.resolve()
-    if (update.error) ready.reject(Error(update.error))
-  }, profileID(resolve(desktop, 'profile')))
-  t.after(() => client.close())
-  client.start()
-  await ready.promise
-  return client
-}
 
 async function saved(client, predicate, key = 'layout') {
   for (let i = 0; i < 60; i++) {
@@ -165,7 +147,7 @@ test('two panes, live resize, drag hints, overflowing strip, keyboard and new pa
 })
 
 test('three columns share one screen, side drops split and title swaps keep drafts', async t => {
-  const f = await fixture(t, 8, '', undefined, { columns: true })
+  const f = await fixture(t, 8, '', undefined, { seed: 'columns' })
   const { page, app, seeded, errors } = f
   const [a, b, c, d] = seeded.map(s => s.id)
   const left = pane(page, a)
@@ -585,8 +567,13 @@ test('a remote image stays on the original machine and removing it survives a re
     })
     await composer.locator('.cm-content').press('Enter')
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-    await page.locator('.command-input input').fill('仍需确认')
+    const search = page.locator('.command-input input')
+    await search.fill('仍需确认')
     await page.keyboard.press('Enter')
+    await page.getByText('没有找到消息').waitFor()
+    assert.equal(await page.locator('.command-create .create-send').count(), 0)
+    assert.equal(await composer.locator('.cm-content').innerText(), '留在草稿里')
+    await search.press('Tab')
     await composer.locator('.cm-content').getByText('仍需确认').waitFor()
     assert.deepEqual(await page.evaluate(() => window.creations), [])
 

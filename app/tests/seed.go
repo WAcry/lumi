@@ -51,6 +51,17 @@ func main() {
 		if i < len(names) {
 			t.Name = names[i]
 		}
+		if mode == "archive" {
+			t.Cwd = fmt.Sprintf("/work/project-%d", i%31)
+			t.Created = start.Add(time.Duration(i) * time.Millisecond).UTC()
+			t.Activity = t.Created
+			if i%5 != 0 {
+				t.Archived = true
+				t.ArchiveChangedAt = start.Add(time.Duration((34891*i)%3000000) * time.Millisecond).UTC()
+				t.Parent = threads[i-i%5].ID
+				t.Root, t.Depth = t.Parent, 1
+			}
+		}
 		if mode == "columns" && i < len(columns) {
 			sample := columns[i]
 			t.Name, t.Turn = sample.name, 1

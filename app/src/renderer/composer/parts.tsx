@@ -1,6 +1,6 @@
 import { createRoot, type Root } from 'react-dom/client'
 import type { ReactNode } from 'react'
-import { File, Folder, Image as ImageIcon, Plug, Sparkle } from 'lucide-react'
+import { File, Folder, Image as ImageIcon, MessageCircle, Plug, Sparkle } from 'lucide-react'
 import { EditorState, StateEffect, StateField, type Range } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import { invertedEffects, isolateHistory } from '@codemirror/commands'
@@ -79,17 +79,14 @@ export function label(part: Inline, target: Display) {
   }
 }
 
-export const icons = { file: File, directory: Folder, skill: Sparkle, tool: Plug }
+export const icons = { file: File, directory: Folder, thread: MessageCircle, skill: Sparkle, tool: Plug }
 const roots = new WeakMap<HTMLElement, { root: Root, part: Chip }>()
 
 export function ChipContent({ part, target }: { part: Chip, target: Target }) {
   const text = label(part, target)
-  if (part.kind === 'thread') {
-    const dot = color(target.threads.get(part.id), target.status)
-    return <><span className="dot" style={{ backgroundColor: dot }} />{text}</>
-  }
   const Icon = icons[part.kind]
-  const content = <><Icon size={13} strokeWidth={1.75} />{text}</>
+  const tint = part.kind === 'thread' ? color(target.threads.get(part.id), target.status) : undefined
+  const content = <><Icon size={13} strokeWidth={1.75} color={tint} />{text}</>
   if (part.kind !== 'skill' && part.kind !== 'tool') return content
   return <CapabilityChip part={part} target={target} describe={async () => {
     const { items } = await list(target, [part.kind], part.kind === 'tool' ? part.server : undefined, part.name)
@@ -131,7 +128,7 @@ class ChipWidget extends WidgetType {
       node.draggable = true
       node.ondragstart = e => {
         e.stopPropagation()
-        dragThread(e.dataTransfer!, target.host, part.id)
+        dragThread(e.dataTransfer!, target.store, target.host, part.id)
       }
     }
     root.render(<ChipContent part={part} target={target} />)

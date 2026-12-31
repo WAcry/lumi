@@ -35,20 +35,34 @@
 .composer-surface:has(.cm-focused) {
   box-shadow: 0 0 0 1px var(--edge), 0 2px 4px rgb(0 0 0 / 4%), 0 9px 26px -9px rgb(0 0 0 / 15%);
 }
+.tile:not(:only-child) .pane[data-focused=true] .composer-surface:has(.cm-focused) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--frame-focus) 60%, transparent), var(--lift);
+}
+.pane[data-focused=false] .composer-surface { box-shadow: 0 0 0 .5px var(--edge), 0 2px 5px rgb(0 0 0 / 4%); }
+.pane[data-focused=false] .composer-card { box-shadow: 0 .5px var(--tint); }
+.pane[data-focused=false] .send-group:not([data-empty], :hover) {
+  background: color-mix(in srgb, var(--ink) 64%, var(--paper));
+}
 .pane[data-new] .composer { margin-block: auto; max-width: 700px; }
 .pane[data-new] .composer-card { min-height: 92px; }
-.launch-location { display: flex; justify-content: center; margin-bottom: 20px; }
+.launch-location { display: flex; justify-content: center; margin-bottom: 22px; }
 .launch-location .composer-pill {
-  flex-direction: column; gap: 6px; padding: 6px 14px; max-width: 100%; height: auto;
-  border-radius: var(--r-card); outline-offset: 4px;
+  flex-direction: column; gap: 7px; padding: 0; max-width: 100%; height: auto; outline-offset: 4px;
+  --hover: transparent;
 }
 .launch-location .composer-pill .launch-label {
-  color: var(--ink); display: flex; align-items: center; gap: .4em; font-size: 22px;
-  letter-spacing: -.02em; font-weight: 580; line-height: 1.45; max-width: 100%;
+  color: var(--ink); display: flex; align-items: center; gap: .45em; font-size: 18px;
+  letter-spacing: -.01em; font-weight: 560; line-height: 1.4; max-width: 100%;
+  padding: 7px 12px; border-radius: var(--r-card); background: var(--wash-ink);
+  transition: background-color var(--t-hover);
+}
+.launch-location .composer-pill:is(:hover, [aria-expanded=true]) .launch-label {
+  background: color-mix(in srgb, var(--frame-focus) 15%, var(--paper));
 }
 .launch-label bdi, .launch-recent bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .launch-location .launch-label svg { display: block; width: 18px; height: 18px; flex: none; }
-.launch-location .launch-label svg:first-child { width: 23px; height: 23px; color: var(--accent); }
+.launch-location .launch-label svg:first-child { width: 20px; height: 20px; color: var(--accent); }
+.launch-location .composer-pill .launch-label svg:last-child { width: 16px; opacity: .78; }
 .launch-location .composer-pill .launch-path { max-width: 100%; font-size: 12.5px; color: var(--muted); direction: rtl; }
 .launch-recent {
   display: flex; justify-content: center; gap: 6px; align-items: center; margin-top: 16px;
@@ -133,6 +147,7 @@
 .composer-pill svg { width: 14px; height: 14px; }
 .composer-pill svg:last-child { opacity: .65; width: 12px; }
 .composer-pill:disabled { opacity: 1; padding-inline: 6px; background: none; }
+.composer-pill[data-permission=full] { color: var(--ink); }
 .composer-pill[aria-expanded=true] { color: var(--ink); background: var(--hover); }
 .composer-where .composer-pill { flex-shrink: 1; }
 .composer-where .composer-pill[data-field=host] { max-width: 45%; }
@@ -171,7 +186,12 @@
   border-radius: var(--r-row);
 }
 .choices [role=option][aria-selected=true], .choices [role=option]:hover { background: var(--hover); }
-.choices .dot { margin-inline: 4px; }
+.choices [data-kind=thread] + [role=option]:not([data-kind=thread]) {
+  margin-top: 7px; position: relative;
+}
+.choices [data-kind=thread] + [role=option]:not([data-kind=thread])::before {
+  content: ""; position: absolute; inset: -4px 8px auto; height: 1px; background: var(--line);
+}
 .choices [role=option]:is([data-kind=skill], [data-kind=tool]) {
   display: grid; height: auto; grid-template-columns: 16px minmax(0, 1fr); gap: 0 8px;
   padding: 6px 10px; line-height: 1.5;
@@ -196,6 +216,7 @@
 .directory-picker button[aria-pressed=true], .directory-picker [aria-selected=true] { background: var(--tint); }
 .directory-list { overflow: auto; overscroll-behavior: contain; padding: 4px 0; min-height: 45px; }
 .directory-list button { width: 100%; justify-content: flex-start; padding: 0 9px; gap: 9px; }
+.directory-list[data-recent] button span { direction: rtl; text-align: left; }
 .directory-list button svg:last-child { margin-left: auto; opacity: .55; width: 12px; }
 .directory-list .more-dirs { color: var(--muted); justify-content: center; }
 .directory-footer { gap: 8px; padding: 5px 2px 1px; border-top: 1px solid var(--edge); white-space: nowrap; flex-shrink: 0; }
@@ -203,10 +224,11 @@
 .directory-footer button { padding: 0 6px; flex-shrink: 0; }
 .directory-footer small { color: var(--muted); }
 .directory-footer .choose-dir { padding: 0 10px; background: var(--ink); color: var(--paper); font-weight: 500; }
-.directory-footer .choose-dir:hover { opacity: .85; }
+.directory-footer .choose-dir:enabled:hover { opacity: .85; }
 @container (max-width: 310px) { .directory-footer small { display: none; } }
 .settings-popup > button svg { margin-left: auto; }
 .settings-popup input { width: 100%; padding: 8px; background: var(--tint); outline: none; border-radius: var(--r-row); }
+.settings-popup input:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1px; }
 .settings-popup[data-field=permission] { padding: 12px; width: 380px; }
 .permission-segments { display: flex; padding: 4px; gap: 4px; border-radius: var(--r-card); background: var(--tint); }
 .permission-segments button { flex: auto; padding: 4px 12px; border-radius: var(--r-row); white-space: nowrap; }
@@ -216,7 +238,9 @@
 @container (max-width: 600px) {
   .composer-settings { padding-inline: 8px; gap: 4px; }
   .composer-settings .composer-pill { padding-inline: 5px; }
-  .composer-where .composer-pill[data-field=cwd] { display: none; }
+  .composer-where[data-fixed] [data-field=host] { max-width: 40%; }
+  .composer-where[data-fixed] [data-field=cwd] { flex: 1; justify-content: start; }
+  .composer-where[data-fixed] [data-field=cwd] svg { display: none; }
   .composer-where .composer-pill[data-field=host] { max-width: 100%; }
   .composer-where:not([data-fixed]) .composer-pill[data-field=host] { max-width: 40%; }
   .launch-recent button:nth-of-type(n+3) { display: none; }
@@ -230,12 +254,15 @@
     background: var(--ink); color: var(--paper); padding: 4px 8px; border-radius: var(--r-control);
     pointer-events: none; font-weight: 400;
   }
-  .composer-how [data-field=permission] span { display: none; }
-  .composer-how [data-field=permission] { width: 29px; }
+  .composer-how [data-field=permission]:not([data-permission=full]) span { display: none; }
+  .composer-how [data-field=permission]:not([data-permission=full]) { width: 29px; }
 }
 @container (max-width: 465px) {
   .composer-settings .composer-pill { gap: 5px; padding-inline: 6px; }
-  .composer-where { min-width: 55px; }
+  .composer-where { min-width: 82px; }
+  .composer-where[data-fixed]:has([data-field=cwd]) [data-field=host] { flex: none; max-width: none; }
+  .composer-where[data-fixed]:has([data-field=cwd]) [data-field=host] span { display: none; }
+  .composer-where[data-fixed] [data-field=cwd] { padding-left: 0; }
   .composer-where:not([data-fixed]) { min-width: 80px; }
   .composer-where:not([data-fixed]) [data-field=host] :is(span, svg:last-child),
   .composer-where [data-field=instance] svg:first-child { display: none; }
@@ -248,7 +275,7 @@
   .composer-editor .cm-placeholder::before { content: "输入消息…"; font-size: var(--body-text); }
   .composer-card { padding-left: 14px; gap: 0 5px; }
   .composer-actions { gap: 4px; }
-  .launch-location .composer-pill .launch-label { font-size: 18px; }
+  .launch-location .composer-pill .launch-label { font-size: 16px; }
   .launch-recent button:nth-of-type(n+2) { display: none; }
 }
 
@@ -270,6 +297,6 @@
   .composer-surface { border-radius: 14px; }
   .launch-location { margin-bottom: 3px; }
   .launch-location .composer-pill { flex-direction: row; padding-block: 0; }
-  .launch-location .composer-pill .launch-label { font-size: 16px; }
+  .launch-location .composer-pill .launch-label { font-size: 15px; padding: 3px 9px; }
   .launch-location .composer-pill .launch-path { display: none; }
 }

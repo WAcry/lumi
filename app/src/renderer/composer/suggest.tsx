@@ -20,7 +20,7 @@ function query(view: EditorView) {
 
 const icons = { ...chipIcons, server: Server }
 type Item = {
-  kind: keyof typeof icons | 'thread'
+  kind: keyof typeof icons
   name: string
   detail?: string
   color?: string
@@ -33,15 +33,15 @@ function references(t: Target, q: string): Item[] {
   for (const thread of machine ? byActivity(machine) : t.threads.values()) {
     if (!q && (thread.archived || !mainThread(thread) && !thread.pinned)) continue
     if (thread.id === t.thread?.id || !fuzzy(thread.name + ' ' + thread.id, q)) continue
-    items.push({ kind: 'thread', name: thread.name || thread.id, detail: instanceName(thread.instance, t.status),
+    items.push({ kind: 'thread', name: thread.name || thread.id, detail: '线程 · ' + instanceName(thread.instance, t.status),
       color: color(thread, t.status), chip: { kind: 'thread', id: thread.id } })
-    if (items.length === 12) break
+    // Leave room for files on the first screen. Typing a name searches all threads.
+    if (items.length === (q ? 12 : 4)) break
   }
   return items
 }
 
 async function files(t: Target, q: string): Promise<Item[]> {
-  if (!t.cwd) return []
   const results = await t.store.bridge.command<{ path: string, type: 'file' | 'directory' }[]>(
     t.host, 'fs.search', { cwd: t.cwd, query: q, limit: 24 }, { machine: t.machine })
   const sep = t.cwd.includes('\\') ? '\\' : '/'
@@ -86,11 +86,12 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
   let active: ReturnType<typeof query>, selectedServer: string | undefined
   let rows: Item[] = [], index = 0, hint = ''
   let catalog: ReturnType<typeof list> | undefined
-  let retry: number | undefined
+  let timer: number | undefined
+  let acceptFile = false
   let navigated = false
 
   function close() {
-    clearTimeout(retry)
+    clearTimeout(timer)
     catalog = undefined
     active = undefined
     rows = []
@@ -126,7 +127,8 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
   }
 
   async function update(server?: string, attempt = 0) {
-    clearTimeout(retry)
+    clearTimeout(timer)
+    acceptFile = false
     if (blocked() || !view.hasFocus) return close()
     const current = query(view)
     if (!current) return close()
@@ -142,28 +144,39 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
     selectedServer = server
     const threads = trigger === '@' ? references(t, q) : []
     if (!attempt && (!catalog || trigger === '/')) show(threads, '正在查找…')
-    try {
-      if (trigger === '@') {
-        const matches = await files(t, q)
-        if (current === active) show([...threads, ...matches], t.cwd ? '' : '选择目录后可搜索文件')
-      } else {
-        if (!t.thread && (!t.cwd || !t.instance)) return show([], '请先选择目录和实例')
-        // The remote list is independent of the typed substring. Reuse
-        // even the in-flight request until this menu or scope changes.
-        const kinds = server ? ['tool'] : trigger === '/' ? ['skill'] : ['skill', 'server', 'tool']
-        const result = await (catalog ??= list(t, kinds, server))
-        if (current !== active) return
-        const { rows: matches, partial } = capabilities(t, result, current, invocation, server)
-        const missingTools = partial && trigger === '$' && !matches.some(row => row.kind === 'tool')
-        const loading = !t.thread?.loaded ? '会话加载后才能列出工具'
-          : attempt < 3 ? '正在连接 MCP 服务器…' : '工具暂未就绪，请稍后重试'
-        show(matches, missingTools ? loading : '')
-        if (partial && trigger === '$' && t.thread?.loaded && attempt < 3) {
-          retry = window.setTimeout(() => {
-            catalog = undefined
-            void update(server, attempt + 1)
-          }, 500 * (attempt + 1))
+    if (trigger === '@') {
+      // Thread matches are local. Coalesce filesystem scans, including
+      // the bare @ when the user is typing a path without pausing.
+      if (!t.cwd) return show(threads, '选择目录后可搜索文件')
+      timer = window.setTimeout(async () => {
+        try {
+          const matches = await files(t, q)
+          if (current !== active) return
+          show([...threads, ...matches])
+          if (acceptFile) choose(0)
+        } catch {
+          if (current === active) show(threads, '暂时无法加载候选项')
         }
+      }, 100)
+      return
+    }
+    try {
+      if (!t.thread && (!t.cwd || !t.instance)) return show([], '请先选择目录和实例')
+      // The remote list is independent of the typed substring. Reuse
+      // even the in-flight request until this menu or scope changes.
+      const kinds = server ? ['tool'] : trigger === '/' ? ['skill'] : ['skill', 'server', 'tool']
+      const result = await (catalog ??= list(t, kinds, server))
+      if (current !== active) return
+      const { rows: matches, partial } = capabilities(t, result, current, invocation, server)
+      const missingTools = partial && trigger === '$' && !matches.some(row => row.kind === 'tool')
+      const loading = !t.thread?.loaded ? '会话加载后才能列出工具'
+        : attempt < 3 ? '正在连接 MCP 服务器…' : '工具暂未就绪，请稍后重试'
+      show(matches, missingTools ? loading : '')
+      if (partial && trigger === '$' && t.thread?.loaded && attempt < 3) {
+        timer = window.setTimeout(() => {
+          catalog = undefined
+          void update(server, attempt + 1)
+        }, 500 * (attempt + 1))
       }
     } catch {
       if (current === active) {
@@ -186,7 +199,10 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
         return false
       }
       if (key === 'Escape') close()
-      else if (key === 'Enter' || key === 'Tab') choose(index)
+      else if (key === 'Enter' || key === 'Tab') {
+        if (!rows.length && active.trigger === '@') acceptFile = true
+        else choose(index)
+      }
       else if (rows.length && (key === 'ArrowUp' || key === 'ArrowDown')) {
         navigated = true
         index = (index + (key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length
@@ -215,10 +231,10 @@ export function Choices({ menu }: { menu: Menu }) {
   return <div className="composer-pop choices" popover="manual" ref={ref} role="listbox" id={id} aria-label="候选项"
     onMouseDown={e => e.preventDefault()}>
     {rows.map(({ kind, name, detail, color }, i) => {
-      const Icon = kind === 'thread' ? null : icons[kind]
+      const Icon = icons[kind]
       return <div role="option" data-kind={kind} title={detail} aria-selected={index === i} key={i} id={id + '-' + i}
         onMouseDown={() => choose(i)}>
-        {Icon ? <Icon size={14} /> : <span className="dot" style={{ backgroundColor: color }} />}
+        <Icon size={14} color={color} />
         <span>{name}</span><small>{detail}</small>{kind === 'server' && <ChevronRight size={14} />}
         {menu.tabOnly && i === index && <kbd>Tab</kbd>}
       </div>

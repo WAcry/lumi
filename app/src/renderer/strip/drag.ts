@@ -1,13 +1,17 @@
+import { threadRef, type ThreadRef } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 
 export const threadMime = 'application/x-lumi-thread'
 
 // The drag store is protected until drop. Keep the source machine in this
 // window so id-only drags still have the right colour and host.
-export let source: { host: string, thread: string } | undefined
-export function dragThread(data: DataTransfer, host: string, thread: string, name?: string, color?: string) {
+export let source: ThreadRef | undefined
+export function dragThread(data: DataTransfer, store: IndexStore, host: string, thread: string, name?: string, color?: string) {
+  const index = store.getSnapshot().find(m => m.host === host)
+  const item = index?.threads.get(thread)
+  if (!index || !item) return
   data.setData(threadMime, thread)
-  source = { host, thread }
+  source = threadRef(index, item)
   document.documentElement.dataset.draggingThread = ''
   if (!name) return
   // A full-width header dragged over another column can hide the drop target.
@@ -31,5 +35,5 @@ export function dropped(data: DataTransfer, store: IndexStore) {
   const thread = data.getData(threadMime)
   if (thread === source?.thread) return source
   const machine = store.getSnapshot().find(m => m.threads.has(thread))
-  if (machine) return { host: machine.host, thread }
+  if (machine) return threadRef(machine, machine.threads.get(thread)!)
 }

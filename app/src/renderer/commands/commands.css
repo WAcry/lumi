@@ -13,14 +13,16 @@
   box-shadow: var(--modal-shadow);
   overflow: hidden;
 }
+.command-bar[open] { display: flex; flex-direction: column; }
 .command-bar::backdrop { background: rgb(20 16 26 / 5%); }
 .command-bar[data-mode=recent] { width: min(416px, 100% - 48px); margin: auto; max-height: 90vh; }
 .command-input {
-  display: flex; align-items: center; height: 48px; gap: 12px; padding: 0 16px; color: var(--muted);
+  flex: none; display: flex; align-items: center; height: 48px; gap: 12px; padding: 0 16px; color: var(--muted);
   box-shadow: inset 0 -1px color-mix(in srgb, var(--ink) 9%, transparent);
 }
-.command-input input { flex: 1; height: 100%; font-size: 16px; outline: none; color: var(--ink); }
-.command-results { position: relative; max-height: min(calc(74vh - 48px), 462px); overflow: auto; padding: 8px; }
+.command-input input { min-width: 0; flex: 1; height: 100%; font-size: 16px; outline: none; color: var(--ink); }
+.command-scope { max-width: 40%; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.command-results { position: relative; min-height: 0; max-height: 462px; overflow: auto; padding: 8px; }
 [data-mode=recent] .command-results { max-height: 90vh; }
 .command-group { padding: 8px 12px 4px; font-weight: 600; font-size: 12px; color: var(--muted); }
 .command-results [role=option] {
@@ -28,15 +30,45 @@
   padding: 0 12px; white-space: nowrap;
 }
 .command-results [aria-selected=true] { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.command-results .archive-entry { height: calc(var(--row) + 20px); }
+.archive-entry > div { flex: 1; min-width: 0; }
+.archive-entry > div :is(bdi, small) { display: block; line-height: 1.4; margin: 0; max-width: none; text-overflow: ellipsis; overflow: hidden; }
+.archive-entry > small { max-width: 32%; }
+.command-create.restored { justify-content: space-between; padding-left: 16px; }
+.restored span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.command-results .restore { width: 26px; height: 26px; flex: none; }
+.command-results .restore:is(:hover, :focus-visible) { background: var(--line); }
+.command-results .restore:is(:hover, :focus-visible) svg { color: var(--ink); }
 .command-results .dot { margin-inline: 4px; }
 .command-results :is(svg,small,kbd) { color: var(--muted); }
 .command-results :is(.command-name,.command-request,small) { text-overflow: ellipsis; overflow: hidden; }
 .command-results small { margin-left: auto; max-width: 54%; font-size: 12px; }
-.command-results kbd { padding: 1px 6px; border-radius: var(--r-control); font-size: 11px; background: color-mix(in srgb, var(--ink) 4%, transparent); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 16%, transparent); }
+.command-bar kbd { padding: 1px 6px; border-radius: var(--r-control); font-size: 11px; background: color-mix(in srgb, var(--ink) 4%, transparent); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 16%, transparent); }
 .command-request { color: var(--amber-text); }
 .command-notice { padding: 8px 12px; color: var(--muted); }
-.command-messages { position: relative; }
-.command-messages [role=option] { position: absolute; width: 100%; }
+.command-window { position: relative; }
+.command-window > div { position: absolute; width: 100%; }
+.command-results .command-more { color: var(--muted); font-size: 12px; }
+.command-input button { width: 28px; height: 28px; margin-left: -5px; margin-right: -5px; }
 .command-messages .command-name { flex: 1; }
 .command-messages small { flex: none; max-width: 48%; }
 .command-messages mark { background: var(--match); color: var(--ink); border-radius: 2px; }
+.command-create {
+  flex: none; display: flex; align-items: center; gap: 10px; padding: 7px 10px;
+  background: color-mix(in srgb, var(--paper) 42%, transparent); box-shadow: inset 0 1px var(--line);
+  color: var(--muted); font-size: 12px;
+}
+.command-create button { flex: none; padding: 0 8px; height: 28px; gap: 6px; }
+.command-create kbd { margin-left: 2px; }
+.command-create .create-send { color: var(--ink); }
+.command-destination { flex: 1; min-width: 0; overflow: hidden; text-align: right; white-space: nowrap; text-overflow: ellipsis; }
+@media (max-width: 480px) {
+  .command-bar { width: calc(100% - 24px); }
+  .command-create { flex-wrap: wrap; justify-content: space-between; gap: 2px; }
+  .command-destination { flex-basis: 100%; order: 1; padding: 0 8px; }
+}
+@media (max-height: 460px) {
+  .command-bar { margin-top: 16px; max-height: calc(100dvh - 32px); }
+  .command-input { height: 40px; }
+  .command-group { padding-block: 4px 2px; }
+}

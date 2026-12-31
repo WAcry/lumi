@@ -100,13 +100,13 @@ const Markdown = memo(function Markdown({ text, writing, bridge }: {
   </div>
 })
 
-interface Props { text: string, writing: boolean, bridge: Bridge, truncated?: boolean }
+interface Props { text: string, writing: boolean, bridge: Bridge, truncated?: boolean, hasFooter?: boolean }
 
-export function Answer({ text, writing, bridge, truncated }: Props) {
+export function Answer({ text, writing, bridge, truncated, hasFooter }: Props) {
   return <div className="assistant-record">
     <Markdown text={text} writing={writing} bridge={bridge} />
     {truncated && <small>内容过长，已截短</small>}
-    {!writing && !!text && <CopyButton text={text} label={truncated ? '复制回复预览' : '复制回复'} />}
+    {!hasFooter && !writing && !!text && <CopyButton text={text} label={truncated ? '复制回复预览' : '复制回复'} />}
   </div>
 }
 

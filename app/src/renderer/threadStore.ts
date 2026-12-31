@@ -57,6 +57,7 @@ export interface FileChange {
 }
 
 export interface Tool {
+  seq?: number // receipt within a group that may span many events
   name: string
   title: string
   status?: string
@@ -81,6 +82,7 @@ interface Wire extends ThreadEvent {
   truncated?: boolean
   reasoning?: boolean
   at?: string
+  sentAt?: string
   to?: string
   answerTo?: string
   steer?: boolean
@@ -99,7 +101,7 @@ interface Wire extends ThreadEvent {
 }
 
 export type Row = { id: string, seq: number } & (
-  | { kind: 'user', text: string, parts?: Part[], editable?: boolean }
+  | { kind: 'user', text: string, parts?: Part[], at?: string, steer?: boolean, editable: boolean, truncated?: boolean }
   | { kind: 'agent', message: Delivered }
   | { kind: 'sent', to: string, text: string }
   | { kind: 'notice', text: string }
@@ -195,6 +197,8 @@ class History {
     const item = ev.item ?? ''
     const text = ev.text ?? ''
     const at = Date.parse(ev.at ?? '')
+    const userMessage = () => rows.push({ id, seq, kind: 'user', text, parts: ev.parts, at: ev.sentAt ?? ev.at,
+      steer: ev.steer, truncated: ev.truncated, editable: ev.kind === 'input' && !ev.steer })
     switch (ev.kind) {
       case 'sent':
         if (ev.to) rows.push({ id, seq, kind: 'sent', to: ev.to, text })
@@ -202,7 +206,7 @@ class History {
       case 'input':
         if (ev.origin === 'user') {
           if (ev.answerTo) break // the receipt on the question already shows the answer
-          rows.push({ id, seq, kind: 'user', text, parts: ev.parts, editable: !ev.steer })
+          userMessage()
         } else if (ev.delivered) {
           for (const message of ev.delivered) {
             if (message.kind === 'answer') continue
@@ -224,7 +228,7 @@ class History {
         }
         if (ev.kind === 'compacted') this.usage = undefined
         if (ev.kind === 'notice' && ev.origin === 'user' && ev.error) {
-          rows.push({ id, seq, kind: 'user', text, parts: ev.parts })
+          userMessage()
           rows.push({ id: 'error:' + id, seq, kind: 'notice', text: ev.error })
           break
         }
@@ -251,7 +255,7 @@ class History {
       case 'tool.started':
       case 'tool.completed': {
         if (!ev.tool) break
-        const tool = { ...ev.tool, truncated: ev.truncated }
+        const tool = { ...ev.tool, truncated: ev.truncated, seq }
         const slot = calls.get(item)
         const group = slot && rows[slot.row]
         if (ev.kind === 'tool.completed') calls.delete(item)
@@ -342,7 +346,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
   let olderPending = false, newerPending = false
   let ready = false
   let restoring = false
-  let position: { id?: string, offset?: number, request?: string, terms?: string[] } = {}
+  let position: { id?: string, offset?: number, request?: string, terms?: string[], toolSeq?: number } = {}
   let pendingJump: { target: Target, seq?: number } | undefined
   function read() {
     if (view.dirty) {
@@ -578,8 +582,13 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         }
         if (anchor === undefined) return
         return history.rows.find(row => row.kind === 'request' && row.resolutionSeq === anchor ||
+          row.kind === 'tools' && row.tools.some(t => t.seq === anchor) ||
           row.seq === anchor && (row.kind === 'user' || row.kind === 'text' || row.kind === 'turn' ||
             row.kind === 'agent' || row.kind === 'sent' || row.kind === 'request'))
+      }
+      function place(row?: Row, anchor?: number) {
+        const position = { id: row?.id, request, terms }
+        return row?.kind === 'tools' ? { ...position, toolSeq: anchor } : position
       }
       const anchor = seq ? seq + from.offset : (message ? live.log.find(({ ev }) => ev.markers?.includes(message))?.seq : undefined)
       const target = find(live, anchor)
@@ -604,9 +613,9 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           return
         }
         const next = withWindow(around)
-        return show(next, { id: find(next, around.anchor)?.id, request, terms })
+        return show(next, place(find(next, around.anchor), around.anchor))
       }
-      const next = { id: target?.id, request, terms }
+      const next = place(target, anchor)
       if (view !== live) show(live, next)
       else {
         position = next

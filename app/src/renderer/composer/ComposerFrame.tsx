@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Box, Check, ChevronDown, Clock3, Cpu, Folder, FolderOpen, Gauge, History, House, LockKeyhole, Monitor, PencilLine, Shield, ShieldCheck, ShieldOff } from 'lucide-react'
-import { harnessName, instanceName } from '../../shared/sidebar'
+import { folderName, harnessName, instanceName } from '../../shared/sidebar'
 import type { Settings } from '../../shared/messages'
 import { list, type Capability, type Target } from './parts'
 import { DirectoryPicker } from './DirectoryPicker'
@@ -9,7 +9,6 @@ import { place } from '../position'
 
 import { changeModel, modelDisabled, modelId, modelLabel, permissionPresets, selection } from '../models'
 
-const folderName = (dir: string) => dir.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || dir
 const names = { model: '模型', effort: '推理强度', permission: '权限' }
 type Where = 'host' | 'cwd' | 'instance'
 type Field = Where | keyof Settings
@@ -36,17 +35,19 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
   const ref = useRef<HTMLDivElement>(null)
   const connection = store.getSnapshot().find(m => m.host === host)?.connection
   const online = !wrongMachine && connection?.state === 'online'
+  // Reading old transcripts shouldn't start a client just to list models.
+  const browsing = !!thread?.archived && !thread.loaded && !open
 
   useEffect(() => {
     setCaps([])
     setFailed(false)
-    if (!online || !thread && !(instance && cwd)) return
+    if (!online || browsing || !thread && !(instance && cwd)) return
     let live = true
     list(target, ['model', 'permission']).then(
       result => { if (live) setCaps(result.items ?? []) },
       () => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [host, target.machine, instance, cwd, thread?.id, thread?.loaded, online, probe])
+  }, [host, target.machine, instance, cwd, thread?.id, thread?.loaded, online, browsing, probe])
 
   function focusEditor() {
     ref.current?.closest('.composer')?.querySelector<HTMLElement>('.cm-content')?.focus({ preventScroll: true })
@@ -147,6 +148,7 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
     const display = field === 'model' ? text.replace(/^GPT-(?=\d+\.\d+ \w)/, '') : text
     const description = title + ' · ' + (tooltip || text) + (deferred ? ' · 下一回合生效' : '')
     return <button type="button" className="composer-pill" data-field={field} key={field} disabled={readonly}
+      data-permission={field === 'permission' ? permission : undefined}
       title={description} aria-description={description}
       aria-label={title} aria-expanded={open === field}
       onClick={event => { setKeyboard(event.detail === 0); setOpen(open === field ? undefined : field) }}>
@@ -160,7 +162,7 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
       !!settings[field] && !!effective?.[field] && settings[field] !== effective[field]))
   function how(field: keyof Settings, icon: ReactNode) {
     const value = selected[field]
-    const text = value || (failed || !online ? names[field] : '…')
+    const text = value || (failed || browsing || !online ? names[field] : '…')
     return pill(field, names[field], icon, text, { deferred: pendingFields.includes(field) })
   }
 
@@ -217,7 +219,7 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
   return <div className="composer-frame" ref={ref}>
     {!thread && !wrongMachine && <div className="launch-location">
       <button className="composer-pill" type="button" data-field="cwd" aria-label="目录" aria-expanded={open === 'cwd'}
-        title={'目录 · ' + cwd} onClick={() => setOpen(open === 'cwd' ? undefined : 'cwd')}>
+        aria-description={cwd} title={'选择工作目录 · ' + cwd} onClick={() => setOpen(open === 'cwd' ? undefined : 'cwd')}>
         <span className="launch-label">{home ? <House /> : <FolderOpen />}
           <bdi>{home ? '主目录' : folderName(cwd) || '选择目录'}</bdi><ChevronDown /></span>
         <span className="launch-path"><bdi>{cwd}</bdi></span>

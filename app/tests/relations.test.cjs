@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { fixture, screenshots, settle, holdReply } = require('./fixture.cjs')
+const { assertApprovalAlignment, fixture, screenshots, settle, holdReply } = require('./fixture.cjs')
 
 const row = (page, id) => page.locator('.row[data-kind=thread][data-thread="' + id + '"]')
 const pane = (page, id) => page.locator('.pane[data-thread="' + id + '"]')
@@ -14,7 +14,7 @@ async function relations(page, id) {
 }
 
 test('a large family stays out of the sidebar and opens as peers, including native reports', async t => {
-  const f = await fixture(t, 205, '', undefined, { relations: true })
+  const f = await fixture(t, 205, '', undefined, { seed: 'relations' })
   const { page, seeded: [{ id: root }, { id: child }, { id: native }], errors } = f
   await row(page, root).click()
   await pane(page, root).locator('.composer').waitFor()
@@ -53,7 +53,7 @@ test('a large family stays out of the sidebar and opens as peers, including nati
 })
 
 test('a relationship can be dragged to the composer or a split and cancellation clears the overlay', async t => {
-  const { page, seeded: [{ id: root }, { id: child }], errors } = await fixture(t, 8, '', undefined, { relations: true })
+  const { page, seeded: [{ id: root }, { id: child }], errors } = await fixture(t, 8, '', undefined, { seed: 'relations' })
   await row(page, root).click()
   const editor = pane(page, root).locator('.cm-content')
   await editor.waitFor()
@@ -85,7 +85,7 @@ test('a relationship can be dragged to the composer or a split and cancellation 
 })
 
 test('approvals include grandchildren, fetch full details and resolve as the user', async t => {
-  const f = await fixture(t, 12, '', undefined, { relations: true })
+  const f = await fixture(t, 12, '', undefined, { seed: 'relations' })
   const { page, cli, seeded: [{ id: root }, { id: child }, , { id: grand }], errors } = f
   await row(page, root).click()
   cli('send', grand, 'long-approval')
@@ -102,6 +102,7 @@ test('approvals include grandchildren, fetch full details and resolve as the use
   assert.equal(await button(cards, '允许').count(), 0)
   await page.evaluate(() => { window.release(); delete window.release })
   await button(cards, '允许').waitFor()
+  await assertApprovalAlignment(cards)
   await button(cards, '复制全文').click()
   assert.ok(await page.evaluate(() => window.fullCopy === 'review 界 '.repeat(110000) + 'INCLUDE ALL DETAILS'))
   const view = cards.locator('.approval-text .detail')
@@ -119,6 +120,7 @@ test('approvals include grandchildren, fetch full details and resolve as the use
   assert.equal(await button(pane(page, grand), '允许').count(), 0)
   await page.evaluate(() => window.release())
   await button(pane(page, grand), '允许').waitFor()
+  await assertApprovalAlignment(pane(page, grand))
   await button(pane(page, grand), '末尾').click()
   await pane(page, grand).locator('.approval-text').getByText(/INCLUDE ALL DETAILS/).waitFor()
   await button(cards, '允许').click()
@@ -250,13 +252,15 @@ test('re-edit preserves structured parts and original drafts, moves the pin and 
   assert.equal(await active(page).locator('.inherited-turn button').count(), 2)
   assert.doesNotMatch(await active(page).locator('.transcript').innerText(), /later message/)
   assert.match(await active(page).locator('.cm-content').innerText(), /later message/)
+  const done = page.getByRole('dialog', { name: '已搞定' })
   await page.locator('[data-kind=archive]').click()
-  await row(page, source).click()
+  await done.locator('[data-thread="' + source + '"]').click()
   await first.locator('.cm-content').getByText('original unsent draft').waitFor()
   const revisions = (await relations(page, source)).locator('section').filter({ hasText: '修订版本' })
   await revisions.locator('[data-link="' + edited + '"]').waitFor()
   await page.keyboard.press('Escape')
-  await row(page, edited).click()
+  await page.locator('[data-kind=archive]').click()
+  await done.locator('[data-thread="' + edited + '"]').click()
   await pane(page, edited).getByText('later message', { exact: true }).first().waitFor()
   await settle(page)
   assert.deepEqual(errors, [])

@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
+const { localDateTime, reminderOptions, reminderLabel } = require('../dist/shared/reminders')
 const { applyUpdate, byActivity, color, flatten, related, status, visibleOwner } = require('../dist/shared/sidebar')
 
 test('instance colours are scoped to the host, with thread and harness fallbacks', () => {
@@ -34,18 +35,18 @@ test('inbox, event replacement, group collapse, ordering, pins and archive acros
     { thread: 'd', title: 'pending' }, { thread: 'd', title: 'second' },
   ]))
   applyUpdate(remote, snapshot([summary('r', { pinned: true, order: 1 })]))
-  const rows = flatten([local, remote], new Set(['archive']))
+  const { rows, archiveCount } = flatten([local, remote], new Set())
   assert.deepEqual(rows.map(r => r.label), [
-    '等你处理', 'd', 'd', '置顶', 'r', 'a', '本机 · box', 'b', 'box', '归档',
+    '等你处理', 'd', 'd', '置顶', 'r', 'a', '本机 · box', 'b', 'box',
   ])
   assert.equal(new Set(rows.map(r => r.key)).size, rows.length)
-  assert.equal(rows.at(-1).count, 1)
-  const collapsed = flatten([local], new Set(['machine:']))
-  assert.deepEqual(collapsed.map(r => r.label), ['等你处理', 'd', 'd', '置顶', 'a', '本机 · box', '归档', 'e'])
+  assert.equal(archiveCount, 2)
+  const collapsed = flatten([local], new Set(['machine:'])).rows
+  assert.deepEqual(collapsed.map(r => r.label), ['等你处理', 'd', 'd', '置顶', 'a', '本机 · box'])
   assert.equal(visibleOwner(local, 'd'), 'b')
   assert.deepEqual(related(local, 'c').map(t => t.id), ['d'])
   applyUpdate(local, { t: 'ev', topic: 'index', ev: d })
-  assert.equal(flatten([local], new Set())[0].kind, 'pinned')
+  assert.equal(flatten([local], new Set()).rows[0].kind, 'pinned')
   applyUpdate(local, { t: 'reset', topic: 'index' })
   assert.equal(local.threads.size, 0)
 })
@@ -56,7 +57,7 @@ test('children, native agents and side chats stay in the relationship panel unle
     summary('side', { forkedFrom: 'root', sideOf: 'root', forkMode: 'side' }), summary('native', { parent: 'side', nativeAgent: true })]
   for (let i = 0; i < 200; i++) items.push(summary('child' + i, { parent: 'root' }))
   applyUpdate(local, snapshot(items))
-  const names = () => flatten([local], new Set()).map(r => r.label)
+  const names = () => flatten([local], new Set()).rows.map(r => r.label)
   assert.deepEqual(names(), ['本机 · box', 'root', 'fork'])
   assert.equal(related(local, 'root').length, 202)
   assert.equal(visibleOwner(local, 'native'), 'root')
@@ -89,23 +90,66 @@ test('live activity updates preserve old snapshots and move rows through pin and
   const old = index('')
   const a = summary('a'), b = summary('b', { activity: '2026-12-20T00:00:00Z' })
   applyUpdate(old, snapshot([a, b]))
-  const original = flatten([old], new Set())
+  const original = flatten([old], new Set()).rows
   const fresh = { ...old, threads: new Map(old.threads), ordered: old.ordered.slice() }
   const update = ev => applyUpdate(fresh, { t: 'ev', topic: 'index', ev })
-  const names = () => flatten([fresh], new Set()).map(r => r.label)
+  const names = () => flatten([fresh], new Set()).rows.map(r => r.label)
   update({ ...a, name: 'renamed' })
   assert.deepEqual(names(), ['本机 · box', 'b', 'renamed'])
-  assert.strictEqual(flatten([fresh], new Set())[1], original[1])
+  assert.strictEqual(flatten([fresh], new Set()).rows[1], original[1])
   update({ ...a, activity: '2026-12-21T00:00:00Z' })
   update(summary('c', { activity: '2026-12-20T12:00:00Z' }))
   assert.deepEqual(byActivity(fresh).map(t => t.id), ['a', 'c', 'b'])
   update({ ...b, pinned: true })
   assert.deepEqual(names(), ['置顶', 'b', '本机 · box', 'a', 'c'])
   update({ ...b, archived: true })
-  assert.deepEqual(names(), ['本机 · box', 'a', 'c', '归档', 'b'])
-  assert.deepEqual(flatten([old], new Set()).map(r => r.label), ['本机 · box', 'b', 'a'])
+  assert.deepEqual(names(), ['本机 · box', 'a', 'c'])
+  assert.deepEqual(flatten([old], new Set()).rows.map(r => r.label), ['本机 · box', 'b', 'a'])
   applyUpdate(fresh, { t: 'reset', topic: 'index' })
   assert.deepEqual(byActivity(fresh), [])
   applyUpdate(fresh, snapshot([summary('z')]))
   assert.deepEqual(names(), ['本机 · box', 'z'])
+})
+
+test('reminders preserve pin order, keep approvals visible, and avoid double-counting a due question', () => {
+  const local = index('')
+  const now = Date.parse('2027-01-02T00:00Z')
+  const due = new Date(now + 2000).toISOString()
+  const question = { title: '确认版本', request: { id: 'q1', kind: 'question' } }
+  const permission = { title: '执行命令', request: { id: 'p1', kind: 'permission' } }
+  applyUpdate(local, snapshot([
+    summary('root', { pinned: true, order: 9, snoozedUntil: due }),
+    summary('other', { pinned: true, order: 10 }),
+    summary('work', { snoozedUntil: 'forever' }),
+    summary('help', { parent: 'root', inbox: [question], snoozedUntil: due }),
+    summary('urgent', { inbox: [permission], snoozedUntil: 'forever' }),
+  ]))
+  const rows = flatten([local], new Set(), now).rows
+  assert.deepEqual(rows.filter(r => r.parent === 'attention').map(r => r.label), ['urgent'])
+  assert.deepEqual(rows.filter(r => r.parent === 'pinned').map(r => r.label), ['other'])
+  assert.deepEqual(rows.filter(r => r.parent === 'snoozed').map(r => r.label), ['root', 'help', 'work'])
+  assert.equal(visibleOwner(local, 'help', now), 'help')
+  const elapsed = flatten([local], new Set(['snoozed']), now + 2000).rows
+  assert.deepEqual(elapsed.filter(r => r.parent === 'attention').map(r => r.label), ['root', 'help', 'urgent'])
+  assert.equal(elapsed.find(r => r.key === 'snoozed').count, 1)
+  assert.deepEqual(elapsed.filter(r => r.parent === 'pinned').map(r => r.label), ['root', 'other'])
+  assert.equal(visibleOwner(local, 'help', now + 2000), 'root')
+})
+
+test('calendar reminders cross midnight, weekends, year boundaries and DST in local time', () => {
+  const get = date => Object.fromEntries(reminderOptions(date.getTime()).map(option => [option.label, option.until]))
+  const late = new Date(2026, 11, 31, 23, 59)
+  const future = get(late)
+  assert.ok(!('今天晚上' in future))
+  assert.equal(localDateTime(new Date(future['明天'])), '2027-01-01T09:00')
+  assert.equal(localDateTime(new Date(future['下周'])), '2027-01-04T09:00')
+  assert.equal(reminderLabel(future['1 小时后'], late.getTime()), '明天 0:59')
+  const monday = new Date(2027, 0, 4, 10)
+  assert.equal(localDateTime(new Date(get(monday)['下周'])), '2027-01-11T09:00')
+  const sunday = new Date(2027, 2, 14, 1, 55)
+  const choices = get(sunday)
+  assert.equal(Date.parse(choices['3 小时后']) - sunday.getTime(), 3 * 3600_000)
+  assert.equal(localDateTime(new Date(choices['明天'])), '2027-03-15T09:00')
+  assert.ok(!('下周' in choices))
+  assert.equal(localDateTime(new Date(choices['今天晚上'])), '2027-03-14T18:00')
 })

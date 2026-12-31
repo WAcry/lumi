@@ -1,16 +1,19 @@
 import type { AppInfo, ForkMode, PreferenceChange, Preferences, Status } from '../shared/messages'
-import { applyUpdate, type MachineIndex } from '../shared/sidebar'
+import { applyUpdate, type MachineIndex, type ThreadRef } from '../shared/sidebar'
 import type { Bridge } from './bridge'
 import { draftStore } from './composer/drafts'
 import type { DraftJournal } from './composer/journal'
 
-export type Action = { host: string } & (
+export type Action = { host: string, machine?: string } & (
   | { op: 'request.resolve', request: string, allow: boolean }
-  | { op: 'thread.archive', thread: string, archived: boolean }
-  | { op: 'thread.pin', thread: string, pinned: boolean, order: number }
+  | { op: 'thread.snooze', thread: string, until: string, expected: number }
+  | { op: 'thread.pin', thread: string, pinned: boolean, order: number, expected: number }
   | { op: 'thread.rename', thread: string, name: string }
-  | { op: 'thread.stop' | 'thread.promote', thread: string }
+  | { op: 'thread.stop', thread: string }
+  | { op: 'thread.promote', thread: string, expected: number }
 )
+
+type ArchiveNotice = ThreadRef & { restoreReminder?: string }
 
 export function indexStore(bridge: Bridge, preferences: Preferences, info: AppInfo, onError: (message: string) => void, journal?: DraftJournal) {
   const drafts = draftStore(bridge, onError, journal)
@@ -18,6 +21,18 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
   const subscriptions = new Map<string, () => void>()
   const listeners = new Set<() => void>()
   const dirty = new Map<string, MachineIndex>()
+  let lastArchive: ArchiveNotice | undefined
+  let archiveOrder = 0, lastShown = 0
+  let noticeTimer: number | undefined
+  function clearArchive() {
+    if (!lastArchive) return
+    clearTimeout(noticeTimer)
+    lastArchive = undefined
+    listeners.forEach(notify => notify())
+  }
+  function report(error: Error) {
+    onError(error.message === 'thread triage changed' ? '会话状态已更新，请重新选择' : error.message)
+  }
   function writable(host: string) {
     if (!dirty.size) requestAnimationFrame(() => {
       snapshot = snapshot.map(index => dirty.get(index.host) ?? index)
@@ -78,7 +93,7 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
       listeners.add(notify)
       return () => listeners.delete(notify)
     },
-    pin(host: string, thread: string, pinned = true) {
+    pin(target: ThreadRef, pinned = true) {
       let order = 0
       if (pinned) {
         for (const index of snapshot) {
@@ -87,22 +102,45 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
           }
         }
       }
-      this.send({ host, thread, op: 'thread.pin', pinned, order })
+      this.send({ ...target, op: 'thread.pin', pinned, order })
     },
-    async fork(host: string, thread: string, seq?: number, mode: ForkMode = 'branch') {
+    async fork({ host, machine, thread, expected }: ThreadRef, seq?: number, mode: ForkMode = 'branch') {
       try {
-        const branch = await bridge.command<string>(host, 'thread.fork', { thread, seq, mode })
         const revise = mode === 'edit'
+        const branch = await bridge.command<string>(host, 'thread.fork', {
+          thread, seq, mode, expected: revise ? expected : undefined,
+        }, machine ? { machine } : undefined)
         window.dispatchEvent(new CustomEvent('lumi-open', {
           detail: { host, thread: branch, newPane: !revise, replace: revise ? thread : undefined },
         }))
-      } catch (error) { onError((error as Error).message) }
+      } catch (error) { report(error as Error) }
     },
-    // Fire-and-forget sidebar actions; failures surface as a toast.
-    send({ host, op, ...args }: Action) {
+    getLastArchive: () => lastArchive,
+    archive({ host, machine, thread, expected, restoreReminder }: ArchiveNotice, archived: boolean, restored?: () => void) {
+      const order = ++archiveOrder
+      // Only the short-lived Undo action carries the previous deadline.
+      // Restoring from the archive later always returns an ordinary thread.
+      const previous = archived ? snapshot.find(m => m.host === host)?.threads.get(thread)?.snoozedUntil : undefined
+      bridge.command(host, 'thread.archive', { thread, archived, expected, restoreReminder }, machine ? { machine } : undefined).then(() => {
+        if (!archived) {
+          if (lastArchive?.thread === thread && lastArchive.machine === machine) clearArchive()
+          restored?.()
+          return
+        }
+        // The transition bumps the version once. Offer undo only on a
+        // successful receipt and only as long as that exact state is visible.
+        if (order < lastShown) return
+        lastShown = order
+        clearTimeout(noticeTimer)
+        lastArchive = { host, machine, thread, expected: expected + 1, restoreReminder: previous }
+        noticeTimer = window.setTimeout(clearArchive, 6000)
+        listeners.forEach(notify => notify())
+      }, report)
+    },
+    send({ host, machine, op, ...args }: Action) {
       const body = op === 'request.resolve' && 'allow' in args
         ? { request: args.request, resolution: { allow: args.allow } } : args
-      bridge.command(host, op, body).catch((error: Error) => onError(error.message))
+      bridge.command(host, op, body, machine ? { machine } : undefined).catch(report)
     },
   }
 }
