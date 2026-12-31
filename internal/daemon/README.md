@@ -20,6 +20,8 @@ account and a wake limit per tree. For example
       "name": "Work",
       "harness": "codex",
       "configDir": "/home/me/.codex-work",
+      "defaults": {"model": "gpt-6.3-astra", "effort": "high", "permission": "ask"},
+      "firstLineTitle": true,
       "env": {"EXAMPLE": "secret:WORK_VALUE"}
     }
   ]
@@ -33,6 +35,20 @@ to read and patch this machine's settings. Writes reread the file, keep unmanage
 fields and atomically replace it with a private file. An entry with a built-in id
 overrides that instance. Built-ins cannot be deleted. Other instances can only
 be deleted when no thread uses them.
+
+`defaults` fills in choices for new threads. Explicit choices take precedence.
+Delegated threads take the parent’s permission preset, including across
+instances. Set `disabledModels` to a list of unavailable selectors and
+choose an enabled `defaults.model`. The desktop stores both the invocation
+alias and the resolved version when the client reports both. Pickers and
+new delegations honor this list. Saved threads retain their choices.
+
+With automatic titles, the first line appears immediately. Multiline openings
+or openings longer than 36 characters are eligible for one extra request to
+the same instance's GPT-5.6 Luna or Claude Haiku, using up to 2,000 characters
+of typed text. The daemon allows two title jobs at a time with a 20-second
+timeout. A manual name wins. Set `firstLineTitle` to `true` to avoid title
+requests. File, image, skill and tool parts are excluded from the title input.
 
 Claude Code runs as a persistent `claude` subprocess per loaded thread.
 It inherits the user's settings, CLAUDE.md, MCP servers, plugins, skills and
@@ -63,13 +79,16 @@ until unload. Restart lumid after hand-editing advanced launch options.
 
 Set `idleUnloadSeconds` to the number of seconds to keep a ready, idle
 session loaded (default 120, zero disables unloading, negative values
-are invalid). Background work
+are invalid). An open desktop pane keeps a session resident even when the
+renderer virtualizes it. Closing the last pane starts the idle timer when
+work has stopped. Reopening an unloaded conversation with a saved native ID
+resumes it without sending any message. Background work
 defers the countdown until four hours pass without a session event.
 Sending input resumes the saved session automatically.
 
 Set `archiveAfterDays` to zero to disable automatic archiving. The default
 is seven days. The root must be idle. Descendants may be idle or stopped.
-Pinned members, recent activity, pending decisions and unsettled messages
+Open panes, pinned members, recent activity, pending decisions and unsettled messages
 keep the tree visible.
 
 For offline development set `LUMI_HOME` to a fresh temporary directory and
