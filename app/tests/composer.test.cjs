@@ -368,7 +368,7 @@ test('360px settings prioritize the model and keep secondary controls identifiab
 
 test('configure, slash skills, partial tools, new thread draft and creation', async t => {
   const f = await setup(t)
-  const { page, press, field, inputs, box, text, option, pick, dir, id } = f
+  const { page, press, field, inputs, box, text, option, menu, pick, dir, id } = f
   const set = async (kind, name) => {
     await field(kind).click()
     await page.locator('.settings-popup').getByRole('button', { name, exact: true }).click()
@@ -388,7 +388,8 @@ test('configure, slash skills, partial tools, new thread draft and creation', as
   assert.equal(await option('command').count(), 0)
   assert.equal(await option('tool').count(), 0)
   await text('aud')
-  await press('Enter')
+  await menu.getByText('Tab', { exact: true }).waitFor()
+  await press('Tab')
   assert.equal(await f.current(), id)
   assert.equal(await box.locator('.chip[data-kind=skill]').innerText(), 'audit')
   assert.ok(!(await inputs()).some(e => e.parts?.length))
@@ -852,6 +853,31 @@ test('skill and MCP descriptions stay available on selected, restored and sent c
   await page.locator('.user-message .chip[data-kind=tool]').click()
   await panel('MCP 工具说明').getByText(/发货明细/).waitFor()
   assert.doesNotMatch(JSON.stringify((await inputs()).at(-1)), /回归和测试遗漏|发货明细/)
+  assert.deepEqual(errors, [])
+})
+
+test('partial slash matches require Tab or navigation and never replace a plain line on Enter', async t => {
+  const { page, box, text, option, press, inputs, menu, pick, errors } = await setup(t)
+  await text('/aud')
+  await option('skill').waitFor()
+  await press('Enter')
+  const plain = await until(async () => (await inputs()).find(e => e.parts?.[0].text === '/aud'))
+  assert.deepEqual(plain.parts, [{ kind: 'text', text: '/aud' }])
+  await box.focus()
+  await text('/udit')
+  await settle(page)
+  assert.equal(await menu.count(), 0)
+  await press('Control+a')
+  await press('Backspace')
+  await text('/a')
+  await option('skill').waitFor()
+  await press('ArrowDown')
+  await press('Enter')
+  await box.locator('.chip[data-kind=skill]').waitFor()
+  await press('Control+a')
+  await press('Backspace')
+  await pick('/audit', 'skill')
+  assert.equal(await box.locator('.chip[data-kind=skill]').innerText(), 'audit')
   assert.deepEqual(errors, [])
 })
 

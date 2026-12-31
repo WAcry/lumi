@@ -55,8 +55,8 @@ func capabilityLister(home string, lookup func(string) (core.Instance, bool), ad
 			return core.Listing{}, err
 		}
 		q.Instance, q.Env = inst, env
-		// Claude caches its handshake across kinds and learns command exclusions
-		// at turn boundaries. Live status must not be hidden by a listing cache.
+		// Claude shares a cold handshake across kinds. Keep live MCP
+		// status and the loaded session's skill list out of this cache.
 		if inst.Harness == core.HarnessClaude {
 			return lister.List(ctx, q)
 		}

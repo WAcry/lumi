@@ -178,6 +178,8 @@
 }
 .choices [role=option]:is([data-kind=skill], [data-kind=tool]) > svg { color: var(--muted); }
 .choices [role=option]:is([data-kind=skill], [data-kind=tool]) small { grid-column: 2; max-width: 100%; margin: 1px 0 0; }
+.choices [role=option]:has(kbd) { grid-template-columns: 16px minmax(0, 1fr) auto; }
+.choices kbd { grid-area: 1 / 3 / 3; color: var(--muted); font: inherit; font-size: 11px; border: 1px solid var(--edge); padding: 0 5px; border-radius: 5px; }
 .choices small { margin-left: auto; max-width: 48%; color: var(--muted); font-size: 12px; }
 .composer-hint { padding: 8px; color: var(--muted); font-size: 12px; }
 .composer-pop[popover] {

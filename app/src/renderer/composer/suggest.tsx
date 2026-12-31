@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { ChevronRight, Server } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
-import { fuzzy } from '../fuzzy'
+import { fuzzy, score } from '../fuzzy'
 import { place } from './position'
 import { byActivity, color, instanceName, mainThread } from '../../shared/sidebar'
 import { flags, icons as chipIcons, label, list, replace, type Chip, type Target } from './parts'
@@ -51,22 +51,22 @@ async function files(t: Target, q: string): Promise<Item[]> {
   }))
 }
 
-function capabilities(t: Target, q: string, { items, partial }: Awaited<ReturnType<typeof list>>, server?: string) {
-  const rows: Item[] = []
-  for (const item of items ?? []) {
-    const { kind, name, description } = item
-    if (kind === 'server' && partial && fuzzy(name, q)) {
-      rows.push({ kind, name, detail: 'MCP 服务器' })
-      continue
-    }
-    let chip: Chip
-    if (kind === 'skill') chip = { kind, name, path: item.path! }
-    else if (kind === 'tool') chip = { kind, name, server: item.server! }
-    else continue
-    const text = label(chip, t)
-    if (server || fuzzy(text, q)) rows.push({ kind, name: text, chip,
-      detail: description || (kind === 'tool' ? 'MCP 工具' : '技能') })
+function capabilities(t: Target, { items, partial }: Awaited<ReturnType<typeof list>>,
+  { trigger, q }: NonNullable<ReturnType<typeof query>>, invocation: boolean, server?: string) {
+  const needle = server ? '' : q.toLowerCase()
+  const rows: (Item & { rank: number })[] = []
+  for (const { kind, name, description, path, server: source } of items ?? []) {
+    if (trigger === '/' && (kind !== 'skill' || !name.toLowerCase().startsWith(needle))) continue
+    let chip: Chip | undefined
+    if (kind === 'skill' && !invocation) chip = { kind, name, path: path! }
+    else if (kind === 'tool') chip = { kind, name, server: source! }
+    else if (kind !== 'server' || !partial) continue
+    const text = chip ? label(chip, t) : name
+    const rank = score(text.toLowerCase(), needle)
+    if (rank) rows.push({ kind, name: text, chip, rank,
+      detail: description || (kind === 'tool' ? 'MCP 工具' : kind === 'server' ? 'MCP 服务器' : '技能') })
   }
+  if (needle) rows.sort((a, b) => b.rank - a.rank)
   return { rows, partial }
 }
 
@@ -76,6 +76,7 @@ export interface Menu {
   rows: Item[]
   index: number
   hint: string
+  tabOnly: boolean
   choose(index: number): void
 }
 
@@ -86,6 +87,7 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
   let rows: Item[] = [], index = 0, hint = ''
   let catalog: ReturnType<typeof list> | undefined
   let retry: number | undefined
+  let navigated = false
 
   function close() {
     clearTimeout(retry)
@@ -97,6 +99,12 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
     view.contentDOM.removeAttribute('aria-activedescendant')
   }
 
+  // Enter preserves an unfinished slash line. Tab, an explicit selection
+  // or an exact skill name opts into inserting a chip.
+  function tabOnly() {
+    return active?.trigger === '/' && !navigated && active.q.toLowerCase() !== rows[index]?.name.toLowerCase()
+  }
+
   function show(items: Item[], message = '') {
     rows = items
     hint = message
@@ -106,7 +114,7 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
     // A slash line is ordinary input unless a skill is actually offered.
     // Keep the catalog while typing, but leave the text and Enter alone.
     if (active?.trigger === '/' && !rows.length) set()
-    else set({ id, view, rows, hint, index, choose })
+    else set({ id, view, rows, hint, index, tabOnly: tabOnly(), choose })
   }
 
   function choose(i: number) {
@@ -126,7 +134,10 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
     const invocation = trigger !== '@' && (flags(view.state).invocation || !!view.state.sliceDoc(0, from).trim())
     if (invocation && trigger === '/') return close()
     if (active?.trigger !== trigger || server !== selectedServer) catalog = undefined
-    if (!attempt) index = 0
+    if (!attempt) {
+      index = 0
+      navigated = false
+    }
     active = current
     selectedServer = server
     const threads = trigger === '@' ? references(t, q) : []
@@ -142,8 +153,7 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
         const kinds = server ? ['tool'] : trigger === '/' ? ['skill'] : ['skill', 'server', 'tool']
         const result = await (catalog ??= list(t, kinds, server))
         if (current !== active) return
-        const { rows, partial } = capabilities(t, q, result, server)
-        const matches = invocation ? rows.filter(row => row.kind !== 'skill') : rows
+        const { rows: matches, partial } = capabilities(t, result, current, invocation, server)
         const missingTools = partial && trigger === '$' && !matches.some(row => row.kind === 'tool')
         const loading = !t.thread?.loaded ? '会话加载后才能列出工具'
           : attempt < 3 ? '正在连接 MCP 服务器…' : '工具暂未就绪，请稍后重试'
@@ -171,9 +181,14 @@ export function suggestions(view: EditorView, target: () => Target, set: (m?: Me
     },
     key(key: string) {
       if (!active || active.trigger === '/' && !rows.length) return false
+      if (key === 'Enter' && tabOnly()) {
+        close()
+        return false
+      }
       if (key === 'Escape') close()
       else if (key === 'Enter' || key === 'Tab') choose(index)
       else if (rows.length && (key === 'ArrowUp' || key === 'ArrowDown')) {
+        navigated = true
         index = (index + (key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length
         show(rows, hint)
       } else return false
@@ -205,6 +220,7 @@ export function Choices({ menu }: { menu: Menu }) {
         onMouseDown={() => choose(i)}>
         {Icon ? <Icon size={14} /> : <span className="dot" style={{ backgroundColor: color }} />}
         <span>{name}</span><small>{detail}</small>{kind === 'server' && <ChevronRight size={14} />}
+        {menu.tabOnly && i === index && <kbd>Tab</kbd>}
       </div>
     })}
     {(hint || !rows.length) && <div className="composer-hint">{hint || '没有匹配项 · 按 Esc 保留原文'}</div>}
