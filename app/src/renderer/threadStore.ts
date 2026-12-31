@@ -295,6 +295,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
   let ready = false
   let restoring = false
   let position: { id?: string, offset?: number, request?: string, terms?: string[] } = {}
+  let pendingJump: { seq: number, position(): typeof position } | undefined
   function read() {
     if (view.dirty) {
       view.syncAnswers(live, offset)
@@ -316,6 +317,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
 
   function show(history: History, next: typeof position = {}, immediate = false) {
     generation++
+    pendingJump = undefined
     epoch++
     restoring = false
     olderPending = newerPending = false
@@ -357,6 +359,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           streams.clear()
         }
         live.append(update.seq + offset, event)
+        if (pendingJump && live.seq >= pendingJump.seq) show(live, pendingJump.position())
         if (event.kind === 'request.resolved') view.dirty = true
         notify()
         break
@@ -481,6 +484,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     // already has a prefix there, even with no local events of its own.
     const beginning = seq === 0 && !message && !request
     const token = ++generation
+    pendingJump = undefined
     olderPending = newerPending = false
     try {
       function find(history: History, anchor?: number) {
@@ -512,6 +516,14 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           : beginning && offset ? await page(offset + 1)
           : shift(await bridge.command<Page>(host, 'thread.around', { thread, ...address, limit }), offset)
         if (token !== generation) return
+        // The search and subscription replies travel independently. Let
+        // the subscription append the batch exactly once, then resolve
+        // the precise row (several messages can share one sequence).
+        const at = around.anchor
+        if (source === thread && at !== undefined && at > live.seq) {
+          pendingJump = { seq: at, position: () => ({ id: find(live, at)?.id, request, terms }) }
+          return
+        }
         const next = withWindow(around)
         return show(next, { id: find(next, around.anchor)?.id, request, terms })
       }
@@ -538,6 +550,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         unsubscribe?.()
         unsubscribe = undefined
         generation++
+        pendingJump = undefined
         cancelAnimationFrame(frame)
         frame = 0
       }

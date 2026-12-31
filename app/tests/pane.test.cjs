@@ -411,3 +411,37 @@ test('a reply to an old message skips unrelated pending cards and seeks the orig
   assert.equal(view.historical, true)
   h.stop()
 })
+
+test('a search hit can arrive before its own event without dropping the highlight or duplicating rows', async t => {
+  const batch = { kind: 'input', origin: 'agent', delivered: [
+    { from: 's', id: 'other', text: 'first' }, { from: 's', id: 'target', text: 'task' },
+  ] }
+  const h = harness(t, async (_, op, { seq }) => {
+    assert.equal(op, 'thread.around')
+    return { first: 10, seq, anchor: seq, events: [{ kind: 'message', text: 'tail' }, batch] }
+  })
+  h.snapshot(10, { kind: 'message', text: 'tail' })
+  await h.store.navigate({ message: 'target', seq: 11, terms: ['task'] })
+  h.flush()
+  h.receive({ t: 'ev', seq: 11, ev: batch })
+  const view = h.flush()
+  assert.equal(view.position.id, 'target')
+  assert.deepEqual(view.position.terms, ['task'])
+  assert.deepEqual(view.rows.map(r => r.id), ['10', 'other', 'target'])
+  assert.ok(!view.historical)
+  h.stop()
+})
+
+test('a delayed event cannot steal focus back from a more recent jump', async t => {
+  const h = harness(t, async (_, op, { seq }) => ({
+    first: seq, seq, anchor: seq, events: [{ kind: 'message', text: 'later' }],
+  }))
+  h.snapshot(10, { kind: 'message', text: 'tail' })
+  await h.store.navigate({ seq: 11, terms: ['later'] })
+  await h.store.navigate({ seq: 10, terms: ['tail'] })
+  h.receive({ t: 'ev', seq: 11, ev: { kind: 'message', text: 'later' } })
+  const view = h.flush()
+  assert.equal(view.position.id, '10')
+  assert.deepEqual(view.position.terms, ['tail'])
+  h.stop()
+})
