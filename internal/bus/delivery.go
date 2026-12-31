@@ -33,6 +33,7 @@ type live struct {
 type progress struct {
 	ready, checking, submitting bool
 	flush, active, nativeBusy   bool
+	turnID                      string
 	recover                     []core.MessageID
 	lastEvent, idleSince        time.Time
 }
@@ -129,6 +130,11 @@ func (b *Bus) plan(c *change) time.Time {
 				continue
 			}
 			if len(p.recover) > 0 {
+				// A late completion can leave an input outstanding while
+				// the next turn is already running. Let that turn finish.
+				if p.active {
+					continue
+				}
 				markers := p.recover
 				c.edit(l).checking = true
 				c.after = append(c.after, func() { b.workers.Go(func() { b.reconcile(id, l, markers) }) })
@@ -192,6 +198,9 @@ func (b *Bus) plan(c *change) time.Time {
 			continue
 		}
 		in := c.input(t, batch)
+		if in.Steer {
+			in.ExpectedTurn = c.progress(l).turnID
+		}
 		c.status(id, ledger.Running)
 		c.after = append(c.after, func() {
 			l.submitting = true
@@ -468,11 +477,15 @@ func (b *Bus) reconcile(id ID, l *live, markers []core.MessageID) {
 					e := core.Event{Kind: core.EvInput, Origin: origin, Markers: []core.MessageID{m.ID}, Text: m.Text}
 					t := c.thread(id)
 					c.ack(i, &e, &t)
+					if t.State == ledger.Idle && !m.NeedsReply {
+						c.settle(i, "delivered")
+					}
 					c.put(t)
 					automatic = automatic || len(e.Delivered) > 0
 					c.record(id, e)
 				} else {
 					c.Pending[i].State = ledger.Stored
+					c.Pending[i].Steer = false
 				}
 			}
 		}
@@ -494,6 +507,10 @@ func (b *Bus) submit(id ID, l *live, in core.Input) {
 		p := c.edit(l)
 		p.submitting = false
 		if err == nil {
+			return
+		}
+		if errors.Is(err, core.ErrUnconfirmed) {
+			p.recover = in.Markers
 			return
 		}
 		t := c.thread(id)

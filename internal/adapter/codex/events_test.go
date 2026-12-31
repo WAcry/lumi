@@ -99,7 +99,7 @@ func TestPlainThreadLateCompletion(t *testing.T) {
 				feed(s, "turn/completed", fmt.Sprintf(`"turn":{"id":"%c","status":"completed"}`, id))
 				if id == 'a' {
 					next(t, s, core.EvRequestResolved)
-					if len(late.ack) != 1 || <-late.ack == nil || len(s.inputs) != 0 {
+					if len(late.ack) != 1 || !errors.Is(<-late.ack, core.ErrUnconfirmed) || len(s.inputs) != 0 {
 						t.Fatal("unconfirmed input survived its turn")
 					}
 				} else if e := next(t, s, core.EvTurnCompleted); e.TurnID != "b" || e.Text != "" {
@@ -113,6 +113,26 @@ func TestPlainThreadLateCompletion(t *testing.T) {
 				t.Fatal("wrong turn state after both completions")
 			}
 		})
+	}
+}
+
+func TestTerminalReceiptForLateSteer(t *testing.T) {
+	s := testSession()
+	feed(s, "turn/started", `"turn":{"id":"a"}`)
+	next(t, s, core.EvTurnStarted)
+	message := &submission{Input: core.Input{Origin: core.OriginUser, Steer: true, Text: "user"}, turn: "a", clientID: "user-id", ack: make(chan error, 1)}
+	reply := &submission{Input: core.Input{Origin: core.OriginAgent, Steer: true, Text: "reply"}, turn: "a", ack: make(chan error, 1)}
+	s.inputs = []*submission{message, reply}
+	feed(s, "turn/started", `"turn":{"id":"b"}`)
+	next(t, s, core.EvTurnStarted)
+	feed(s, "turn/completed", `"turn":{"id":"a","status":"completed","items":[{"type":"userMessage","id":"u","clientId":"user-id"},{"type":"functionCallOutput","id":"r","namespace":"lumi","kind":"delegation","output":"reply"}]}`)
+	for _, in := range []*submission{message, reply} {
+		if e := next(t, s, core.EvInput); e.TurnID != "a" || e.Text != in.Text || len(in.ack) != 1 || <-in.ack != nil {
+			t.Fatalf("terminal receipt: %+v", e)
+		}
+	}
+	if len(s.inputs) != 0 || s.currentTurn() != "b" || len(s.events) != 0 {
+		t.Fatal("late receipt disturbed the newer turn")
 	}
 }
 

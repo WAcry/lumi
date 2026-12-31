@@ -100,6 +100,16 @@ func (p *process) close() {
 
 func (p *process) send(v object) error { return p.writeJSON(v) }
 
+type rpcError struct {
+	method  string
+	code    int
+	message string
+}
+
+func (e *rpcError) Error() string {
+	return fmt.Sprintf("codex %s (%d): %s", e.method, e.code, e.message)
+}
+
 type rpc struct {
 	params object
 	result any
@@ -149,7 +159,7 @@ func (p *process) batch(ctx context.Context, method string, calls []rpc) {
 			}
 			delete(pending, string(msg.ID))
 			if msg.Error != nil {
-				c.err = fmt.Errorf("codex %s (%d): %s", method, msg.Error.Code, msg.Error.Message)
+				c.err = &rpcError{method, msg.Error.Code, msg.Error.Message}
 			} else if msg.Result == nil {
 				c.err = errors.New("codex " + method + ": missing result")
 			} else if c.result != nil {

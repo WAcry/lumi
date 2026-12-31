@@ -15,6 +15,53 @@ import (
 	"github.com/WAcry/lumi/internal/core"
 )
 
+func TestSteerOnlyIntoExpectedTurn(t *testing.T) {
+	s := testSession()
+	i := s.instance
+	i.ops = make(chan func())
+	s.spec.Settings.Permission, s.effective.Permission = core.PermissionFull, core.PermissionFull
+	p := &process{wire: make(chan packet, 1)}
+	i.proc = p
+	var calls []object
+	p.writeJSON = func(msg any) error {
+		m := msg.(object)
+		calls = append(calls, m)
+		refused := packet{ID: json.RawMessage(fmt.Sprint(m["id"]))}
+		refused.Error = new(struct {
+			Code    int
+			Message string
+		})
+		refused.Error.Code, refused.Error.Message = -32600, "no active turn to steer"
+		p.wire <- refused
+		return nil
+	}
+	in := core.Input{Origin: core.OriginUser, Steer: true, ExpectedTurn: "a", Settings: s.spec.Settings, Text: "continue"}
+	busy := func() {
+		t.Helper()
+		go func() { (<-i.ops)() }()
+		if err := s.Submit(t.Context(), in); !errors.Is(err, core.ErrBusy) {
+			t.Fatalf("steer %+v: %v", in, err)
+		}
+	}
+	busy() // turn has already ended
+	feed(s, "turn/started", `"turn":{"id":"b"}`)
+	busy() // active, but a different turn
+	in.ExpectedTurn = "b"
+	in.Settings.Permission = core.PermissionAsk
+	busy()
+	in.Origin = core.OriginAgent
+	busy()
+	in.Settings.Permission = core.PermissionFull
+	s.effective.Permission = core.PermissionAsk
+	busy()
+	s.effective.Permission = core.PermissionFull
+	in.Origin = core.OriginUser
+	busy() // the active turn closed on the server before the RPC
+	if len(calls) != 1 || calls[0]["method"] != "turn/steer" || calls[0]["params"].(object)["expectedTurnId"] != "b" || len(s.inputs) != 0 {
+		t.Fatalf("unexpected submissions: %+v", calls)
+	}
+}
+
 func TestCloseInterruptBatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := testSession()

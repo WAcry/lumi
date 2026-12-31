@@ -164,6 +164,69 @@ func TestSubmitFailureUnloadsRequests(t *testing.T) {
 	})
 }
 
+func TestSteerAcrossTurnBoundary(t *testing.T) {
+	for _, mode := range []string{"busy", "missing", "delivered"} {
+		t.Run(mode, func(t *testing.T) {
+			run(t, func(r *rig) {
+				results := r.submitResults()
+				id, err := r.CreateUser(UserSpawn{Spawn: Spawn{Task: "first"}, Permission: core.PermissionFull}, "")
+				check(r.T, err)
+				s := r.ready(id)
+				first := r.input(s)
+				results <- nil
+				s.Emit(core.Event{Kind: core.EvTurnStarted, TurnID: "a", Origin: core.OriginUser, Settings: &first.Settings})
+				s.Emit(core.Event{Kind: core.EvInput, TurnID: "a", Origin: core.OriginUser, Markers: first.Markers})
+				synctest.Wait()
+				modeAsk := core.PermissionAsk
+				check(r.T, r.Configure(id, SettingsPatch{Permission: &modeAsk}, ""))
+				marker, err := r.Send(User, Send{To: id, Message: "continue", Steer: true}, "")
+				check(r.T, err)
+				in := r.input(s)
+				if !in.Steer || in.ExpectedTurn != "a" || in.Settings.Permission != core.PermissionAsk {
+					r.Fatal(in)
+				}
+				checked := make(chan core.MessageID, 1)
+				r.adapter.Has = func(id core.MessageID) (bool, error) {
+					checked <- id
+					return mode == "delivered", nil
+				}
+				s.Emit(core.Event{Kind: core.EvTurnStarted, TurnID: "b", Origin: core.OriginSelf})
+				synctest.Wait()
+				if mode == "busy" {
+					results <- core.ErrBusy
+				} else {
+					results <- core.ErrUnconfirmed
+				}
+				r.quiet(s)
+				th, live, err := r.Lookup(id)
+				check(r.T, err)
+				if th.State != ledger.Running || live == nil || !th.Loaded || len(checked) != 0 {
+					r.Fatalf("lost the new turn: %+v", th)
+				}
+				done(s, "second")
+				if mode != "busy" && (len(checked) != 1 || <-checked != marker) {
+					r.Fatal("stale input was not reconciled")
+				}
+				if mode == "delivered" {
+					r.quiet(s)
+					if r.field(marker, "state") != ledger.Settled {
+						r.Fatal("recovered receipt was not settled")
+					}
+					return
+				}
+				next := r.input(s)
+				if next.Steer || next.ExpectedTurn != "" || next.Settings.Permission != core.PermissionAsk || !slices.Equal(next.Markers, in.Markers) {
+					r.Fatalf("wrong delivery after turn change: %+v", next)
+				}
+				results <- nil
+				ack(s, next)
+				done(s, "confirmed")
+				r.quiet(s)
+			})
+		})
+	}
+}
+
 func TestBusySteerQueuesCommand(t *testing.T) {
 	run(t, func(r *rig) {
 		results := r.submitResults()

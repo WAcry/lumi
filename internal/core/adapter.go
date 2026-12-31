@@ -55,7 +55,7 @@ type SessionSpec struct {
 //   - EvExited is sent exactly once, last, and then the channel is closed.
 //   - Every Submit is followed by EvInput carrying its Markers once the
 //     harness confirms the text reached the context, or by an error.
-//   - Submit while a turn runs returns ErrBusy unless Input.Steer is set.
+//   - Submit returns ErrBusy if the input no longer matches the active turn.
 //   - Submit may block until the harness confirms the input (for a steer,
 //     until the next tool boundary). Never call it from the goroutine that
 //     drains Events.
@@ -106,17 +106,30 @@ type Input struct {
 	// Origin decides how the harness is told who is speaking: OriginUser is
 	// the person's own words; anything else is presented as not coming from
 	// the user.
-	Origin  Origin
-	Steer   bool
-	Markers []MessageID
+	Origin       Origin
+	Steer        bool
+	ExpectedTurn string // the turn observed when scheduling a steer
+	Markers      []MessageID
 	// Settings are the thread's current settings. Before starting a turn,
 	// an adapter applies any change since the last one. A steer leaves them
 	// for the next turn.
 	Settings Settings
 }
 
-// ErrBusy is returned by Submit when a turn is running and Steer is false.
+// CanSteer is checked on the adapter's event loop, just before submission.
+// A steer skips the normal permission override. If the user switched modes,
+// queue it for a new turn even when the old turn is still accepting input.
+func (in Input) CanSteer(turn string, selected, effective Permission) bool {
+	return turn != "" && (in.ExpectedTurn == "" || in.ExpectedTurn == turn) &&
+		in.Settings.Permission == selected && (selected == "" || selected == effective)
+}
+
+// ErrBusy leaves the input queued for the next turn.
 var ErrBusy = errors.New("session is busy")
+
+// ErrUnconfirmed means a turn closed without a receipt. The session is
+// still healthy. Check the native transcript before retrying the input.
+var ErrUnconfirmed = errors.New("turn ended before input was confirmed")
 
 // ErrRejected means the input was definitely not accepted. The session
 // remains usable and the bus should not retry this input.

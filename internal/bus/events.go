@@ -77,7 +77,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 		case core.EvTurnStarted:
 			t.State = ledger.Running
 			t.Turn++
-			p.active = true
+			p.active, p.turnID = true, e.TurnID
 		case core.EvRequest:
 			if e.Request != nil {
 				if e.Request.Async && privateQuestion(*e.Request) {
@@ -116,7 +116,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 			}
 		case core.EvTurnCompleted:
 			t.State = ledger.Idle
-			p.active = false
+			p.active, p.turnID = false, ""
 			p.nativeBusy = false
 			switch e.Outcome {
 			case core.OutcomeDone:

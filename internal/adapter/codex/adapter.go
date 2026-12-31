@@ -294,7 +294,11 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 		if err != nil {
 			return err
 		}
-		if (!in.Steer || method != "") && (s.active || s.currentTurn() != "" || len(s.inputs) > 0) {
+		turn := s.currentTurn()
+		if in.Steer && (method != "" || s.reviewID != "" || !in.CanSteer(turn, s.spec.Settings.Permission, s.effective.Permission)) {
+			return core.ErrBusy
+		}
+		if !in.Steer && (s.active || turn != "" || len(s.inputs) > 0) {
 			return core.ErrBusy
 		}
 		params := object{}
@@ -330,14 +334,30 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 			params["toolOutput"] = object{"name": "thread_message", "namespace": "lumi",
 				"kind": "delegation", "retain": true, "output": in.Text}
 		}
-		var result struct{ Turn struct{ ID string } }
-		if err := p.call(ctx, "turn/start", params, &result); err != nil {
-			return err
+		if in.Steer && in.Origin == core.OriginUser {
+			// The server enforces the precondition even if the turn ends
+			// between the local check and the RPC. Only turn/start accepts
+			// the toolOutput used to attribute messages from other agents.
+			params["expectedTurnId"] = turn
+			var result struct{ TurnID string }
+			if err := p.call(ctx, "turn/steer", params, &result); err != nil {
+				var rpcErr *rpcError
+				if errors.As(err, &rpcErr) && rpcErr.code == -32600 {
+					return core.ErrBusy // rejected before submission
+				}
+				return err
+			}
+			sub.turn = result.TurnID
+		} else {
+			var result struct{ Turn struct{ ID string } }
+			if err := p.call(ctx, "turn/start", params, &result); err != nil {
+				return err
+			}
+			sub.turn = result.Turn.ID
 		}
-		if result.Turn.ID == "" {
-			return errors.New("codex turn/start: missing turn id")
+		if sub.turn == "" {
+			return errors.New("codex submission: missing turn id")
 		}
-		sub.turn = result.Turn.ID
 		if !in.Steer {
 			s.spec.Settings, s.effective = in.Settings, next
 		}
@@ -347,7 +367,7 @@ func (s *session) Submit(ctx context.Context, in core.Input) error {
 	if err != nil {
 		return err
 	}
-	// A successful turn/start can still be waiting for a tool boundary.
+	// A successful submission can still be waiting for a tool boundary.
 	// Keep the instance loop free to handle approvals and interrupt.
 	select {
 	case err := <-sub.ack:

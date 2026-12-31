@@ -167,7 +167,7 @@ Lumi 用自己的 `CLAUDE_CODE_ENTRYPOINT=lumi`，所有提供商一致。继承
 
 每个实例启动一个 `codex app-server`，通过 stdio 交换 JSON-RPC，保留实例的 `-c` 覆盖。同实例线程共享进程。进程退出时重启并恢复各个线程。
 
-- 每次 `turn/start` 通过 `additionalContext` 提供 Lumi 常驻说明。`userMessage.clientId` 用于用户消息去重。`review` 和 `compact` 分别运行专用 RPC，命令回执无法确认时会报错，避免重复执行。
+- 每次 `turn/start` 通过 `additionalContext` 提供 Lumi 常驻说明。用户插话通过 `turn/steer` 指定 `expectedTurnId`，`userMessage.clientId` 用于用户消息去重。`review` 和 `compact` 分别运行专用 RPC，命令回执无法确认时会报错，避免重复执行。
 - 卸载时发送 `thread/unsubscribe`。配置 `thread_unload_delay_secs=0`，最后一个会话结束时关闭 stdin，等待进程退出，超时后清理进程树。下一次投递时按需启动。
 
 - **代理消息走专用通道** **[实测]**：`turn/start` 带 `toolOutput {namespace:"lumi", kind:"delegation"}`。线程空闲时开始新回合，忙时进入当前回合。模型看到的是工具输出，不是用户在说话。
@@ -212,6 +212,8 @@ ACP 支持插话、会话恢复、fork 和按会话注入 MCP。默认关闭，�
 用户可以随时在问题卡上回答。先提交的有效答案生效，记录保留答复者和各问题的答案。同步提问暂停当前回合。异步提问可以跨回合、休眠和守护进程重启，答复作为新输入投递。权限确认和保密问题只交给用户。
 
 ### 5.4 阅读长历史
+
+提交插话前核对目标回合与权限。如果回合已变或用户切换了权限，消息留到下一回合，按新设置投递。Codex 旧回合结束时若仍缺插话回执，等当前回合结束后先核对原生记录，只重投没有读入的消息。
 
 `thread_read` 以调用时的事件上界为准，一页内按时间正序返回。每轮保留用户输入、插话、助手的中间消息和最终回答、收发信件、问题与决定。工具只显示单行标题，可以用 `include_tools: false` 关闭。正文完整保留，图片和已知的原生会话附绝对路径。文件仍受各自的保留策略约束。结果超出调用方客户端的上下文时，可以减少轮数重读。
 

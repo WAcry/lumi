@@ -294,10 +294,23 @@ func testSteer(t *testing.T, in core.Input) {
 	if e := h.wait(core.EvToolStarted); e.Tool.Name != "Bash" {
 		t.Fatalf("unexpected tool %+v", e)
 	}
-	in.Settings = core.Settings{Model: "sonnet", Effort: "high", Permission: core.PermissionEdits}
+	in.Settings = core.Settings{Model: "sonnet", Effort: "high", Permission: core.PermissionAsk}
+	in.ExpectedTurn = id
+	if err := h.Submit(t.Context(), in); !errors.Is(err, core.ErrBusy) {
+		t.Fatalf("steer after permission change: %v", err)
+	}
+	in.Settings.Permission = core.PermissionFull
+	in.ExpectedTurn = "previous"
+	if err := h.Submit(t.Context(), in); !errors.Is(err, core.ErrBusy) {
+		t.Fatalf("wrong turn: %v", err)
+	}
+	in.ExpectedTurn = id
 	h.submit(in)
 	if e := h.wait(core.EvTurnCompleted); e.TurnID != id || !strings.Contains(e.Text, "MANGO") {
 		t.Fatalf("steer: %+v", e)
+	}
+	if err := h.Submit(t.Context(), in); !errors.Is(err, core.ErrBusy) {
+		t.Fatalf("steer started a fresh turn: %v", err)
 	}
 	if len(in.Parts) > 0 && !sawImage.Load() {
 		t.Fatal("missing image from steer")

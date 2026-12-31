@@ -339,6 +339,9 @@ func (s *session) control(ctx context.Context, req object, out any) error {
 func (s *session) Submit(ctx context.Context, in core.Input) error {
 	sub := &submission{Input: in, ack: make(chan error, 1)}
 	err := s.do(ctx, func() error {
+		if in.Steer && !in.CanSteer(s.turn, s.chosen.Permission, s.effective.Permission) {
+			return core.ErrBusy
+		}
 		if !in.Steer && (s.turn != "" || len(s.pending) != 0) {
 			return core.ErrBusy
 		}

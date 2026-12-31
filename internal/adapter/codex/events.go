@@ -350,7 +350,27 @@ func (s *session) notify(method string, n notification) {
 		}
 		text, open := s.finals[id]
 		delete(s.finals, id)
-		s.failInputs(id, errors.New("codex turn ended before input was confirmed"))
+		// A terminal snapshot can carry a receipt even if item/completed
+		// never arrived. A superseded turn must not take its successor down.
+		for _, it := range n.Turn.Items {
+			if len(s.inputs) == 0 {
+				break
+			}
+			if it.Type == "userMessage" || it.Type == "functionCallOutput" {
+				s.confirm(core.Event{TurnID: id, ItemID: it.ID}, it)
+			}
+		}
+		s.inputs = slices.DeleteFunc(s.inputs, func(sub *submission) bool {
+			if sub.turn != id {
+				return false
+			}
+			if sub.Steer || id != s.latestTurn {
+				sub.ack <- core.ErrUnconfirmed
+			} else {
+				sub.ack <- errors.New("codex turn ended before input was confirmed")
+			}
+			return true
+		})
 		// A terminal event can trail even the next turn's completion.
 		if !open || id != s.latestTurn {
 			s.clearRequests(s.NativeID(), id)
@@ -482,7 +502,6 @@ func (s *session) confirm(e core.Event, it item) {
 		sub.ack <- nil
 		return
 	}
-
 }
 
 // An interrupt can end a turn without withdrawing its approval.
@@ -494,14 +513,11 @@ func (s *session) clearRequests(thread string, turns ...string) {
 	}
 }
 
-func (s *session) failInputs(turnID string, cause error) {
-	s.inputs = slices.DeleteFunc(s.inputs, func(sub *submission) bool {
-		if turnID != "" && sub.turn != turnID {
-			return false
-		}
+func (s *session) failInputs(cause error) {
+	for _, sub := range s.inputs {
 		sub.ack <- cause
-		return true
-	})
+	}
+	s.inputs = nil
 }
 
 func (s *session) reset() {
@@ -519,7 +535,7 @@ func (s *session) interrupted(cause error) {
 	}
 	clear(s.children)
 	s.background.Store(false)
-	s.failInputs("", cause)
+	s.failInputs(cause)
 	s.reset()
 	for id := range s.requests {
 		s.resolved(id, nil)
