@@ -22,13 +22,13 @@ function Field({ question, change }: { question: Question, change: (value: strin
         }} />
       <span>{label}{description && <small>　{description}</small>}</span>
     </label>)}
-    <input type="text" placeholder={options?.length ? '其他回答…' : '输入回答…'} aria-label={text} value={custom}
+    <input type={question.secret ? 'password' : 'text'} placeholder={options?.length ? '其他回答…' : '输入回答…'} aria-label={text} value={custom}
       onChange={e => update(multi ? selected : [], e.target.value)} />
   </fieldset>
 }
 
-export function RequestCard({ prompt, resolve }: {
-  prompt: Prompt, resolve: (resolution: Resolution, outcome: string) => Promise<void>
+export function RequestCard({ prompt, responders, resolve }: {
+  prompt: Prompt, responders?: string, resolve: (resolution: Resolution, outcome: string) => Promise<void>
 }) {
   const [message, setMessage] = useState('')
   const [answers, setAnswers] = useState<Record<string, string>>({})
@@ -47,7 +47,7 @@ export function RequestCard({ prompt, resolve }: {
   return <section className="decision">
     <div className="decision-title">
       {question ? <MessageCircleQuestion /> : <ShieldQuestion />}
-      {question ? '等你回答' : '等你批准'}
+      {!question ? '等你批准' : responders ? '已转给 ' + responders : prompt.async ? '可以稍后回答' : '等你回答'}
     </div>
     {question ? prompt.questions?.map(q =>
       <Field key={q.id} question={q} change={value => setAnswers({ ...answers, [q.id]: value })} />)

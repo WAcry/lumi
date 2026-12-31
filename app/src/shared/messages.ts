@@ -23,9 +23,18 @@ export interface Settings {
   permission?: string
 }
 
+export type ForkMode = 'branch' | 'side' | 'edit' | 'rollback'
+
 export interface Summary {
   id: string
   parent?: string
+  sideOf?: string
+  canRevise?: boolean
+  nativeAgent?: boolean
+  forkMode?: ForkMode
+  canFork?: boolean
+  forkedFrom?: string
+  forkSeq?: number
   name: string
   harness: string
   cwd: string

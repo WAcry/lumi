@@ -1,5 +1,5 @@
 import type { Summary } from '../../shared/messages'
-import type { MachineIndex } from '../../shared/sidebar'
+import { mainThread, type MachineIndex } from '../../shared/sidebar'
 import { key, type Address } from '../strip/layout'
 import { score } from '../fuzzy'
 
@@ -37,7 +37,7 @@ export function catalog(machines: MachineIndex[], recent: Address[]) {
       }
     }
   }
-  const latest = threads.filter(e => e.rank || !e.thread.archived)
+  const latest = threads.filter(e => e.rank || !e.thread.archived && (mainThread(e.thread) || e.thread.pinned))
     .sort((a, b) => b.rank - a.rank || b.thread.activity.localeCompare(a.thread.activity)).slice(0, 8)
   return { threads, latest, inbox }
 }

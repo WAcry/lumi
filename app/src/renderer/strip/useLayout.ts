@@ -6,11 +6,15 @@ import { initial, key, restore, type Layout, type Pane } from './layout'
 interface Saved extends Layout {
   panes: (Pane & { anchor?: Anchor })[]
   scroll: number
+  sidebar: { width: number, collapsed: boolean }
 }
 
 export function useLayout(store: IndexStore, online: boolean) {
   const [empty] = useState(initial)
   const [layout, setLayout] = useState(empty)
+  const [width, setWidth] = useState(240)
+  const [collapsed, setCollapsed] = useState(false)
+  const sidebar = useRef({ width, collapsed })
   const [loading, setLoading] = useState(true)
   const anchors = useRef(new Map<string, Anchor>())
   const scroll = useRef(0)
@@ -26,6 +30,10 @@ export function useLayout(store: IndexStore, online: boolean) {
         const saved = restore(value, store.getSnapshot().map(m => m.host))
         for (const pane of value.panes) if (pane.anchor) anchors.current.set(key(pane), pane.anchor)
         scroll.current = value.scroll
+        if (value.sidebar) {
+          setWidth(Math.min(400, Math.max(200, value.sidebar.width)))
+          setCollapsed(value.sidebar.collapsed)
+        }
         setLayout(saved)
       }
       setLoading(false)
@@ -43,7 +51,7 @@ export function useLayout(store: IndexStore, online: boolean) {
     pending.current = undefined
     const { panes, focused } = current.current
     const value: Saved = {
-      panes: panes.map(p => ({ ...p, anchor: anchors.current.get(key(p)) })), focused, scroll: scroll.current,
+      panes: panes.map(p => ({ ...p, anchor: anchors.current.get(key(p)) })), focused, scroll: scroll.current, sidebar: sidebar.current,
     }
     store.bridge.command('', 'prefs.put', { key: 'layout', value }).catch(() => {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: '保存布局失败' }))
@@ -55,18 +63,20 @@ export function useLayout(store: IndexStore, online: boolean) {
   }
   useLayoutEffect(() => {
     current.current = layout
-    if (loading || layout === empty) return
+    const changed = width !== sidebar.current.width || collapsed !== sidebar.current.collapsed
+    sidebar.current = { width, collapsed }
+    if (loading || layout === empty && !changed && pending.current === undefined) return
     const open = new Set(layout.panes.map(key))
     for (const id of anchors.current.keys()) if (!open.has(id)) anchors.current.delete(id)
     schedule()
-  }, [layout, loading, online, empty])
+  }, [layout, loading, online, empty, width, collapsed])
   useEffect(() => {
     window.addEventListener('pagehide', flush)
     return () => window.removeEventListener('pagehide', flush)
   }, [online, loading])
 
   return {
-    layout, setLayout, loading: loading && layout === empty, anchors: anchors.current, scroll: scroll.current,
+    layout, setLayout, width, setWidth, collapsed, setCollapsed, loading: loading && layout === empty, anchors: anchors.current, scroll: scroll.current,
     scrolled(left: number) {
       scroll.current = left
       schedule()

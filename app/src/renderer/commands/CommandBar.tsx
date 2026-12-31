@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, PanelLeft, Pencil, Pin,
+import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, GitFork, MessageSquarePlus, PanelLeft, Pencil, Pin,
   PinOff, Plus, Search, Settings, Square, X, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, harnessName, status, type MachineIndex } from '../../shared/sidebar'
@@ -46,10 +46,9 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const machine = machines.find(m => m.host === host)!
   const t = selected.thread && machine.threads.get(selected.thread)
   const recent = useRecent(store, machines[0].connection.state === 'online', selected)
-  const items = useMemo(() => catalog(machines, recent), [machines, recent])
-  // Activity can fill an empty search, but Ctrl+Tab only cycles visited threads.
-  const visited = items.latest.filter(item => item.rank)
   const [panel, setPanel] = useState<{ mode: Mode }>()
+  const items = useMemo(() => catalog(panel ? machines : [], recent), [machines, recent, panel])
+  const visited = items.latest.filter(item => item.rank)
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -70,7 +69,9 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const messages = useMessages(store.bridge, machines, mode && mode !== 'recent' ? query.trim() : '', scoped ? selected : undefined)
 
   function show(mode: Mode, reverse = false) {
-    const n = visited.length
+    // A closed command bar needs only the count for the initial Ctrl+Tab selection.
+    const n = mode === 'recent' ? Math.min(8, recent.filter(a =>
+      a.thread && machines.some(m => m.host === a.host && m.threads.has(a.thread!))).length) : 0
     if (mode === 'recent' && !n) return
     setQuery('')
     setCursor(mode !== 'recent' ? 0 : reverse ? n - 1 : selected.thread ? 1 % n : 0)
@@ -110,11 +111,17 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   if (t) {
     const thread = t.id, online = machine.connection.state === 'online'
     actions.push({ name: '在当前线程中搜索', icon: Search, run: () => show('thread') })
-    if (online && t.state === 'running' && t.turn > 0) actions.push({
+    if (online && !t.nativeAgent) actions.push({
+      name: '新建侧聊', icon: MessageSquarePlus, run: () => store.fork(host, thread, undefined, 'side'),
+    })
+    if (online && t.canFork) actions.push({
+      name: '从上个完整回合分叉', icon: GitFork, run: () => store.fork(host, thread),
+    })
+    if (online && !t.nativeAgent && t.state === 'running' && t.turn > 0) actions.push({
       name: '打断当前回合', icon: Square,
       run: () => store.bridge.command(host, 'thread.interrupt', { thread, turn: t.turn }).catch(fail),
     })
-    if (online && t.state !== 'stopped') actions.push({
+    if (online && !t.nativeAgent && t.state !== 'stopped') actions.push({
       name: '停止线程', icon: Square, run: () => store.send({ host, thread, op: 'thread.stop' }),
     })
     if (online) actions.push(

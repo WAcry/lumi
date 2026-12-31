@@ -5,10 +5,19 @@ export const threadMime = 'application/x-lumi-thread'
 // The drag store is protected until drop. Keep the source machine in this
 // window so id-only drags still have the right colour and host.
 export let source: { host: string, thread: string } | undefined
-export function dragThread(data: DataTransfer, host: string, thread: string) {
+export function dragThread(data: DataTransfer, host: string, thread: string, name?: string, color?: string) {
   data.setData(threadMime, thread)
   source = { host, thread }
   document.documentElement.dataset.draggingThread = ''
+  if (!name) return
+  // A full-width header dragged over another column can hide the drop target.
+  const ghost = document.createElement('div')
+  ghost.className = 'thread-ghost'
+  ghost.style.setProperty('--marker', color || 'currentColor')
+  ghost.appendChild(document.createElement('span')).textContent = name
+  document.body.append(ghost)
+  data.setDragImage(ghost, 18, 16)
+  requestAnimationFrame(() => ghost.remove())
 }
 
 function clear() {

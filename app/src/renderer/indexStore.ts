@@ -1,4 +1,4 @@
-import type { AppInfo, PreferenceChange, Preferences, Status } from '../shared/messages'
+import type { AppInfo, ForkMode, PreferenceChange, Preferences, Status } from '../shared/messages'
 import { applyUpdate, type MachineIndex } from '../shared/sidebar'
 import type { Bridge } from './bridge'
 
@@ -7,7 +7,7 @@ export type Action = { host: string } & (
   | { op: 'thread.archive', thread: string, archived: boolean }
   | { op: 'thread.pin', thread: string, pinned: boolean, order: number }
   | { op: 'thread.rename', thread: string, name: string }
-  | { op: 'thread.stop', thread: string }
+  | { op: 'thread.stop' | 'thread.promote', thread: string }
 )
 
 export function indexStore(bridge: Bridge, preferences: Preferences, info: AppInfo, onError: (message: string) => void) {
@@ -23,7 +23,7 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
     })
     if (!dirty.has(host)) {
       const index = snapshot.find(x => x.host === host)!
-      dirty.set(host, { ...index, threads: new Map(index.threads) })
+      dirty.set(host, { ...index, threads: new Map(index.threads), ordered: index.ordered?.slice() })
     }
     return dirty.get(host)!
   }
@@ -82,6 +82,15 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
         }
       }
       this.send({ host, thread, op: 'thread.pin', pinned, order })
+    },
+    async fork(host: string, thread: string, seq?: number, mode: ForkMode = 'branch') {
+      try {
+        const branch = await bridge.command<string>(host, 'thread.fork', { thread, seq, mode })
+        const revise = mode === 'edit' || mode === 'rollback'
+        window.dispatchEvent(new CustomEvent('lumi-open', {
+          detail: { host, thread: branch, newPane: !revise, replace: revise ? thread : undefined },
+        }))
+      } catch (error) { onError((error as Error).message) }
     },
     // Fire-and-forget sidebar actions; failures surface as a toast.
     send({ host, op, ...args }: Action) {

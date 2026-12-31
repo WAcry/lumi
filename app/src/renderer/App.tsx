@@ -6,13 +6,13 @@ import { Density } from './density'
 import { SettingsDialog } from './settings/SettingsDialog'
 import { ThreadTree } from './ThreadTree'
 import { Strip } from './strip/Strip'
-import { blank, insert, open, restore, type Address } from './strip/layout'
+import { blank, insert, open, replace, restore, type Address } from './strip/layout'
 import { useLayout } from './strip/useLayout'
 import type { Target } from './threadStore'
 import { CommandBar } from './commands/CommandBar'
 import { draftKey, type Destination } from './composer/Composer'
 
-type Navigation = Target & Address & { newPane?: boolean }
+type Navigation = Target & Address & { newPane?: boolean, replace?: string }
 
 interface Props {
   store: IndexStore
@@ -23,7 +23,7 @@ export function App({ store, mac }: Props) {
   const preferences = useSyncExternalStore(store.subscribe, store.getPreferences)
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const state = useLayout(store, machines[0].connection.state === 'online')
-  const { layout, setLayout } = state
+  const { layout, setLayout, width, setWidth, collapsed, setCollapsed } = state
   const [settings, setSettings] = useState(false)
   const showSettings = () => { setPeek(false); setSettings(true) }
   const [target, setTarget] = useState<Navigation>()
@@ -34,8 +34,6 @@ export function App({ store, mac }: Props) {
   const machine = machines.find(m => m.host === selected.host) ?? machines[0]
   const fallback = color(undefined, machines[0].status, '#d97a4a')
   const accent = selected.thread ? color(machine.threads.get(selected.thread), machine.status) : newColor || fallback
-  const [width, setWidth] = useState(240)
-  const [collapsed, setCollapsed] = useState(false)
   const [peek, setPeek] = useState(false)
   const [resizing, setResizing] = useState(false)
   const [error, setError] = useState('')
@@ -76,7 +74,11 @@ export function App({ store, mac }: Props) {
     }
     function navigate(event: Event) {
       const item = (event as CustomEvent<Navigation>).detail
-      setLayout(current => open(current, item, item.newPane))
+      setLayout(current => {
+        if (!item.replace) return open(current, item, item.newPane)
+        const i = current.panes.findIndex(p => p.host === item.host && p.thread === item.replace)
+        return i < 0 ? open(current, item, true) : replace(current, i, item)
+      })
       setTarget(item.message || item.seq || item.request ? item : undefined)
       setPeek(false)
     }

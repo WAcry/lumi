@@ -1,17 +1,35 @@
 import { useEffect, useRef, useState, type DragEvent, type RefObject } from 'react'
 import type { IndexStore } from '../indexStore'
-import { dropped, threadMime } from './drag'
-import { insert, replace, type Layout } from './layout'
+import { dropped, source, threadMime } from './drag'
+import { place, type Layout, type Side } from './layout'
 
-function destination(box: HTMLElement, node: Element, x: number) {
-  if (node.closest('.composer')) return
+interface Hint { card: number, side: Side, swap: boolean }
+
+function destination(box: HTMLElement, node: Element | null, x: number): Hint | undefined {
+  if (!node || !box.contains(node) || node.closest('.composer')) return
+  const tiles = box.children
   const tile = node.closest<HTMLElement>('.tile')
-  if (!tile) return { gap: x < box.firstElementChild!.getBoundingClientRect().left ? 0 : box.children.length }
-  const { left, right } = tile.getBoundingClientRect()
-  const index = Number(tile.dataset.index)
-  if (x < left + 16) return { gap: index }
-  if (x > right - 16) return { gap: index + 1 }
-  return { card: index }
+  let card: number
+  let side: Side
+  if (tile) {
+    const { left, width } = tile.getBoundingClientRect()
+    const position = (x - left) / width
+    card = Number(tile.dataset.index)
+    side = position < .3 ? 'before' : position > .7 ? 'after' : 'center'
+    if (node.closest('.gap')) {
+      card++
+      side = 'before'
+    }
+  } else {
+    side = x <= tiles[0].getBoundingClientRect().left ? 'before' : 'after'
+    card = side === 'before' ? 0 : tiles.length - 1
+  }
+  const from = source ? Array.from(tiles).findIndex(tile => {
+    const { host, thread } = (tile.firstElementChild as HTMLElement).dataset
+    return host === source!.host && thread === source!.thread
+  }) : -1
+  if (from === card || side === 'before' && from >= 0 && from + 1 === card || side === 'after' && from === card + 1) return
+  return { card, side, swap: side === 'center' && from >= 0 }
 }
 
 export function useDrop(strip: RefObject<HTMLDivElement | null>, store: IndexStore,
@@ -39,10 +57,11 @@ export function useDrop(strip: RefObject<HTMLDivElement | null>, store: IndexSto
     if (!thread && !e.dataTransfer.types.includes('Files')) return
     const { clientX: x, clientY: y } = e
     const { left, right } = box.getBoundingClientRect()
-    const speed = (Math.min(0, x - left - 48) + Math.max(0, x - right + 48)) / 3
-    const show = (node: Element) => {
+    const speed = (e.target as Element).closest('.composer') ? 0
+      : (Math.min(0, x - left - 48) + Math.max(0, x - right + 48)) / 3
+    const show = (node: Element | null) => {
       const next = thread ? destination(box, node, x) : undefined
-      setHint(old => old?.card === next?.card && old?.gap === next?.gap ? old : next)
+      setHint(old => old?.card === next?.card && old?.side === next?.side && old?.swap === next?.swap ? old : next)
     }
     show(e.target as Element)
     cancelAnimationFrame(frame.current)
@@ -50,7 +69,7 @@ export function useDrop(strip: RefObject<HTMLDivElement | null>, store: IndexSto
       const before = box.scrollLeft
       box.scrollLeft += speed
       if (before === box.scrollLeft) return
-      show(document.elementFromPoint(x, y)!)
+      show(document.elementFromPoint(x, y))
       frame.current = requestAnimationFrame(step)
     }
     if (speed) frame.current = requestAnimationFrame(step)
@@ -61,7 +80,7 @@ export function useDrop(strip: RefObject<HTMLDivElement | null>, store: IndexSto
     const target = destination(strip.current!, e.target as Element, e.clientX)
     if (!item || !target) return
     e.preventDefault()
-    update(layout => target.gap !== undefined ? insert(layout, target.gap, item) : replace(layout, target.card, item))
+    update(layout => place(layout, target.card, target.side, item))
   }
   function leave(e: DragEvent) {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) clear()

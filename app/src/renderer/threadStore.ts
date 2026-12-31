@@ -1,4 +1,4 @@
-import type { ThreadEvent, Update } from '../shared/messages'
+import type { Summary, ThreadEvent, Update } from '../shared/messages'
 import type { Bridge } from './bridge'
 import type { Part } from './composer/parts'
 
@@ -7,10 +7,11 @@ export interface Question {
   text: string
   header?: string
   multi?: boolean
+  secret?: boolean
   options?: { label: string, description?: string }[]
 }
 
-export interface Resolution { allow: boolean, message?: string, answers?: Record<string, string> }
+export interface Resolution { by?: string, allow: boolean, message?: string, answers?: Record<string, string> }
 
 export interface Prompt {
   id: string
@@ -18,6 +19,8 @@ export interface Prompt {
   title: string
   detail?: string
   questions?: Question[]
+  async?: boolean
+  responders?: string[]
 }
 
 interface Delivered {
@@ -25,6 +28,7 @@ interface Delivered {
   from: string
   kind: string
   replyTo?: string
+  request?: string
   text: string
 }
 
@@ -39,6 +43,9 @@ export interface Usage { contextTokens?: number, contextWindow?: number }
 
 interface Wire extends ThreadEvent {
   at?: string
+  to?: string
+  answerTo?: string
+  steer?: boolean
   origin?: string
   parts?: Part[]
   markers?: string[]
@@ -46,6 +53,7 @@ interface Wire extends ThreadEvent {
   text?: string
   error?: string
   outcome?: string
+  forkPoint?: string
   tool?: Tool
   request?: Prompt
   resolution?: Resolution
@@ -53,20 +61,51 @@ interface Wire extends ThreadEvent {
 }
 
 export type Row = { id: string, seq: number } & (
-  | { kind: 'user', text: string, parts?: Part[] }
+  | { kind: 'user', text: string, parts?: Part[], editable?: boolean }
   | { kind: 'agent', message: Delivered }
+  | { kind: 'sent', to: string, text: string }
   | { kind: 'notice', text: string }
   | { kind: 'text', text: string, streaming?: string }
   | { kind: 'tools', tools: Tool[] }
   | { kind: 'diff', tool: Tool }
-  | { kind: 'request', prompt: Prompt, resolved?: boolean, resolution?: Resolution }
-  | { kind: 'turn', ms?: number, tokens?: number, outcome?: string }
+  | { kind: 'request', prompt: Prompt, resolved?: boolean, resolutionSeq?: number, resolution?: Resolution }
+  | { kind: 'turn', canFork?: boolean, ms?: number, tokens?: number, outcome?: string }
 )
 
 type Entry = { seq: number, ev: Wire }
 interface Page { first: number, seq: number, events: Wire[], anchor?: number }
 export interface Target { request?: string, message?: string, seq?: number, terms?: string[] }
 export interface Anchor { id: string, seq: number, offset: number }
+
+type Link = Pick<Summary, 'forkedFrom' | 'forkSeq'>
+
+// Give a fork one continuous scroll range. A segment's local seq starts at
+// 1, and ends at its pinned turn, even if the source has continued since.
+function timeline(thread: string, summaries?: ReadonlyMap<string, Link>) {
+  const sources: { thread: string, length: number }[] = []
+  let link = summaries?.get(thread)
+  while (link?.forkedFrom) {
+    if (link.forkSeq) sources.push({ thread: link.forkedFrom, length: link.forkSeq })
+    link = summaries?.get(link.forkedFrom)
+  }
+  let offset = 0
+  const segments = sources.reverse().map(({ thread, length }) => {
+    const segment = { thread, offset, length }
+    offset += length
+    return segment
+  })
+  const local = { thread, offset, length: Infinity }
+  const boundaries = new Set(segments.map(s => s.offset + s.length))
+  function locate(seq: number) {
+    return seq > offset ? local : segments.find(s => seq <= s.offset + s.length) ?? local
+  }
+  return { offset, boundaries, locate }
+}
+
+function shift(page: Page, offset: number): Page {
+  if (!offset || !page.first) return page
+  return { ...page, first: page.first + offset, seq: page.seq + offset, anchor: page.anchor && page.anchor + offset }
+}
 
 // Only a page boundary needs a replay. Live events replace the affected rows
 // immutably, including Claude completions that omit the original tool detail.
@@ -82,8 +121,18 @@ class History {
   start?: number
   tokens?: number
   dirty = true
+  boundaries: Set<number>
+
+  constructor(boundaries: Set<number>) { this.boundaries = boundaries }
 
   append(seq: number, ev: Wire) {
+    if (this.boundaries.has(seq - 1)) {
+      // IDs, tool groups and usage reports belong to a single native session.
+      this.drafts.clear()
+      this.requests.clear()
+      this.calls.clear()
+      this.usage = this.start = this.tokens = undefined
+    }
     this.log.push({ seq, ev })
     this.first ||= seq
     this.seq = seq
@@ -94,11 +143,16 @@ class History {
     const text = ev.text ?? ''
     const at = Date.parse(ev.at ?? '')
     switch (ev.kind) {
+      case 'sent':
+        if (ev.to) rows.push({ id, seq, kind: 'sent', to: ev.to, text })
+        break
       case 'input':
         if (ev.origin === 'user') {
-          rows.push({ id, seq, kind: 'user', text, parts: ev.parts })
+          if (ev.answerTo) break // the receipt on the question already shows the answer
+          rows.push({ id, seq, kind: 'user', text, parts: ev.parts, editable: !ev.steer })
         } else if (ev.delivered) {
           for (const message of ev.delivered) {
+            if (message.kind === 'answer') continue
             rows.push(message.from === 'lumi'
               ? { id: message.id, seq, kind: 'notice', text: message.text }
               : { id: message.id, seq, kind: 'agent', message })
@@ -165,8 +219,11 @@ class History {
         const i = requests.get(ev.request!.id)
         if (i !== undefined) {
           const row = rows[i]
-          if (row.kind === 'request') rows[i] = { ...row, resolved: true, resolution: ev.resolution }
-          requests.delete(ev.request!.id)
+          if (row.kind === 'request') rows[i] = { ...row, resolved: true, resolutionSeq: seq, resolution: ev.resolution }
+        } else if (ev.request?.kind && ev.resolution) {
+          // An async question can be many pages above its answer.
+          requests.set(ev.request.id, rows.length)
+          rows.push({ id, seq, kind: 'request', prompt: ev.request, resolved: true, resolution: ev.resolution })
         }
         break
       }
@@ -188,6 +245,7 @@ class History {
       case 'turn.completed':
         if (ev.error) rows.push({ id: 'error:' + id, seq, kind: 'notice', text: ev.error })
         rows.push({ id, seq, kind: 'turn', outcome: ev.outcome, tokens: this.tokens,
+          canFork: ev.outcome === 'done' && !!ev.forkPoint,
           ms: this.start === undefined ? undefined : at - this.start })
         this.start = undefined
         calls.clear()
@@ -206,9 +264,10 @@ class History {
 
 const limit = 200
 export function threadStore(bridge: Bridge, host: string, thread: string, fail: (e: Error) => void,
-  anchor?: () => Anchor | undefined) {
+  anchor?: () => Anchor | undefined, summaries?: ReadonlyMap<string, Link>) {
+  const { offset, boundaries, locate } = timeline(thread, summaries)
   const listeners = new Set<() => void>()
-  let live = new History(), view = live
+  let live = new History(boundaries), view = live
   let rows: Row[] = []
   const streams = new Map<string, string>()
   let frame = 0, generation = 0, epoch = 0
@@ -251,10 +310,14 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
       case 'reset':
       case 'snapshot':
         streams.clear()
-        live = new History()
+        live = new History(boundaries)
         ready = update.t === 'snapshot'
         if (update.t === 'snapshot' && Array.isArray(update.data) && update.first !== undefined) {
-          live.page({ first: update.first, seq: update.seq, events: update.data })
+          live.page({ first: update.first + offset, seq: update.seq + offset, events: update.data })
+        }
+        if (ready && offset && !live.first) {
+          live.first = offset + 1
+          live.seq = offset
         }
         const saved = ready && anchor?.()
         // A fresh tail is ready to render even if the window's first frame
@@ -272,7 +335,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           for (const [item, text] of streams) live.append(live.seq, { kind: 'message', item, text })
           streams.clear()
         }
-        live.append(update.seq, event)
+        live.append(update.seq + offset, event)
         notify()
         break
       }
@@ -286,8 +349,13 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     }
   }
 
-  const page = (before: number, count = limit) =>
-    bridge.command<Page>(host, 'thread.page', { thread, before, limit: count })
+  function page(before: number, count = limit) {
+    const segment = locate(before - 1)
+    const read = bridge.command<Page>(host, 'thread.page', {
+      thread: segment.thread, before: before - segment.offset, limit: count,
+    })
+    return segment.offset ? read.then(value => shift(value, segment.offset)) : read
+  }
 
   // Seek by sequence even for records with non-numeric ids. Keep a separate
   // window if the reader is far behind the subscribed tail.
@@ -296,12 +364,13 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     let next = live
     try {
       if (saved.seq < live.first) {
-        let window = await page(Math.min(saved.seq + limit / 2, live.first))
+        const segment = locate(saved.seq)
+        let window = await page(Math.min(saved.seq + limit / 2, live.first, segment.offset + segment.length + 1))
         if (token !== generation) return
         // A byte-limited page can stop short of a large record.
         if (window.first > saved.seq) window = await page(saved.seq + 1)
         if (token !== generation) return
-        next = new History()
+        next = new History(boundaries)
         next.page(window)
         if (next.seq + 1 === live.first) {
           next.join(live)
@@ -325,7 +394,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     try {
       const prefix = await page(view.first)
       if (token !== generation || !prefix.first) return
-      const next = new History()
+      const next = new History(boundaries)
       next.page(prefix)
       next.join(view)
       if (view === live) live = next
@@ -371,49 +440,28 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     const token = ++generation
     olderPending = newerPending = false
     try {
-      let target: Row | undefined
-      if (message || seq) {
-        function find(history: History, anchor?: number) {
-          return history.rows.find(row => message
-            ? row.id === message || row.seq === anchor && row.kind === 'user'
-            : row.seq === anchor && (row.kind === 'user' || row.kind === 'text'))
+      function find(history: History, anchor?: number) {
+        if (request) return history.rows[history.requests.get(request.slice(thread.length + 1)) ?? -1]
+        if (message) return history.rows.find(row => row.id === message || row.seq === anchor && row.kind === 'user')
+        return history.rows.find(row => row.kind === 'request' && row.resolutionSeq === anchor ||
+          row.seq === anchor && (row.kind === 'user' || row.kind === 'text' || row.kind === 'turn' ||
+            row.kind === 'sent' || row.kind === 'request'))
+      }
+      const anchor = seq ? seq + offset : (message ? live.log.find(({ ev }) => ev.markers?.includes(message))?.seq : undefined)
+      const target = find(live, anchor)
+      if (!target) {
+        const address = request ? { request } : message ? { message } : { seq }
+        const around = shift(await bridge.command<Page>(host, 'thread.around', { thread, ...address, limit }), offset)
+        if (token !== generation) return
+        const next = new History(boundaries)
+        if (around.seq < live.first) next.page(around)
+        else {
+          // Preserve streamed items interleaved with the subscribed tail.
+          next.page({ ...around, events: around.events.slice(0, live.first - around.first) })
+          next.join(live)
+          live = next
         }
-        const anchor = seq ?? live.log.find(({ ev }) => ev.markers?.includes(message!))?.seq
-        target = find(live, anchor)
-        if (!target) {
-          const address = message ? { message } : { seq }
-          const around = await bridge.command<Page>(host, 'thread.around', { thread, ...address, limit })
-          if (token !== generation) return
-          const next = new History()
-          if (around.seq < live.first) next.page(around)
-          else {
-            // Keep the subscription's copy of overlapping events, including
-            // transient items interleaved with the persisted tail.
-            next.page({ ...around, events: around.events.slice(0, live.first - around.first) })
-            next.join(live)
-            live = next
-          }
-          return show(next, { id: find(next, around.anchor)?.id, terms })
-        }
-      } else {
-        // Request ids aren't message ids, so only page can locate old cards.
-        const native = request!.slice(thread.length + 1)
-        const pages: Page[] = []
-        let before = live.first
-        while (!live.requests.has(native) && before > 1) {
-          const prefix = await page(before)
-          if (token !== generation || !prefix.first) return
-          pages.unshift(prefix)
-          before = prefix.first
-          if (prefix.events.some(ev => ev.kind === 'request' && ev.request?.id === native)) break
-        }
-        if (pages.length) {
-          const joined = new History()
-          for (const prefix of pages) joined.page(prefix)
-          joined.join(live)
-          live = joined
-        }
-        target = live.rows[live.requests.get(native) ?? -1]
+        return show(next, { id: find(next, around.anchor)?.id, request, terms })
       }
       const next = { id: target?.id, request, terms }
       if (view !== live) show(live, next)
@@ -442,7 +490,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         frame = 0
       }
     },
-    older, newer, navigate,
+    older, newer, navigate, locate, inherited: offset,
     latest: () => show(live),
   }
 }

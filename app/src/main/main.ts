@@ -1,7 +1,8 @@
-import { app, BrowserWindow, Menu, MessageChannelMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, Menu, MessageChannelMain, nativeTheme, screen, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { Client } from './client'
+import { rememberWindow, windowBounds } from './window'
 import { readPreferences, savePreferences } from './preferences'
 import { dial, home, hosts } from './transport'
 import type { MainMessage, ToMain } from '../shared/messages'
@@ -17,7 +18,7 @@ const overlay = () => ({
 
 // Only allowlisted operations can cross the renderer boundary.
 const OPS = new Set([
-  'status', 'config.get', 'config.set', 'thread.create', 'thread.send', 'thread.configure', 'thread.rename', 'thread.pin',
+  'status', 'config.get', 'config.set', 'thread.create', 'thread.fork', 'thread.promote', 'thread.send', 'thread.configure', 'thread.rename', 'thread.pin',
   'thread.archive', 'thread.page', 'thread.around', 'thread.interrupt', 'thread.stop', 'budget.reset',
   'request.resolve', 'search', 'caps.list', 'fs.search', 'draft.get', 'draft.put', 'prefs.get', 'prefs.put',
 ])
@@ -113,8 +114,10 @@ function connect(win: BrowserWindow) {
 }
 
 function openWindow() {
+  const { maximized, ...bounds } = windowBounds(preferencesDir, screen.getPrimaryDisplay().workArea,
+    screen.getAllDisplays().map(display => display.workArea))
   const win = new BrowserWindow({
-    width: 1200, height: 720, minWidth: 640, minHeight: 400, show: false,
+    ...bounds, minWidth: 640, minHeight: 400, show: false,
     frame: mac, titleBarStyle: mac ? 'hiddenInset' : 'hidden',
     titleBarOverlay: mac ? false : overlay(),
     backgroundColor: background(),
@@ -139,7 +142,11 @@ function openWindow() {
     nativeTheme.off('updated', themeChanged)
     disconnect?.()
   })
-  win.once('ready-to-show', () => win.show())
+  win.on('close', () => rememberWindow(preferencesDir, win))
+  win.once('ready-to-show', () => {
+    if (maximized) win.maximize()
+    win.show()
+  })
   const dev = !app.isPackaged && process.env.LUMI_DEV_URL
   if (dev && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(dev)) void win.loadURL(dev)
   else void win.loadFile(join(__dirname, '../renderer/index.html'))

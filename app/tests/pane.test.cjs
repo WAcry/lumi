@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { threadStore } = require('../src/renderer/threadStore.ts')
 
-function harness(t, command, anchor) {
+function harness(t, command, anchor, summaries) {
   let frame, receive, notifications = 0, stopped = false
   global.requestAnimationFrame = fn => {
     assert.equal(frame, undefined, 'scheduled more than one commit')
@@ -22,7 +22,7 @@ function harness(t, command, anchor) {
       return () => { stopped = true }
     },
   }
-  const store = threadStore(bridge, 'here', 'worker', assert.fail, () => anchor)
+  const store = threadStore(bridge, 'here', 'worker', assert.fail, () => anchor, summaries)
   const stop = store.subscribe(() => { notifications++ })
   return {
     store, receive,
@@ -150,6 +150,102 @@ test('around opens a separate page, fills a byte-limited gap and rejoins the liv
   await h.store.newer()
   const joined = h.flush()
   assert.deepEqual(joined.rows.map(r => r.seq), [2, 3, 3, 4, 5, 6, 7])
+  assert.ok(!joined.historical)
+  h.stop()
+})
+
+test('a delegated answer renders once, including when the original question is on an older page', t => {
+  const h = harness(t)
+  const request = { id: 'q', kind: 'question', async: true, responders: ['p'], title: 'Choice',
+    questions: [{ id: 'x', text: 'Which?' }] }
+  const receipt = { kind: 'request.resolved', request, resolution: { allow: true, by: 'p', answers: { x: 'one' } } }
+  const input = { kind: 'input', origin: 'agent', delivered: [
+    { id: 'a', from: 'p', text: 'one', kind: 'answer' },
+    { id: 'b', from: 'p', text: 'next', kind: 'message' },
+  ] }
+  h.snapshot(1, { kind: 'request', request }, receipt, input,
+    { kind: 'sent', item: 'reply', to: 'p', text: 'complete' })
+  const { rows } = h.flush()
+  assert.deepEqual(rows.map(row => row.kind), ['request', 'agent', 'sent'])
+  assert.equal(rows[0].resolution.by, 'p')
+  assert.equal(rows[1].message.text, 'next')
+  assert.equal(rows[2].to, 'p')
+  h.snapshot(2, receipt, input)
+  assert.equal(h.flush().rows[0].resolution.by, 'p')
+  h.stop()
+})
+
+test('a fork point, sent message and resolved question have stable navigation targets', async t => {
+  const prompt = { id: 'q/1', kind: 'question', title: 'Where?' }
+  let calls = 0
+  const h = harness(t, async (host, op, args) => {
+    calls++
+    assert.equal(op, 'thread.around')
+    assert.equal(args.request, 'worker/q/2')
+    return { first: 5, seq: 5, anchor: 5, events: [
+      { kind: 'request.resolved', request: { ...prompt, id: 'q/2' }, resolution: { by: 'planner' } },
+    ] }
+  })
+  h.snapshot(500, { kind: 'request', request: prompt },
+    { kind: 'request.resolved', request: prompt, resolution: { by: 'planner' } },
+    { kind: 'sent', to: 'p', text: 'ready' },
+    { kind: 'turn.completed', outcome: 'done', forkPoint: 'a' },
+    { kind: 'message', text: 'later' })
+  for (const [where, id] of [[{ seq: 503 }, '503'], [{ seq: 502 }, '502'], [{ seq: 501 }, '500'],
+    [{ request: 'worker/q/1' }, '500'], [{ request: 'worker/q/2' }, '5']]) {
+    await h.store.navigate(where)
+    assert.equal(h.flush().position.id, id)
+  }
+  assert.equal(calls, 1)
+  h.stop()
+})
+
+const ancestry = new Map([
+  ['worker', { forkedFrom: 'empty' }],
+  ['empty', { forkedFrom: 'branch', forkSeq: 2 }],
+  ['branch', { forkedFrom: 'source', forkSeq: 3 }],
+])
+
+function forkPage(host, op, { thread, before, limit }) {
+  assert.equal(op, 'thread.page')
+  const last = { source: 3, branch: 2, worker: 4 }[thread]
+  assert.ok(before <= last + 1, 'read past the fork in ' + thread)
+  const first = Math.max(1, before - Math.min(limit, 2))
+  const events = Array.from({ length: before - first }, (_, i) =>
+    ({ kind: 'message', text: thread + (first + i) }))
+  return Promise.resolve({ first, seq: before - 1, events })
+}
+
+test('a nested fork pages through immutable prefixes and addresses the local turn after new input', async t => {
+  const h = harness(t, forkPage, undefined, ancestry)
+  h.snapshot(1)
+  assert.equal(h.flush().first, 6)
+  for (const first of [4, 2, 1]) {
+    await h.store.older()
+    assert.equal(h.flush().first, first)
+  }
+  h.receive({ t: 'ev', seq: 1, ev: { kind: 'input', origin: 'user', text: 'request' } })
+  h.receive({ t: 'ev', seq: 2, ev: { kind: 'turn.completed', outcome: 'done', forkPoint: 'x' } })
+  assert.deepEqual(h.flush().rows.map(r => r.text ?? r.kind),
+    ['source1', 'source2', 'source3', 'branch1', 'branch2', 'request', 'turn'])
+  await h.store.navigate({ seq: 2 })
+  assert.equal(h.flush().position.id, '7')
+  assert.equal(h.store.locate(2).thread, 'source')
+  assert.equal(h.store.locate(5).thread, 'branch')
+  assert.equal(h.store.locate(7).thread, 'worker')
+  h.stop()
+})
+
+test('an inherited reading anchor restores without following the source and joins a live fork across boundaries', async t => {
+  const h = harness(t, forkPage, { id: '2', offset: 11, seq: 2 }, ancestry)
+  h.snapshot(4, { kind: 'message', text: 'worker4' })
+  await Promise.resolve()
+  assert.deepEqual(h.flush().position, { id: '2', offset: 11 })
+  h.receive({ t: 'ev', seq: 5, ev: { kind: 'message', text: 'worker5' } })
+  await h.store.newer()
+  const joined = h.flush()
+  assert.deepEqual(joined.rows.map(r => r.text), ['source2', 'source3', 'branch1', 'branch2',
+    'worker1', 'worker2', 'worker3', 'worker4', 'worker5'])
   assert.ok(!joined.historical)
   h.stop()
 })

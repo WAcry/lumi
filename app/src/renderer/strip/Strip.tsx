@@ -1,12 +1,12 @@
 import { useRef, type CSSProperties } from 'react'
-import { X } from 'lucide-react'
+import { ArrowLeftRight, Columns2, Replace, X } from 'lucide-react'
 import { color, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import type { Target } from '../threadStore'
 import { Composer, type Destination } from '../composer/Composer'
 import { Header, Pane } from '../pane/Pane'
 import { source } from './drag'
-import { close, equalize, focus, key, minWidth, replace, resize, type Address } from './layout'
+import { close, focus, key, minWidth, replace, resetWidths, resize, type Address } from './layout'
 import type { useLayout } from './useLayout'
 import { useDrop } from './useDrop'
 import { useViewport } from './useViewport'
@@ -43,10 +43,10 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
         const live = mounted.has(id) || active || thread?.state === 'running' || thread?.inbox?.some(a => a.request)
         const dismiss = () => setLayout(close(layout, i))
         const accent = pane.thread ? color(thread, index.status) : newColor
-        return <div className="tile" key={id} data-index={i}
-          style={{ width: pane.width ?? undefined, '--accent': accent } as CSSProperties}
-          data-drop={hint?.card === i ? 'replace' : hint?.gap === i ? 'before'
-            : i === panes.length - 1 && hint?.gap === panes.length ? 'after' : undefined}>
+        const drop = hint?.card === i ? hint.side === 'center' ? hint.swap ? 'swap' : 'replace' : hint.side : undefined
+        return <div className="tile" key={id} data-index={i} data-auto={pane.width === null || undefined}
+          style={{ '--tile-width': pane.width === null ? undefined : pane.width + 'px', '--accent': accent } as CSSProperties}
+          data-drop={drop}>
           <section className="card pane" data-host={pane.host} data-thread={pane.thread ?? undefined}
             data-new={pane.thread === null || undefined} data-focused={active} tabIndex={-1}
             onPointerDownCapture={() => setLayout(focus(layout, i))}
@@ -68,11 +68,17 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
               <strong>等待线程信息…</strong>
               <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>
             </div> : live ? <Pane host={pane.host} threadId={pane.thread} store={store} close={dismiss}
+              autoFocus={active && !!thread.forkMode && thread.turn === 0}
               target={target && key(target) === id ? target : undefined}
               anchor={anchors.get(id)} remember={value => remember(id, value)} />
               : <Header thread={thread} index={index} store={store} close={dismiss} />}
           </section>
+          {drop && <div className="drop-preview" aria-hidden="true"><span>
+            {drop === 'replace' ? <><Replace size={14} />替换</> : drop === 'swap' ? <><ArrowLeftRight size={14} />交换</>
+              : <><Columns2 size={14} />并排</>}
+          </span></div>}
           {i < panes.length - 1 && <div className="gap" role="separator" aria-label="调整窗格宽度"
+            tabIndex={0} title="拖动调整宽度，双击恢复自动布局"
             aria-orientation="vertical" aria-valuemin={minWidth} aria-valuenow={pane.width ?? undefined}
             onPointerDown={e => {
               if (e.button !== 0) return
@@ -82,11 +88,16 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
             onPointerMove={e => {
               if (e.currentTarget.hasPointerCapture(e.pointerId)) setLayout(resize(layout, i, start.current + e.clientX))
             }}
-            onDoubleClick={e => {
-              const tile = e.currentTarget.parentElement!
-              const combined = tile.getBoundingClientRect().width + tile.nextElementSibling!.getBoundingClientRect().width
-              setLayout(equalize(layout, i, combined))
+            onKeyDown={e => {
+              if (e.ctrlKey || e.altKey || e.metaKey) return
+              if (e.key === 'Enter') setLayout(resetWidths(layout, i))
+              else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                const width = e.currentTarget.parentElement!.getBoundingClientRect().width
+                setLayout(resize(layout, i, width + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 48 : 12)))
+              } else return
+              e.preventDefault()
             }}
+            onDoubleClick={() => setLayout(resetWidths(layout, i))}
           />}
         </div>
       })}

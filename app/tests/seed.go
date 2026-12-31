@@ -35,6 +35,8 @@ func main() {
 		"清理旧分支", "retry queue", "侧边栏交互", "检查 CI", "import-notes", "配色方案",
 	}
 	var threads []ledger.Thread
+	var events []ledger.Record
+	relations := len(os.Args) > 2 && os.Args[2] == "relations"
 	start := time.Now().Add(-time.Hour)
 	for i := range count {
 		id := core.NewThreadID()
@@ -44,19 +46,42 @@ func main() {
 		if i < len(names) {
 			t.Name = names[i]
 		}
-		if i == 1 || i == 2 || i == 4 {
-			parent := threads[0].ID
-			if i == 4 {
-				parent = threads[3].ID
+		if relations && i == 0 {
+			t.Turn = 1
+			for _, ev := range []core.Event{
+				{Kind: core.EvTurnStarted},
+				{Kind: core.EvInput, Origin: core.OriginUser, Text: "这次发版前，还有哪些风险要处理？"},
+				{Kind: core.EvMessage, ItemID: "summary", Text: "迁移脚本已经核实。还需要在预发环境验证两个场景。\n\n- 切换版本时，旧客户端能继续读取订单。\n- 重试发货时，同一笔订单只生成一个运单号。"},
+				{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone},
+			} {
+				events = append(events, ledger.Record{Topic: "thread/" + string(id), Data: ledger.JSON(ev)})
 			}
-			t.Parent, t.Root, t.Depth = parent, parent, 1
+		}
+		if relations && i > 0 {
+			parent := threads[0]
+			if i == 3 {
+				parent = threads[1]
+			}
+			t.Parent, t.Root, t.Depth = parent.ID, parent.Root, parent.Depth+1
+			if count > 20 && count-i <= 5 {
+				t.Name = []string{"验证旧客户端兼容性", "复核发货重试逻辑", "回放预发订单", "核对运单状态", "准备发布说明"}[count-i-1]
+				t.Model, t.Effort = "echo-plus", "low"
+			}
+			if i == 2 {
+				t.Name, t.NativeAgent, t.NativeID = "检查迁移风险", true, "migration-agent"
+				t.Model, t.Effort = "echo", "low"
+				topic := "thread/" + string(id)
+				events = append(events, ledger.Record{Topic: topic, Data: ledger.JSON(core.Event{
+					Kind: core.EvMessage, Text: "原生代理已核实迁移脚本。", ItemID: "report",
+				})})
+			}
 		}
 		if i == 6 || i == 12 {
 			t.State = ledger.Stopped
 		}
 		threads = append(threads, t)
 	}
-	if err := db.Commit(ledger.State{}, ledger.State{}, threads, nil, "", nil); err != nil {
+	if err := db.Commit(ledger.State{}, ledger.State{}, threads, events, "", nil); err != nil {
 		panic(err)
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(threads[:5]); err != nil {

@@ -38,6 +38,10 @@ function buildApprovalFixture(dir) {
       s.script(ctx, "script:approve")
       s.script(ctx, "script:long 70")
       return nil
+    case "long-approval":
+      s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
+        ID:"long", Kind:core.RequestPermission, Title:"Inspect generated changes", Detail:strings.Repeat("review ", 300)+"INCLUDE ALL DETAILS"}})
+      return nil
     case "approval":
       s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
         ID:"check", Kind:core.RequestPermission, Title:"go test ./...", Detail:"运行迁移测试"}})
@@ -86,7 +90,7 @@ function daemon(env) {
   return { start, stop }
 }
 
-async function fixture(t, count = 0, devURL = '', prepare) {
+async function fixture(t, count = 0, devURL = '', prepare, { relations = false } = {}) {
   const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
   const dir = tmp.path
   let app
@@ -96,16 +100,19 @@ async function fixture(t, count = 0, devURL = '', prepare) {
       tmp.remove()
     }
   })
-  const bin = count === 30 ? buildApprovalFixture(dir) : binary
+  const bin = count === 30 || relations ? buildApprovalFixture(dir) : binary
   const env = {
     ...process.env, LUMI_FAKE: '1', LUMI_HOME: dir, LUMI_BIN: bin,
     LUMI_DEV_URL: devURL,
   }
   delete env.ELECTRON_RUN_AS_NODE
+  const profile = join(dir, 'profile')
+  fs.mkdirSync(profile)
+  fs.writeFileSync(join(profile, 'window.json'), JSON.stringify({ width: 1200, height: 720 }))
   fs.writeFileSync(join(dir, 'config.json'), JSON.stringify({
     default: 'fake', instances: [{ id: 'fake', harness: 'fake', color: '#d97a4a' }],
   }))
-  const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count)], { env })) : []
+  const seeded = count ? JSON.parse(execFileSync('go', ['run', './tests/seed.go', String(count), relations ? 'relations' : 'flat'], { env })) : []
   const cli = (...args) => execFileSync(bin, args, { env, encoding: 'utf8', timeout: 10000 }).trim()
   const { start, stop } = daemon(env)
   await start()

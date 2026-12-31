@@ -14,7 +14,9 @@ export function focus({ panes }: Layout, index: number): Layout {
 
 export function close(layout: Layout, i: number): Layout {
   const panes = layout.panes.filter((_, j) => i !== j)
-  return panes.length ? { panes, focused: Math.max(0, i - 1) } : initial()
+  if (!panes.length) return initial()
+  const focused = layout.focused - (i <= layout.focused ? 1 : 0)
+  return { panes, focused: Math.max(0, focused) }
 }
 
 // Gaps are numbered before removal, from 0 to panes.length.
@@ -47,6 +49,19 @@ export function replace(layout: Layout, i: number, address: Address): Layout {
   return { panes, focused: from >= 0 && from < i ? i - 1 : i }
 }
 
+// The sides insert or move. Centre drops never discard another open
+// pane when the dragged thread already has a place on the strip.
+export type Side = 'before' | 'after' | 'center'
+export function place(layout: Layout, index: number, side: Side, address: Address): Layout {
+  if (side !== 'center') return insert(layout, side === 'after' ? index + 1 : index, address)
+  const from = find(layout, address)
+  if (from < 0) return replace(layout, index, address)
+  const panes = layout.panes.slice()
+  panes[from] = layout.panes[index]
+  panes[index] = layout.panes[from]
+  return { panes, focused: index }
+}
+
 export function open(layout: Layout, address: Address, newPane = false): Layout {
   const i = find(layout, address)
   if (i >= 0) return focus(layout, i)
@@ -61,8 +76,9 @@ export function resize(layout: Layout, i: number, width: number): Layout {
   return { ...layout, panes }
 }
 
-export function equalize(layout: Layout, i: number, combined: number): Layout {
-  return resize(resize(layout, i, combined / 2), i + 1, combined / 2)
+export function resetWidths(layout: Layout, i: number): Layout {
+  const panes = layout.panes.map((p, j) => i === j || i + 1 === j ? { ...p, width: null } : p)
+  return { ...layout, panes }
 }
 
 export function restore(saved: Layout, hosts: string[]): Layout {

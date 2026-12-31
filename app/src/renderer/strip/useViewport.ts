@@ -60,7 +60,16 @@ export function useViewport(layout: Layout, scroll: number) {
     const open = new Set(panes.map(key))
     for (const id of left.current.keys()) if (!open.has(id)) left.current.delete(id)
     measure()
-    const observer = new ResizeObserver(measure)
+    // Keep a visible selection in view when a sidebar or window resize
+    // changes the number of columns. Respect a reader who scrolled away.
+    let width = box.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (box.clientWidth !== width && visible.current.has(key(panes[focused]))) {
+        tiles[focused].scrollIntoView({ inline: 'nearest', block: 'nearest' })
+      }
+      width = box.clientWidth
+      measure()
+    })
     observer.observe(box)
     box.addEventListener('scroll', measure)
     return () => {

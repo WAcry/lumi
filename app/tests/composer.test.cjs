@@ -235,7 +235,9 @@ test('late file results, debounced draft save and renamed reference', async t =>
 
 test('360px settings keep their labels and actions in both themes, running and idle', async t => {
   const { page, cli, id, field, errors } = await setup(t)
-  await page.locator('.tile').evaluate(el => { el.style.width = '360px' })
+  const tile = page.locator('.tile')
+  await tile.evaluate(el => { el.style.maxWidth = '360px' })
+  assert.equal((await tile.boundingBox()).width, 360)
   cli('send', id, 'script:stream')
   await page.locator('[data-writing=true]').waitFor()
   for (const [kind, name] of [['model', 'echo-plus'], ['effort', 'high'], ['permission', '自动接受编辑']]) {

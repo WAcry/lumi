@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { ChevronRight, Server } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
 import { fuzzy } from '../fuzzy'
-import { color, instanceName } from '../../shared/sidebar'
+import { byActivity, color, instanceName, mainThread } from '../../shared/sidebar'
 import { flags, icons as chipIcons, label, list, replace, type Chip, type Target } from './parts'
 
 function query(view: EditorView) {
@@ -28,7 +28,9 @@ type Item = {
 
 function references(t: Target, q: string): Item[] {
   const items: Item[] = []
-  for (const thread of t.threads.values()) {
+  const machine = t.store.getSnapshot().find(m => m.host === t.host)
+  for (const thread of machine ? byActivity(machine) : t.threads.values()) {
+    if (!q && (thread.archived || !mainThread(thread) && !thread.pinned)) continue
     if (thread.id === t.thread?.id || !fuzzy(thread.name + ' ' + thread.id, q)) continue
     items.push({ kind: 'thread', name: thread.name || thread.id, detail: instanceName(thread.instance, t.status),
       color: color(thread, t.status), chip: { kind: 'thread', id: thread.id } })

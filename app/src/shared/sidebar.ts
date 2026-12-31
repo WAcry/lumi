@@ -6,6 +6,7 @@ export interface MachineIndex {
   host: string
   connection: Connection
   threads: Map<string, Summary>
+  ordered?: Summary[]
   status?: Status
 }
 
@@ -35,13 +36,16 @@ export function applyUpdate(index: MachineIndex, update: Update) {
     return
   }
   if (update.topic !== 'index') return
+  links.delete(index)
   switch (update.t) {
     case 'status': index.status = update.data; break
     case 'reset':
+      index.ordered = undefined
       index.threads.clear()
       break
     case 'snapshot': {
       if (Array.isArray(update.data)) return
+      index.ordered = undefined
       const inbox = new Map<string, Attention[]>()
       for (const item of update.data.inbox) {
         if (!inbox.has(item.thread)) inbox.set(item.thread, [])
@@ -55,19 +59,22 @@ export function applyUpdate(index: MachineIndex, update: Update) {
     }
     case 'ev':
       // An event replaces this thread including its entire inbox.
-      if (typeof update.ev.id === 'string') index.threads.set(update.ev.id, update.ev as Summary)
+      if (typeof update.ev.id === 'string') {
+        const t = update.ev as Summary
+        if (index.ordered) updateOrder(index.ordered, index.threads.get(t.id), t)
+        index.threads.set(t.id, t)
+      }
   }
 }
 
 export interface Row {
   key: string
   parent?: string
-  depth: number
   expanded?: boolean
   count?: number
   kind: 'attention' | 'pinned' | 'machine' | 'archive' | 'thread' | 'request'
   label: string
-  index?: MachineIndex
+  index?: Pick<MachineIndex, 'connection' | 'status' | 'host'>
   thread?: Summary
   attention?: Attention
 }
@@ -76,71 +83,117 @@ function activity(t: Pick<Summary, 'activity'>) {
   return Date.parse(t.activity) || 0
 }
 
+export function byActivity(index: MachineIndex): readonly Summary[] {
+  return index.ordered ??= [...index.threads.values()].sort((a, b) => activity(b) - activity(a))
+}
+
+function updateOrder(order: Summary[], previous: Summary | undefined, next: Summary) {
+  const at = previous ? order.indexOf(previous) : -1
+  if (at >= 0 && previous?.activity === next.activity) {
+    order[at] = next
+    return
+  }
+  if (at >= 0) order.splice(at, 1)
+  const time = activity(next)
+  let lo = 0, hi = order.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (activity(order[mid]) > time) lo = mid + 1
+    else hi = mid
+  }
+  order.splice(lo, 0, next)
+}
+
+// Keep only the machine's display metadata. Retaining its entire snapshot
+// on a row would also retain past versions of the whole conversation list.
+const rowsByThread = new WeakMap<Summary, Row>()
+function threadRow(index: MachineIndex, thread: Summary, parent: string): Row {
+  const { host, connection, status } = index
+  const cached = rowsByThread.get(thread)
+  if (cached?.index?.connection === connection && cached.index.status === status &&
+    cached.index.host === host && cached.parent === parent) return cached
+  const key = JSON.stringify(['thread', host, thread.id])
+  const row: Row = { key, kind: 'thread', label: thread.name || thread.id, thread, parent, index: { host, connection, status } }
+  rowsByThread.set(thread, row)
+  return row
+}
+
+// An immutable machine snapshot is shared by the sidebar and every open pane.
+const links = new WeakMap<MachineIndex, Map<string, Summary[]>>()
+
+export function related(index: MachineIndex, thread: string): readonly Summary[] {
+  let linked = links.get(index)
+  if (!linked) {
+    linked = new Map()
+    const add = (owner: string, t: Summary) => {
+      const group = linked!.get(owner)
+      if (group) group.push(t)
+      else linked!.set(owner, [t])
+    }
+    for (const t of index.threads.values()) {
+      const owner = t.parent || t.sideOf
+      if (owner) add(owner, t)
+      if (t.forkedFrom && t.forkedFrom !== owner) add(t.forkedFrom, t)
+    }
+    links.set(index, linked)
+  }
+  return linked.get(thread) ?? []
+}
+
+export function mainThread(t: Summary) {
+  return !t.parent && !t.sideOf
+}
+
+export function visibleOwner(index: MachineIndex, id: string) {
+  let current = index.threads.get(id)
+  while (current && !current.pinned && !mainThread(current)) {
+    current = index.threads.get(current.parent || current.sideOf || '')
+  }
+  return current?.id
+}
+
 export function flatten(machines: MachineIndex[], closed: Set<string>) {
-  const pending: Row[] = [], pinned: Row[] = [], tree: Row[] = [], archived: Row[] = []
+  const pending: Row[] = [], pinned: Row[] = [], main: Row[] = [], archived: Row[] = []
   let archiveCount = 0
   for (const index of machines) {
-    const { host, connection, threads } = index
+    const { host, connection } = index
     const group = 'machine:' + host
     const machine = connection.machine?.name
     const expanded = !closed.has(group)
-    tree.push({
-      kind: 'machine', key: group, depth: 0, index, expanded,
+    main.push({
+      kind: 'machine', key: group, index, expanded,
       label: host ? machine || host : machine ? '本机 · ' + machine : '本机',
     })
-    const children = new Map<string, Summary[]>()
-    const roots: Summary[] = []
-    const sorted = [...threads.values()].sort((a, b) => activity(b) - activity(a))
-    for (const thread of sorted) {
-      const { id, name, inbox, parent } = thread
-      const base = { thread, index, label: name || id, depth: 1 }
-      if (connection.state === 'online') {
-        inbox?.forEach((attention, i) => pending.push({
-          ...base, kind: 'request', attention, parent: 'attention',
+    for (const thread of byActivity(index)) {
+      const { id, name, inbox } = thread
+      if (inbox?.length && connection.state === 'online') {
+        inbox.forEach((attention, i) => pending.push({
+          thread, index, label: name || id, kind: 'request', attention, parent: 'attention',
           key: JSON.stringify(['request', host, id, attention.request?.id ?? i]),
         }))
       }
       if (thread.pinned && !thread.archived) {
-        pinned.push({ ...base, kind: 'thread', parent: 'pinned', key: JSON.stringify(['pin', host, id]) })
+        pinned.push(threadRow(index, thread, 'pinned'))
+        continue
       }
-      if (parent && threads.has(parent) && (!thread.archived || threads.get(parent)?.archived)) {
-        if (!children.has(parent)) children.set(parent, [])
-        children.get(parent)!.push(thread)
-      } else roots.push(thread)
-    }
-
-    function waiting(t: Summary): number {
-      return (children.get(t.id) ?? []).reduce((sum, child) =>
-        sum + Number(!!child.inbox?.length) + waiting(child), 0)
-    }
-    function append(out: Row[], thread: Summary, depth: number, parent: string) {
-      const key = JSON.stringify(['thread', host, thread.id])
-      const kids = children.get(thread.id)
-      const expanded = kids && !closed.has(key)
-      out.push({
-        kind: 'thread', key, depth, parent, thread, index, label: thread.name || thread.id, expanded,
-        count: expanded === false && connection.state === 'online' ? waiting(thread) : undefined,
-      })
-      if (expanded) for (const child of kids!) append(out, child, depth + 1, key)
-    }
-    for (const thread of roots) {
+      if (!mainThread(thread)) continue
       if (thread.archived) {
         archiveCount++
-        if (!closed.has('archive')) append(archived, thread, 1, 'archive')
-      } else if (expanded) append(tree, thread, 1, group)
+        if (!closed.has('archive')) archived.push(threadRow(index, thread, 'archive'))
+      } else if (expanded) main.push(threadRow(index, thread, group))
     }
   }
   const rows: Row[] = []
   function section(kind: 'attention' | 'pinned' | 'archive', label: string, items: Row[], count?: number) {
     if (!(count ?? items.length)) return
     const expanded = !closed.has(kind)
-    rows.push({ key: kind, kind, depth: 0, label, count, expanded })
-    if (expanded) rows.push(...items)
+    rows.push({ key: kind, kind, label, count, expanded })
+    if (expanded) for (const row of items) rows.push(row)
   }
   section('attention', '等你处理', pending, pending.length)
   pinned.sort((a, b) => a.thread!.order - b.thread!.order)
   section('pinned', '置顶', pinned)
-  rows.push(...tree)
+  for (const row of main) rows.push(row)
   section('archive', '归档', archived, archiveCount)
   return rows
 }
@@ -177,7 +230,9 @@ export function status(t: Summary, now: number) {
   if (state === 'stopped') text = '已停止'
   else if (state === 'queued') text = '排队中'
   else if (t.status.startsWith('paused:')) text = '已暂停'
-  else if (t.status.startsWith('waiting for ')) {
+  else if (t.status.startsWith('owes a reply to ')) {
+    text = '待回复 ' + t.status.slice(16).replace(/thr_\w+ \(([^)]+)\)/g, '$1')
+  } else if (t.status.startsWith('waiting for ')) {
     text = '在等 ' + t.status.slice(12).replace(/thr_\w+ \(([^)]+)\)/g, '$1')
   }
   return { icon: unread ? 'unread' : '', text }

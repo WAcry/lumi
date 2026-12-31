@@ -47,7 +47,6 @@ export function ThreadRow({ row, now, store }: Props) {
   return <>
     {dot}
     <span className="name" title={title}>{label}</span>
-    {!!row.count && <span className="badge">{row.count}</span>}
     <span className="status" title={title} data-icon={icon}>
       {Icon && <Icon size={13} />}
       <span>{text}</span>

@@ -3,7 +3,7 @@ import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { useDensityAnchor, useSizes } from './density'
 import { ChevronRight } from 'lucide-react'
 import { dragThread, dropped, threadMime } from './strip/drag'
-import { flatten, type Row } from '../shared/sidebar'
+import { color, flatten, visibleOwner, type Row } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
 import { ThreadRow } from './ThreadRow'
 import { ThreadMenu, type MenuState } from './ThreadMenu'
@@ -18,13 +18,14 @@ export function ThreadTree({ store, selected }: {
   const indexes = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [closed, setClosed] = useState(new Set(['archive']))
   const rows = useMemo(() => flatten(indexes, closed), [indexes, closed])
-  const positions = useMemo(() => new Map(rows.map((r, i) => [r.key, i])), [rows])
+  const owner = indexes.find(index => index.host === selected?.host)
+  const selection = owner && selected?.thread && visibleOwner(owner, selected.thread)
   const [cursor, setCursor] = useState('')
   const [drag, setDrag] = useState('')
   const [menu, setMenu] = useState<MenuState>()
   const [now, setNow] = useState(Date.now)
   const box = useRef<HTMLDivElement>(null)
-  const current = positions.get(cursor) ?? 0
+  const current = cursor ? Math.max(0, rows.findIndex(r => r.key === cursor)) : 0
   const active = rows[current]
   const size = useSizes().row
   const v = useVirtualizer({
@@ -33,8 +34,8 @@ export function ThreadTree({ store, selected }: {
     estimateSize: useCallback(i => dimensions(rows[i], size).slot, [rows, size]), overscan: 18, scrollEndThreshold: 0,
     rangeExtractor(range) {
       const items = defaultRangeExtractor(range)
-      const source = positions.get(drag)
-      if (source !== undefined && !items.includes(source)) items.push(source)
+      const source = drag ? rows.findIndex(r => r.key === drag) : -1
+      if (source >= 0 && !items.includes(source)) items.push(source)
       return items
     },
   })
@@ -89,7 +90,7 @@ export function ThreadTree({ store, selected }: {
       case 'ArrowUp': activate(current - 1); break
       case 'ArrowLeft':
         if (active.expanded) toggle(active)
-        else if (active.parent) activate(positions.get(active.parent)!)
+        else if (active.parent) activate(rows.findIndex(r => r.key === active.parent))
         break
       case 'ArrowRight':
         if (active.expanded === false) toggle(active)
@@ -112,7 +113,7 @@ export function ThreadTree({ store, selected }: {
   }, [])
 
   return <>
-    {!positions.has('pinned') && <div className="pin-target heading" {...pin}>置顶</div>}
+    {!rows.some(r => r.kind === 'pinned') && <div className="pin-target heading" {...pin}>置顶</div>}
     <div ref={box} className="tree" role="tree" tabIndex={0} aria-label="线程"
       aria-activedescendant={visible.some(item => item.index === current) ? rowId(active.key) : undefined}>
       <div className="rows" style={{ height: v.getTotalSize() }}>
@@ -126,17 +127,17 @@ export function ThreadTree({ store, selected }: {
             data-kind={row.kind} data-active={current === item.index} data-thread={thread?.id}
             // Unloaded is the normal resting state once idle sessions are released.
             data-dim={connection?.state === 'reconnecting'}
-            aria-expanded={row.expanded} aria-level={row.depth + 1}
-            aria-selected={thread ? selected?.thread === thread.id && selected.host === row.index?.host && !row.attention : undefined}
+            aria-expanded={row.expanded} aria-level={group ? 1 : 2}
+            aria-selected={thread ? selection === thread.id && selected?.host === row.index?.host && !row.attention : undefined}
             style={{
               height: dimensions(row, size).height, transform: 'translateY(' + item.start + 'px)',
-              paddingLeft: row.kind === 'request' ? undefined : 12 + Math.max(0, row.depth - 1) * 16,
+              paddingLeft: row.kind === 'request' ? undefined : 12,
             }}
             draggable={!!thread}
             {...(row.kind === 'pinned' || row.parent === 'pinned' ? pin : {})}
             onDragStart={e => {
               if (!thread) return
-              dragThread(e.dataTransfer, row.index!.host, thread.id)
+              dragThread(e.dataTransfer, row.index!.host, thread.id, thread.name, color(thread, row.index!.status))
               setDrag(row.key)
             }}
             onDragEnd={() => setDrag('')}
@@ -144,7 +145,7 @@ export function ThreadTree({ store, selected }: {
               if (!thread) return
               e.preventDefault()
               activate(item.index)
-              setMenu({ row, x: e.clientX, y: e.clientY })
+              setMenu({ thread, index: row.index!, x: e.clientX, y: e.clientY })
             }}
             onClick={e => {
               activate(item.index)

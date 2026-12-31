@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ArrowUp, Paperclip, Square, X } from 'lucide-react'
 import type { EditorState } from '@codemirror/state'
 import type { Settings, Summary } from '../../shared/messages'
-import { color } from '../../shared/sidebar'
+import { byActivity, color } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { mount, type Editor } from './editor'
 import { flags, ImageChip, read, refreshLabels, replace, type Part, type Target } from './parts'
@@ -79,6 +79,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   const [steer, setSteer] = useState(true)
   const [images, setImages] = useState(() => draft.parts.filter(p => p.kind === 'image'))
   const [uploads, setUploads] = useState(0)
+  const remoteImages = useRef(false)
   const [menu, setMenu] = useState<Menu>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -87,9 +88,14 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
   const root = useRef<HTMLDivElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const timer = useRef<number>(undefined)
-  const recent = useMemo(() => thread ? [] : [...new Set(Array.from(machine?.threads.values() ?? [])
-    .sort((a, b) => b.activity.localeCompare(a.activity))
-    .map(t => t.cwd).filter(Boolean))].slice(0, 12), [machine, thread])
+  const recent = useMemo(() => {
+    const directories = new Set<string>()
+    if (!thread && machine) for (const t of byActivity(machine)) {
+      if (t.cwd) directories.add(t.cwd)
+      if (directories.size >= 12) break
+    }
+    return [...directories]
+  }, [machine, thread])
   const cwd = thread ? thread.cwd : where.cwd || recent[0] || ''
   // Pin the initial choice. Index activity must not change the destination of a draft.
   useEffect(() => {
@@ -124,6 +130,16 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
     const id = window.setTimeout(() => setError(''), 4500)
     return () => clearTimeout(id)
   }, [error])
+
+  // A new conversation's draft is local, even when its uploads live on
+  // another machine. Mirror only image IDs until sent or removed.
+  useEffect(() => {
+    if (thread || !host || !images.length && !remoteImages.current) return
+    remoteImages.current = !!images.length
+    const parts = images.map(({ id, kind }) => ({ id, kind }))
+    bridge.command(host, 'prefs.put', { key: 'composer.uploads', value: { parts } })
+      .catch(() => setError('无法保存远程图片引用，请检查连接'))
+  }, [bridge, thread, host, images])
 
   function save(parts: Part[]) {
     const write = thread
@@ -188,7 +204,7 @@ function Input({ store, thread, draft, autoFocus, onColor, onCreated, onDestinat
     setBusy(true)
     try {
       const id = thread
-        ? await bridge.command<string>(host, 'thread.send', { to: thread.id, parts, urgent: running && steer })
+        ? await bridge.command<string>(host, 'thread.send', { to: thread.id, parts, steer: running && steer })
         : await bridge.command<string>(host, 'thread.create', { harness: instance, cwd, ...settings, parts })
       // A slow remote reply must not erase anything typed in the meantime.
       if (editor.current === edit && edit.view.state.doc === state.doc && latest.current.images === images) {
