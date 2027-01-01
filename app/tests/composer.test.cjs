@@ -469,7 +469,7 @@ test('configure, slash skills, partial tools, new thread draft and creation', as
   assert.equal(next.cwd, dir)
   assert.equal(next.settings.effort, 'high')
   assert.equal(next.instance, 'fake')
-  assert.deepEqual((await inputs(created))[0].parts, [{ kind: 'text', text: '新任务' }])
+  assert.deepEqual((await until(async () => (await inputs(created))[0])).parts, [{ kind: 'text', text: '新任务' }])
   assert.deepEqual(f.errors, [])
 })
 

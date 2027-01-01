@@ -413,6 +413,8 @@ unarchived member. Explicit archive keeps the draft intact.
 archived and stopped ones. Each result is `{score, count, hit}`: how well the
 conversation matches, how many of its messages do, and the best of them. The
 default `limit` is 30 and the maximum is 100. `more` says that others matched.
+Of a long query, only the first 300 characters and 16 words count. A new
+search cancels any pending one on the same connection.
 
 `score` is comparable between machines. It is twice the level, plus one when
 the best hit is the user's own text or a changed file:

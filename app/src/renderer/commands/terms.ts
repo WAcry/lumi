@@ -103,7 +103,7 @@ export function matches(text: string, typed: string[]) {
   const spans: Span[] = []
   for (const term of parse(typed)) {
     const hits = all.flatMap((_, i) => exact(all, i, term) ?? [])
-    spans.push(...hits.length || !term.near ? hits : near(all, term))
+    for (const span of hits.length || !term.near ? hits : near(all, term)) spans.push(span)
   }
   const merged: Span[] = []
   for (const span of spans.sort((a, b) => a.start - b.start)) {

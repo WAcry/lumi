@@ -106,14 +106,18 @@ export function App({ store, mac }: Props) {
     return () => { active = false }
   }, [store, online, destination, project])
 
-  function compose(text?: string, split = false, scope?: ProjectRef | null) {
+  function compose(text?: string, split = false, scope?: ProjectRef | null, quietly = false) {
+    // Someone who is busy elsewhere keeps the keyboard, the columns and the
+    // project they are in.
+    if (quietly) scope = undefined
     const project = scope === undefined ? store.library.getSnapshot().project : scope ?? undefined
     // An unsuccessful remote command may come back after a project switch.
     if (scope !== undefined && project?.id !== store.library.getSnapshot().project?.id) {
       store.library.update(prev => ({ ...prev, project }))
     }
     const place = project ? undefined : from
-    setPrefill(text || place ? { text, from: place, project, done: () => setPrefill(undefined) } : undefined)
+    setPrefill(text || place ? { text, from: place, project, quietly, done: () => setPrefill(undefined) } : undefined)
+    if (quietly) return setLayout(current => ({ ...open(current, blank, true), focused: current.focused, active: current.active }))
     setLayout(current => split ? insert(current, current.focused + 1, blank) : open(current, blank))
     setTarget(undefined)
     setPeek(false)

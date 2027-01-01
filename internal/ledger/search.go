@@ -264,6 +264,7 @@ func (d *DB) ids(ctx context.Context, yield func(int64), query string, args ...a
 // of them, or in the conversation's name or directory. A conversation that
 // matches by name alone is left to the client, which knows more names.
 func (d *DB) Search(ctx context.Context, query string, threads []Candidate, limit int) (Conversations, error) {
+	query = beginning(query)
 	page, err := d.search(ctx, query, threads, limit)
 	if err != nil || len(page.Conversations) > 0 {
 		return page, err
@@ -272,6 +273,7 @@ func (d *DB) Search(ctx context.Context, query string, threads []Candidate, limi
 	if err != nil || apart == query {
 		return page, err
 	}
+	apart = beginning(apart)
 	page, err = d.search(ctx, apart, threads, limit)
 	page.Query = apart
 	for i := range page.Conversations {
@@ -296,15 +298,13 @@ func (d *DB) takeApart(ctx context.Context, query string, threads []Candidate) (
 			to := from
 			for to < len(p) {
 				word := field[p[from].at:p[to].end]
-				known := slices.ContainsFunc(threads, func(c Candidate) bool { return strings.Contains(c.Name, word) })
-				if !known {
-					err := d.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM search WHERE search MATCH ?)",
-						phrase(term{words: wordsOf(p[from : to+1])})).Scan(&known)
-					if err != nil {
-						return "", err
-					}
+				var known bool
+				err := d.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM search WHERE search MATCH ?)",
+					phrase(term{words: wordsOf(p[from : to+1])})).Scan(&known)
+				if err != nil {
+					return "", err
 				}
-				if !known {
+				if !known && !slices.ContainsFunc(threads, func(c Candidate) bool { return strings.Contains(c.Name, word) }) {
 					break
 				}
 				to++
@@ -375,7 +375,7 @@ func (d *DB) search(ctx context.Context, query string, threads []Candidate, limi
 		}
 	}
 	results := slices.SortedFunc(maps.Values(found), (*ranked).compare)
-	if len(terms) > 1 && len(results) < limit {
+	if len(terms) > 1 && len(results) <= limit {
 		spread, err := d.spread(ctx, terms, known, found, limit+1-len(results))
 		if err != nil {
 			return page, err
@@ -495,10 +495,12 @@ type Segment struct {
 
 // SearchThread lists the matching messages of one conversation and its
 // inherited history, newest first. Without a message that has every term,
-// it lists those with any.
+// it lists those with any. The cursor is a place in the timeline, and whether
+// any will do in its lowest bit, as a message that has them all can arrive
+// between two pages.
 func (d *DB) SearchThread(ctx context.Context, query string, scope []Segment, cursor int64, limit int) (SearchPage, error) {
 	page := SearchPage{Hits: []SearchHit{}}
-	terms := searchTerms(query)
+	terms := searchTerms(beginning(query))
 	if len(terms) == 0 {
 		return page, nil
 	}
@@ -531,27 +533,27 @@ func (d *DB) SearchThread(ctx context.Context, query string, scope []Segment, cu
 		}
 		return total, nil
 	}
-	match := all(terms, term.loose, " AND ")
-	total, err := count(match)
-	if err == nil && total == 0 && len(terms) > 1 {
-		match = all(terms, term.loose, " OR ")
-		total, err = count(match)
-	}
-	if err != nil {
-		return page, err
-	}
+	matches := [2]string{all(terms, term.loose, " AND "), all(terms, term.loose, " OR ")}
+	mode := cursor & 1
 	if cursor == 0 {
-		page.Count = total
+		var err error
+		if page.Count, err = count(matches[0]); err == nil && page.Count == 0 && len(terms) > 1 {
+			mode = 1
+			page.Count, err = count(matches[1])
+		}
+		if err != nil {
+			return page, err
+		}
 	}
 	for _, s := range sources {
 		to := s.to
 		if cursor > 0 {
-			to = min(to, cursor-s.shift-1)
+			to = min(to, cursor>>1-s.shift-1)
 		}
 		var rows []int64
 		if err := d.ids(ctx, func(row int64) { rows = append(rows, row) },
 			"SELECT rowid FROM search WHERE search MATCH ? AND rowid BETWEEN ? AND ? ORDER BY rowid DESC LIMIT ?",
-			match, s.from, to, limit+1-len(page.Hits)); err != nil {
+			matches[mode], s.from, to, limit+1-len(page.Hits)); err != nil {
 			return page, err
 		}
 		for _, row := range rows {
@@ -563,7 +565,7 @@ func (d *DB) SearchThread(ctx context.Context, query string, scope []Segment, cu
 				return page, err
 			}
 			page.Hits = append(page.Hits, hit)
-			page.Cursor = row + s.shift
+			page.Cursor = (row+s.shift)<<1 | mode
 		}
 	}
 	page.Cursor = 0

@@ -28,17 +28,17 @@ export function ArchiveResults({ entries, machines, store, now, query, active, m
   return <>
     <div className="command-results" id="commands" role="listbox" aria-label="已搞定"
       onWheel={scroll} onPointerDown={scroll}>
-      <WindowedOptions extra={extra} cursor={active}>
+      <WindowedOptions extra={extra} cursor={active} name={i => {
+        const { machine, host, thread, expected } = threadRef(entries[i].index, entries[i].thread)
+        return JSON.stringify([machine, host, thread, expected])
+      }}>
         {i => {
           const entry = entries[i]
           const { index, thread, name, machine, role, source, instance, when } = entry
           const detail = [entry.group, role, source, folderName(thread.cwd), instance].filter(Boolean).join(' · ')
           const target = threadRef(index, thread)
           const title = [name, detail, thread.cwd, thread.id].filter(Boolean).join('\n')
-          // An incoming archive can reuse this virtual slot between
-          // pointerdown and pointerup. Never reuse another thread's button.
-          return <div key={JSON.stringify([target.machine, index.host, thread.id, target.expected])}
-            role="option" className="archive-entry" id={'command-' + i} data-thread={thread.id}
+          return <div role="option" className="archive-entry" id={'command-' + i} data-thread={thread.id}
             aria-selected={active === i} onPointerMove={e => { if (e.movementX || e.movementY) move(i) }}
             onMouseDown={e => e.preventDefault()} onClick={e => open(entry, intent(e))}>
             <span className="dot" style={{ background: color(thread, index.status) }} />

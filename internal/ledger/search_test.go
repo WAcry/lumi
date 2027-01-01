@@ -130,6 +130,39 @@ func TestSearchIdentifiers(t *testing.T) {
 	}
 }
 
+func TestSearchKeepsIdentifiersApart(t *testing.T) {
+	d := searchDB(t)
+	appendText(t, d, "t", "", "threadStore, then other words before barServer and createFooBar.ts")
+	for _, q := range []string{"store.bar", "server.create", "bar.foobar", "ts.foobar"} {
+		if p := search(t, d, q, "t", 0, 0); len(p.Hits) != 0 {
+			t.Errorf("%q: %+v", q, p)
+		}
+	}
+	for _, q := range []string{"thread.store", "store", "foobar", "bar.ts"} {
+		if p := search(t, d, q, "t", 0, 0); len(p.Hits) != 1 {
+			t.Errorf("lost %q", q)
+		}
+	}
+}
+
+func TestSearchLongPaste(t *testing.T) {
+	d := searchDB(t)
+	line := "把运费放进结算页，默认走标准快递。"
+	appendText(t, d, "t", "user", strings.Repeat(line, 800))
+	c := Candidate{ID: "t"}
+	if p := find(t, d, strings.Repeat(line, 700), c); len(p) != 1 {
+		t.Fatal("lost a long paste", p)
+	}
+	if p := find(t, d, strings.Repeat("missing words ", 1000)+line, c); len(p) != 0 {
+		t.Fatal(p)
+	}
+	for _, q := range []string{strings.Repeat(line, 700), strings.Repeat("词 a ", 500)} {
+		if b := beginning(q); utf8.RuneCountInString(b) > 300 || len(strings.Fields(b)) > 16 || !strings.HasPrefix(q, b) {
+			t.Fatalf("%q", b)
+		}
+	}
+}
+
 func TestSearchRanking(t *testing.T) {
 	d := searchDB(t)
 	now := time.Now()
@@ -304,6 +337,34 @@ func TestSearchPaging(t *testing.T) {
 	}
 	if got := search(t, d, "needle", core.NewThreadID(), 0, 0); len(got.Hits) != 0 {
 		t.Fatal(got)
+	}
+}
+
+// A page continues the list it came from, whatever arrives in between.
+func TestSearchPagingKeepsItsTerms(t *testing.T) {
+	d := searchDB(t)
+	appendText(t, d, "t", "", "alpha")
+	appendText(t, d, "t", "", "bravo")
+	p := search(t, d, "alpha bravo", "t", 0, 1)
+	if p.Count != 2 || len(p.Hits) != 1 || p.Hits[0].Seq != 2 || p.Cursor == 0 {
+		t.Fatal(p)
+	}
+	appendText(t, d, "t", "", "alpha bravo")
+	if p = search(t, d, "alpha bravo", "t", p.Cursor, 1); len(p.Hits) != 1 || p.Hits[0].Seq != 1 || p.Cursor != 0 {
+		t.Fatal(p)
+	}
+}
+
+func TestSearchSaysWhenThereAreMore(t *testing.T) {
+	d := searchDB(t)
+	appendText(t, d, "a", "", "alpha bravo")
+	appendText(t, d, "b", "", "alpha")
+	appendText(t, d, "b", "", "bravo")
+	for limit, more := range map[int]bool{1: true, 2: false} {
+		p, err := d.Search(t.Context(), "alpha bravo", []Candidate{{ID: "a"}, {ID: "b"}}, limit)
+		if err != nil || len(p.Conversations) != limit || p.More != more {
+			t.Fatal(limit, p, err)
+		}
 	}
 }
 

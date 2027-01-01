@@ -18,6 +18,7 @@ export interface Prefill {
   // Where the user was when they asked for a new conversation.
   from?: Place
   project?: ProjectRef
+  quietly?: boolean // leave the keyboard where it is
   done(): void
 }
 

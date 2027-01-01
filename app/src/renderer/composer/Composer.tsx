@@ -248,7 +248,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     if (prefill.text) replace(view, end, end, [
       { kind: 'text', text: (end ? '\n' : '') + prefill.text },
     ])
-    view.focus()
+    if (!prefill.quietly) view.focus()
     prefill.done()
   }, [prefill])
 

@@ -34,7 +34,7 @@ interface Props {
   toggle(): void
   // Takes away the map while it covers the columns.
   uncover?(): void
-  compose(text?: string, split?: boolean, scope?: ProjectRef | null): void
+  compose(text?: string, split?: boolean, scope?: ProjectRef | null, quietly?: boolean): void
   destination?: Destination
 }
 interface Action {
@@ -179,10 +179,10 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     const thread = t.id, online = machine.connection.state === 'online'
     actions.push({ name: '在当前会话中搜索', icon: Search, run: () => window.dispatchEvent(new Event('lumi-find')) })
     if (online && !t.nativeAgent) actions.push({
-      name: '新建侧聊', icon: MessageSquarePlus, run: () => store.fork(threadRef(machine, t), undefined, 'side'),
+      name: '新建侧聊', icon: MessageSquarePlus, deliberate: true, run: () => store.fork(threadRef(machine, t), undefined, 'side'),
     })
     if (online && t.canFork) actions.push({
-      name: '从上个完整回合分叉', icon: GitFork, run: () => store.fork(threadRef(machine, t)),
+      name: '从上个完整回合分叉', icon: GitFork, deliberate: true, run: () => store.fork(threadRef(machine, t)),
     })
     if (online && !t.nativeAgent && t.state === 'running' && t.turn > 0) actions.push({
       name: '打断当前回合', icon: Square, deliberate: true,
@@ -304,7 +304,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       })
     } catch (e) {
       // An unconfirmed command may already have created a remote thread.
-      if (!(e as { uncertain?: boolean }).uncertain) compose(query, split || right, library.project ?? null)
+      if (!(e as { uncertain?: boolean }).uncertain) compose(query, split || right, library.project ?? null, document.activeElement !== from)
       fail(e as Error)
     }
   }
@@ -435,7 +435,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
           active={active} move={selection.reset} scroll={selection.cancel} intent={intent} open={openThread} />
           : <div className="command-results" id="commands" role="listbox" aria-label={label}
             onWheel={selection.cancel} onPointerDown={selection.cancel}>
-            <WindowedOptions extra={extra} cursor={active}>{option}</WindowedOptions>
+            <WindowedOptions extra={extra} cursor={active} name={i => results[i].key}>{option}</WindowedOptions>
             {q && finding && !results.length && !search.pending && <div className="command-notice">没有匹配的会话</div>}
             {search.notices.map(notice => <div key={notice} className="command-notice">{notice}</div>)}
           </div>}

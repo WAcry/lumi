@@ -21,10 +21,16 @@ type ThreadPreview struct {
 func (d *DB) Preview(ctx context.Context, thread core.ThreadID) (ThreadPreview, error) {
 	const promptLimit, assistantLimit = 400, 1600
 	topic := "thread/" + string(thread)
+	// A reply must not show under the prompt before its own.
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ThreadPreview{}, err
+	}
+	defer tx.Rollback()
 	var p ThreadPreview
 	var start int64
 	// A long turn can be thousands of events away from its prompt.
-	err := d.QueryRowContext(ctx, `SELECT seq, text FROM (SELECT seq, substr(CASE data->>'origin'
+	err = tx.QueryRowContext(ctx, `SELECT seq, text FROM (SELECT seq, substr(CASE data->>'origin'
 			WHEN 'user' THEN CASE WHEN data->>'answerTo' IS NULL THEN coalesce(data->>'text','') END
 			WHEN 'agent' THEN (
 				SELECT value->>'text' FROM json_each(data,'$.delivered')
@@ -36,7 +42,7 @@ func (d *DB) Preview(ctx context.Context, thread core.ThreadID) (ThreadPreview, 
 		return ThreadPreview{}, err
 	}
 	p.User = previewText(p.User, promptLimit)
-	rows, err := d.QueryContext(ctx, `SELECT octet_length(data), data->>'kind',
+	rows, err := tx.QueryContext(ctx, `SELECT octet_length(data), data->>'kind',
 		substr(CASE
 			WHEN data->>'kind'='message' THEN data->>'text'
 			WHEN data->>'kind' IN ('tool.started','tool.completed') THEN CASE

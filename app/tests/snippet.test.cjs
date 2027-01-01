@@ -36,3 +36,8 @@ test('snippet highlighting uses plain text offsets and ignores URL-only matches'
   const spans = matches(text, ['go', '运费', 'shipp'])
   assert.deepEqual(spans.map(({ start, end }) => text.slice(start, end)), ['运费', 'Shipp'])
 })
+
+test('snippet highlighting survives a message with very many matches', () => {
+  assert.deepEqual(matches('春'.repeat(150_000), ['春']), [{ start: 0, end: 150_000 }])
+  assert.equal(matches('春 '.repeat(150_000), ['春']).length, 150_000)
+})

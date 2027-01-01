@@ -90,6 +90,10 @@ func pieces(text string) []piece {
 	return out
 }
 
+// A token that nobody types, so that no phrase runs from one identifier into
+// the next.
+const apart = "\ue000 "
+
 // SQLite turns each run of letters into one token. Space out CJK, and put
 // the words and tails of identifiers in a second column.
 func searchColumns(text string) (body, parts string) {
@@ -116,8 +120,9 @@ func searchColumns(text string) (body, parts string) {
 				p.WriteString(all[k].rest + " ")
 			}
 		}
+		p.WriteString(apart)
 		for k := i + 1; k < j; k++ {
-			p.WriteString(all[k].rest + " ")
+			p.WriteString(all[k].rest + " " + apart)
 		}
 	}
 	b.WriteString(text[start:])
@@ -141,11 +146,24 @@ type term struct {
 	near  int  // the widest gap between its characters, zero for none
 }
 
+// beginning is enough to identify a long paste. The index looks for an
+// unfinished word as well.
+func beginning(query string) string {
+	const limit = 300
+	n := 0
+	for i := range query {
+		if n++; n > limit {
+			query = query[:i]
+			break
+		}
+	}
+	fields := strings.Fields(query)
+	return strings.Join(fields[:min(len(fields), 16)], " ")
+}
+
 func searchTerms(query string) []term {
 	var terms []term
-	fields := strings.Fields(query)
-	// A long paste is identified by its beginning.
-	for _, field := range fields[:min(len(fields), 16)] {
+	for _, field := range strings.Fields(query) {
 		t := term{path: directory(field)}
 		all := pieces(field)
 		t.words = wordsOf(all)

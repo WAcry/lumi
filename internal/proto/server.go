@@ -105,7 +105,7 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 	}
 	s.connections.Add(1)
 	p.device = hello.Device
-	var cancelSearch context.CancelFunc
+	searches := map[string]context.CancelFunc{}
 	var views []core.ThreadID
 	defer s.connections.Add(-1)
 	go p.writer()
@@ -145,17 +145,18 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 			switch m.Op {
 			case "blob.put":
 				p.beginBlob(m)
-			case "fs.search":
-				if cancelSearch != nil {
-					cancelSearch()
+			case "fs.search", "search":
+				// Only the latest text in a search field matters.
+				if stop := searches[m.Op]; stop != nil {
+					stop()
 				}
 				search, stopSearch := context.WithCancel(ctx)
-				cancelSearch = stopSearch
+				searches[m.Op] = stopSearch
 				go func() {
 					defer stopSearch()
 					p.command(search, m)
 				}()
-			case "thread.interrupt", "request.resolve", "caps.list", "fs.directories", "thread.page", "thread.around", "thread.userMessage", "thread.preview", "thread.search", "search":
+			case "thread.interrupt", "request.resolve", "caps.list", "fs.directories", "thread.page", "thread.around", "thread.userMessage", "thread.preview", "thread.search":
 				go p.command(ctx, m)
 			default:
 				p.command(ctx, m)

@@ -326,3 +326,21 @@ func TestSearchSupersedesOnlySameConnection(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestMessageSearchSupersedesTheLast(t *testing.T) {
+	s := setup(t)
+	c := connect(t, s)
+	// Queries wait for the only connection to the ledger.
+	held, err := s.DB.Conn(t.Context())
+	must(t, err)
+	for _, id := range []string{"old", "latest"} {
+		must(t, c.send(control(Packet{T: "cmd", ID: id, Op: "search", Args: ledger.JSON(CommandArgs{Query: id})})))
+	}
+	if p := next(t, c); p.ID != "old" || p.Error == nil || !strings.Contains(p.Error.Message, "canceled") {
+		t.Fatal(p)
+	}
+	must(t, held.Close())
+	if p := next(t, c); p.ID != "latest" || !p.OK {
+		t.Fatal(p)
+	}
+}

@@ -28,7 +28,8 @@ export function FindBar({ bridge, host, thread, focused, go }: Props) {
   const [wanted, setWanted] = useState('')
   const [results, setResults] = useState<Results>()
   const input = useRef<HTMLInputElement>(null)
-  const latest = useRef('')
+  // The request whose answer is still wanted.
+  const asked = useRef<object>(undefined)
   const q = query.trim()
   const { hits = [], count = 0, at = 0, cursor } = results ?? {}
 
@@ -38,27 +39,33 @@ export function FindBar({ bridge, host, thread, focused, go }: Props) {
     if (hit) go({ source: hit.thread, seq: hit.seq, message: hit.message, terms: next.query.split(/\s+/) })
   }
   async function search(q: string, previous?: Results) {
+    const request = asked.current = {}
     try {
       const page = await bridge.command<Page>(host, 'thread.search', { thread, query: q, cursor: previous?.cursor, limit: 100 })
-      if (latest.current !== q) return
+      if (asked.current !== request) return
+      asked.current = undefined
       show(previous ? { ...previous, hits: [...previous.hits, ...page.hits], cursor: page.cursor, at: previous.hits.length } : { ...page, query: q, at: 0 })
-    } catch (e) { window.dispatchEvent(new CustomEvent('lumi-error', { detail: (e as Error).message })) }
+    } catch (e) {
+      if (asked.current !== request) return
+      asked.current = undefined
+      window.dispatchEvent(new CustomEvent('lumi-error', { detail: (e as Error).message }))
+    }
   }
   function change(text: string, composing: boolean) {
     setQuery(text)
     if (!composing) setWanted(searchable(text) ? text.trim() : '')
   }
   useEffect(() => {
-    latest.current = wanted
     if (!wanted) return setResults(undefined)
     const timer = window.setTimeout(() => void search(wanted), 100)
-    return () => clearTimeout(timer)
+    return () => { clearTimeout(timer); asked.current = undefined }
   }, [wanted, bridge, host, thread])
 
   function step(back: boolean) {
     if (!results || results.query !== wanted || !hits.length) return
     const next = at + (back ? 1 : -1)
-    if (next === hits.length && cursor) return void search(results.query, results)
+    if (next === hits.length && cursor) return asked.current ? undefined : void search(results.query, results)
+    asked.current = undefined
     show({ ...results, at: (next + hits.length) % hits.length })
   }
   function close() {

@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -46,6 +47,33 @@ func TestPreviewLatestExchange(t *testing.T) {
 	checkPreview(t, d, ThreadPreview{User: "new question", Assistant: "final"})
 	appendEvents(t, d, "t", core.Event{Kind: core.EvInput, Origin: core.OriginUser, Parts: []core.Part{{Kind: core.PartImage}}})
 	checkPreview(t, d, ThreadPreview{})
+}
+
+func TestPreviewKeepsExchangesTogether(t *testing.T) {
+	d := searchDB(t)
+	say := func(n int) {
+		text := strconv.Itoa(n)
+		appendEvents(t, d, "t", core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: text}, core.Event{Kind: core.EvMessage, Text: text})
+	}
+	say(0)
+	done := make(chan bool)
+	go func() {
+		defer close(done)
+		for n := range 300 {
+			say(n)
+		}
+	}()
+	for {
+		if p, err := d.Preview(t.Context(), "t"); err != nil || p.User != p.Assistant {
+			t.Errorf("%+v, %v", p, err)
+			<-done
+		}
+		select {
+		case <-done:
+			return
+		default:
+		}
+	}
 }
 
 func TestPreviewDelegatedTask(t *testing.T) {

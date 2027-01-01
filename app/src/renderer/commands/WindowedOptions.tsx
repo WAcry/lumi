@@ -7,10 +7,13 @@ interface Props {
   // are never measured, so the list doesn't shift while scrolling.
   extra: number[]
   cursor: number
+  // What a row shows. Results can change between pressing and releasing the
+  // pointer, and a click must never reach whatever has taken that place.
+  name(i: number): string
   children(i: number): ReactNode
 }
 
-export function WindowedOptions({ extra, cursor, children }: Props) {
+export function WindowedOptions({ extra, cursor, name, children }: Props) {
   const list = useRef<HTMLDivElement>(null)
   const sizes = useSizes()
   const v = useVirtualizer({
@@ -31,6 +34,6 @@ export function WindowedOptions({ extra, cursor, children }: Props) {
     if (cursor >= 0) v.scrollToIndex(cursor, { align: 'auto' })
   }, [v, cursor, shape])
   return <div className="command-window" ref={list} style={{ height: v.getTotalSize() }}>
-    {v.getVirtualItems().map(item => <div key={item.key} style={{ top: item.start, height: item.size }}>{children(item.index)}</div>)}
+    {v.getVirtualItems().map(item => <div key={name(item.index)} style={{ top: item.start, height: item.size }}>{children(item.index)}</div>)}
   </div>
 }
