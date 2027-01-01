@@ -225,6 +225,7 @@ test('a visible focused answer marks read, while peek, collapsed and inactive pa
   }
   await button(page, '侧栏显示').click()
   await popup(page).getByText('全部标为已读').click()
+  await settle(page)
   await page.reload()
   for (const item of [a, b, c]) await status(page, item, '').waitFor({ state: 'attached' })
   assert.deepEqual(errors, [])
