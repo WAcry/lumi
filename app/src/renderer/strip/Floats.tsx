@@ -79,7 +79,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
   const thread = index.threads.get(item.thread)!
   const name = thread.name || thread.id
   const online = index.connection.state === 'online'
-  const current = online ? status(thread, Date.now()) : { icon: '', text: '离线' }
+  const current = online ? status(thread, Date.now()) : { icon: '', text: '' }
   const accent = color(thread, index.status)
   const close = () => setLayout(layout => dismissFloat(layout, item))
   const expand = () => setLayout(layout => dock(layout, item))
@@ -136,7 +136,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
     <BlockMemory><Pane compact host={item.host} threadId={item.thread} store={store} focused={focused} close={close}
       anchor={state.anchors.get(anchorKey(item))} remember={value => state.remember(anchorKey(item), value)}
       bar={<div className="float-bar" tabIndex={0} role="group" aria-label={'移动画中画 ' + name}
-        title={name + '\n拖动可移动，双击放回窗格'}
+        title={[name, current.text, '拖动可移动，双击放回窗格'].filter(Boolean).join('\n')}
         onPointerDown={start} onPointerMove={move} onPointerUp={() => end()} onPointerCancel={() => end(true)}
         onDoubleClick={e => { if (!(e.target as Element).closest('button')) expand() }}
         onContextMenu={e => {
@@ -153,7 +153,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
         }}>
         <StatusIcon icon={current.icon} />
         <bdi>{name}</bdi>
-        <span className="pane-status" data-icon={current.icon}>{[item.host, current.icon === 'running' ? '' : current.text].filter(Boolean).join(' · ')}</span>
+        {(item.host || !online) && <span className="pane-status">{[item.host, !online && '离线'].filter(Boolean).join(' · ')}</span>}
         <div className="float-actions">
           <button title="收纳到底部" aria-label={'收纳 ' + name} onClick={() => setLayout(layout => shelve(layout, item))}>
             <PanelBottomClose size={14} /></button>

@@ -24,7 +24,7 @@
 }
 /* The edge of the window counts too. */
 .lift-targets > div::after { content: ""; position: absolute; inset: 0 -3px -6px; }
-:is(.lift-targets > div:hover, [data-over-shelf] .lift-targets > div) {
+:is(.lift-targets > [data-over], [data-over-shelf] .lift-targets > div) {
   background: color-mix(in srgb, var(--accent) 12%, var(--paper)); box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 .shelf { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior: contain; }

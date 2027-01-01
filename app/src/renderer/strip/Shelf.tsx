@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { PanelBottomClose, PencilLine, PictureInPicture2, X } from 'lucide-react'
 import { identity } from '../../shared/library'
 import { color, status, type MachineIndex, type ThreadRef } from '../../shared/sidebar'
@@ -31,6 +31,7 @@ export function Shelf({ store, machines, layout, dismiss, restore, activate }: P
   const lift = useContext(Lift)
   const library = useSyncExternalStore(store.library.subscribe, store.library.getSnapshot)
   const shelf = useRef<HTMLDivElement>(null)
+  const [over, setOver] = useState<'float' | 'shelf'>()
   const items = layout.stowed
   const previous = useRef(items)
   useLayoutEffect(() => {
@@ -42,8 +43,12 @@ export function Shelf({ store, machines, layout, dismiss, restore, activate }: P
 
   return <>
     <div className="lift-targets" aria-hidden="true">
-      {(['float', 'shelf'] as const).map(to => <div key={to} data-to={to} onDragOver={e => e.preventDefault()} onDrop={e => {
+      {(['float', 'shelf'] as const).map(to => <div key={to} data-to={to} data-over={over === to || undefined} onDragOver={e => {
         e.preventDefault()
+        setOver(to)
+      }} onDragLeave={() => setOver(undefined)} onDrop={e => {
+        e.preventDefault()
+        setOver(undefined)
         const item = dropped(e.dataTransfer, store)
         if (item) lift(item, to)
       }}>{to === 'float' ? <><PictureInPicture2 size={15} />画中画</> : <><PanelBottomClose size={15} />收纳到底部</>}</div>)}
