@@ -27,9 +27,10 @@ test('every listed binding has a command or a matching contextual key handler', 
   const bar = read('commands/CommandBar.tsx')
   const list = read('library/SidebarList.tsx')
   const zoom = read('Zoom.tsx')
+  const map = read('map/ConversationMap.tsx')
   const editor = read('composer/editor.ts') + read('composer/suggest.tsx')
   const pane = read('pane/Pane.tsx')
-  const names = { '↑': 'ArrowUp', '↓': 'ArrowDown', '←': 'ArrowLeft', '→': 'ArrowRight', Esc: 'Escape', 空格: ' ' }
+  const names = { '↑': 'ArrowUp', '↓': 'ArrowDown', '←': 'ArrowLeft', '→': 'ArrowRight', Esc: 'Escape', 空格: ' ', 滚轮: 'wheel' }
   for (const mac of [true, false]) {
     assert.ok(editor.includes('...historyKeymap, ...standardKeymap'))
     for (const [group, rows] of Object.entries(shortcuts)) for (const [name, ...keys] of rows) {
@@ -46,7 +47,7 @@ test('every listed binding has a command or a matching contextual key handler', 
           continue
         }
         const k = key.split('+').at(-1)
-        const source = group === '输入框' ? editor : group === '对话' ? pane + bar : group === '会话列表' ? list : bar
+        const source = group === '输入框' ? editor : group === '对话' ? pane + bar : group === '会话列表' ? list : group === '地图' ? map : bar
         if (k === '1–8' || k === '9') assert.ok(bar.includes('[1-9]') && bar.includes("k === '9'"))
         else assert.ok(source.includes("'" + (names[k] ?? k) + "'"), name + ' ' + key)
         if (key.includes('Shift+')) assert.ok(source.includes('.shiftKey'))
