@@ -75,9 +75,6 @@ export function applyUpdate(index: MachineIndex, update: Update) {
       if (typeof update.ev.id === 'string') {
         const t = update.ev as Summary
         const previous = index.threads.get(t.id)
-        // A thread moves when a turn starts or ends. Following every step
-        // of every running turn would reshuffle the list under the pointer.
-        if (previous?.turn === t.turn && previous.state === t.state) t.rank = previous.rank ?? previous.activity
         // Source titles are searchable even when the parent is active.
         if (t.archived || previous?.archived || previous?.name !== t.name) {
           index.archiveRevision = (index.archiveRevision ?? 0) + 1
@@ -92,8 +89,10 @@ function activity(t: Pick<Summary, 'activity'>) {
   return Date.parse(t.activity) || 0
 }
 
-export function rank(t: Pick<Summary, 'activity' | 'rank'>) {
-  return Date.parse(t.rank ?? t.activity) || 0
+// A thread moves when a turn starts or ends. Following every step of every
+// running turn would reshuffle the list under the pointer.
+export function rank(t: Pick<Summary, 'activity' | 'turnAt'>) {
+  return Date.parse(t.turnAt ?? t.activity) || 0
 }
 
 export function byActivity(index: MachineIndex): readonly Summary[] {

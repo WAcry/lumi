@@ -388,6 +388,33 @@ test('opening a newly indexed conversation before its create receipt leaves both
   assert.deepEqual(errors, [])
 })
 
+test('a late create receipt leaves a conversation in its window and the keyboard where it is', async t => {
+  const { page, errors, seeded: [a] } = await setup(t)
+  const float = id => page.locator('.float[data-thread="' + id + '"]')
+  const input = page.locator('.pane[data-new] .cm-content')
+  for (const lifted of [true, false]) {
+    await input.fill(lifted ? '先检查这条订单' : '再核对一次退款')
+    await page.locator('.pane[data-new] .composer-send:enabled').waitFor()
+    await holdReply(page, 'thread.create')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => !!window.release)
+    const item = page.locator('.row[data-kind=thread]').filter({ hasText: lifted ? '先检查这条订单' : '再核对一次退款' })
+    await item.waitFor()
+    const id = await item.getAttribute('data-thread')
+    await (lifted ? item : row(page, a)).click({ modifiers: ['Shift'] })
+    const typing = float(lifted ? id : a.id)
+    await typing.locator('.cm-content').click()
+    await page.keyboard.insertText('继续写')
+    await page.evaluate(() => { window.release(); delete window.release })
+    if (!lifted) await pane(page, { id }).waitFor()
+    await settle(page)
+    assert.equal(await float(id).count(), lifted ? 1 : 0)
+    assert.equal(await typing.getAttribute('data-focused'), 'true')
+    assert.equal(await typing.locator('.cm-content:focus').innerText(), '继续写')
+  }
+  assert.deepEqual(errors, [])
+})
+
 test('a reply arriving while the project picker is open stays unread until dismissal', async t => {
   const { page, errors, seeded: [a], cli } = await setup(t)
   await row(page, a).click()

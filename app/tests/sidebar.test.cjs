@@ -111,9 +111,13 @@ test('live activity updates preserve old snapshots and move rows through pin and
   assert.deepEqual(names(), ['最近', 'b', 'renamed'])
   assert.strictEqual(flatten([fresh], new Set()).rows[1], original[1])
   // Steps inside one turn leave the order alone. A new turn moves it up.
-  update({ ...a, activity: '2026-12-21T00:00:00Z' })
+  const step = { ...a, activity: '2026-12-21T00:00:00Z', turnAt: a.activity }
+  update(step)
   assert.deepEqual(names(), ['最近', 'b', 'a'])
-  update({ ...a, activity: '2026-12-21T00:00:00Z', turn: (a.turn ?? 0) + 1 })
+  const again = index('')
+  applyUpdate(again, snapshot([step, b]))
+  assert.deepEqual(byActivity(again).map(t => t.id), ['b', 'a'], 'a fresh snapshot agrees')
+  update({ ...step, turnAt: step.activity })
   update(summary('c', { activity: '2026-12-20T12:00:00Z' }))
   assert.deepEqual(byActivity(fresh).map(t => t.id), ['a', 'c', 'b'])
   update({ ...b, pinned: true })
@@ -150,6 +154,20 @@ test('reminders preserve pin order, keep approvals visible, and avoid double-cou
   assert.equal(elapsed.find(r => r.key === 'snoozed').count, 1)
   assert.deepEqual(elapsed.filter(r => r.parent === 'pinned').map(r => r.label), ['root', 'other'])
   assert.equal(visibleOwner(local, 'help', now + 2000), 'root')
+})
+
+test('requests and conversations keep their places while the list is held', () => {
+  const inbox = [{ title: '执行命令', request: { id: 'p', kind: 'permission' } }]
+  const a = summary('a', { inbox, turnAt: '2026-12-20T02:00:00Z' }), b = summary('b', { inbox, turnAt: '2026-12-20T01:00:00Z' })
+  const local = index('')
+  applyUpdate(local, snapshot([a, b]))
+  const library = emptyLibrary(), now = Date.parse('2026-12-21T00:00:00Z')
+  const before = catalog([local], library, now)
+  const hold = new Map([...before.items].map(([key, item]) => [key, item.time]))
+  applyUpdate(local, { t: 'ev', topic: 'index', ev: { ...b, turnAt: '2026-12-20T03:00:00Z' } })
+  const names = data => [data.pending, data.threads].map(rows => rows.map(r => r.label))
+  assert.deepEqual(names(catalog([local], library, now, hold)), [['a', 'b'], ['a', 'b']])
+  assert.deepEqual(names(catalog([local], library, now)), [['b', 'a'], ['b', 'a']])
 })
 
 test('calendar reminders cross midnight, weekends, year boundaries and DST in local time', () => {

@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { close, dismissFloat, dock, everything, float, focus, insert, open, place, restore, selected, setBoxes, shelve, step, stow, toggleFloats, unstow, editLayout } =
+const { bindLayout, close, dismissFloat, dock, everything, float, focus, insert, open, place, restore, selected, setBoxes, shelve, step, stow, toggleFloats, unstow, editLayout } =
   require('../src/renderer/strip/layout.ts')
 const { anchor, edge, gutter, margins, resolve, snap, stack, stretch } = require('../src/renderer/strip/floating.ts')
 
@@ -64,7 +64,7 @@ test('floats survive a restart, a missing list and a host that connects late', (
   const box = { x: 12, y: 48, width: 300, height: 200, right: true }
   const saved = JSON.parse(JSON.stringify(setBox(float(float(layout, at('b')), { host: 'work', machine: 'far', thread: 'r' }), at('b'), box)))
   const next = restore(saved, ['', 'work'])
-  assert.deepEqual(next.floats.map(p => [p.thread, p.gap, p.box]), [['b', 1, box], ['r', undefined, undefined]])
+  assert.deepEqual(next.floats.map(p => [p.thread, p.gap, p.box]), [['b', .5, box], ['r', undefined, undefined]])
   assert.equal(restore({ ...layout, floats: null }, ['']).floats, undefined)
   const waiting = { hosts: [''], identities: new Map([['', 'here']]), connecting: true }
   const edited = editLayout(saved, waiting, state => open(state, at('z')))
@@ -93,6 +93,9 @@ test('unmoved windows share the right side without covering each other or a wind
     for (const s of stack(6, [], size)) {
       assert.ok(s.x >= edge && s.y >= edge && s.x + s.width <= size.width - edge && s.y + s.height <= size.height - edge)
     }
+    // Later ones are in front, so each title must show above the next.
+    const tops = stack(4, [], size).filter(s => s.x === edge).map(s => s.y)
+    assert.ok(tops.every((y, i) => !i || y - tops[i - 1] >= 18), JSON.stringify(tops))
   }
 })
 
@@ -120,8 +123,44 @@ test('the keyboard walks from the columns into the floats and back', () => {
   assert.deepEqual(seen, ['b', 'c', 'd', 'e'])
   next = step(step(next, -1), -1)
   assert.equal(selected(next).thread, 'c')
-  assert.equal(next.floating, false)
+  assert.ok(!next.active)
   assert.equal(step(focus(layout, 0), -1), undefined)
+})
+
+test('watching another conversation leaves the keyboard with the window that has it', () => {
+  const typing = float(layout, at('b'), true)
+  const next = float(typing, at('d'))
+  assert.equal(selected(next).thread, 'b')
+  assert.ok(next.floats[1].z > next.floats[0].z)
+  assert.equal(selected(dismissFloat(next, at('d'))).thread, 'b')
+  // It survives a restart, and a machine whose identity arrives late.
+  assert.equal(selected(restore(JSON.parse(JSON.stringify(next)), [''])).thread, 'b')
+  const early = float(layout, { host: 'work', thread: 'r' }, true)
+  const routes = { hosts: ['', 'work'], identities: new Map([['', 'here'], ['work', 'far']]), connecting: false }
+  assert.deepEqual(selected(bindLayout(early, routes).visible).machine, 'far')
+})
+
+test('neighbours return in their original order, whichever goes or comes back first', () => {
+  const four = { panes: ['a', 'b', 'c', 'd'].map(t => ({ ...at(t), width: null })), focused: 0 }
+  const orders = [[0, 1, 2], [2, 1, 0], [1, 0, 2], [0, 2, 1], [2, 0, 1], [1, 2, 0]]
+  const all = ['a', 'b', 'c']
+  for (const out of orders) for (const back of orders) for (const away of [float, shelve, (l, a) => (a.thread === 'b' ? shelve : float)(l, a)]) {
+    let next = four
+    for (const i of out) next = away(next, at(all[i]))
+    next = restore(JSON.parse(JSON.stringify(next)), [''])
+    for (const i of back) next = open(next, at(all[i]))
+    assert.deepEqual(names(next.panes), ['a', 'b', 'c', 'd'], out + ' / ' + back)
+  }
+  // The same when nothing is left in the strip in between.
+  let empty = four
+  for (const t of ['a', 'b', 'c', 'd']) empty = float(empty, at(t))
+  assert.deepEqual(names(empty.panes), [null])
+  for (const t of ['a', 'b', 'd', 'c']) empty = dock(empty, at(t))
+  assert.deepEqual(names(empty.panes), ['a', 'b', 'c', 'd'])
+  // Opening and closing columns beside them for a whole day changes nothing.
+  let day = float(float(four, at('b')), at('c'))
+  for (let i = 0; i < 2000; i++) day = close(insert(day, 1, at('x' + i)), 1)
+  assert.deepEqual(names(dock(dock(day, at('b')), at('c')).panes), ['a', 'b', 'c', 'd'])
 })
 
 test('floats clear the view together and come back where they were', () => {
@@ -134,6 +173,15 @@ test('floats clear the view together and come back where they were', () => {
   assert.deepEqual(names(back.floats).sort(), ['b', 'd'])
   assert.deepEqual(back.floats.find(p => p.thread === 'd').box, box)
   assert.deepEqual(names(back.stowed), ['a'], 'a stowed column stays on the shelf')
+  // So does a window put there by hand, until it is the only kind left.
+  const some = toggleFloats(toggleFloats(shelve(open, at('d'))))
+  assert.deepEqual(names(some.floats), ['b'])
+  assert.deepEqual(names(some.stowed), ['d'])
+  assert.deepEqual(names(toggleFloats(dismissFloat(some, at('b'))).floats), ['d'])
+  // So do their order and the one in front.
+  const raised = float(float(float(layout, at('d')), at('b')), at('d'))
+  const order = ({ floats }) => floats.map(p => [p.thread, p.z])
+  assert.deepEqual(order(toggleFloats(toggleFloats(raised))), order(raised))
 })
 
 test('the shelf takes a conversation from a column, a float or nowhere, once', () => {
@@ -155,4 +203,11 @@ test('text makes way for windows at the sides only while every column stays read
   assert.deepEqual(margins([{ ...right, x: 400 }], area, [null], 360), none, 'in the middle it covers the text')
   assert.deepEqual(margins([right], area, [418, 800], 360), { left: 0, right: taken })
   assert.deepEqual(margins([right], area, [800, 418], 360), none)
+  // A resized column next to automatic ones that share the rest.
+  assert.deepEqual(margins([right], area, [418, null], 360), { left: 0, right: taken })
+  assert.deepEqual(margins([right], area, [600, null], 360), none)
+  assert.deepEqual(margins([left], area, [418, null], 360), none)
+  assert.deepEqual(margins([left], area, [800, null], 360), { left: taken, right: 0 })
+  assert.deepEqual(margins([right], { ...area, width: 1900 }, [null, null, null, null], 360), none, 'four of them scroll')
+  assert.deepEqual(margins([right], area, [400, 400], 360), { left: 0, right: taken }, 'the last one fills the strip')
 })

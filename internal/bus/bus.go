@@ -388,6 +388,11 @@ func (c *change) record(id ID, e core.Event) {
 		t.ReplyAt = at
 		c.put(t)
 	}
+	if e.Kind == core.EvTurnStarted || e.Kind == core.EvTurnCompleted {
+		t := c.thread(id)
+		t.TurnAt = at
+		c.put(t)
+	}
 	if e.Kind != core.EvUnloaded && !e.InstanceWide {
 		c.touch(id, at)
 	}
@@ -449,7 +454,7 @@ func (b *Bus) create(from ID, a UserSpawn, cmd string) (ID, error) {
 		if err = permission(a.Permission); err != nil {
 			return err
 		}
-		t := Thread{ID: id, Root: id, Machine: b.db.Machine, Name: a.Name, Cwd: a.Cwd, Instance: a.Harness, State: ledger.Idle, Created: c.now, Activity: c.now,
+		t := Thread{ID: id, Root: id, Machine: b.db.Machine, Name: a.Name, Cwd: a.Cwd, Instance: a.Harness, State: ledger.Idle, Created: c.now, Activity: c.now, TurnAt: c.now,
 			Settings: core.Settings{Model: a.Model, Effort: a.Effort, Permission: a.Permission}}
 		m.To = id
 		if from != User {

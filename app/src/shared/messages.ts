@@ -51,8 +51,8 @@ export interface Summary {
   queue?: { id: string, text: string, count: number, steering?: boolean }
   turn: number
   activity: string
-  // Set by the client. See applyUpdate.
-  rank?: string
+  // When the latest turn started or ended, or the thread was created.
+  turnAt?: string
   pinned: boolean
   order: number
   archived: boolean

@@ -344,6 +344,7 @@ remain in the inbox.
 Each summary includes `id`, optional `parent`, `name` (up to 100 characters),
 `harness`, `instance`, `cwd`, `state`, `status`, `turn`, `loaded`, optional `inbox`,
 `activity` (RFC 3339 timestamp of the latest durable activity, initially creation),
+`turnAt` (timestamp of the latest turn start or end, initially creation),
 optional `replyAt` (timestamp of the latest nonempty assistant message),
 `settings` (selected), `effective` (last reported), `model` (effective model
 with selected model as fallback), `pinned`, `order` and `archived`. For each

@@ -487,6 +487,26 @@ func TestReplyTimeMatchesTheVisibleAssistantMessage(t *testing.T) {
 	})
 }
 
+func TestTurnTimeIgnoresTheStepsInBetween(t *testing.T) {
+	run(t, func(r *rig) {
+		id, session, _ := r.begin(User)
+		started := r.summary(id).TurnAt
+		if started.IsZero() {
+			r.Fatal("a new turn has no time")
+		}
+		step := time.Now().UTC().Add(time.Second)
+		session.Emit(core.Event{Kind: core.EvMessage, Text: "halfway", At: step})
+		time.Sleep(2 * time.Second)
+		if got := r.summary(id); !got.TurnAt.Equal(started) || !got.Activity.Equal(step) {
+			r.Fatalf("turn moved from %v to %v at a step", started, got.TurnAt)
+		}
+		done(session, "")
+		if got := r.summary(id).TurnAt; !got.After(started) {
+			r.Fatal("the end of the turn left its time alone", got)
+		}
+	})
+}
+
 func TestCompactIsAnActionOnAnIdleTurn(t *testing.T) {
 	run(t, func(r *rig) {
 		id, s, _ := r.begin(User)

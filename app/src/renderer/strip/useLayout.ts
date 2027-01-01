@@ -72,7 +72,7 @@ export function useLayout(store: IndexStore, online: boolean) {
           setWidth(prev => prev === sidebarWidth.initial ? fitSidebar(value.sidebar.width) : prev)
           setCollapsed(prev => prev || value.sidebar.collapsed)
         }
-        next = { panes: value.panes, focused: value.focused, stowed: value.stowed, floats: value.floats }
+        next = { panes: value.panes, focused: value.focused, stowed: value.stowed, floats: value.floats, active: value.active }
       }
       const bindings = routes(store)
       for (const action of actions) next = editLayout(next, bindings, action)
@@ -91,10 +91,10 @@ export function useLayout(store: IndexStore, online: boolean) {
     if (pending.current === undefined || !online || loading) return
     clearTimeout(pending.current)
     pending.current = undefined
-    const { panes, focused, stowed, floats } = current.current
+    const { panes, focused, stowed, floats, active } = current.current
     const withAnchor = <P extends Pane>(p: P) => ({ ...p, anchor: anchors.current.get(anchorKey(p)) })
     const value: Saved = {
-      panes: panes.map(withAnchor), stowed: stowed?.map(withAnchor), floats: floats?.map(withAnchor), focused, scroll: scroll.current ?? 0, sidebar: sidebar.current,
+      panes: panes.map(withAnchor), stowed: stowed?.map(withAnchor), floats: floats?.map(withAnchor), focused, active, scroll: scroll.current ?? 0, sidebar: sidebar.current,
     }
     store.bridge.command('', 'prefs.put', { key: 'layout', value }).catch(() => {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: '保存布局失败' }))

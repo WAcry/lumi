@@ -39,12 +39,17 @@ export function Glance({ store, machines }: { store: IndexStore, machines: Machi
     observer.observe(el)
     return () => observer.disconnect()
   }, [state, !!thread])
+  // The keyboard goes back to the list it came from.
+  function leave() {
+    if (card.current?.contains(document.activeElement)) state?.anchor.closest<HTMLElement>('[tabindex="0"]')?.focus({ preventScroll: true })
+    glance.hide()
+  }
   useLayoutEffect(() => {
     if (!state) return
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing) return
       e.stopPropagation()
-      glance.hide()
+      leave()
     }
     const press = (e: PointerEvent) => { if (!card.current?.contains(e.target as Node)) glance.hide() }
     window.addEventListener('keydown', key, true)
@@ -61,12 +66,13 @@ export function Glance({ store, machines }: { store: IndexStore, machines: Machi
   const detail = [index.host, folderName(thread.cwd), threadModelLabel(thread), thread.archived ? '已搞定' : current.text,
     library.threadDrafts.has(identity(index, thread.id)) && '有未发送的草稿'].filter(Boolean)
   function go(event: 'lumi-open' | 'lumi-float', newPane = false) {
-    glance.hide()
+    leave()
     window.dispatchEvent(new CustomEvent(event, { detail: { ...state!.spot, newPane } }))
   }
   return <div className="glance" ref={card} role="region" aria-label={'预览 ' + (thread.name || thread.id)} data-thread={thread.id}
     style={{ '--accent': color(thread, index.status) } as CSSProperties}
-    onPointerEnter={glance.stay} onPointerLeave={glance.leave}>
+    onPointerEnter={glance.stay} onPointerLeave={glance.leave}
+    onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) glance.hide() }}>
     <div className="glance-head">
       <StatusIcon icon={current.icon} /><strong>{thread.name || thread.id}</strong>
     </div>

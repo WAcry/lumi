@@ -166,6 +166,12 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
         else if (glance.getSnapshot()?.pinned) glance.hide()
         else look(active)
         break
+      case 'Tab': {
+        const button = glance.getSnapshot()?.pinned && !e.shiftKey && document.querySelector<HTMLElement>('.glance button')
+        if (!button) return
+        button.focus()
+        break
+      }
       case 'a':
         if (!multi.selected || !(e.ctrlKey || e.metaKey)) return
         multi.include(rows.flatMap(r => r.kind === 'thread' && r.item ? [r.item] : []))

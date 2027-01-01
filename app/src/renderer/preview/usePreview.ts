@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from 'react'
+import { useEffect, useState } from 'react'
 import type { Summary } from '../../shared/messages'
 import { identity } from '../../shared/library'
 import type { MachineIndex } from '../../shared/sidebar'
@@ -38,24 +38,23 @@ function pump() {
 // A glance never subscribes to the transcript or keeps its session open.
 // Read once per burst of changes to the thread's summary.
 export function usePreview(store: IndexStore, index?: MachineIndex, thread?: Summary): Preview {
-  const [, redraw] = useReducer((n: number) => n + 1, 0)
   const host = index?.host
   const machine = index?.connection.machine?.id
   const online = index?.connection.state === 'online'
   const id = thread?.id
   const key = index && id ? identity(index, id) : ''
   const stamp = [thread?.activity, thread?.turn, thread?.state].join()
+  const [read, setRead] = useState<{ key: string, failed: boolean }>()
 
   useEffect(() => {
     if (host === undefined || !machine || !id || !online || cache.get(key)?.stamp === stamp) return
     let active = true
     const job = async () => {
-      let data: Preview
+      let failed = false
       try {
-        data = await store.bridge.command<Preview>(host, 'thread.preview', { thread: id }, { machine })
-      } catch { data = { ...cache.get(key)?.data, error: '暂时无法读取' } }
-      remember(key, { stamp, data })
-      if (active) redraw()
+        remember(key, { stamp, data: await store.bridge.command<Preview>(host, 'thread.preview', { thread: id }, { machine }) })
+      } catch { failed = true }
+      if (active) setRead({ key, failed })
     }
     const timer = window.setTimeout(() => { waiting.add(job); pump() }, cache.has(key) ? 360 : 0)
     return () => { active = false; clearTimeout(timer); waiting.delete(job) }
@@ -63,5 +62,8 @@ export function usePreview(store: IndexStore, index?: MachineIndex, thread?: Sum
 
   if (!thread) return {}
   const data = cache.get(key)?.data
-  return data ?? (online ? { loading: true } : { error: '机器离线' })
+  if (data) return data
+  if (!online) return { error: '机器离线' }
+  // Opening the card again makes another attempt.
+  return read?.failed && read.key === key ? { error: '暂时无法读取' } : { loading: true }
 }

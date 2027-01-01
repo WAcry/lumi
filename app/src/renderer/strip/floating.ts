@@ -31,12 +31,16 @@ export function anchor({ x, y, width, height }: Rect, area: Area): Box {
 // out of the way while every column keeps a comfortable line. Otherwise the
 // windows cover them. Automatic columns have no width of their own.
 export function margins(rects: Rect[], area: Area, columns: (number | null)[], minWidth: number) {
-  const n = columns.length, gaps = 6 * (n - 1)
-  const total = columns.reduce<number>((sum, w) => sum + (w ?? 0), gaps)
-  const fits = (left: number, right: number) => n === 1 || columns.every(w => w === null)
-    ? area.width - left - right >= (n === 1 ? 480 : n * minWidth + gaps)
-    : !columns.includes(null) && total <= area.width + 1 &&
-      columns[0]! - left >= minWidth && columns[n - 1]! - right >= minWidth
+  const n = columns.length, auto = columns.filter(w => w === null).length
+  const first = columns[0], last = columns[n - 1]
+  const spare = columns.reduce<number>((rest, w) => rest - (w ?? 0), area.width - 6 * (n - 1))
+  function fits(left: number, right: number) {
+    if (n === 1) return area.width - left - right >= 480
+    // Without automatic columns, the last one takes the spare width.
+    if (first !== null && first - left < minWidth || last !== null && last + (auto ? 0 : spare) - right < minWidth) return false
+    // More than three automatic columns scroll instead of sharing it.
+    return auto ? n < 4 && spare - (first === null ? left : 0) - (last === null ? right : 0) >= auto * minWidth : spare >= -1
+  }
   let left = 0, right = 0
   for (const r of rects) {
     if (r.x + r.width >= area.width - 2 * edge) right = Math.max(right, area.width - r.x + 2 * edge)
@@ -70,11 +74,11 @@ export function stack(count: number, others: Rect[], area: Area): Rect[] {
     const height = Math.min(340, Math.floor((room - (rows - 1) * gutter) / rows))
     for (let row = 0; row < rows; row++) slots.push({ x, y: from + row * (height + gutter), width, height })
   }
-  // No room left. Stagger the rest, so each title stays visible.
-  while (slots.length < count) {
-    const step = 26 * (slots.length % 5), height = Math.min(230, area.height - 2 * edge)
-    slots.push({ x: Math.max(edge, area.width - edge - width - step), width, height,
-      y: clamp(top + step, edge, area.height - edge - height) })
+  // No room left. Stagger the rest from the first one, so each title shows.
+  const from = Math.min(1, slots.length), last = count - slots.length + from - 1
+  const room = area.height - edge - top, step = Math.min(26, Math.max(0, room - 90) / Math.max(1, last))
+  for (let i = from; slots.length < count; i++) {
+    slots.push({ x: Math.max(edge, area.width - edge - width - i * step), y: top + i * step, width, height: Math.min(230, room - last * step) })
   }
   return slots
 }

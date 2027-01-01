@@ -9,7 +9,7 @@ import type { Destination, Prefill } from '../composer/drafts'
 import { BlockMemory } from '../pane/blockState'
 import { Header, Pane } from '../pane/Pane'
 import { source } from './drag'
-import { anchorKey, close, dismissStowed, everything, float, focus, key, minWidth, replace, resetWidths, resize, same, shelve, unstow, type Address, type Pair } from './layout'
+import { activeFloat, anchorKey, close, dismissStowed, everything, float, focus, key, minWidth, replace, resetWidths, resize, same, shelve, unstow, type Address, type Pair } from './layout'
 import type { useLayout } from './useLayout'
 import { useDrop } from './useDrop'
 import { ResizeHandle } from './ResizeHandle'
@@ -56,9 +56,10 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
   const { layout, setLayout, scroll, scrolled, anchors, remember } = state
   const { panes, focused, stowed } = layout
   const [created, setCreated] = useState<string>()
+  const lifted = activeFloat(layout)
   useEffect(() => {
-    if (created && key(panes[focused]) !== created) setCreated(undefined)
-  }, [created, panes, focused])
+    if (created && (lifted || key(panes[focused]) !== created)) setCreated(undefined)
+  }, [created, panes, focused, lifted])
   const { strip, indicator, mounted, current } = useViewport(layout, scroll)
   const navigating = useRef(false)
   const beforeDrag = useRef<string>(undefined)
@@ -101,7 +102,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
         const id = key(pane)
         const index = machines.find(m => m.host === pane.host)!
         const thread = pane.thread ? index.threads.get(pane.thread) : undefined
-        const active = focused === i && !layout.floating
+        const active = focused === i && !lifted
         const live = mounted.has(id) || active || thread?.state === 'running' || thread?.inbox?.some(a => a.request)
         const dismiss = () => setLayout(close(layout, i))
         const accent = pane.thread ? color(thread, index.status) : newColor
@@ -129,12 +130,11 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
                     const slot = current.panes.findIndex(p => p.thread === null)
                     const created = { host, thread, machine }
                     // The index can arrive before the create receipt. If the
-                    // user has already opened or stowed this thread, leave
+                    // user has already given this thread a place, leave
                     // their layout (including the blank pane) alone.
-                    if (slot < 0 || current.panes.some(p => same(p, created)) ||
-                      current.stowed?.some(p => same(p, created))) return current
-                    const next = replace(current, slot, created)
-                    return { ...next, focused: current.focused }
+                    if (slot < 0 || everything(current).some(p => same(p, created))) return current
+                    const { focused, active } = current
+                    return { ...replace(current, slot, created), focused, active }
                   })
                 }} />}
             </> : !thread ? <div className="pane-header">

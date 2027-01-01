@@ -7,7 +7,7 @@ import { color, harnessName, status, threadRef, type MachineIndex } from '../../
 import type { ProjectRef } from '../../shared/library'
 import type { IndexStore } from '../indexStore'
 import { destinationIndex, type Destination } from '../composer/drafts'
-import { close, dismissFloat, dock, float, focus, open, same, selected as select, step, toggleFloats, type Layout } from '../strip/layout'
+import { activeFloat, close, dismissFloat, dock, float, focus, open, same, selected as select, step, toggleFloats, type Layout } from '../strip/layout'
 import { fuzzy } from '../fuzzy'
 import { useRecent } from './recent'
 import { archiveCatalog, catalog, match, type Entry } from './search'
@@ -51,7 +51,7 @@ interface Result {
 }
 
 export function CommandBar({ store, machines, mac, layout, setLayout, compose, toggle, settings, destination }: Props) {
-  const { panes, floating } = layout
+  const { panes } = layout, floating = !!activeFloat(layout)
   const selected = select(layout), { host } = selected
   const machine = machines.find(m => m.host === host)!
   const t = selected.thread && machine.threads.get(selected.thread)
@@ -122,7 +122,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   ]
   if (panes.length > 1 || selected.thread) actions.push({
     name: '关闭窗格', icon: X, deliberate: true,
-    run() { setLayout(current => current.floating ? dismissFloat(current, selected) : close(current, current.focused)); focusPane() },
+    run() { setLayout(current => activeFloat(current) ? dismissFloat(current, selected) : close(current, current.focused)); focusPane() },
   })
   actions.push(
     { name: '在右边分屏', icon: Columns2, run: () => show('split') },

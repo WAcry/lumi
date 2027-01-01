@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent, type SetStateAction } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent, type SetStateAction } from 'react'
 import { Maximize2, PanelBottomClose, X } from 'lucide-react'
 import { color, status, threadRef, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -7,7 +7,7 @@ import { Pane } from '../pane/Pane'
 import { StatusIcon } from '../StatusIcon'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { anchor, margins, resolve, snap, stack, stretch, type Area, type Rect } from './floating'
-import { anchorKey, dismissFloat, dock, float, frontmost, key, minWidth, same, setBoxes, shelve, type Float, type Layout } from './layout'
+import { activeFloat, anchorKey, dismissFloat, dock, float, frontmost, key, minWidth, setBoxes, shelve, type Float, type Layout } from './layout'
 import type { useLayout } from './useLayout'
 import './floats.css'
 
@@ -37,7 +37,7 @@ export function Floats({ store, machines, state }: Props) {
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
-  const front = frontmost(layout)
+  const active = activeFloat(layout)
   const order = floats?.toSorted((a, b) => a.z - b.z)
   const rects = useMemo(() => {
     const rects = new Map<string, Rect>()
@@ -60,11 +60,18 @@ export function Floats({ store, machines, state }: Props) {
       const rect = rects.get(key(item))
       if (!index?.threads.has(item.thread) || !rect) return null
       const others = () => floats.flatMap(p => p === item ? [] : rects.get(key(p)) ?? [])
-      // Moving one window must not move the rest, so they all settle.
-      const place = (rect: Rect) => setLayout(layout => setBoxes(layout,
-        new Map([...rects, [key(item), rect] as const].map(([id, r]) => [id, anchor(r, area)]))))
+      // Moving one window must not move the rest, so the ones still placed
+      // automatically settle too. The others keep the size they were given,
+      // even while it doesn't fit.
+      function place(next: Rect) {
+        const box = anchor(next, area!)
+        if (item.box && next.width === rect!.width) box.width = item.box.width
+        if (item.box && next.height === rect!.height) box.height = item.box.height
+        const loose = floats!.flatMap(p => p.box ? [] : [[key(p), anchor(rects.get(key(p))!, area!)] as const])
+        setLayout(layout => setBoxes(layout, new Map([...loose, [key(item), box]])))
+      }
       return <FloatWindow key={key(item)} {...{ store, state, item, index, rect, area, others, place, setLayout }}
-        depth={order!.indexOf(item)} focused={!!layout.floating && item === front} />
+        depth={order!.indexOf(item)} focused={item === active} />
     })}
   </div>
 }
@@ -83,8 +90,14 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
   const accent = color(thread, index.status)
   const close = () => setLayout(layout => dismissFloat(layout, item))
   const expand = () => setLayout(layout => dock(layout, item))
-  const raise = () => setLayout(layout => layout.floating && same(frontmost(layout)!, item) ? layout : float(layout, item, true))
+  const raise = () => setLayout(layout => layout.active === anchorKey(item) && frontmost(layout)!.z === item.z ? layout : float(layout, item, true))
 
+  // The window can go away under the pointer, by a shortcut for example.
+  useEffect(() => () => { if (gesture.current) target() }, [])
+  function target(near = false, over = false) {
+    document.documentElement.toggleAttribute('data-moving-float', near)
+    document.documentElement.toggleAttribute('data-over-shelf', over)
+  }
   // Write the geometry straight to the element while it moves. Committing
   // every step to the layout would render each open conversation again.
   function draw({ x, y, width, height }: Rect) {
@@ -106,18 +119,16 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
     draw(g.next)
     if (g.handle) return
     // The shelf is right below. Show it as a target on the way there.
-    const room = box.current!.parentElement!.getBoundingClientRect().bottom - e.clientY
-    g.stow = room < 14
-    const root = document.documentElement
-    root.toggleAttribute('data-moving-float', room < 120)
-    root.toggleAttribute('data-over-shelf', g.stow)
+    const near = box.current!.parentElement!.getBoundingClientRect().bottom - e.clientY < 120
+    target(near)
+    g.stow = near && e.clientY >= document.querySelector('.lift-targets')!.getBoundingClientRect().top
+    target(near, g.stow)
   }
   function end(cancelled = false) {
     const g = gesture.current
     gesture.current = undefined
     delete box.current!.dataset.moving
-    document.documentElement.removeAttribute('data-moving-float')
-    document.documentElement.removeAttribute('data-over-shelf')
+    target()
     if (!g?.next) return
     if (cancelled) draw(g.from)
     else if (g.stow) setLayout(layout => shelve(layout, item))
@@ -137,7 +148,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
       anchor={state.anchors.get(anchorKey(item))} remember={value => state.remember(anchorKey(item), value)}
       bar={<div className="float-bar" tabIndex={0} role="group" aria-label={'移动画中画 ' + name}
         title={[name, current.text, '拖动可移动，双击放回窗格'].filter(Boolean).join('\n')}
-        onPointerDown={start} onPointerMove={move} onPointerUp={() => end()} onPointerCancel={() => end(true)}
+        onPointerDown={start} onPointerMove={move} onPointerUp={() => end()} onLostPointerCapture={() => end(true)}
         onDoubleClick={e => { if (!(e.target as Element).closest('button')) expand() }}
         onContextMenu={e => {
           e.preventDefault()
@@ -162,7 +173,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
         </div>
       </div>} /></BlockMemory>
     {handles.map(handle => <div key={handle} className="float-edge" data-edge={handle}
-      onPointerDown={e => start(e, handle)} onPointerMove={move} onPointerUp={() => end()} onPointerCancel={() => end(true)} />)}
+      onPointerDown={e => start(e, handle)} onPointerMove={move} onPointerUp={() => end()} onLostPointerCapture={() => end(true)} />)}
     {menu && <ThreadMenu menu={menu} store={store} dismiss={() => setMenu(undefined)} />}
   </section>
 }

@@ -89,7 +89,7 @@ func (b *Bus) Fork(source ID, a Fork, cmd string) (ID, error) {
 		}
 		t := Thread{ID: id, Root: id, Machine: src.Machine, Fork: f, PendingIntro: intro, Contacts: []ID{source},
 			Instance: src.Instance, Harness: src.Harness, Settings: src.Settings, Cwd: src.Cwd,
-			State: ledger.Idle, Created: c.now, Activity: c.now}
+			State: ledger.Idle, Created: c.now, Activity: c.now, TurnAt: c.now}
 		if mode == "side" {
 			t.SideOf = source
 			if seq == 0 {

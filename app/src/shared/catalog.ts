@@ -148,7 +148,10 @@ export function catalog(machines: MachineIndex[], library: Library, now: number,
       }
     }
   }
-  if (hold || origins.length > 1) threads.sort((a, b) => time(b) - time(a))
+  if (hold || origins.length > 1) {
+    threads.sort((a, b) => time(b) - time(a))
+    pending.sort((a, b) => time(b.item!) - time(a.item!))
+  }
   pinned.sort((a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity) || a.thread.order - b.thread.order)
   later.sort((a, b) => reminderTime(a.thread.snoozedUntil) - reminderTime(b.thread.snoozedUntil))
   return { items, pending, pinned, later, threads, archiveCount, projects, origins }
