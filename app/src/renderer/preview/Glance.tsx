@@ -27,7 +27,9 @@ export function Glance({ store, machines }: { store: IndexStore, machines: Machi
     function fit() {
       const top = (document.querySelector('.drag-region')?.clientHeight ?? 0) + 6
       const above = state!.side === 'top' && row.top - 10 - el!.offsetHeight >= top
-      el!.style.left = Math.max(8, Math.min(state!.side === 'top' ? row.left : row.right + 10, innerWidth - el!.offsetWidth - 8)) + 'px'
+      const before = row.left - 10 - el!.offsetWidth, beyond = row.right + 18 + el!.offsetWidth > innerWidth
+      const left = state!.side === 'top' ? row.left : beyond && before > 8 ? before : row.right + 10
+      el!.style.left = Math.max(8, Math.min(left, innerWidth - el!.offsetWidth - 8)) + 'px'
       // Above a row, grow upward. Growing down first would slide under the
       // pointer and count as leaving the row.
       el!.style.bottom = above ? innerHeight - row.top + 10 + 'px' : ''

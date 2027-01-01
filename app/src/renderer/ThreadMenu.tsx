@@ -17,6 +17,8 @@ export interface MenuState {
   beside?(): void
   // Where else this conversation can go from its current place.
   place?: { float?(): void, dock?(): void, stow(): void }
+  // Opened on the map itself.
+  map?: boolean
   organize?(): void
   select?(): void
 }
@@ -119,9 +121,9 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
           画中画<PictureInPicture2 size={14} />
         </button>}
       {menu.place && <button onClick={menu.place.stow}>收纳到底部<PanelBottomClose size={14} /></button>}
-      <button onClick={() => window.dispatchEvent(new CustomEvent('lumi-map', { detail: target }))}>
+      {!menu.map && <button onClick={() => window.dispatchEvent(new CustomEvent('lumi-map', { detail: target }))}>
         Agent 地图<Workflow size={14} />
-      </button>
+      </button>}
       <hr />
       <button disabled={offline} onClick={() => store.pin(target, !t.pinned)}>
         {t.pinned ? <>取消置顶<PinOff size={14} /></> : <>置顶<Pin size={14} /></>}

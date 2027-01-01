@@ -74,6 +74,9 @@ func (s *Session) script(ctx context.Context, prompt string) bool {
 			{ID: "env", Text: "发布到哪个环境？", Options: []core.Option{{Label: "预览", Description: "仅团队可见"}, {Label: "正式"}}},
 			{ID: "checks", Text: "需要哪些检查？", Multi: true, Options: []core.Option{{Label: "单元测试"}, {Label: "集成测试"}}},
 		}
+	case "script:ask-one":
+		q.Kind, q.Title = core.RequestQuestion, "切换时间"
+		q.Questions = []core.Question{{ID: "when", Text: "新表准备好了，什么时候切换？", Options: []core.Option{{Label: "今晚"}, {Label: "周末"}}}}
 	case "script:ask-same":
 		q.Kind, q.Title = core.RequestQuestion, "继续发布"
 		options := []core.Option{{Label: "是"}, {Label: "否"}}

@@ -24,11 +24,12 @@ interface Props {
   collapsed: boolean
   toggle(): void
   settings(): void
+  map: boolean
   compose(): void
   notice: ReactNode
 }
 
-export function Sidebar({ store, machines, layout, mac, collapsed, toggle, settings, compose, notice }: Props) {
+export function Sidebar({ store, machines, layout, mac, collapsed, toggle, settings, map, compose, notice }: Props) {
   const library = useSyncExternalStore(store.library.subscribe, store.library.getSnapshot)
   const [filter, setFilter] = useState<Filter>('all')
   const [review, setReview] = useState(false)
@@ -192,8 +193,8 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
       <button aria-label="多选整理" title="多选整理" aria-pressed={!!selected} onClick={() => selected ? multi.end() : multi.begin()}>
         <ListChecks size={17} />
       </button>
-      <button aria-label="打开 Agent 地图" disabled={!current.thread} title="查看当前会话的 Agent 地图"
-        onClick={() => window.dispatchEvent(new CustomEvent('lumi-map', { detail: current }))}>
+      <button aria-label="Agent 地图" aria-pressed={map} disabled={!current.thread && !map} title={map ? '关闭地图 · Esc' : '查看当前会话的 Agent 地图'}
+        onClick={() => window.dispatchEvent(new CustomEvent('lumi-map', { detail: map ? undefined : current }))}>
         <Workflow size={15} />
       </button>
       <button aria-label="设置" title={mac ? '⌘,' : 'Ctrl+,'} onClick={settings}><Settings size={16} /></button>
