@@ -1,0 +1,16 @@
+.find-anchor { position: relative; z-index: 3; }
+/* Over the transcript's corner, so opening it doesn't move the text. */
+.find {
+  position: absolute; top: 6px; right: 14px; width: min(330px, 100% - 28px); height: 36px;
+  display: flex; align-items: center; gap: 2px; padding: 0 5px 0 11px;
+  border-radius: var(--r-card); background: var(--paper); color: var(--muted);
+  box-shadow: 0 0 0 1px var(--pane-edge), 0 3px 8px rgb(25 21 35 / 9%), 0 12px 28px -8px rgb(25 21 35 / 24%);
+}
+.find > svg { flex: none; margin-right: 6px; }
+.find input { flex: 1; min-width: 0; height: 100%; color: var(--ink); font-size: 13px; outline: none; }
+.find span { flex: none; padding: 0 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.find button { flex: none; width: 26px; height: 26px; color: var(--muted); }
+.find button:not(:disabled):hover { color: var(--ink); }
+@media (prefers-color-scheme: dark) {
+  .find { background: color-mix(in srgb, var(--paper), white 4%); box-shadow: 0 0 0 1px rgb(255 255 255 / 11%), 0 12px 28px -8px rgb(0 0 0 / 60%); }
+}

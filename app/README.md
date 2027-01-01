@@ -97,12 +97,13 @@ npm test
 - 执行过的命令和变更的文件路径也能找到，打开后会展开对应操作并标出命中位置。命令输出和差异正文只在对话里显示，不参与搜索。
 - 片段中的 Markdown 转为单行纯文本，再高亮搜索词。一行放不下时从命中处附近截起，链接和图片只显示标签或替代文字。
 - Enter 或点击打开，Ctrl+Enter 或 Ctrl+点击并排打开，Shift+Enter 或 Shift+点击用画中画打开并留在搜索里，可以连开几个对照。长线程用 `thread.around` 直接取消息 ID 或事件序号附近的一页。目标行居中，底色在约 2 秒内淡出，搜索词保留高亮约 6 秒。
+- Ctrl+F 或命令“在当前线程中搜索”在窗格右上角打开查找条，范围是本线程和分叉时继承的历史。从最新一处开始，Enter 或 ↑ 往前，Shift+Enter 或 ↓ 往后，Esc 关闭。
 - 悬停用户消息可以看发送时间、复制或重新编辑。插入当前回合的消息上方有“引导”标记。移到回答下方左侧可复制、分叉或开侧聊。悬停时间可看精确时间和回合用时。
 - 对话历史显示已保存的审批决定、拒绝理由及每道问题的回答。没有记录具体决定时显示“已处理”。
 - Ctrl+Tab 按最近使用顺序切换，Shift+Tab 反向，松开 Ctrl 提交。本机按设备在 `recent` 偏好中最多保存 50 条记录，Ctrl+Tab 最多轮换最近访问的 8 个线程。Ctrl+1…8 聚焦指定窗格，Ctrl+9 聚焦最后一个，Ctrl+W 关闭，Ctrl+B 切换侧栏，Ctrl+. 按摘要回合号打断。Ctrl+\\ 进入分屏选择，确认前不改变布局。
 - macOS 上除 Ctrl+Tab 和 Ctrl+Shift+Tab 外，其他快捷键用 ⌘ 替代 Ctrl。输入法组合期间禁用应用快捷键。
 - Ctrl+L 聚焦输入框。Ctrl+Shift+M、Ctrl+Shift+E、Ctrl+Shift+P 分别选择模型、推理强度和权限。Ctrl+Shift+D 选择工作目录，Ctrl+Shift+L 新建侧聊。
-- 构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令栏、消息搜索和 2,000 个线程下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成命令栏、搜索、画中画对照、新建线程和最近线程的截图。
+- 构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令栏、消息搜索和 2,000 个线程下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成命令栏、搜索、画中画对照、查找条、新建线程和最近线程的截图。
 
 ## 外观和阅读位置测试
 
@@ -168,6 +169,7 @@ npm test
 | 回答操作 | [turn-actions-light.png](screenshots/turn-actions-light.png) | [turn-actions-dark.png](screenshots/turn-actions-dark.png) |
 | 搜索和预览 | [search-light.png](screenshots/search-light.png) | [search-dark.png](screenshots/search-dark.png) |
 | 搜索时用画中画对照 | [search-compare-light.png](screenshots/search-compare-light.png) | [search-compare-dark.png](screenshots/search-compare-dark.png) |
+| 在会话里查找 | [find-light.png](screenshots/find-light.png) | [find-dark.png](screenshots/find-dark.png) |
 | 新建线程 | [commands-new-light.png](screenshots/commands-new-light.png) | [commands-new-dark.png](screenshots/commands-new-dark.png) |
 | 最近线程 | [recent-light.png](screenshots/recent-light.png) | [recent-dark.png](screenshots/recent-dark.png) |
 | 首屏 | [first-light.png](screenshots/first-light.png) | [first-dark.png](screenshots/first-dark.png) |
