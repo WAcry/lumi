@@ -30,7 +30,7 @@ async function setup(t, count = 0) {
     await page.locator('.pane[data-thread="' + thread + '"] .cm-content').waitFor()
   }
   const openNew = async () => {
-    await page.getByRole('button', { name: '新建线程' }).click()
+    await page.getByRole('button', { name: '新建会话' }).click()
     await page.locator('.pane[data-new] .cm-content').waitFor()
   }
   const reload = async (thread = id) => {

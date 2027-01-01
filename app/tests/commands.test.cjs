@@ -172,7 +172,7 @@ test('one row per conversation ranks names over messages and shows the best matc
   assert.deepEqual(errors, [])
 })
 
-test('scattered letters and the middle of ids match nothing, and a good title beats a command', async t => {
+test('scattered letters and the middle of ids match nothing, and only an exact command comes before a good title', async t => {
   const { page, cli, press, ids: [a, b, c], errors } = await setup(t)
   await press(mod + 'k')
   const input = bar(page).getByRole('combobox')
@@ -192,7 +192,9 @@ test('scattered letters and the middle of ids match nothing, and a good title be
   await press(mod + 'k')
   await input.fill('置顶')
   await rows.nth(2).waitFor()
-  assert.deepEqual(await rows.evaluateAll(rows => rows.map(r => r.dataset.thread ?? r.querySelector('.command-name').textContent)), [c, '置顶', b])
+  assert.deepEqual(await rows.evaluateAll(rows => rows.map(r => r.dataset.thread ?? r.querySelector('.command-name').textContent)), ['置顶', c, b])
+  // Enter still opens the conversation. Changing something takes an arrow.
+  assert.equal(await bar(page).getByRole('option', { selected: true }).getAttribute('data-thread'), c)
   await press('Escape')
   assert.deepEqual(errors, [])
 })
@@ -209,8 +211,9 @@ test('the preview follows the selection, lists matching messages and opens one i
   await active(page).locator('.markdown').getByText('再看一遍退款规则的例外').waitFor()
   const preview = bar(page).locator('.command-preview')
   await press(mod + 'k')
-  await preview.locator('.digest-reply').getByText('再看一遍退款规则的例外').waitFor()
-  assert.equal(await preview.getAttribute('data-thread'), a)
+  // The list starts with the one to go back to, not the one on screen.
+  await preview.locator('.digest-reply').getByText('退款').waitFor()
+  assert.equal(await preview.getAttribute('data-thread'), b)
   await bar(page).getByRole('combobox').fill('退款规则')
   const hits = preview.locator('.command-hit')
   await hits.nth(3).waitFor()
@@ -398,8 +401,8 @@ test('Enter opens existing results even during debounce and never sends a search
   await page.evaluate(() => window.release())
   await bar(page).waitFor({ state: 'detached' })
   await press(mod + 'k')
-  await input.fill('停止线程')
-  await page.waitForFunction(() => window.calls.at(-1).args?.query === '停止线程')
+  await input.fill('停止会话')
+  await page.waitForFunction(() => window.calls.at(-1).args?.query === '停止会话')
   await settle(page)
   assert.equal(await bar(page).locator('[aria-selected=true]').count(), 0)
   await press('Enter')
@@ -765,7 +768,7 @@ test('number keys through eight, last pane, saved recent order and command actio
     await bar(page).getByText(name, { exact: true }).click()
   }
   await command('改名')
-  await page.getByLabel('线程名').fill('重命名验证')
+  await page.getByLabel('会话名').fill('重命名验证')
   await press('Enter')
   await active(page).getByText('重命名验证').waitFor()
   await command('置顶')

@@ -60,7 +60,7 @@ export function StripNavigation({ layout, current, machines, choose }: Props) {
       {open && panes.map((pane, i) => {
         const machine = machines.find(m => m.host === pane.host)!
         const thread = pane.thread ? machine.threads.get(pane.thread) : undefined
-        const name = thread?.name || pane.thread || '新建线程'
+        const name = thread?.name || pane.thread || '新建会话'
         return <button key={key(pane)} role="menuitemradio" aria-checked={i === current} tabIndex={-1}
           title={name + (pane.host ? ' · ' + pane.host : '')} onClick={() => {
             menu.current?.hidePopover()

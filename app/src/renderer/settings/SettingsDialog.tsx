@@ -79,7 +79,7 @@ function Machines({ machines, store, select }: Pick<Props, 'machines' | 'store'>
   const { errors, run } = useActions()
   const [host, setHost] = useState('')
   return <>
-    <p>线程运行在它所在的机器上，每台机器各有一个 lumid。远程机器通过 SSH 连接。</p>
+    <p>会话运行在它所在的机器上，每台机器各有一个 lumid。远程机器通过 SSH 连接。</p>
     <div className="settings-card">
       {machines.map(m => <MachineRow key={m.host} machine={m} store={store} open={() => select('host:' + m.host)} />)}
     </div>
@@ -126,7 +126,7 @@ function MachineRow({ store, machine, open }: Pick<Props, 'store'> & { machine: 
       <ChevronRight size={14} />
     </div>
     {confirm && <div className="setting-line remove-machine">
-      <small>移除后不再连接这台机器，远程机器上的线程和数据不受影响。</small>
+      <small>移除后不再连接这台机器，远程机器上的会话和数据不受影响。</small>
       <button className="danger" onClick={() => run('remove', () => store.change({ remove: host }))}>移除</button>
       <button onClick={() => setConfirm(false)}>取消</button>
     </div>}

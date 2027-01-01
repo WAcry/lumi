@@ -33,7 +33,7 @@ function references(t: Target, q: string): Item[] {
   for (const thread of machine ? byActivity(machine) : t.threads.values()) {
     if (!q && (thread.archived || !mainThread(thread) && !thread.pinned)) continue
     if (thread.id === t.thread?.id || !score(thread.name, q.toLowerCase()) && !(q.length > 4 && thread.id.toLowerCase().startsWith(q.toLowerCase()))) continue
-    items.push({ kind: 'thread', name: thread.name || thread.id, detail: '线程 · ' + instanceName(thread.instance, t.status),
+    items.push({ kind: 'thread', name: thread.name || thread.id, detail: '会话 · ' + instanceName(thread.instance, t.status),
       color: color(thread, t.status), chip: { kind: 'thread', id: thread.id } })
     // Leave room for files on the first screen. Typing a name searches all threads.
     if (items.length === (q ? 12 : 4)) break

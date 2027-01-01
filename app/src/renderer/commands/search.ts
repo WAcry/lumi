@@ -90,7 +90,7 @@ export function archiveCatalog() {
           items.push(saved)
           continue
         }
-        const role = thread.nativeAgent ? '原生子代理' : thread.sideOf ? '侧聊' : thread.parent ? '子线程'
+        const role = thread.nativeAgent ? '原生子代理' : thread.sideOf ? '侧聊' : thread.parent ? '子会话'
           : thread.forkMode === 'edit' ? '修订版本' : thread.forkedFrom ? '分支' : ''
         const instance = instanceName(thread.instance, status)
         const entry = { ...entryFor(index, thread, machine, 0, group, project), role, source, instance,

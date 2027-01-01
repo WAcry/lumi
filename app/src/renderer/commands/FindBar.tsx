@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from 'react'
+import { flushSync } from 'react-dom'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 import type { Bridge } from '../bridge'
 import type { Target } from '../threadStore'
@@ -69,8 +70,10 @@ export function FindBar({ bridge, host, thread, focused, go }: Props) {
   }
   const begin = useEffectEvent(() => {
     if (!focused) return
-    setOpen(true)
-    requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.select() })
+    // Take the very next key as well.
+    flushSync(() => setOpen(true))
+    input.current?.focus({ preventScroll: true })
+    input.current?.select()
   })
   useEffect(() => {
     window.addEventListener('lumi-find', begin)
@@ -90,7 +93,7 @@ export function FindBar({ bridge, host, thread, focused, go }: Props) {
     e.stopPropagation()
   }}>
     <Search size={14} />
-    <input ref={input} aria-label="在当前线程中搜索" placeholder="搜索这个会话" autoComplete="off" value={query}
+    <input ref={input} aria-label="在当前会话中搜索" placeholder="搜索这个会话" autoComplete="off" value={query}
       onChange={e => change(e.target.value, (e.nativeEvent as InputEvent).isComposing)}
       onCompositionEnd={e => change(e.currentTarget.value, false)} />
     <span role="status">{q && results && (count ? count - at + '/' + count : '无结果')}</span>

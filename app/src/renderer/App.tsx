@@ -102,7 +102,7 @@ export function App({ store, mac }: Props) {
     store.drafts.open('', undefined, project).then(draft => {
       if (active) setStarter(current => current && current.scope === project?.id
         ? current : { scope: project?.id, where: draft.data })
-    }, () => { if (active) setError('读取新建线程设置失败') })
+    }, () => { if (active) setError('读取新建会话设置失败') })
     return () => { active = false }
   }, [store, online, destination, project])
 

@@ -141,7 +141,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const picker = (field: 'cwd' | 'effort' | 'model' | 'permission') => () =>
     window.dispatchEvent(new CustomEvent('lumi-setting', { detail: field }))
   const actions: Action[] = [
-    { name: '新建线程', icon: Plus, apart: true, run: () => compose() },
+    { name: '新建会话', icon: Plus, apart: true, run: () => compose() },
   ]
   if (panes.length > 1 || selected.thread) actions.push({
     name: '关闭窗格', icon: X, deliberate: true,
@@ -177,7 +177,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   }
   if (t) {
     const thread = t.id, online = machine.connection.state === 'online'
-    actions.push({ name: '在当前线程中搜索', icon: Search, run: () => window.dispatchEvent(new Event('lumi-find')) })
+    actions.push({ name: '在当前会话中搜索', icon: Search, run: () => window.dispatchEvent(new Event('lumi-find')) })
     if (online && !t.nativeAgent) actions.push({
       name: '新建侧聊', icon: MessageSquarePlus, run: () => store.fork(threadRef(machine, t), undefined, 'side'),
     })
@@ -189,7 +189,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       run: () => store.bridge.command(host, 'thread.interrupt', { thread, turn: t.turn }).catch(fail),
     })
     if (online && !t.nativeAgent && t.state !== 'stopped') actions.push({
-      name: '停止线程', icon: Square, deliberate: true, run: () => store.send({ host, thread, op: 'thread.stop' }),
+      name: '停止会话', icon: Square, deliberate: true, run: () => store.send({ host, thread, op: 'thread.stop' }),
     })
     if (online) actions.push(
       { name: '改名', icon: Pencil, run: () => window.dispatchEvent(new Event('lumi-rename')) },
@@ -241,7 +241,10 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     const entries = (list: Entry[], heading?: string) => list.forEach((entry, i) =>
       rows.push({ key: heading + identity(entry.index, entry.thread.id) + (entry.request ?? ''), name: entry.name, entry, heading: i ? undefined : heading }))
     if (!q) {
-      if (finding || mode === 'recent') entries(finding ? items.latest : visited, '最近线程')
+      // The one on screen needs no switching to.
+      const here = (e: Entry) => same(selected, { host: e.index.host, machine: e.index.connection.machine?.id, thread: e.thread.id })
+      if (finding) entries(items.latest.filter(e => !here(e)), '最近会话')
+      else if (mode === 'recent') entries(visited, '最近会话')
       if (finding && !split) entries(items.inbox, '等你处理')
       return rows
     }
@@ -250,20 +253,20 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       rows.push({ key, name: entry.name, entry, found: below.get(key)?.found })
     }
     return rows
-  }, [q, finding, mode, split, items, visited, named, below])
-  const offered: Result[] = [], unlikely: Result[] = []
+  }, [q, finding, mode, split, items, visited, named, below, selected.host, selected.thread])
+  const exact: Result[] = [], offered: Result[] = [], unlikely: Result[] = []
   if (finding) for (const action of split ? actions.slice(0, 1) : actions) {
     const value = Math.max(score(action.name, q), action.alias ? score(action.alias, q) : 0)
     if (!value) continue
-    const list = !q || value > 1 ? offered : unlikely
+    const list = action.name.toLowerCase() === q ? exact : !q || value > 1 ? offered : unlikely
     list.push({ ...action, key: action.name, heading: q || list.length ? undefined : '命令', shortcut: actionKey(action.name, mac),
       run: split ? () => compose(undefined, true) : () => perform(action) })
   }
   const messages = useMemo(() => [...below].filter(([key]) => !named.has(key)).map(([key, hit]) => ({ key, ...hit })).sort(compare)
     .map(({ key, entry, found }): Result => ({ key, name: entry.name, entry, found })), [below, named])
-  const results = [...rows, ...offered, ...messages, ...unlikely]
+  const results = [...exact, ...rows, ...offered, ...messages, ...unlikely]
   const extra = useMemo(() => results.map(row => (row.heading ? heading : 0) +
-    (row.entry?.title || row.found && !named.has(row.key) ? second : 0)), [rows, messages, results.length])
+    (row.entry?.title || row.found && !named.has(row.key) ? second : 0)), [rows, messages, results.length, exact.length])
   const first = q && results[0]?.deliberate ? results.findIndex(row => !row.deliberate) : 0
 
   // Search never starts a paid turn. Keep sending out of the selection
@@ -308,7 +311,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const selection = useResultSelection({
     count: archived?.length ?? results.length,
     key: i => archived ? identity(archived[i].index, archived[i].thread.id) : results[i].key,
-    first, pending: search.pending, settled: search.stale ? rows.length + offered.length : Infinity, choose: execute,
+    first, pending: search.pending, settled: search.stale ? exact.length + rows.length + offered.length : Infinity, choose: execute,
   })
   const { dialog, input, active } = selection
   const wide = usePreviewSpace() && mode !== 'recent'
@@ -408,7 +411,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       </div>
     </>
   }
-  const label = archive ? '已搞定' : mode === 'recent' ? '最近线程' : split ? '在右边分屏' : '搜索或新建…'
+  const label = archive ? '已搞定' : mode === 'recent' ? '最近会话' : split ? '在右边分屏' : '搜索或新建…'
   return <dialog className="command-bar" ref={dialog} data-mode={mode} aria-label={label}
     onCancel={e => { e.preventDefault(); if (!composing.current) dismiss() }}
     onPointerDown={e => { if (e.target === dialog.current) dismiss() }}>

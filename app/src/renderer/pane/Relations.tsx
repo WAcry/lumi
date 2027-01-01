@@ -39,7 +39,7 @@ function Connections({ thread, index, menu, close, store }: Props & {
   filtered.sort((a, b) => priority(b) - priority(a) || Date.parse(b.activity) - Date.parse(a.activity))
   const revision = (t: Summary) => t.forkedFrom === thread.id && t.forkMode === 'edit'
   const groups = [
-    ['子线程', filtered.filter(t => t.parent === thread.id && !t.nativeAgent)],
+    ['子会话', filtered.filter(t => t.parent === thread.id && !t.nativeAgent)],
     ['原生子代理', filtered.filter(t => t.nativeAgent)],
     ['分支', filtered.filter(t => t.forkedFrom === thread.id && !t.sideOf && !t.parent && !revision(t))],
     ['侧聊', filtered.filter(t => t.sideOf === thread.id)],

@@ -49,7 +49,7 @@ export function fit(area: { width: number, height: number }): Fit {
 
 export function role(t: Summary) {
   return t.nativeAgent ? '原生子代理' : t.forkMode === 'edit' ? '修订版本'
-    : t.parent ? '子线程' : t.sideOf ? '侧聊' : t.forkedFrom ? '分支' : '主会话'
+    : t.parent ? '子会话' : t.sideOf ? '侧聊' : t.forkedFrom ? '分支' : '主会话'
 }
 
 // A revision belongs to the same parent or main chat as the old version.

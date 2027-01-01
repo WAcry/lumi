@@ -64,7 +64,7 @@ export function mount(parent: HTMLElement, project: string | undefined, parts: I
         field, activeTarget.of(target), restoreDeleted, history(),
         resume ? historyField.init(() => resume.undo) : [],
         EditorState.lineSeparator.of('\n'), EditorView.lineWrapping,
-        keymap.of([...historyKeymap, ...standardKeymap]), placeholder('输入消息，@ 引用文件或线程，/ 选技能，$ 选工具…'),
+        keymap.of([...historyKeymap, ...standardKeymap]), placeholder('输入消息，@ 引用文件或会话，/ 选技能，$ 选工具…'),
         EditorView.contentAttributes.of({ 'aria-label': '消息', 'aria-multiline': 'true', 'aria-autocomplete': 'list' }),
         EditorView.updateListener.of(update => {
           if (update.docChanged || update.geometryChanged) update.view.requestMeasure(sizing)
@@ -141,7 +141,7 @@ export function mount(parent: HTMLElement, project: string | undefined, parts: I
     for (const [i, file] of [...files].entries()) {
       const directory = items[i]?.webkitGetAsEntry()?.isDirectory
       if (!directory && (file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name))) actions.attach(file)
-      else if (target().host) actions.error('远程线程无法引用本机文件，只能附加图片')
+      else if (target().host) actions.error('远程会话无法引用本机文件，只能附加图片')
       else {
         const path = window.getPathForFile(file)
         if (path) {
@@ -215,7 +215,7 @@ export function mount(parent: HTMLElement, project: string | undefined, parts: I
       const item = dropped(data, target().store)
       const destination = target()
       if (!item?.machine || item.machine !== destination.machine || !destination.threads.has(item.thread)) {
-        return actions.error('只能引用同一台机器上的线程')
+        return actions.error('只能引用同一台机器上的会话')
       }
       view.focus()
       insert([{ kind: 'thread', id: item.thread }], { from: pos, to: pos })

@@ -46,7 +46,7 @@ test('revisions keep their source and ownership without duplicating the side cha
     assert.deepEqual(['branch', 'child', 'native', 'old', 'new', 'promoted'].map(id => byId.get(id).link),
       ['fork', 'spawn', 'spawn', 'side', 'fork', 'fork'])
   }
-  assert.deepEqual(family.map(role), ['主会话', '分支', '子线程', '原生子代理', '侧聊', '修订版本', '分支'])
+  assert.deepEqual(family.map(role), ['主会话', '分支', '子会话', '原生子代理', '侧聊', '修订版本', '分支'])
   assert.equal(graph(threads, 'missing'), undefined)
 })
 

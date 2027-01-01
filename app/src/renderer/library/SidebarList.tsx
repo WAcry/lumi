@@ -202,7 +202,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
   }, [])
 
   return <>
-    <div ref={box} className="tree" role="tree" tabIndex={0} aria-label="线程" aria-multiselectable={!!multi.selected}
+    <div ref={box} className="tree" role="tree" tabIndex={0} aria-label="会话" aria-multiselectable={!!multi.selected}
       onPointerEnter={() => still(true)} onPointerLeave={() => still(false)}
       onScroll={() => { if (!glance.getSnapshot()?.pinned) glance.hide() }} onBlur={e => { if (e.relatedTarget && !e.relatedTarget.closest('.glance')) glance.hide() }}
       aria-activedescendant={active && visible.some(item => item.index === position) ? rowId(active.key) : undefined}>

@@ -1,7 +1,7 @@
 // Chat actions share their bindings with the command bar and the settings page.
 export const commandKeys = {
-  新建线程: 'N', 切换侧边栏: 'B', 设置: ',', 关闭窗格: 'W', 在右边分屏: '\\',
-  聚焦左窗格: 'Alt+←', 聚焦右窗格: 'Alt+→', 在当前线程中搜索: 'F', 打断当前回合: '.',
+  新建会话: 'N', 切换侧边栏: 'B', 设置: ',', 关闭窗格: 'W', 在右边分屏: '\\',
+  聚焦左窗格: 'Alt+←', 聚焦右窗格: 'Alt+→', 在当前会话中搜索: 'F', 打断当前回合: '.',
   聚焦输入框: 'L', 切换模型: 'Shift+M', 切换推理强度: 'Shift+E', 切换权限: 'Shift+P',
   新建侧聊: 'Shift+L', 选择工作目录: 'Shift+D', 切换画中画: 'Shift+O', 收起或展开画中画: 'Shift+H',
 }
@@ -20,8 +20,8 @@ export const shortcuts = {
     ['发送', 'Enter'], ['换行', 'Shift+Enter'], ['插入候选项', 'Tab'],
   ],
   对话: [
-    ['搜索或新建…', 'Mod+K'], ['新建线程'], ['新建侧聊'], ['在当前线程中搜索'],
-    ['最近线程', 'Ctrl+Tab', 'Ctrl+Shift+Tab'], ['打断当前回合'], ['回到最新消息', 'End'],
+    ['搜索或新建…', 'Mod+K'], ['新建会话'], ['新建侧聊'], ['在当前会话中搜索'],
+    ['最近会话', 'Ctrl+Tab', 'Ctrl+Shift+Tab'], ['打断当前回合'], ['回到最新消息', 'End'],
   ],
   会话列表: [
     ['预览', '空格'], ['并排打开', 'Mod+Enter'], ['画中画', 'Shift+Enter'], ['会话操作', 'Shift+F10'], ['搞定空闲会话', 'Delete'],

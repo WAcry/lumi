@@ -126,7 +126,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
       </button>
       <button aria-label="侧栏显示" title="筛选和排列" data-on={filter !== 'all'}
         onClick={e => show({ page: 'view', point: at(e.currentTarget) })}><ListFilter size={16} /></button>
-      <button aria-label="新建线程" title={'新建线程（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={compose}>
+      <button aria-label="新建会话" title={'新建会话（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={compose}>
         <SquarePen size={16} />
       </button>
       <div className="pin-target" {...drag.pin}><Pin size={14} />拖到这里置顶</div>

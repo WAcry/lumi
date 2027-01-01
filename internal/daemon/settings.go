@@ -122,7 +122,7 @@ func bindSettings(s *proto.Server, home string, registry map[core.Harness]core.A
 			}
 			for id, n := range counts {
 				if _, ok := instances[id]; !ok {
-					return fmt.Errorf("还有 %d 个线程在用这个实例，不能删除", n)
+					return fmt.Errorf("还有 %d 个会话在用这个实例，不能删除", n)
 				}
 			}
 			// Hand-edited launch options are picked up at the next restart.
@@ -259,7 +259,7 @@ func patchConfig(data, raw []byte, counts map[string]int, builtin func(string) b
 				return nil, errors.New("unknown instance")
 			}
 			if counts[id] > 0 {
-				return nil, fmt.Errorf("还有 %d 个线程在用这个实例，不能删除", counts[id])
+				return nil, fmt.Errorf("还有 %d 个会话在用这个实例，不能删除", counts[id])
 			}
 			rows = slices.Delete(rows, n, n+1)
 		}

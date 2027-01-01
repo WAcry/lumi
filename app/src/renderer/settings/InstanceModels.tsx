@@ -38,7 +38,7 @@ function ModelCatalog({ models, model, titleModel, disabled, toggle }: {
     </label>}
     <div className="model-list" role="group" aria-label="可用模型">
       {matches.map(({ m, id, label, enabled }) => {
-        const usage = [model === id && '新线程', titleModel === id && '命名'].filter(Boolean).join('和')
+        const usage = [model === id && '新会话', titleModel === id && '命名'].filter(Boolean).join('和')
         return <label key={id} title={usage ? id + ' · 更换' + usage + '模型后可停用' : id}>
           <input type="checkbox" checked={enabled} aria-label={label} disabled={!model || !!usage} onChange={() => toggle(m)} />
           <span>{label}</span>
@@ -79,7 +79,7 @@ export function InstanceModels({ store, index, instance, harness, configDir, def
   const options = available.map(m => <option key={modelId(m)} value={modelId(m)}>{modelLabel(modelId(m), m)}</option>)
   const pinned = titleModel ? findModel(available, titleModel) : undefined
   const titleId = pinned ? modelId(pinned) : titleModel
-  const follow = model ? '跟随新线程 · ' + modelLabel(model, current) : '跟随新线程模型'
+  const follow = model ? '跟随新会话 · ' + modelLabel(model, current) : '跟随新会话模型'
   const unavailable = titleId && !pinned && caps.length > 0
   const presets = permissionPresets(harness).filter(([key]) => !permissions.length || permissions.some(p => p.name === key))
   const caption = presets.find(([key]) => key === permission)?.[2]
@@ -93,10 +93,10 @@ export function InstanceModels({ store, index, instance, harness, configDir, def
     })
   }
   return <fieldset className="instance-models">
-    <Row label="新线程模型" error={error}>
+    <Row label="新会话模型" error={error}>
       {failed ?
         <button type="button" onClick={() => retry(a => a + 1)}>重新读取模型</button> :
-        <select aria-label="新线程模型" disabled={!available.length} value={model || ''} onChange={e => {
+        <select aria-label="新会话模型" disabled={!available.length} value={model || ''} onChange={e => {
           const chosen = available.find(m => modelId(m) === e.target.value)
           if (chosen) select(changeModel(chosen, effort))
         }}>
@@ -108,13 +108,13 @@ export function InstanceModels({ store, index, instance, harness, configDir, def
     {models.length > 1 && <ModelCatalog models={models} model={model} titleModel={firstLineTitle ? undefined : titleId}
       disabled={disabledModels} toggle={toggle} />}
     {efforts.length > 0 && <Row label="推理强度">
-      <select aria-label="新线程推理强度" value={effort || ''} onChange={e => select({ model, effort: e.target.value })}>
+      <select aria-label="新会话推理强度" value={effort || ''} onChange={e => select({ model, effort: e.target.value })}>
         {!efforts.includes(effort ?? '') && <option disabled value={effort || ''}>{effort || '选择强度'}</option>}
         {efforts.map(value => <option key={value}>{value}</option>)}
       </select>
     </Row>}
-    <Row label="新线程权限" description={caption}>
-      <select aria-label="新线程权限" value={permission || ''} onChange={e => select({ permission: e.target.value })}
+    <Row label="新会话权限" description={caption}>
+      <select aria-label="新会话权限" value={permission || ''} onChange={e => select({ permission: e.target.value })}
         onKeyDown={e => {
           // A closed native select commits on End or an arrow key, before the
           // user has seen which permission it selected. Let them pick first.
@@ -132,7 +132,7 @@ export function InstanceModels({ store, index, instance, harness, configDir, def
         <option value="auto">自动命名</option><option value="first">使用首行</option>
       </select>
     </Row>
-    {!firstLineTitle && <Row label="命名模型" description={unavailable ? '当前列表中没有此模型。可重新选择或跟随新线程。' : undefined}>
+    {!firstLineTitle && <Row label="命名模型" description={unavailable ? '当前列表中没有此模型。可重新选择或跟随新会话。' : undefined}>
       <select aria-label="命名模型" value={titleId} title={titleId || follow} disabled={!titleId && !available.length}
         onChange={e => void change({ titleModel: e.target.value })}>
         <option value="">{follow}</option>

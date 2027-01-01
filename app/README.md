@@ -16,7 +16,7 @@ npm test
 - `dev` 启动 Vite 和 Electron，渲染进程支持 React Fast Refresh 和 CSS 热更新。改主进程或 preload 后重启开发命令。
 - `build` 构建仓库的 `cmd/lumid` 到 `resources/`，检查 TypeScript，输出到 `dist/`。用 `npx electron .` 打开生产构建。指定 `LUMI_BIN` 可以跳过 Go 构建并使用已有程序。
 - `LUMI_HOME` 默认是用户目录下的 `.lumi`。在“设置”的“机器”中添加 SSH 别名或 `me@example.com`，端口、密钥和跳板机写在 `~/.ssh/config`。可用 `LUMI_SSH` 指定 SSH 程序。
-- `test` 会重新构建、运行单元和 Electron 测试。设置 `LUMI_SCREENSHOTS=1` 时才会重写 [screenshots](screenshots/) 里的截图。测试使用独立临时目录，将默认实例和线程都明确设为 `fake`，并清空远程列表。手动开发时仅设置 `LUMI_FAKE=1` 会注册假适配器，仍需指定 `-H fake` 或配置默认实例。
+- `test` 会重新构建、运行单元和 Electron 测试。设置 `LUMI_SCREENSHOTS=1` 时才会重写 [screenshots](screenshots/) 里的截图。测试使用独立临时目录，将默认实例和会话都明确设为 `fake`，并清空远程列表。手动开发时仅设置 `LUMI_FAKE=1` 会注册假适配器，仍需指定 `-H fake` 或配置默认实例。
 
 ## 开始对话
 
@@ -36,8 +36,8 @@ npm test
 - 在一条长回复里改字号或缩放时，尽量保留顶部正在阅读的段落和代码行。若缩放后只能显示一栏，滚轮缩放保留指针下的窗格，键盘缩放沿用当前焦点。
 - 主进程在创建窗口前读取 Electron `userData/settings.json`。`theme` 为 `system`、`light` 或 `dark`，`density` 为 `compact`、`default` 或 `comfortable`。`frame`、`typography` 和 `zoom` 记录该桌面的配色、排版和缩放。`machines` 按显示顺序保存 SSH 主机，本机始终在最前面。移除机器只断开连接并移除本机记录。
 - 安装和更新调用本机 `lumid remote install HOST`，成功后重新连接。开发环境先在仓库根目录执行 `go run ./scripts/dist`，让 CLI 能在根目录的 `dist/` 中找到 Linux 和 macOS 目标程序。分发时把这些程序放在本机 lumid 旁边。正在运行的旧版守护进程继续使用原进程，重启后才会报告新版本。
-- 每台机器通过 `config.get` 和 `config.set` 管理自己的 `config.json`。可改实例名、颜色、默认实例、自动归档、空闲释放和唤醒上限。每个实例可以选择新线程的模型、推理强度、权限和可用模型。未指定的选项由对应客户端提供，Claude 的版本号来自该账户返回的模型列表。MCP 和技能沿用客户端的配置。高级启动选项手动修改后重启该机器上的 lumid。
-- 首条正文超过 36 个字符或含多行时，自动命名会额外请求一次标题。命名模型跟随该实例的新线程模型，未指定时沿用客户端的选择。在“设置 → 机器”展开实例，可单独指定“命名模型”，也可选“会话标题 → 使用首行”跳过请求。手动命名优先，分支沿用原名加“的分叉”，委派用父线程给出的名称。
+- 每台机器通过 `config.get` 和 `config.set` 管理自己的 `config.json`。可改实例名、颜色、默认实例、自动归档、空闲释放和唤醒上限。每个实例可以选择新会话的模型、推理强度、权限和可用模型。未指定的选项由对应客户端提供，Claude 的版本号来自该账户返回的模型列表。MCP 和技能沿用客户端的配置。高级启动选项手动修改后重启该机器上的 lumid。
+- 首条正文超过 36 个字符或含多行时，自动命名会额外请求一次标题。命名模型跟随该实例的新会话模型，未指定时沿用客户端的选择。在“设置 → 机器”展开实例，可单独指定“命名模型”，也可选“会话标题 → 使用首行”跳过请求。手动命名优先，分支沿用原名加“的分叉”，委派用父会话给出的名称。
 - `LUMI_SCREENSHOTS=1` 下运行 `node --test tests/settings.test.cjs` 可更新设置的明暗两套截图。测试使用私有用户目录、两个独立的 lumid 和测试 SSH 程序。
 
 ## 目录
@@ -56,8 +56,8 @@ npm test
 - `frames.ts` 按大端读取 u32 长度和通道，长度含通道、不含长度字段，范围 4 至 1,048,576。支持拆包和粘包。通道 `0` 传 JSON，通道 `0xffffffff` 上传图片。
 - `preferences.ts` 保存远程列表，`transport.ts` 建立连接。本机用 Windows 命名管道或 Unix socket。非默认 Windows 目录用小写绝对路径的 SHA-256 前 8 字节作十六进制后缀。拨号失败时每次断线期间只发起一次 `serve --detach`。远程复用 Go 的 SSH 参数和数字版本选择脚本，通过标准输入输出通信。
 - `client.ts` 完成协议 3 握手、ping/pong 和 30 秒收帧超时。断线后从 250 ms 起指数退避，上限 15 秒。每个命令使用随机 UUID。等待响应期间重连会重发同一份字节，最长等 120 秒。目标机器 ID 改变时废弃旧命令和游标。
-- 每个 topic 独立保留游标。每次订阅使用新的 `gen`，主进程丢弃与当前订阅不匹配的帧。分页结束才发布完整快照，index 的两个数组分别合并。增量按序号替换摘要及其待办。线程 delta 按 UTF-8 字节偏移接受连续片段、丢弃重复片段。收到 reset 或发现缺口就清空该 topic 并无游标重订。重连时从最后完整游标续订，未完成文本前缀由服务端重放。
-- preload 转交专用 MessagePort 和本机文件路径接口。主进程检查操作名是否在允许列表内、`args` 是否为对象且不为 `null`，字段由 lumid 校验。每台机器上线时，index store 通过 `status` 取得公开的实例信息和默认实例，随后接收 index 上的 `status` 更新。渲染进程开启沙箱和上下文隔离，没有 Node API。index store 每帧最多通知一次，React 用 `useSyncExternalStore` 订阅。折叠只重算行数组，行键区分机器、区域和线程，`scrollEndThreshold: 0`。
+- 每个 topic 独立保留游标。每次订阅使用新的 `gen`，主进程丢弃与当前订阅不匹配的帧。分页结束才发布完整快照，index 的两个数组分别合并。增量按序号替换摘要及其待办。会话 delta 按 UTF-8 字节偏移接受连续片段、丢弃重复片段。收到 reset 或发现缺口就清空该 topic 并无游标重订。重连时从最后完整游标续订，未完成文本前缀由服务端重放。
+- preload 转交专用 MessagePort 和本机文件路径接口。主进程检查操作名是否在允许列表内、`args` 是否为对象且不为 `null`，字段由 lumid 校验。每台机器上线时，index store 通过 `status` 取得公开的实例信息和默认实例，随后接收 index 上的 `status` 更新。渲染进程开启沙箱和上下文隔离，没有 Node API。index store 每帧最多通知一次，React 用 `useSyncExternalStore` 订阅。折叠只重算行数组，行键区分机器、区域和会话，`scrollEndThreshold: 0`。
 
 ## 整理会话
 
@@ -80,15 +80,15 @@ npm test
 
 ## 窗格条带
 
-- 单击线程替换当前窗格，中键或 Ctrl/⌘+单击在右边插入。已打开的线程会直接获得焦点。用 Ctrl+Alt+←/→ 切换窗格，用 + 或 Ctrl/⌘+N 回到新建线程输入框。
+- 单击会话替换当前窗格，中键或 Ctrl/⌘+单击在右边插入。已打开的会话会直接获得焦点。用 Ctrl+Alt+←/→ 切换窗格，用 + 或 Ctrl/⌘+N 回到新建会话输入框。
 - 自动宽度随窗口变化，优先让三栏平分可视区。每栏最小宽度为 360 px，剩余区域更窄时单栏占满可用空间。新开一栏时，如果暂时收起侧栏就能放下两栏，Lumi 会自动让出空间。关回一栏时侧栏恢复，也可以随时手动展开。拖动窗格分隔线只调整相邻两栏。侧栏和窗格分隔线都可用左右键调整宽度，按住 Shift 加大步长，双击或按 Enter 还原。横向滚动可用触控板或 Shift+滚轮。放不下所有窗格时，顶部显示左右箭头和当前序号。点序号可直接跳到任一窗格。
-- 标题栏的“会话关系”可以打开子线程、原生子代理、分支、侧聊和旧版本，也可以从这里并排打开或拖动。置顶后在侧栏直接访问。重新编辑会归档旧版和草稿，工作目录里的文件保持原样。主线程运行期间可以打开侧聊，首问附带从最近分叉点到发送时的主要进展。选定历史回合发起侧聊时只带到该回合为止的对话。
+- 标题栏的“会话关系”可以打开子会话、原生子代理、分支、侧聊和旧版本，也可以从这里并排打开或拖动。置顶后在侧栏直接访问。重新编辑会归档旧版和草稿，工作目录里的文件保持原样。主会话运行期间可以打开侧聊，首问附带从最近分叉点到发送时的主要进展。选定历史回合发起侧聊时只带到该回合为止的对话。
 - 在父窗格可以处理后代的审批。长请求读取完整内容后才显示操作按钮，支持分段查看、跳到开头或末尾和复制全文。
 - 桌面端为每个配置目录生成独立的 `device-id`。更改电脑名后，原来的布局、草稿和远程图片引用仍归同一个配置目录。
 - 草稿与图片上传归属会话。卸载编辑器后上传仍可完成。同次启动期间，最近 12 个离开的输入框还会在内存里保留光标位置、选区和撤销历史。草稿内容发生变化或重启之后重新加载正文和附件。从不同设备同时编辑同一份草稿，会分别保留各自的版本。同一台机器的 SSH 别名共享会话入口。未确认的内容暂存在本机 IndexedDB（`lumi-drafts`）。断线或重启后，可通过指向原机器的任一连接继续同步，确认保存后删除本机暂存。
-- 新建线程的草稿和权限绑定到目标机器 ID。更换同一台机器的 SSH 别名后仍能使用原草稿。别名改指另一台机器时，命令栏把文字放进输入框。移除原机器的附件和引用、重新选择目标后，输入框保留正文，清空实例与目录选择，权限重置为“询问”。切换实例时保留已选权限，模型和推理强度使用新实例的默认值。
-- 把线程行、标题栏或线程芯片拖到窗格左右边缘或缝隙即可并排打开或移动。拖到卡片中央交换两个已打开的窗格或替换当前内容，拖到输入框插入同机引用，拖到置顶区置顶。已挂载编辑器时，系统文件可以放到整个窗格上，远程线程只接收本机图片。
-- 可见、聚焦、运行中和有待处理请求的窗格以及最近离开的 8 个窗格保持挂载。其余窗格离开视口 1.5 秒后卸载对话和输入框，退订线程。只要普通会话还在布局内，包括收纳到底部的窗格，原生会话就保持加载。所有设备都关闭该线程后才开始计算空闲释放时间，默认两分钟。重新打开时自动恢复已有会话并加载可用工具。已释放的归档会话在浏览时只读取历史，取消归档或继续交谈时再恢复。布局、焦点、横向滚动和阅读锚点通过本机 lumid 的 `layout` 偏好按设备保存，防抖 500 ms。阅读旧页时按事件序号直接取页，用记录 ID 和像素偏移恢复位置。
+- 新建会话的草稿和权限绑定到目标机器 ID。更换同一台机器的 SSH 别名后仍能使用原草稿。别名改指另一台机器时，命令栏把文字放进输入框。移除原机器的附件和引用、重新选择目标后，输入框保留正文，清空实例与目录选择，权限重置为“询问”。切换实例时保留已选权限，模型和推理强度使用新实例的默认值。
+- 把会话行、标题栏或会话芯片拖到窗格左右边缘或缝隙即可并排打开或移动。拖到卡片中央交换两个已打开的窗格或替换当前内容，拖到输入框插入同机引用，拖到置顶区置顶。已挂载编辑器时，系统文件可以放到整个窗格上，远程会话只接收本机图片。
+- 可见、聚焦、运行中和有待处理请求的窗格以及最近离开的 8 个窗格保持挂载。其余窗格离开视口 1.5 秒后卸载对话和输入框，退订会话。只要普通会话还在布局内，包括收纳到底部的窗格，原生会话就保持加载。所有设备都关闭该会话后才开始计算空闲释放时间，默认两分钟。重新打开时自动恢复已有会话并加载可用工具。已释放的归档会话在浏览时只读取历史，取消归档或继续交谈时再恢复。布局、焦点、横向滚动和阅读锚点通过本机 lumid 的 `layout` 偏好按设备保存，防抖 500 ms。阅读旧页时按事件序号直接取页，用记录 ID 和像素偏移恢复位置。
 
 ## 命令栏与快捷键
 
@@ -99,14 +99,14 @@ npm test
 - 一个汉字、日文假名或韩文字符就能查消息，其他文字至少两个字符。用空格分开多个词，顺序不限。`store` 能找到 `threadStore`。中文不必逐字记准，几个字挨得近也算命中，连着写的长句没有结果时会按历史里出现过的词拆开。离线或搜索失败的机器单独提示。
 - 执行过的命令和变更的文件路径也能找到，打开后会展开对应操作并标出命中位置。命令输出和差异正文只在对话里显示，不参与搜索。
 - 片段中的 Markdown 转为单行纯文本，再高亮搜索词。一行放不下时从命中处附近截起，链接和图片只显示标签或替代文字。
-- Enter 或点击打开，Ctrl+Enter 或 Ctrl+点击并排打开，Shift+Enter 或 Shift+点击用画中画打开并留在搜索里，可以连开几个对照。长线程用 `thread.around` 直接取消息 ID 或事件序号附近的一页。目标行居中，底色在约 2 秒内淡出，搜索词保留高亮约 6 秒。
-- Ctrl+F 或命令“在当前线程中搜索”在窗格右上角打开查找条，范围是本线程和分叉时继承的历史。从最新一处开始，Enter 或 ↑ 往前，Shift+Enter 或 ↓ 往后，Esc 关闭。
+- Enter 或点击打开，Ctrl+Enter 或 Ctrl+点击并排打开，Shift+Enter 或 Shift+点击用画中画打开并留在搜索里，可以连开几个对照。长会话用 `thread.around` 直接取消息 ID 或事件序号附近的一页。目标行居中，底色在约 2 秒内淡出，搜索词保留高亮约 6 秒。
+- Ctrl+F 或命令“在当前会话中搜索”在窗格右上角打开查找条，范围是本会话和分叉时继承的历史。从最新一处开始，Enter 或 ↑ 往前，Shift+Enter 或 ↓ 往后，Esc 关闭。
 - 悬停用户消息可以看发送时间、复制或重新编辑。插入当前回合的消息上方有“引导”标记。移到回答下方左侧可复制、分叉或开侧聊。悬停时间可看精确时间和回合用时。
 - 对话历史显示已保存的审批决定、拒绝理由及每道问题的回答。没有记录具体决定时显示“已处理”。
-- Ctrl+Tab 按最近使用顺序切换，Shift+Tab 反向，松开 Ctrl 提交。本机按设备在 `recent` 偏好中最多保存 50 条记录，Ctrl+Tab 最多轮换最近访问的 8 个线程。Ctrl+1…8 聚焦指定窗格，Ctrl+9 聚焦最后一个，Ctrl+W 关闭，Ctrl+B 切换侧栏，Ctrl+. 按摘要回合号打断。Ctrl+\\ 进入分屏选择，确认前不改变布局。
+- Ctrl+Tab 按最近使用顺序切换，Shift+Tab 反向，松开 Ctrl 提交。本机按设备在 `recent` 偏好中最多保存 50 条记录，Ctrl+Tab 最多轮换最近访问的 8 个会话。Ctrl+1…8 聚焦指定窗格，Ctrl+9 聚焦最后一个，Ctrl+W 关闭，Ctrl+B 切换侧栏，Ctrl+. 按摘要回合号打断。Ctrl+\\ 进入分屏选择，确认前不改变布局。
 - macOS 上除 Ctrl+Tab 和 Ctrl+Shift+Tab 外，其他快捷键用 ⌘ 替代 Ctrl。输入法组合期间禁用应用快捷键。
 - Ctrl+L 聚焦输入框。Ctrl+Shift+M、Ctrl+Shift+E、Ctrl+Shift+P 分别选择模型、推理强度和权限。Ctrl+Shift+D 选择工作目录，Ctrl+Shift+L 新建侧聊。
-- 构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令栏、消息搜索和 2,000 个线程下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成命令栏、搜索、画中画对照、查找条、新建线程和最近线程的截图。
+- 构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令栏、消息搜索和 2,000 个会话下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成命令栏、搜索、画中画对照、查找条、新建会话和最近会话的截图。
 
 ## 外观和阅读位置测试
 
@@ -120,7 +120,7 @@ npm test
 | --- | --- |
 | [2,000 个会话](tests/electron.test.cjs) | 三种密度逐帧滚到末尾，检查视口中线、长任务和挂载行数 |
 | [分布在多个目录的 2,400 个会话](tests/library.test.cjs) | 虚拟项目选择器用键盘从列表头跳到末尾，再筛选到一个目录 |
-| [20,000 个会话中的 16,000 个已搞定会话](tests/reminders.test.cjs) | 检查挂载数量，按来源名称定位子线程，确认查看后仍处于已搞定状态 |
+| [20,000 个会话中的 16,000 个已搞定会话](tests/reminders.test.cjs) | 检查挂载数量，按来源名称定位子会话，确认查看后仍处于已搞定状态 |
 | [20,000 条事件的对话](tests/electron.test.cjs) | 首次打开从尾部开始加载，向前翻页和跳到搜索结果时校验阅读位置 |
 | [四路并发输出](tests/strip.test.cjs) | 四个固定宽度的窗格同时更新，逐帧检查是否仍跟随底部 |
 | [极深和极宽的关系图](tests/map-layout.test.cjs) | 在内存中构造一条 12,000 层的修订链和 1,200 个原生代理，检查布局范围和卡片重叠 |
@@ -138,9 +138,9 @@ npm test
 
 2026-12-29，Windows 11 x64，Node 25.2.1，Go 1.27.5，Electron 45.8.2。当时的初版在干净安装后通过了 `npm test` 的 11 项，包括 8 项协议、数据和导航逻辑单测，以及 3 项 Playwright `_electron` 端到端测试。未运行真实 AI 模型。当前测试还覆盖对话分页、跟随、拖放、输入框和命令栏等，以下数字仅描述初版。
 
-1. 检查渲染隔离和 Windows 窗口控件，强制结束私有 lumid，观察“重连中”和“状态未知”，重启后验证旧线程状态变化和新线程增量。
-2. 30 个线程、两条待办。验证两种审批结果都到达适配器、折叠徽标、方向键和回车、拖拽 MIME 与 ID、调整宽度、Ctrl+S 和左缘浮出。基线假适配器只回显，测试通过 Go `-overlay` 在临时构建中为它添加请求和决定回执，使用真实的总线、账本和 `request.resolve`。正式二进制未修改。
-3. 2,000 个线程由 Go 夹具在私有账本中一次写入，真实 lumid 发送 index。验证 End 和 Home 后，预热 10 帧，用 180 次 rAF 把侧边栏从顶部滚到底部，共 63,456 CSS px。
+1. 检查渲染隔离和 Windows 窗口控件，强制结束私有 lumid，观察“重连中”和“状态未知”，重启后验证旧会话状态变化和新会话增量。
+2. 30 个会话、两条待办。验证两种审批结果都到达适配器、折叠徽标、方向键和回车、拖拽 MIME 与 ID、调整宽度、Ctrl+S 和左缘浮出。基线假适配器只回显，测试通过 Go `-overlay` 在临时构建中为它添加请求和决定回执，使用真实的总线、账本和 `request.resolve`。正式二进制未修改。
+3. 2,000 个会话由 Go 夹具在私有账本中一次写入，真实 lumid 发送 index。验证 End 和 Home 后，预热 10 帧，用 180 次 rAF 把侧边栏从顶部滚到底部，共 63,456 CSS px。
 
 | p50 | p95 | p99 | 最大 | ≥50 ms 长任务 | 视口中线空白 | 最多挂载行 |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -150,7 +150,7 @@ npm test
 
 另做了以下独立检查。
 
-- 测试本机冷启动、实例自定义色和减少动态效果。用 SSH 替身把标准输入输出转到第二个私有 lumid，验证两台机器同时收取各自的线程。单测逐字对照 Go 的远端 shell。未连真实 SSH 主机，未在 macOS 或 Linux 实机验收。
+- 测试本机冷启动、实例自定义色和减少动态效果。用 SSH 替身把标准输入输出转到第二个私有 lumid，验证两台机器同时收取各自的会话。单测逐字对照 Go 的远端 shell。未连真实 SSH 主机，未在 macOS 或 Linux 实机验收。
 - 在 Vite 开发模式下确认热更新 CSS 后页面未重载。在 Windows 原生窗口中确认三个系统按钮显示在外框上。Playwright 页面截图只捕获网页层，不含系统按钮。
 - 用接口分支 `6f912e8` 的临时 lumid 复测时间、改名、置顶、取消置顶、Delete 归档和取消归档，均通过。该分支在初版验收时尚未合并，现有主线已包含这些接口。
 
@@ -168,22 +168,22 @@ npm test
 | 左栏快捷操作 | [sidebar-actions-light.png](screenshots/sidebar-actions-light.png) | [sidebar-actions-dark.png](screenshots/sidebar-actions-dark.png) |
 | 稍后处理 | [sidebar-snooze-light.png](screenshots/sidebar-snooze-light.png) | [sidebar-snooze-dark.png](screenshots/sidebar-snooze-dark.png) |
 | 已搞定 | [archive-light.png](screenshots/archive-light.png) | [archive-dark.png](screenshots/archive-dark.png) |
-| 找回同名子线程 | [archive-restored-light.png](screenshots/archive-restored-light.png) | [archive-restored-dark.png](screenshots/archive-restored-dark.png) |
+| 找回同名子会话 | [archive-restored-light.png](screenshots/archive-restored-light.png) | [archive-restored-dark.png](screenshots/archive-restored-dark.png) |
 | 用户消息 | [user-actions-light.png](screenshots/user-actions-light.png) | [user-actions-dark.png](screenshots/user-actions-dark.png) |
 | 回答操作 | [turn-actions-light.png](screenshots/turn-actions-light.png) | [turn-actions-dark.png](screenshots/turn-actions-dark.png) |
 | 搜索和预览 | [search-light.png](screenshots/search-light.png) | [search-dark.png](screenshots/search-dark.png) |
 | 搜索时用画中画对照 | [search-compare-light.png](screenshots/search-compare-light.png) | [search-compare-dark.png](screenshots/search-compare-dark.png) |
 | 在会话里查找 | [find-light.png](screenshots/find-light.png) | [find-dark.png](screenshots/find-dark.png) |
-| 新建线程 | [commands-new-light.png](screenshots/commands-new-light.png) | [commands-new-dark.png](screenshots/commands-new-dark.png) |
-| 最近线程 | [recent-light.png](screenshots/recent-light.png) | [recent-dark.png](screenshots/recent-dark.png) |
+| 新建会话 | [commands-new-light.png](screenshots/commands-new-light.png) | [commands-new-dark.png](screenshots/commands-new-dark.png) |
+| 最近会话 | [recent-light.png](screenshots/recent-light.png) | [recent-dark.png](screenshots/recent-dark.png) |
 | 首屏 | [first-light.png](screenshots/first-light.png) | [first-dark.png](screenshots/first-dark.png) |
-| 30 个线程和 2 条待办 | [threads-light.png](screenshots/threads-light.png) | [threads-dark.png](screenshots/threads-dark.png) |
+| 30 个会话和 2 条待办 | [threads-light.png](screenshots/threads-light.png) | [threads-dark.png](screenshots/threads-dark.png) |
 | 折叠后从左缘浮出 | [peek-light.png](screenshots/peek-light.png) | [peek-dark.png](screenshots/peek-dark.png) |
 | Markdown 对话 | [pane-light.png](screenshots/pane-light.png) | [pane-dark.png](screenshots/pane-dark.png) |
 | 展开工具输出 | [pane-tools.png](screenshots/pane-tools.png) | — |
 | 批准请求 | [pane-approval.png](screenshots/pane-approval.png) | — |
 | 输入框与补全 | [composer-light.png](screenshots/composer-light.png) | [composer-dark.png](screenshots/composer-dark.png) |
-| 新建线程输入框 | [composer-new-light.png](screenshots/composer-new-light.png) | [composer-new-dark.png](screenshots/composer-new-dark.png) |
+| 新建会话输入框 | [composer-new-light.png](screenshots/composer-new-light.png) | [composer-new-dark.png](screenshots/composer-new-dark.png) |
 | 权限选择 | [composer-permission-light.png](screenshots/composer-permission-light.png) | [composer-permission-dark.png](screenshots/composer-permission-dark.png) |
 | 双窗格 | [strip-two-light.png](screenshots/strip-two-light.png) | [strip-two-dark.png](screenshots/strip-two-dark.png) |
 | 三栏对照 | [strip-three-light.png](screenshots/strip-three-light.png) | [strip-three-dark.png](screenshots/strip-three-dark.png) |

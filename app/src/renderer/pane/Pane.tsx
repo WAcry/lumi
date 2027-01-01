@@ -76,7 +76,7 @@ export function Header({ thread, usage, store, index, close }: {
     }}
     onDragStart={e => dragThread(e.dataTransfer, store, host, thread.id, thread.name || thread.id, color(thread, index.status))}>
     <span className="dot" style={{ backgroundColor: color(thread, index.status) }} />
-    {editing ? <input autoFocus aria-label="线程名" defaultValue={thread.name} maxLength={100}
+    {editing ? <input autoFocus aria-label="会话名" defaultValue={thread.name} maxLength={100}
       onFocus={e => e.target.select()} onBlur={() => setEditing(false)} onKeyDown={e => {
         if (e.nativeEvent.isComposing) return
         if (e.key === 'Escape') setEditing(false)

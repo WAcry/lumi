@@ -483,7 +483,7 @@ test('conversation, Markdown, tools, changes, decisions and stop in Electron', a
   await f.app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'light' })
   await page.emulateMedia({ colorScheme: 'light' })
   await pane.locator('.pane-header strong').dblclick()
-  const name = pane.getByRole('textbox', { name: '线程名' })
+  const name = pane.getByRole('textbox', { name: '会话名' })
   await name.fill('运费计算')
   await name.press('Enter')
   await threadRow(page, id).getByText('运费计算').waitFor()

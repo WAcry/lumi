@@ -90,10 +90,10 @@ export function MachineSettings({ store, index, status }: { store: IndexStore, i
           </button></div>}
         {config && <small className="settings-foot">环境变量、启动参数等高级选项请在 {config.path} 中编辑，重启 lumid 后生效。</small>}
       </div>
-      <h3>线程</h3>
+      <h3>会话</h3>
       <div className="settings-card">
-        <Row label="新线程默认使用" error={errors.default}>
-          <select aria-label="新线程默认使用" value={config?.default ?? ''} onChange={e => save('default', { default: e.target.value })}>
+        <Row label="新会话默认使用" error={errors.default}>
+          <select aria-label="新会话默认使用" value={config?.default ?? ''} onChange={e => save('default', { default: e.target.value })}>
             {config?.instances.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
           </select>
         </Row>
@@ -107,7 +107,7 @@ export function MachineSettings({ store, index, status }: { store: IndexStore, i
             {options(seconds, idle, n => n % 60 ? n + ' 秒后' : n / 60 + ' 分钟后')}
           </select>
         </Row>
-        <Row label="自动唤醒上限" description="线程之间派活和回复会自动唤醒对方。同一棵线程树自动唤醒达到这个次数后暂停，等你回来继续。" error={errors.budget}>
+        <Row label="自动唤醒上限" description="会话之间派活和回复会自动唤醒对方。一组会话自动唤醒达到这个次数后暂停，等你回来继续。" error={errors.budget}>
           <Budget value={config?.wakeBudget ?? 30} save={save} />
         </Row>
       </div>
@@ -141,7 +141,7 @@ function Instance({ store, index, instance: i, primary, open, toggle, save, busy
   const edit = (field: 'name' | 'color', value: string) => save(field + i.id, { instance: {
     id: i.id, harness: i.harness, configDir: i.configDir, name: draft ?? i.name, color: tint, [field]: value,
   } })
-  const reason = i.threads ? '还有 ' + i.threads + ' 个线程在用这个实例，不能删除' : undefined
+  const reason = i.threads ? '还有 ' + i.threads + ' 个会话在用这个实例，不能删除' : undefined
   return <div className="setting-row instance" aria-busy={busy}>
     <button className="instance-summary" aria-expanded={open} onClick={toggle}>
       <span className="swatch" style={{ background: tint }} />
@@ -150,7 +150,7 @@ function Instance({ store, index, instance: i, primary, open, toggle, save, busy
         {primary && <span className="default-badge">默认</span>}
         {i.configDir && <small title={i.configDir}>{i.configDir}</small>}
       </span>
-      <small>{i.threads} 个线程</small><ChevronDown size={14} />
+      <small>{i.threads} 个会话</small><ChevronDown size={14} />
     </button>
     {open && <div className="instance-edit">
       <Row label="名称" error={errors['name' + i.id]}>

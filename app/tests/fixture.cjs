@@ -142,12 +142,11 @@ async function snapshot(dir, topic, draft) {
 }
 
 async function fixture(t, count = 0, devURL = '', prepare, { seed = 'flat', idleUnloadSeconds, instances = [], scale = 1 } = {}) {
-  const tmp = fs.mkdtempDisposableSync(join(tmpdir(), 'lumi-ui-'))
-  const dir = tmp.path
+  const dir = fs.mkdtempSync(join(tmpdir(), 'lumi-ui-'))
   let app, service
   t.after(async () => {
     try { await app?.close() } finally {
-      try { await service?.stop() } finally { tmp.remove() }
+      try { await service?.stop() } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }) }
     }
   })
   const bin = count === 30 || seed === 'relations' ? buildApprovalFixture(dir) : binary

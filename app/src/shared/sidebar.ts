@@ -168,7 +168,7 @@ export function attentionText(item: Attention) {
   if (q) return '等你批准'
   if (item.title.startsWith('failed:')) return '出错'
   if (item.title.startsWith('paused:')) return '已暂停'
-  if (item.title.includes('waiting on each other')) return '线程互相等待'
+  if (item.title.includes('waiting on each other')) return '会话互相等待'
   return '等你处理'
 }
 

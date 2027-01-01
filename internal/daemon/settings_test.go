@@ -180,7 +180,7 @@ func TestSettings(t *testing.T) {
 		len(work.Models) != 1 || work.Models[0].Model != "echo-plus" {
 		t.Fatalf("delegation catalog ignored instance settings: %+v", work)
 	}
-	if err := c.Call("config.set", map[string]string{"remove": "work"}, nil); err == nil || !strings.Contains(err.Error(), "还有 1 个线程在用这个实例，不能删除") {
+	if err := c.Call("config.set", map[string]string{"remove": "work"}, nil); err == nil || !strings.Contains(err.Error(), "还有 1 个会话在用这个实例，不能删除") {
 		t.Fatal(err)
 	}
 	f, err := os.ReadFile(path)

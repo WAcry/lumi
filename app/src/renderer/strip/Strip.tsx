@@ -121,7 +121,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
             onFocusCapture={e => { if (!active && !e.target.closest('.pane-lift')) setLayout(focus(layout, i)) }}>
             <BlockMemory>{pane.thread === null ? <>
               <div className="pane-header">
-                <strong>新建线程</strong>
+                <strong>新建会话</strong>
                 {panes.length > 1 && <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>}
               </div>
               {live && <Composer store={store} host="" autoFocus={active} onColor={onNewColor}
@@ -141,7 +141,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
                   })
                 }} />}
             </> : !thread ? <div className="pane-header">
-              <strong>等待线程信息…</strong>
+              <strong>等待会话信息…</strong>
               <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>
             </div> : live ? <Pane focused={active} host={pane.host} threadId={pane.thread} store={store} close={dismiss}
               autoFocus={active && (created === id || !!thread.forkMode && thread.turn === 0)}

@@ -235,7 +235,7 @@ test('draft chips, delivered references and relation rows open beside the work, 
   const { page, errors, seeded: [a, b, , d] } = f
   await row(page, a).click()
   const editor = pane(page, a).locator('.cm-content')
-  await editor.fill('参考这个线程再回复')
+  await editor.fill('参考这个会话再回复')
   await row(page, b).dragTo(editor)
   const chip = editor.locator('.chip[data-kind=thread]')
   const preview = page.locator('.float[data-thread="' + b.id + '"]')
@@ -249,7 +249,7 @@ test('draft chips, delivered references and relation rows open beside the work, 
   await preview.getByText('结算页改动').waitFor()
   await preview.locator('.markdown').first().waitFor()
   assert.equal(await page.locator('.strip .pane').count(), 1)
-  assert.match(await editor.innerText(), /参考这个线程再回复/)
+  assert.match(await editor.innerText(), /参考这个会话再回复/)
   assert.ok(await editor.evaluate(el => el === document.activeElement))
   await page.keyboard.type('OK')
   assert.match(await editor.innerText(), /按这个OK$/)

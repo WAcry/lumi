@@ -84,3 +84,4 @@
   margin-left: clamp(var(--from), (100% - var(--reading)) / 2, 100% - var(--to) - var(--reading));
 }
 .strip-wrap[data-room] .tile .transcript-nav { right: calc(var(--to) - 4px); }
+.strip-wrap[data-room] .tile .find { right: calc(var(--to) - 6px); width: min(330px, 100% - var(--to) - var(--from)); }

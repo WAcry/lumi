@@ -26,7 +26,7 @@ export function useRecent(store: IndexStore, online: boolean, selected: Address)
         return combined
       })
       setReady(true)
-    }, () => window.dispatchEvent(new CustomEvent('lumi-error', { detail: '读取最近线程失败' })))
+    }, () => window.dispatchEvent(new CustomEvent('lumi-error', { detail: '读取最近会话失败' })))
     return () => { active = false }
   }, [store, online, ready])
   useEffect(() => {
@@ -34,7 +34,7 @@ export function useRecent(store: IndexStore, online: boolean, selected: Address)
     function save() {
       clearTimeout(timer)
       store.bridge.command('', 'prefs.put', { key: 'recent', value: recent }).catch(() =>
-        window.dispatchEvent(new CustomEvent('lumi-error', { detail: '保存最近线程失败' })))
+        window.dispatchEvent(new CustomEvent('lumi-error', { detail: '保存最近会话失败' })))
     }
     const timer = window.setTimeout(save, 500)
     window.addEventListener('pagehide', save)

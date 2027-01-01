@@ -99,7 +99,7 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
       const name = String(new FormData(e.currentTarget).get('name')).trim()
       if (name) store.send({ host, machine: target.machine, thread, op: 'thread.rename', name })
     }}>
-      <input name="name" aria-label="线程名" defaultValue={t.name} maxLength={100}
+      <input name="name" aria-label="会话名" defaultValue={t.name} maxLength={100}
         autoFocus onFocus={e => e.target.select()} />
     </form>}
     {page === 'custom' && <CustomTime until={t.snoozedUntil} save={choose} />}

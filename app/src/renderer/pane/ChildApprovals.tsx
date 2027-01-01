@@ -25,7 +25,7 @@ export function ChildApprovals({ thread, index, store, resolve }: {
     }
   }
   if (!approvals.length) return null
-  return <div className="child-approvals" aria-label="子线程审批">
+  return <div className="child-approvals" aria-label="子会话审批">
     {approvals.map(({ child, request }) => <div key={request.id}>
       <div className="approval-bar">
         <button aria-expanded={expanded === request.id} onClick={() => setExpanded(v => v === request.id ? '' : request.id)}>
