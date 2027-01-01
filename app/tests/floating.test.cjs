@@ -93,9 +93,14 @@ test('unmoved windows share the right side without covering each other or a wind
     for (const s of stack(6, [], size)) {
       assert.ok(s.x >= edge && s.y >= edge && s.x + s.width <= size.width - edge && s.y + s.height <= size.height - edge)
     }
-    // Later ones are in front, so each title must show above the next.
-    const tops = stack(4, [], size).filter(s => s.x === edge).map(s => s.y)
-    assert.ok(tops.every((y, i) => !i || y - tops[i - 1] >= 18), JSON.stringify(tops))
+  }
+  // Later ones are in front. Each title must still show, above or beside them.
+  for (const [n, size] of [[4, { width: 360, height: 240 }], [5, { width: 780, height: 470 }], [9, { width: 780, height: 470 }], [14, area], [4, { width: 340, height: 170 }]]) {
+    const slots = stack(n, [], size)
+    assert.equal(slots.length, n)
+    for (const [i, { x, y, width }] of slots.entries()) {
+      assert.ok(!slots.slice(i + 1).some(s => overlaps(s, { x, y, width, height: 18 })), n + ' in ' + JSON.stringify(size) + ', title ' + i)
+    }
   }
 })
 
@@ -163,6 +168,18 @@ test('neighbours return in their original order, whichever goes or comes back fi
   assert.deepEqual(names(dock(dock(day, at('b')), at('c')).panes), ['a', 'b', 'c', 'd'])
 })
 
+test('a window on a machine that reconnects late fits into columns rearranged meanwhile', () => {
+  const far = { host: 'work', machine: 'far', thread: 'r' }
+  const saved = float(insert(layout, 3, far), far)
+  const routes = { hosts: ['', 'work'], identities: new Map([['', 'here']]), connecting: true }
+  const hidden = { ...routes, hosts: [''] }
+  const edited = editLayout(saved, hidden, state => close(close(state, 2), 1))
+  const back = bindLayout(edited, { ...routes, connecting: false, identities: new Map([['', 'here'], ['work', 'far']]) }).visible
+  const next = dock(back, far)
+  assert.deepEqual(names(next.panes), ['a', 'r'])
+  assert.equal(selected(next).thread, 'r')
+})
+
 test('floats clear the view together and come back where they were', () => {
   const box = { x: 10, y: 48, width: 340, height: 240, right: true }
   const open = setBox(setBox(float(float(layout, at('d')), at('b')), at('d'), box), at('b'), { ...box, y: 300 })
@@ -182,6 +199,9 @@ test('floats clear the view together and come back where they were', () => {
   const raised = float(float(float(layout, at('d')), at('b')), at('d'))
   const order = ({ floats }) => floats.map(p => [p.thread, p.z])
   assert.deepEqual(order(toggleFloats(toggleFloats(raised))), order(raised))
+  // Putting away one more keeps the earlier ones first and behind it.
+  const twice = toggleFloats(toggleFloats(float(toggleFloats(raised), at('e'))))
+  assert.deepEqual(order(twice), [['d', 3], ['b', 2], ['e', 4]])
 })
 
 test('the shelf takes a conversation from a column, a float or nowhere, once', () => {

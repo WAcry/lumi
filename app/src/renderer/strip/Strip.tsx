@@ -127,7 +127,8 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
               {live && <Composer store={store} host="" autoFocus={active} onColor={onNewColor}
                 onDestination={onDestination} project={project} prefill={prefill}
                 onCreated={(host, thread, machine) => {
-                  setCreated(key({ host, thread }))
+                  // Follow the message only if the keyboard is still here.
+                  if (document.activeElement?.closest('.pane[data-new]')) setCreated(key({ host, thread }))
                   setLayout(current => {
                     const slot = current.panes.findIndex(p => p.thread === null)
                     const created = { host, thread, machine }

@@ -121,7 +121,8 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
     // The shelf is right below. Show it as a target on the way there.
     const near = box.current!.parentElement!.getBoundingClientRect().bottom - e.clientY < 120
     target(near)
-    g.stow = near && e.clientY >= document.querySelector('.lift-targets')!.getBoundingClientRect().top
+    const { left, right, top } = document.querySelector('.lift-targets')!.getBoundingClientRect()
+    g.stow = near && e.clientX >= left && e.clientX <= right && e.clientY >= top
     target(near, g.stow)
   }
   function end(cancelled = false) {

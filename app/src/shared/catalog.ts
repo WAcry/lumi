@@ -86,24 +86,27 @@ function inheritPin(order: Map<string, number>, index: MachineIndex, { thread, k
   }
 }
 
-// Ranks by key. Passing the ranks from a moment ago keeps the list still
-// while someone is pointing at it.
-export type Hold = ReadonlyMap<string, number>
+// Where everything was when the pointer came over the list. Rows stay in that
+// order until it leaves, so that none trade places under it. New
+// conversations still go to the top. New requests join the end of the list,
+// in the order they arrive.
+export interface Hold { rank: ReadonlyMap<string, number>, requests: string[], before: number }
 export function holding({ items, pending }: Catalog): Hold {
-  return new Map([...[...items].map(([key, item]) => [key, item.time] as const), ...pending.map((row, i) => [row.key, i] as const)])
+  const order = [...items.values()].sort((a, b) => b.time - a.time)
+  return { rank: new Map(order.map((item, i) => [item.key, -i])), requests: pending.map(row => row.key), before: pending.length }
 }
 // Requests shown before the list is expanded.
 const few = 2
 
 export function catalog(machines: MachineIndex[], library: Library, now: number, hold?: Hold) {
-  let pending: Row[] = [], fresh = 0
-  const pinned: Entry[] = [], later: Entry[] = [], threads: Entry[] = []
+  let fresh = 0
+  const pending: Row[] = [], pinned: Entry[] = [], later: Entry[] = [], threads: Entry[] = []
   const projects = new Map<string, Project>()
   const projectPins = new Set(library.projectPins)
   const items = new Map<string, Entry>()
   const origins = distinctMachines(machines)
   const order = new Map(library.pins.map((id, i) => [id, i]))
-  const time = (item: Entry) => hold?.get(item.key) ?? item.time
+  const time = (item: Entry) => hold?.rank.get(item.key) ?? item.time
   let archiveCount = 0
   for (const index of origins) {
     const { host, connection, status } = index
@@ -117,7 +120,7 @@ export function catalog(machines: MachineIndex[], library: Library, now: number,
         const title = titles.get(cwd)
         const id = projectKey(index, cwd)
         project = { id, name: title?.name || (host ? connection.machine?.name || host : '本机'), detail: title?.detail,
-          cwd, index: origin, pinned: projectPins.has(id), total: 0, active: 0, latest: 0 }
+          cwd, index: origin, pinned: projectPins.has(id), total: 0, active: 0, latest: -Infinity }
         directories.set(cwd, project)
       }
       return project
@@ -160,12 +163,10 @@ export function catalog(machines: MachineIndex[], library: Library, now: number,
     pending.sort((a, b) => time(b.item!) - time(a.item!))
   }
   if (hold) {
-    // A new request must show, but not where someone is about to press a
-    // button for another one.
-    const known = pending.filter(row => hold.has(row.key)).sort((a, b) => hold.get(a.key)! - hold.get(b.key)!)
-    const added = pending.filter(row => !hold.has(row.key)).sort((a, b) => a.item!.time - b.item!.time)
-    pending = [...known.slice(0, few), ...added, ...known.slice(few)]
-    fresh = added.length
+    const { requests, before } = hold
+    requests.push(...pending.flatMap(row => requests.includes(row.key) ? [] : [row.key]).reverse())
+    pending.sort((a, b) => requests.indexOf(a.key) - requests.indexOf(b.key))
+    fresh = pending.filter(row => requests.indexOf(row.key) >= before).length
   }
   pinned.sort((a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity) || a.thread.order - b.thread.order)
   later.sort((a, b) => reminderTime(a.thread.snoozedUntil) - reminderTime(b.thread.snoozedUntil))
@@ -254,9 +255,10 @@ export function sidebarRows(data: Catalog, library: Library, filter: Filter = 'a
   if (pending.length) {
     rows.push({ key: 'attention', kind: 'attention', label: '等你处理', count: pending.length, expanded: open('attention'), level: 1 })
     if (open('attention')) {
-      const visible = fold.has('attention') ? pending.length : Math.min(few + fresh, pending.length)
-      for (let i = 0; i < visible; i++) rows.push(pending[i])
-      if (visible < pending.length) rows.push(more('attention', pending.length - visible))
+      // New ones show right away, past the ones that are not listed yet.
+      const hidden = fold.has('attention') ? 0 : Math.max(0, pending.length - fresh - few)
+      rows.push(...pending.slice(0, pending.length - fresh - hidden), ...pending.slice(pending.length - fresh))
+      if (hidden) rows.push(more('attention', hidden))
     }
   }
   if (later.length) {

@@ -392,6 +392,18 @@ test('a late create receipt leaves a conversation in its window and the keyboard
   const { page, errors, seeded: [a] } = await setup(t)
   const float = id => page.locator('.float[data-thread="' + id + '"]')
   const input = page.locator('.pane[data-new] .cm-content')
+  // The list has the keyboard by the time the first receipt arrives.
+  await input.fill('列出今天的退款')
+  await page.locator('.pane[data-new] .composer-send:enabled').waitFor()
+  await holdReply(page, 'thread.create')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => !!window.release)
+  await page.locator('.tree').focus()
+  await page.evaluate(() => { window.release(); delete window.release })
+  await page.locator('.strip .pane[data-thread]').waitFor()
+  await settle(page)
+  assert.ok(await page.locator('.tree').evaluate(el => el === document.activeElement))
+  await page.keyboard.press(mod + '+n')
   for (const lifted of [true, false]) {
     await input.fill(lifted ? '先检查这条订单' : '再核对一次退款')
     await page.locator('.pane[data-new] .composer-send:enabled').waitFor()

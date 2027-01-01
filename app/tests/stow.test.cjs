@@ -418,6 +418,12 @@ test('the whole drop area stows a window, and losing the window mid-drag clears 
     await page.mouse.move(500, y + 4, { steps: 3 })
     assert.ok(height > 20)
   }
+  // Over the sidebar at the same height is not over the drop area.
+  await carry(b)
+  await page.mouse.move(100, 700, { steps: 3 })
+  assert.equal(await page.locator('[data-over-shelf]').count(), 0)
+  await page.mouse.up()
+  assert.equal(await float(page, b).count(), 1)
   await carry(b)
   await page.mouse.up()
   await chip(page, b).waitFor()

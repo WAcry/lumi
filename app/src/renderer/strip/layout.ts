@@ -147,7 +147,12 @@ export function unstow(layout: Layout, item: Stowed): Layout {
 // Clear the view in one go, and bring the same windows back. Ones put on the
 // shelf by hand stay there, unless there are no others to bring back.
 export function toggleFloats(layout: Layout): Layout {
-  if (layout.floats?.length) return layout.floats.reduce((all, p, at) => shelve(all, p, { at, z: p.z }), layout)
+  if (layout.floats?.length) {
+    // Windows put away earlier and not brought back yet come before these.
+    const earlier = layout.stowed?.flatMap(p => p.hidden ?? []) ?? []
+    const at = Math.max(0, ...earlier.map(h => h.at + 1)), z = Math.max(0, ...earlier.map(h => h.z))
+    return layout.floats.reduce((all, p, i) => shelve(all, p, { at: at + i, z: z + p.z }), layout)
+  }
   const windows = layout.stowed?.filter(p => p.float) ?? []
   const together = windows.filter(p => p.hidden).sort((a, b) => a.hidden!.at - b.hidden!.at)
   if (!together.length) return windows.reduce((all, p) => float(all, p), layout)
@@ -344,5 +349,6 @@ export function editLayout(saved: Layout, routes: Routes, change: Layout | ((lay
     if (lifted) floats.push(lifted)
     else stowed.push({ ...p, thread: p.thread, gap: next.panes.length })
   }
-  return rehome({ ...next, stowed, floats }, Math.ceil)
+  // Their gaps are from before the columns were rearranged.
+  return rehome({ ...next, stowed, floats }, gap => Math.min(Math.ceil(gap), next.panes.length))
 }

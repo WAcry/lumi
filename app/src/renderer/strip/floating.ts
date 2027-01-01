@@ -65,20 +65,26 @@ function free(x: number, width: number, others: Rect[], top: number, bottom: num
 // one less makes the others shrink or grow, so the text beside them stays
 // clear. They start below the pane header, around the ones in fixed spots.
 export function stack(count: number, others: Rect[], area: Area): Rect[] {
-  const width = Math.min(348, area.width - 2 * edge)
+  const width = Math.min(348, area.width - 2 * edge), shortest = 180
   const top = area.height < 300 ? edge : headroom
-  const slots: Rect[] = []
-  for (let x = area.width - edge - width; x >= edge && slots.length < count; x -= width + gutter) {
+  const columns = []
+  for (let x = area.width - edge - width; x >= edge; x -= width + gutter) {
     const { from, room } = free(x, width, others, top, area.height - edge)
-    const rows = Math.min(count - slots.length, Math.floor((room + gutter) / (180 + gutter)))
-    const height = Math.min(340, Math.floor((room - (rows - 1) * gutter) / rows))
-    for (let row = 0; row < rows; row++) slots.push({ x, y: from + row * (height + gutter), width, height })
+    const rows = Math.floor((room + gutter) / (shortest + gutter))
+    if (rows) columns.push({ x, from, room, rows })
   }
-  // No room left. Stagger the rest from the first one, so each title shows.
-  const from = Math.min(1, slots.length), last = count - slots.length + from - 1
-  const room = area.height - edge - top, step = Math.min(26, Math.max(0, room - 90) / Math.max(1, last))
-  for (let i = from; slots.length < count; i++) {
-    slots.push({ x: Math.max(edge, area.width - edge - width - i * step), y: top + i * step, width, height: Math.min(230, room - last * step) })
+  if (!columns.length) columns.push({ x: area.width - edge - width, from: top, room: area.height - edge - top, rows: 1 })
+  // When they don't all fit, the ones in a column overlap evenly. Each keeps
+  // its title and as much of its text as possible in view.
+  const extra = count - columns.reduce((sum, c) => sum + c.rows, 0)
+  for (let i = 0; i < extra; i++) columns[i % columns.length].rows++
+  const slots: Rect[] = []
+  for (const { x, from, room, rows } of columns) {
+    const n = Math.min(rows, count - slots.length)
+    const share = Math.floor((room - (n - 1) * gutter) / n)
+    const height = share >= shortest ? Math.min(340, share) : clamp(room - 26 * (n - 1), Math.min(90, room), Math.min(shortest, room))
+    const step = n > 1 ? Math.min(height + gutter, (room - height) / (n - 1)) : 0
+    for (let row = 0; row < n; row++) slots.push({ x, y: from + row * step, width, height })
   }
   return slots
 }

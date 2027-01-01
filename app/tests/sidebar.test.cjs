@@ -156,6 +156,18 @@ test('reminders preserve pin order, keep approvals visible, and avoid double-cou
   assert.equal(visibleOwner(local, 'help', now + 2000), 'root')
 })
 
+test('projects and conversations of the same age keep their places while the list is held', () => {
+  const local = index(''), library = emptyLibrary(), now = Date.parse('2026-12-21T00:00:00Z')
+  library.view = 'projects'
+  applyUpdate(local, snapshot([summary('a', { cwd: '/one' }), summary('b', { cwd: '/one' }), summary('c', { cwd: '/two', turnAt: '2026-12-18T00:00:00Z' })]))
+  const list = hold => sidebarRows(catalog([local], library, now, hold), library).map(r => r.label)
+  const before = list(), hold = holding(catalog([local], library, now))
+  assert.deepEqual(list(hold), before)
+  for (const id of ['b', 'c']) applyUpdate(local, { t: 'ev', topic: 'index', ev: { ...local.threads.get(id), turnAt: '2026-12-20T00:00:00Z' } })
+  assert.deepEqual(list(hold), before)
+  assert.notDeepEqual(list(), before)
+})
+
 test('requests and conversations keep their places while the list is held', () => {
   const inbox = [{ title: '执行命令', request: { id: 'p', kind: 'permission' } }]
   const a = summary('a', { inbox, turnAt: '2026-12-20T02:00:00Z' }), b = summary('b', { inbox, turnAt: '2026-12-20T01:00:00Z' })
@@ -167,13 +179,21 @@ test('requests and conversations keep their places while the list is held', () =
   const names = data => [data.pending, data.threads].map(rows => rows.map(r => r.label))
   assert.deepEqual(names(catalog([local], library, now, hold)), [['a', 'b'], ['a', 'b']])
   assert.deepEqual(names(catalog([local], library, now)), [['b', 'a'], ['b', 'a']])
-  // New requests show right away, below the ones someone may be pressing.
-  for (const [id, hour] of [['c', '04'], ['d', '05']]) {
-    applyUpdate(local, { t: 'ev', topic: 'index', ev: summary(id, { inbox, turnAt: '2026-12-20T' + hour + ':00:00Z' }) })
-  }
-  const shown = data => sidebarRows(data, library).filter(r => r.parent === 'attention').map(r => r.label)
-  assert.deepEqual(shown(catalog([local], library, now, hold)), ['a', 'b', 'c', 'd'])
-  assert.deepEqual(shown(catalog([local], library, now)), ['d', 'c', '再显示 2 个'])
+  // New requests show right away, below the ones someone may be pressing
+  // and in the order they arrive, whichever turn is the latest.
+  const ask = (id, hour) => applyUpdate(local, { t: 'ev', topic: 'index', ev: summary(id, { inbox, turnAt: '2026-12-20T' + hour + ':00:00Z' }) })
+  const shown = hold => sidebarRows(catalog([local], library, now, hold), library).filter(r => r.parent === 'attention').map(r => r.label)
+  ask('c', '05')
+  assert.deepEqual(shown(hold), ['a', 'b', 'c'])
+  ask('d', '04')
+  assert.deepEqual(shown(hold), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(shown(), ['c', 'd', '再显示 2 个'])
+  // The same with more waiting out of sight, and with all of them listed.
+  const again = holding(catalog([local], library, now))
+  ask('e', '03')
+  assert.deepEqual(shown(again), ['c', 'd', 'e', '再显示 2 个'])
+  library.fold.set('attention', false)
+  assert.deepEqual(shown(again), ['c', 'd', 'b', 'a', 'e'])
 })
 
 test('calendar reminders cross midnight, weekends, year boundaries and DST in local time', () => {
