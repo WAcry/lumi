@@ -1,6 +1,4 @@
 const assert = require('node:assert/strict')
-const { spawn } = require('node:child_process')
-const { createInterface } = require('node:readline')
 const { test } = require('node:test')
 const { assertApprovalAlignment, fixture, settle, startResize, pasteImage, screenshots, screenshotStyle } = require('./fixture.cjs')
 
@@ -585,25 +583,8 @@ test('stored approvals, denial reason and question answers survive a reload', as
 })
 
 test('Electron tail paint, three history prepends, deep search jump and streaming', { timeout: 180000 }, async t => {
-  let id, events = 0
-  // Prepare before launching Electron, so neither earlier thread traffic nor
-  // a warm transcript can enter the measurement. Wait on the durable log.
-  const { page, errors } = await fixture(t, 0, '', async (cli, env) => {
-    id = cli('new', '-H', 'fake', 'script:long 4000')
-    const log = spawn(env.LUMI_BIN, ['log', '-f', id], { env, windowsHide: true, timeout: 120000 })
-    try {
-      let last = false
-      for await (const line of createInterface({ input: log.stdout })) {
-        events++
-        if (line.includes('第 4000 批验证完成')) last = true
-        if (last && line.endsWith('turn.completed done')) return
-      }
-      assert.fail('fake did not finish the last turn')
-    } finally { log.kill() }
-  })
+  const { page, errors, seeded: [{ id }] } = await fixture(t, 1, '', undefined, { seed: 'long' })
   const row = threadRow(page, id)
-  // ready + four events in the first turn + 3,999 five-event turns.
-  assert.equal(events, 20000)
   await settle(page)
   const paint = await row.evaluate(async el => {
     const next = () => new Promise(resolve => requestAnimationFrame(resolve))
@@ -624,7 +605,7 @@ test('Electron tail paint, three history prepends, deep search jump and streamin
     }
     throw Error('tail was not visible')
   })
-  t.diagnostic(JSON.stringify({ events, paint }))
+  t.diagnostic(JSON.stringify({ paint }))
   assert.equal(paint.first, 19501)
   assert.ok(paint.ms < 300)
   await settle(page)

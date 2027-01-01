@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -109,6 +110,27 @@ func main() {
 			}
 			appendEvent(core.Event{Kind: core.EvMessage, Text: "检查完成，发布和回滚步骤已核实。"})
 			appendEvent(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})
+		}
+		// 20,000 events, as script:long 4000 would leave them.
+		if mode == "long" {
+			t.Turn = 4000
+			usage := &core.Usage{ContextTokens: 38720, ContextWindow: 128000, Last: &core.Tokens{Input: 36000, Cached: 27000, Output: 2720}}
+			log := []core.Event{{Kind: core.EvReady}}
+			for n := 1; n <= t.Turn; n++ {
+				text := fmt.Sprintf("第 %d 批验证完成。%s", n, strings.Repeat("所有记录均已核对。", n%9))
+				log = append(log, core.Event{Kind: core.EvTurnStarted, Origin: core.OriginUser},
+					core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: fmt.Sprintf("检查第 %d 批数据", n)})
+				if n > 1 {
+					log = append(log, core.Event{Kind: core.EvUsage, Usage: usage})
+				}
+				log = append(log, core.Event{Kind: core.EvMessage, ItemID: "result", Text: text},
+					core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone, Text: text})
+			}
+			for n, e := range log {
+				// Equal times would make the search index probe for a free row.
+				e.At = t.Activity.Add(time.Duration(n-len(log)) * time.Millisecond)
+				events = append(events, ledger.Record{Topic: "thread/" + string(id), Data: ledger.JSON(e)})
+			}
 		}
 		if relations && i == 0 {
 			t.Turn = 1
