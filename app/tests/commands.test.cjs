@@ -428,6 +428,7 @@ test('a click never opens a result that arrived under the pressed button', async
   await holdReply(page, 'search')
   await input.fill('运费')
   await page.waitForFunction(() => !!window.release)
+  await bar(page).evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
   const at = await hits.first().boundingBox()
   await page.mouse.move(at.x + 40, at.y + at.height / 2)
   await page.mouse.down()
