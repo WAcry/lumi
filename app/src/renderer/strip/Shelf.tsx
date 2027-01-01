@@ -67,7 +67,7 @@ export function Shelf({ store, machines, layout, dismiss, restore, activate }: P
           data-icon={current.icon} style={{ '--accent': accent } as CSSProperties}
           {...summary && glance.on({ host, machine: owner.connection.machine?.id, thread: id }, 'top')}>
           <button className="shelf-restore" aria-label={'还原 ' + name}
-            aria-description={[current.text, draft && '有未发送的草稿', item.box && '还原为画中画'].filter(Boolean).join(' · ')}
+            aria-description={[current.text, draft && '有未发送的草稿', item.float && '还原为画中画'].filter(Boolean).join(' · ')}
             draggable={!!summary} onDragStart={e => dragThread(e.dataTransfer, store, host, id, name, accent)}
             onClick={e => {
               if (e.shiftKey && summary) window.dispatchEvent(new CustomEvent('lumi-float', { detail: item }))

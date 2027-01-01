@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react'
 import { ArrowUpRight, Columns2, PictureInPicture2 } from 'lucide-react'
+import { identity } from '../../shared/library'
 import { folderName, color, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadModelLabel } from '../models'
@@ -12,6 +13,7 @@ export function Glance({ store, machines }: { store: IndexStore, machines: Machi
   const state = useSyncExternalStore(glance.subscribe, glance.getSnapshot)
   const card = useRef<HTMLDivElement>(null)
   const split = useSplitLabel()
+  const library = useSyncExternalStore(store.library.subscribe, store.library.getSnapshot)
   const index = state && machines.find(m => m.host === state.spot.host &&
     (!state.spot.machine || m.connection.machine?.id === state.spot.machine))
   const thread = index?.threads.get(state!.spot.thread)
@@ -20,16 +22,17 @@ export function Glance({ store, machines }: { store: IndexStore, machines: Machi
     if (!el || !state) return
     // Content arrives and grows after the card is up. Keep it on screen
     // and next to its row.
+    // The row itself may move on while the card is being read.
+    const row = state.anchor.getBoundingClientRect()
     function fit() {
-      const row = state!.anchor.getBoundingClientRect()
-      if (!state!.anchor.isConnected) return glance.hide()
       const top = (document.querySelector('.drag-region')?.clientHeight ?? 0) + 6
-      const above = state!.side === 'top'
-      el!.style.left = Math.max(8, Math.min(above ? row.left : row.right + 10, innerWidth - el!.offsetWidth - 8)) + 'px'
+      const above = state!.side === 'top' && row.top - 10 - el!.offsetHeight >= top
+      el!.style.left = Math.max(8, Math.min(state!.side === 'top' ? row.left : row.right + 10, innerWidth - el!.offsetWidth - 8)) + 'px'
       // Above a row, grow upward. Growing down first would slide under the
       // pointer and count as leaving the row.
       el!.style.bottom = above ? innerHeight - row.top + 10 + 'px' : ''
-      el!.style.top = above ? '' : Math.max(top, Math.min(row.top - 8, innerHeight - el!.offsetHeight - 8)) + 'px'
+      el!.style.top = above ? '' : Math.max(top, Math.min(state!.side === 'top' ? row.bottom + 10 : row.top - 8,
+        innerHeight - el!.offsetHeight - 8)) + 'px'
     }
     fit()
     const observer = new ResizeObserver(fit)
@@ -55,7 +58,8 @@ export function Glance({ store, machines }: { store: IndexStore, machines: Machi
 
   const now = Date.now()
   const current = index.connection.state === 'online' ? status(thread, now) : { icon: '', text: '离线' }
-  const detail = [index.host, folderName(thread.cwd), threadModelLabel(thread), thread.archived ? '已搞定' : current.text].filter(Boolean)
+  const detail = [index.host, folderName(thread.cwd), threadModelLabel(thread), thread.archived ? '已搞定' : current.text,
+    library.threadDrafts.has(identity(index, thread.id)) && '有未发送的草稿'].filter(Boolean)
   function go(event: 'lumi-open' | 'lumi-float', newPane = false) {
     glance.hide()
     window.dispatchEvent(new CustomEvent(event, { detail: { ...state!.spot, newPane } }))

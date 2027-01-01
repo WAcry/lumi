@@ -110,7 +110,10 @@ test('live activity updates preserve old snapshots and move rows through pin and
   update({ ...a, name: 'renamed' })
   assert.deepEqual(names(), ['最近', 'b', 'renamed'])
   assert.strictEqual(flatten([fresh], new Set()).rows[1], original[1])
+  // Steps inside one turn leave the order alone. A new turn moves it up.
   update({ ...a, activity: '2026-12-21T00:00:00Z' })
+  assert.deepEqual(names(), ['最近', 'b', 'a'])
+  update({ ...a, activity: '2026-12-21T00:00:00Z', turn: (a.turn ?? 0) + 1 })
   update(summary('c', { activity: '2026-12-20T12:00:00Z' }))
   assert.deepEqual(byActivity(fresh).map(t => t.id), ['a', 'c', 'b'])
   update({ ...b, pinned: true })

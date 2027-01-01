@@ -28,8 +28,9 @@ Long or multiline opening messages can trigger a separate title request on the s
 
 - Open **全部项目** to find a project by name, directory or machine. Lumi groups threads by machine and working directory. Pin frequently used projects and threads. An empty pinned project still opens a new conversation in its directory. Filter for active or unread conversations, or find drafts on this device.
 - Forks stay with their source. Create a **任务组** to bring related conversations across directories together. Drag a row into the group, or use **多选整理** to move several at once.
-- Shift-click a thread or click a conversation reference for a floating preview. Open **Agent 地图** to follow a fork, side chat or delegated task and see its latest activity. Previews preserve unread status.
-- Stow a pane at the bottom to free up a column. Shift-click its stow button to keep watching it in picture-in-picture. Click its title on the shelf to restore it.
+- Rest the pointer on a conversation to read its latest exchange, or press Space in the list and browse with the arrow keys. Nothing opens and unread marks stay.
+- Shift-click a conversation to watch it in a picture-in-picture window. Open as many as you like. Each one is live: reply, approve, drag it anywhere, resize it. The text beside it moves over. The button in a pane header lifts that pane into a window. Shift-click it to stow the pane at the bottom instead. Ctrl+Shift+H clears all windows and brings them back.
+- Open **Agent 地图** to follow forks, side chats and delegated tasks.
 - Use **搞定** to archive one or more conversations in Lumi. Open **已搞定** to read them or restore them. The native sessions stay intact. The clock puts a thread aside until the chosen time or indefinitely.
 
 ## Working with threads
@@ -46,7 +47,7 @@ Press Ctrl+K to find threads, messages, commands and changed paths. Enter opens 
 
 Use the up and down chevrons to step through your messages. They skip incoming messages from other threads. One more step up takes you to the beginning, even in a thread with no user messages. **Back to latest** resumes following the conversation.
 
-Explore the [project sidebar](app/screenshots/projects-light.png), [conversation map](app/screenshots/map-dark.png), [picture-in-picture](app/screenshots/progress-light.png), [three-column workspace](app/screenshots/strip-three-light.png) and the [relationship panel](app/screenshots/relations-light.png). The [screenshot gallery](app/README.md#截图) shows both themes.
+Explore the [project sidebar](app/screenshots/projects-light.png), [conversation map](app/screenshots/map-dark.png), [picture-in-picture](app/screenshots/floats-light.png), [three-column workspace](app/screenshots/strip-three-light.png) and the [relationship panel](app/screenshots/relations-light.png). The [screenshot gallery](app/README.md#截图) shows both themes.
 
 See the [collaboration design](docs/harness-design.md), [desktop design](docs/phase1.md), [workspace decisions](docs/research/session-organization.md) and [wire protocol](internal/proto/README.md).
 

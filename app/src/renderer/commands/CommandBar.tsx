@@ -73,12 +73,10 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   useLayoutEffect(() => {
     if (!moveFocus.current) return
     const selector = moveFocus.current === 'read' ? '.transcript' : '.cm-content'
-    const pane = document.querySelector<HTMLElement>('.pane[data-focused=true]')
-    // A new float is measured before it appears.
-    if (!pane) return
     moveFocus.current = undefined
-    const target = pane.querySelector<HTMLElement>(selector) ?? pane
-    target.focus({ preventScroll: true })
+    const pane = document.querySelector<HTMLElement>('.pane[data-focused=true]')
+    const target = pane?.querySelector<HTMLElement>(selector) ?? pane
+    target?.focus({ preventScroll: true })
   }, [layout, panel])
   const q = query.trim().toLowerCase()
   const messages = useMessages(store.bridge, machines, mode && mode !== 'recent' && !archive && !preedit ? query.trim() : '', scoped ? selected : undefined)
@@ -138,7 +136,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     setLayout(current => floating ? dock(current, selected) : float(current, selected, true))
     focusPane()
   } })
-  if (layout.floats?.length || layout.stowed?.some(p => p.box)) actions.push({
+  if (layout.floats?.length || layout.stowed?.some(p => p.float)) actions.push({
     name: '收起或展开画中画', alias: '隐藏画中画', icon: PanelBottomClose, run() { setLayout(toggleFloats); focusPane() },
   })
   if (!t || !t.nativeAgent && t.state !== 'stopped') {

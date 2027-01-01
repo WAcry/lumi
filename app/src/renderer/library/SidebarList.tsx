@@ -23,6 +23,8 @@ interface Props {
   projects?: Catalog['projects']
   filter: Filter
   clearFilter(): void
+  // The pointer is over the list. Rows must not trade places under it.
+  still(on: boolean): void
   opened: Set<string>
   view: string
   now: number
@@ -68,7 +70,7 @@ function float(item: Entry) {
   window.dispatchEvent(new CustomEvent('lumi-float', { detail: idOf(item) }))
 }
 
-export function SidebarList({ store, mac, rows, current, opened, view, now, toggle, show, multi, drag, projects, filter, clearFilter }: Props) {
+export function SidebarList({ store, mac, rows, current, opened, view, now, toggle, show, multi, drag, projects, filter, clearFilter, still }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const [cursor, setCursor] = useState<{ key: string, parent?: string }>()
   const [menu, setMenu] = useState<MenuState>()
@@ -195,7 +197,8 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
 
   return <>
     <div ref={box} className="tree" role="tree" tabIndex={0} aria-label="线程" aria-multiselectable={!!multi.selected}
-      onScroll={() => { if (!glance.getSnapshot()?.pinned) glance.hide() }} onBlur={() => glance.hide()}
+      onPointerEnter={() => still(true)} onPointerLeave={() => still(false)}
+      onScroll={() => { if (!glance.getSnapshot()?.pinned) glance.hide() }} onBlur={e => { if (e.relatedTarget && !e.relatedTarget.closest('.glance')) glance.hide() }}
       aria-activedescendant={active && visible.some(item => item.index === position) ? rowId(active.key) : undefined}>
       <div className="rows" style={{ height: list.getTotalSize() }}>
         {visible.map(({ index: i, start }) => {
@@ -249,7 +252,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
             </> : row.kind === 'more'
               ? <><ChevronDown size={13} />{row.label}</>
               : <Heading row={row} menu={point => context(row, point)} />}
-            {!multi.selected && item && <div className="row-actions" onClick={e => e.stopPropagation()}>
+            {!multi.selected && item && (row.kind === 'thread' || later) && <div className="row-actions" onClick={e => e.stopPropagation()}>
               <button type="button" tabIndex={-1} className="row-float" title="画中画 · Shift + 点击" aria-label={'画中画 ' + row.label}
                 onClick={() => { activate(i, true); float(item!) }}>
                 <PictureInPicture2 size={14} />

@@ -52,7 +52,7 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   const keys = async (...list) => { for (const key of list) await page.keyboard.press(key) }
   const active = () => tree.evaluate(el => document.getElementById(el.getAttribute('aria-activedescendant'))?.textContent)
   await page.locator('[data-kind=attention] .badge').getByText('2').waitFor()
-  await page.locator('[data-kind=thread]').filter({ hasText: 'reviewer' }).getByText('运行中').waitFor()
+  await page.locator('[data-kind=thread]').filter({ hasText: 'reviewer' }).locator('.status[data-icon=running]').waitFor()
   assert.equal(await page.locator('[data-kind=thread]').count(), 30)
   // No input was sent to this seeded idle thread, so its session is unloaded.
   assert.equal(await page.locator('.thread').filter({ hasText: 'refactor auth' }).getAttribute('data-dim'), 'false')
@@ -79,9 +79,9 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   await keys('Control+b')
   await page.locator('[data-collapsed=false]').waitFor()
   await settle(page)
-  assert.equal((await page.locator('aside').boundingBox()).width, 240)
+  assert.equal((await page.locator('aside').boundingBox()).width, 260)
   const handle = page.getByRole('separator')
-  for (const [delta, w] of [[230, 400], [-280, 200], [40, 240]]) {
+  for (const [delta, w] of [[230, 400], [-280, 200], [60, 260]]) {
     const { x, y } = await handle.boundingBox()
     await page.mouse.move(x + 2, y + 150)
     await startResize(f)
@@ -93,12 +93,12 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   }
   await handle.press('ArrowRight')
   await handle.press('Shift+ArrowRight')
-  assert.equal(await handle.getAttribute('aria-valuenow'), '300')
+  assert.equal(await handle.getAttribute('aria-valuenow'), '320')
   await handle.press('Enter')
-  assert.equal(await handle.getAttribute('aria-valuenow'), '240')
+  assert.equal(await handle.getAttribute('aria-valuenow'), '260')
   await handle.press('ArrowLeft')
   await handle.dblclick()
-  assert.equal(await handle.getAttribute('aria-valuenow'), '240')
+  assert.equal(await handle.getAttribute('aria-valuenow'), '260')
 
   await group.click()
   assert.equal(await parent.count(), 0)

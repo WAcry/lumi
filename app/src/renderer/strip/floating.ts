@@ -11,17 +11,6 @@ const headroom = 48
 export const floatMin = { width: 260, height: 150 }
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(n, high))
 
-// Three fit down the side of a normal window, each tall enough for a short
-// paragraph and the reply field.
-function standard(area: Area) {
-  const room = area.height - headroom - edge
-  const rows = Math.max(1, Math.floor((room + gutter) / (230 + gutter)))
-  return {
-    width: Math.min(348, area.width - 2 * edge),
-    height: clamp(Math.floor((room - (rows - 1) * gutter) / rows), Math.min(floatMin.height, area.height - 2 * edge), 340),
-  }
-}
-
 // The window may have shrunk since the box was saved. Keep the saved size
 // and show as much of it as fits.
 export function resolve(box: Box, area: Area): Rect {
@@ -56,32 +45,38 @@ export function margins(rects: Rect[], area: Area, columns: (number | null)[], m
   return [{ left, right }, { left: 0, right }, { left, right: 0 }].find(m => fits(m.left, m.right)) ?? { left: 0, right: 0 }
 }
 
-const overlap = (a: Rect, b: Rect) =>
-  Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) *
-  Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
-
-// Fill a column from the top, then the next one inward. Older messages are
-// up there. The latest reply and the composer at the bottom stay readable.
-export function vacancy(others: Rect[], area: Area): Rect {
-  const { width, height } = standard(area)
-  const left = others.length > 0 && others.every(o => o.x + o.width / 2 < area.width / 2)
-  const columns = Math.max(1, Math.floor((area.width - 2 * edge + gutter) / (width + gutter)))
-  const rows = Math.max(1, Math.floor((area.height - headroom - edge + gutter) / (height + gutter)))
-  const top = Math.min(headroom, Math.max(edge, area.height - height - edge))
-  let best: Rect | undefined, least = Infinity
-  for (let column = 0; column < columns; column++) {
-    const inset = edge + column * (width + gutter)
-    for (let row = 0; row < rows; row++) {
-      const slot = { x: left ? inset : area.width - inset - width, y: top + row * (height + gutter), width, height }
-      const covered = others.reduce((sum, o) => sum + overlap(slot, o), 0)
-      if (!covered) return slot
-      if (covered < least) { best = slot; least = covered }
-    }
+// The longest stretch of a column that no other window reaches into.
+function free(x: number, width: number, others: Rect[], top: number, bottom: number) {
+  const taken = others.filter(o => o.x < x + width && o.x + o.width > x).sort((a, b) => a.y - b.y)
+  let from = top, best = { from, room: 0 }
+  for (const o of [...taken, { y: bottom + gutter, height: 0 }]) {
+    const room = o.y - gutter - from
+    if (room > best.room) best = { from, room }
+    from = Math.max(from, o.y + o.height + gutter)
   }
-  // Everything is taken. Stagger, so each title stays visible.
-  const step = 26 * (others.length % 5 + 1)
-  return { ...best!, x: clamp(best!.x + (left ? step : -step), edge, area.width - width - edge),
-    y: clamp(best!.y + step, edge, area.height - height - edge) }
+  return best
+}
+
+// Windows nobody has moved share the right side and its height. One more or
+// one less makes the others shrink or grow, so the text beside them stays
+// clear. They start below the pane header, around the ones in fixed spots.
+export function stack(count: number, others: Rect[], area: Area): Rect[] {
+  const width = Math.min(348, area.width - 2 * edge)
+  const top = area.height < 300 ? edge : headroom
+  const slots: Rect[] = []
+  for (let x = area.width - edge - width; x >= edge && slots.length < count; x -= width + gutter) {
+    const { from, room } = free(x, width, others, top, area.height - edge)
+    const rows = Math.min(count - slots.length, Math.floor((room + gutter) / (180 + gutter)))
+    const height = Math.min(340, Math.floor((room - (rows - 1) * gutter) / rows))
+    for (let row = 0; row < rows; row++) slots.push({ x, y: from + row * (height + gutter), width, height })
+  }
+  // No room left. Stagger the rest, so each title stays visible.
+  while (slots.length < count) {
+    const step = 26 * (slots.length % 5), height = Math.min(230, area.height - 2 * edge)
+    slots.push({ x: Math.max(edge, area.width - edge - width - step), width, height,
+      y: clamp(top + step, edge, area.height - edge - height) })
+  }
+  return slots
 }
 
 // Pull a dragged window onto the area's edges or flush with its neighbours.

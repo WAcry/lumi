@@ -12,15 +12,18 @@ export interface Destination {
   instance: string
   settings: Settings
 }
+type Place = Pick<Destination, 'host' | 'machine' | 'cwd'>
 export interface Prefill {
-  text: string
+  text?: string
+  // Where the user was when they asked for a new conversation.
+  from?: Place
   project?: ProjectRef
   done(): void
 }
 
 // A project only supplies a destination for new work. Never transport
 // another machine's instance or full-access choice with it.
-export function inProject(where: Destination, project?: ProjectRef): Destination {
+export function inProject(where: Destination, project?: Place): Destination {
   if (!project) return where
   const { host, machine, cwd } = project
   return machine === where.machine ? { ...where, host, cwd: cwd || where.cwd } :

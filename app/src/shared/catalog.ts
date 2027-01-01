@@ -86,14 +86,17 @@ function inheritPin(order: Map<string, number>, index: MachineIndex, { thread, k
   }
 }
 
-const byTime = (a: Entry, b: Entry) => b.time - a.time
-export function catalog(machines: MachineIndex[], library: Library, now: number) {
+// Ranks by key. Passing the ranks from a moment ago keeps the list still
+// while someone is pointing at it.
+export type Hold = ReadonlyMap<string, number>
+export function catalog(machines: MachineIndex[], library: Library, now: number, hold?: Hold) {
   const pending: Row[] = [], pinned: Entry[] = [], later: Entry[] = [], threads: Entry[] = []
   const projects = new Map<string, Project>()
   const projectPins = new Set(library.projectPins)
   const items = new Map<string, Entry>()
   const origins = distinctMachines(machines)
   const order = new Map(library.pins.map((id, i) => [id, i]))
+  const time = (item: Entry) => hold?.get(item.key) ?? item.time
   let archiveCount = 0
   for (const index of origins) {
     const { host, connection, status } = index
@@ -127,10 +130,8 @@ export function catalog(machines: MachineIndex[], library: Library, now: number)
       }))
       if (hidden) later.push(item)
       else if (list) {
-        if (!project.total++) {
-          project.latest = item.time
-          projects.set(project.id, project)
-        }
+        if (!project.total++) projects.set(project.id, project)
+        project.latest = Math.max(project.latest, time(item))
         if (working(t)) project.active++
         if (t.pinned) {
           pinned.push(item)
@@ -147,7 +148,7 @@ export function catalog(machines: MachineIndex[], library: Library, now: number)
       }
     }
   }
-  if (origins.length > 1) threads.sort(byTime)
+  if (hold || origins.length > 1) threads.sort((a, b) => time(b) - time(a))
   pinned.sort((a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity) || a.thread.order - b.thread.order)
   later.sort((a, b) => reminderTime(a.thread.snoozedUntil) - reminderTime(b.thread.snoozedUntil))
   return { items, pending, pinned, later, threads, archiveCount, projects, origins }

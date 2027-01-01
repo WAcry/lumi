@@ -6,7 +6,7 @@ import { byActivity, color } from '../../shared/sidebar'
 import type { ProjectRef } from '../../shared/library'
 import type { IndexStore } from '../indexStore'
 import { mount, type Editor } from './editor'
-import { destinationIndex, type Destination, type DraftSession, type Prefill } from './drafts'
+import { inProject, destinationIndex, type Destination, type DraftSession, type Prefill } from './drafts'
 import { flags, ImageChip, read, refreshLabels, replace, type Target } from './parts'
 import { Choices, type Menu } from './suggest'
 import { ComposerFrame } from './ComposerFrame'
@@ -210,7 +210,8 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     })
     editor.current = edit
     setDoc(edit.view.state)
-    if (autoFocus) edit.view.focus()
+    // The pane holds the focus while its draft is being read.
+    if (autoFocus || document.activeElement === root.current!.closest('.pane')) edit.view.focus()
     const persist = () => latest.current.flush()
     const unbind = draft.bind({
       flush: persist,
@@ -238,6 +239,11 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     const { view } = editor.current
     const end = view.state.doc.length
     if (prefill.project?.id !== draft.owner.project?.id) return
+    // A draft already belongs somewhere. An empty one follows the user.
+    if (prefill.from && !end && !images.length) {
+      setWhere(inProject(where, prefill.from))
+      schedule()
+    }
     // Preserve a draft (including its chips and images) when handing off.
     if (prefill.text) replace(view, end, end, [
       { kind: 'text', text: (end ? '\n' : '') + prefill.text },

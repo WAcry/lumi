@@ -7,6 +7,7 @@ import type { IndexStore } from '../indexStore'
 import { threadStore, type Anchor, type Resolution, type Row, type Target, type ThreadStore, type Usage } from '../threadStore'
 import { useRead } from '../library/useRead'
 import { restoreReading, useReadingAnchor, useSizes } from '../density'
+import { glance } from '../preview/hover'
 import { dragThread } from '../strip/drag'
 import { Lift, LiftButton } from '../strip/Shelf'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
@@ -132,7 +133,8 @@ function Chip({ part, ctx }: { part: Part, ctx: Context }) {
   const { index } = ctx
   const content = <ChipContent part={part} target={{ ...index, cwd: ctx.thread.cwd ?? '', store: ctx.store,
     thread: ctx.thread, instance: ctx.thread.instance, machine: index.connection.machine?.id ?? '' }} />
-  if (part.kind === 'thread') return <button className="chip" data-kind="thread" title={'单击用画中画打开，Ctrl / ⌘ + 单击并排打开'} draggable
+  if (part.kind === 'thread') return <button className="chip" data-kind="thread" draggable
+    {...glance.on({ host: index.host, machine: index.connection.machine?.id, thread: part.id }, 'top')}
     onDragStart={e => dragThread(e.dataTransfer, ctx.store, index.host, part.id)}
     onPointerDown={e => {
       const el = document.activeElement

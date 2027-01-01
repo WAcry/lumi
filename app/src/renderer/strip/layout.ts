@@ -2,10 +2,11 @@ export interface Address { host: string, thread: string | null, machine?: string
 export interface Pane extends Address { width: number | null }
 // A gap counts visible panes to the left. Entries in the same gap retain
 // their left-to-right order, even when restored in a different order.
-export interface Stowed extends Pane { thread: string, gap: number, box?: Box }
+// One that was a picture-in-picture window comes back as one.
+export interface Stowed extends Pane { thread: string, gap: number, float?: boolean, box?: Box }
 // A picture-in-picture window. It remembers the column it was lifted from,
-// if any, and is measured from the nearest edges so it stays put in a
-// corner when the window is resized.
+// if any. Once moved it has a box, measured from the nearest edges so it
+// stays in its corner when the window is resized.
 export interface Box { x: number, y: number, width: number, height: number, right?: boolean, bottom?: boolean }
 export interface Float extends Pane { thread: string, gap?: number, box?: Box, z: number }
 // A conversation has exactly one place. Focus is on a column, or on the
@@ -108,8 +109,8 @@ export function float(layout: Layout, address: Address, active = false): Layout 
   return { ...next, floats: [...next.floats ?? [], item], floating: active }
 }
 
-export function setBox(layout: Layout, address: Address, box: Box): Layout {
-  return { ...layout, floats: layout.floats?.map(p => same(p, address) ? { ...p, box } : p) }
+export function setBoxes(layout: Layout, boxes: ReadonlyMap<string, Box>): Layout {
+  return { ...layout, floats: layout.floats?.map(p => boxes.has(key(p)) ? { ...p, box: boxes.get(key(p)) } : p) }
 }
 
 // Put a conversation on the shelf from wherever it is now.
@@ -120,21 +121,22 @@ export function shelve(layout: Layout, address: Address): Layout {
   if (!thread || layout.stowed?.some(p => same(p, address))) return layout
   const item = findFloat(layout, address)
   const { gap = layout.panes.length, box } = item ?? {}
+  const shape = item && { float: true, ...box && { box } }
   const stowed = layout.stowed?.slice() ?? []
   const before = stowed.findIndex(p => p.gap > gap)
-  stowed.splice(before < 0 ? stowed.length : before, 0, { ...pane(address, item?.width), thread, gap, ...box && { box } })
+  stowed.splice(before < 0 ? stowed.length : before, 0, { ...pane(address, item?.width), thread, gap, ...shape })
   return { ...item ? dismissFloat(layout, item) : layout, stowed }
 }
 
 // Like minimizing a window. It comes back in the shape it had.
 export function unstow(layout: Layout, item: Stowed): Layout {
-  return item.box ? float(layout, item, true) : open(layout, item)
+  return item.float ? float(layout, item, true) : open(layout, item)
 }
 
 // Clear the view in one go, and bring the same windows back.
 export function toggleFloats(layout: Layout): Layout {
   if (layout.floats?.length) return layout.floats.reduce(shelve, layout)
-  return (layout.stowed ?? []).filter(p => p.box).reduce((all, p) => float(all, p), layout)
+  return (layout.stowed ?? []).filter(p => p.float).reduce((all, p) => float(all, p), layout)
 }
 
 // Put a float back in the strip. Without a column to return to, it goes
@@ -297,7 +299,7 @@ export function restore(saved: Layout, hosts: string[], online?: Map<string, str
   if (floats.length) next.floats = floats
   const stowed = list(saved.stowed).flatMap(p => {
     const item = p?.thread && keep(p)
-    return item ? [{ ...item, thread: p.thread, gap: gaps[p.gap] ?? panes.length, ...p.box && { box: p.box } }] : []
+    return item ? [{ ...item, thread: p.thread, gap: gaps[p.gap] ?? panes.length, ...p.float && { float: true }, ...p.box && { box: p.box } }] : []
   })
   if (list(saved.stowed).length) next.stowed = stowed.sort((a, b) => a.gap - b.gap)
   return next

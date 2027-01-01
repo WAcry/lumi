@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent, type SetStateAction } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent, type SetStateAction } from 'react'
 import { Maximize2, PanelBottomClose, X } from 'lucide-react'
 import { color, status, threadRef, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -6,8 +6,8 @@ import { BlockMemory } from '../pane/blockState'
 import { Pane } from '../pane/Pane'
 import { StatusIcon } from '../StatusIcon'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
-import { anchor, margins, resolve, snap, stretch, vacancy, type Area, type Rect } from './floating'
-import { anchorKey, dismissFloat, dock, float, frontmost, key, minWidth, same, setBox, shelve, type Float, type Layout } from './layout'
+import { anchor, margins, resolve, snap, stack, stretch, type Area, type Rect } from './floating'
+import { anchorKey, dismissFloat, dock, float, frontmost, key, minWidth, same, setBoxes, shelve, type Float, type Layout } from './layout'
 import type { useLayout } from './useLayout'
 import './floats.css'
 
@@ -37,24 +37,16 @@ export function Floats({ store, machines, state }: Props) {
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
-  // A new window takes a free spot before the first paint, and keeps it
-  // when others come and go.
-  useLayoutEffect(() => {
-    if (!area || !floats?.some(p => !p.box)) return
-    setLayout(current => {
-      const placed = (current.floats ?? []).flatMap(p => p.box ? [resolve(p.box, area)] : [])
-      return { ...current, floats: current.floats?.map(p => {
-        if (p.box) return p
-        const spot = vacancy(placed, area)
-        placed.push(spot)
-        return { ...p, box: anchor(spot, area) }
-      }) }
-    })
-  }, [area, floats, setLayout])
-
   const front = frontmost(layout)
   const order = floats?.toSorted((a, b) => a.z - b.z)
-  const rects = new Map(area && floats?.flatMap(p => p.box ? [[key(p), resolve(p.box, area)] as const] : []))
+  const rects = useMemo(() => {
+    const rects = new Map<string, Rect>()
+    if (!area) return rects
+    for (const p of floats ?? []) if (p.box) rects.set(key(p), resolve(p.box, area))
+    const loose = floats?.filter(p => !p.box) ?? []
+    stack(loose.length, [...rects.values()], area).forEach((rect, i) => rects.set(key(loose[i]), rect))
+    return rects
+  }, [area, floats])
   const { left, right } = area ? margins([...rects.values()], area, layout.panes.map(p => p.width), minWidth) : { left: 0, right: 0 }
   useLayoutEffect(() => {
     const strip = layer.current!.parentElement!
@@ -68,15 +60,18 @@ export function Floats({ store, machines, state }: Props) {
       const rect = rects.get(key(item))
       if (!index?.threads.has(item.thread) || !rect) return null
       const others = () => floats.flatMap(p => p === item ? [] : rects.get(key(p)) ?? [])
-      return <FloatWindow key={key(item)} {...{ store, state, item, index, rect, area, others, setLayout }}
+      // Moving one window must not move the rest, so they all settle.
+      const place = (rect: Rect) => setLayout(layout => setBoxes(layout,
+        new Map([...rects, [key(item), rect] as const].map(([id, r]) => [id, anchor(r, area)]))))
+      return <FloatWindow key={key(item)} {...{ store, state, item, index, rect, area, others, place, setLayout }}
         depth={order!.indexOf(item)} focused={!!layout.floating && item === front} />
     })}
   </div>
 }
 
-function FloatWindow({ store, state, item, index, rect, area, others, depth, focused, setLayout }: {
+function FloatWindow({ store, state, item, index, rect, area, others, place, depth, focused, setLayout }: {
   store: IndexStore, state: ReturnType<typeof useLayout>, item: Float, index: MachineIndex, rect: Rect, area: Area
-  others(): Rect[], depth: number, focused: boolean, setLayout: Dispatch<SetStateAction<Layout>>
+  others(): Rect[], place(rect: Rect): void, depth: number, focused: boolean, setLayout: Dispatch<SetStateAction<Layout>>
 }) {
   const box = useRef<HTMLElement>(null)
   const gesture = useRef<{ x: number, y: number, from: Rect, handle?: string, next?: Rect, stow?: boolean }>(undefined)
@@ -128,9 +123,9 @@ function FloatWindow({ store, state, item, index, rect, area, others, depth, foc
     else if (g.stow) setLayout(layout => shelve(layout, item))
     else {
       // Settle a window that was let go outside onto the nearest edge.
-      const next = anchor(g.next, area)
-      draw(resolve(next, area))
-      setLayout(layout => setBox(layout, item, next))
+      const next = resolve(anchor(g.next, area), area)
+      draw(next)
+      place(next)
     }
   }
   return <section className="card pane float" ref={box} tabIndex={-1} aria-label={'画中画 · ' + name}
@@ -154,7 +149,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, depth, foc
           const step = e.shiftKey ? 64 : 16
           const dx = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0
           const dy = e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0
-          setLayout(layout => setBox(layout, item, anchor(resolve({ ...rect, x: rect.x + dx, y: rect.y + dy }, area), area)))
+          place(resolve({ ...rect, x: rect.x + dx, y: rect.y + dy }, area))
         }}>
         <StatusIcon icon={current.icon} />
         <bdi>{name}</bdi>

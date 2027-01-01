@@ -1,11 +1,12 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { close, dismissFloat, dock, everything, float, focus, insert, open, place, restore, selected, setBox, shelve, step, stow, toggleFloats, unstow, editLayout } =
+const { close, dismissFloat, dock, everything, float, focus, insert, open, place, restore, selected, setBoxes, shelve, step, stow, toggleFloats, unstow, editLayout } =
   require('../src/renderer/strip/layout.ts')
-const { anchor, edge, gutter, margins, resolve, snap, stretch, vacancy } = require('../src/renderer/strip/floating.ts')
+const { anchor, edge, gutter, margins, resolve, snap, stack, stretch } = require('../src/renderer/strip/floating.ts')
 
 const at = thread => ({ host: '', machine: 'here', thread })
 const layout = { panes: ['a', 'b', 'c'].map((t, i) => ({ ...at(t), width: 380 + i * 10 })), focused: 1 }
+const setBox = (state, { thread }, box) => setBoxes(state, new Map([['/' + thread, box]]))
 const names = items => items.map(p => p.thread)
 const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
@@ -71,24 +72,25 @@ test('floats survive a restart, a missing list and a host that connects late', (
   assert.equal(edited.stowed?.length ?? 0, 0)
 })
 
-test('new windows fill a free column from the top right without covering each other or the composer corner', () => {
+test('unmoved windows share the right side without covering each other or a window in a fixed spot', () => {
   const area = { width: 1222, height: 812 }
-  const placed = []
-  for (let i = 0; i < 9; i++) {
-    const slot = vacancy(placed, area)
-    assert.ok(slot.x >= edge && slot.x + slot.width <= area.width - edge)
-    assert.ok(slot.y >= 48 && slot.y + slot.height <= area.height - edge)
-    assert.ok(!placed.some(p => overlaps(p, slot)), 'slot ' + i)
-    placed.push(slot)
+  for (let n = 1; n < 10; n++) {
+    const slots = stack(n, [], area)
+    assert.equal(slots.length, n)
+    for (const [i, s] of slots.entries()) {
+      assert.ok(s.x >= edge && s.x + s.width <= area.width - edge && s.y >= 48 && s.y + s.height <= area.height - edge)
+      assert.ok(s.height >= 180)
+      assert.ok(!slots.slice(0, i).some(p => overlaps(p, s)), n + ' windows, slot ' + i)
+    }
   }
-  assert.equal(placed[0].x, placed[2].x)
-  assert.equal(placed[1].y, placed[0].y + placed[0].height + gutter)
-  assert.ok(placed[3].x < placed[2].x)
-  // Someone who keeps them on the left gets the next one there too.
-  assert.equal(vacancy([{ x: 10, y: 48, width: 348, height: 240 }], area).x, 10)
-  for (const size of [{ width: 360, height: 240 }, { width: 640, height: 300 }]) {
-    const slots = Array.from({ length: 6 }).reduce(list => [...list, vacancy(list, size)], [])
-    for (const s of slots) {
+  const three = stack(3, [], area)
+  assert.ok(three.every(s => s.x === three[0].x), 'three fit beside the text')
+  assert.equal(three[1].y, three[0].y + three[0].height + gutter)
+  assert.ok(three[0].height < stack(1, [], area)[0].height)
+  const fixed = { x: 900, y: 300, width: 280, height: 200 }
+  assert.ok(!stack(4, [fixed], area).some(s => overlaps(s, fixed)))
+  for (const size of [{ width: 360, height: 240 }, { width: 640, height: 300 }, { width: 340, height: 170 }]) {
+    for (const s of stack(6, [], size)) {
       assert.ok(s.x >= edge && s.y >= edge && s.x + s.width <= size.width - edge && s.y + s.height <= size.height - edge)
     }
   }

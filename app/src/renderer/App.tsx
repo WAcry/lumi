@@ -18,7 +18,7 @@ import { ResizeHandle } from './strip/ResizeHandle'
 import type { Target } from './threadStore'
 import { CommandBar } from './commands/CommandBar'
 import type { ProjectRef } from '../shared/library'
-import type { Destination, Prefill } from './composer/drafts'
+import { inProject, type Destination, type Prefill } from './composer/drafts'
 
 // At higher zoom levels the sidebar floats over the conversation. Keep
 // the saved width and pinned state for when there is space again.
@@ -67,11 +67,16 @@ export function App({ store, mac }: Props) {
   const [prefill, setPrefill] = useState<Prefill>()
   const { project } = library
   const [starter, setStarter] = useState<{ scope?: string, where: Destination }>()
-  const destination = starter?.scope === project?.id ? starter?.where : undefined
   const setDestination = useCallback((where: Destination) => setStarter({ scope: project?.id, where }), [project?.id])
   const [newColor, setNewColor] = useState('')
   const active = selected(layout)
   const machine = machines.find(m => m.host === active.host) ?? machines[0]
+  // New work starts where the user is, unless the sidebar is set to a project.
+  const here = active.thread ? machine.threads.get(active.thread) : undefined
+  const from = !project && here?.cwd && machine.connection.machine
+    ? { host: machine.host, machine: machine.connection.machine.id, cwd: here.cwd } : undefined
+  const where = starter?.scope === project?.id ? starter?.where : undefined
+  const destination = where && inProject(where, from)
   const fallback = color(undefined, machines[0].status, '#d97a4a')
   const accent = active.thread ? color(machine.threads.get(active.thread), machine.status) : newColor || fallback
   const [peek, setPeek] = useState(false)
@@ -105,7 +110,8 @@ export function App({ store, mac }: Props) {
     if (scope !== undefined && project?.id !== store.library.getSnapshot().project?.id) {
       store.library.update(prev => ({ ...prev, project }))
     }
-    setPrefill(text ? { text, project, done: () => setPrefill(undefined) } : undefined)
+    const place = project ? undefined : from
+    setPrefill(text || place ? { text, from: place, project, done: () => setPrefill(undefined) } : undefined)
     setLayout(current => split ? insert(current, current.focused + 1, blank) : open(current, blank))
     setTarget(undefined)
     setPeek(false)
