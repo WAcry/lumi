@@ -205,9 +205,6 @@ test('live instance editor, thread options, failed change rollback and screensho
   assert.equal(await d.getByLabel('自动归档').inputValue(), '3')
   writeFileSync(join(dir, 'config.json'), JSON.stringify(saved))
   await close(page)
-  await page.keyboard.press(mod + 'k')
-  await page.getByRole('combobox').fill('test')
-  await page.locator('.command-messages small').filter({ hasText: ' · 测试账号 · ' }).first().waitFor()
   assert.deepEqual(errors, [])
 })
 

@@ -8,6 +8,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/oklog/ulid/v2 v2.1.2
 	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.23.0
 	modernc.org/sqlite v1.64.0
 )
 

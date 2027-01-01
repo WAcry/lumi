@@ -1,25 +1,28 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
 import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquarePlus, PanelBottomClose, PanelLeft, Pencil, PictureInPicture2, Pin,
-  ChevronRight, Shield, TextCursorInput,
+  Shield, TextCursorInput,
   PinOff, Plus, Search, Settings, Square, Workflow, X, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, harnessName, status, threadRef, type MachineIndex } from '../../shared/sidebar'
-import type { ProjectRef } from '../../shared/library'
+import { identity, type ProjectRef } from '../../shared/library'
 import type { IndexStore } from '../indexStore'
 import { destinationIndex, type Destination } from '../composer/drafts'
-import { activeFloat, close, dismissFloat, dock, float, focus, open, same, selected as select, step, toggleFloats, type Layout } from '../strip/layout'
-import { fuzzy } from '../fuzzy'
+import { activeFloat, close, dismissFloat, dock, everything, findFloat, float, focus, open, same, selected as select, step, toggleFloats, type Layout } from '../strip/layout'
+import { score } from '../fuzzy'
 import { useRecent } from './recent'
-import { archiveCatalog, catalog, match, type Entry } from './search'
-import { useMessages } from './useMessages'
+import { archiveCatalog, catalog, compare, match, ranker, ranks, type Entry, type Ranked } from './search'
+import { searchable } from './terms'
+import { useSearch, type Found, type Hit } from './useSearch'
 import { reminderLabel, snoozed } from '../../shared/reminders'
 import { useReminderClock } from '../useReminderClock'
-import { MessageList, WindowedOptions } from './MessageList'
+import { WindowedOptions } from './WindowedOptions'
 import { ArchiveResults } from './ArchiveResults'
-import { usePreviewLimit, useResultSelection } from './listbox'
+import { Marked, Snippet } from './Marks'
+import { Preview, usePreviewSpace } from './Preview'
+import { useResultSelection, type Opening } from './listbox'
 import './commands.css'
 
-type Mode = 'all' | 'split' | 'recent' | 'thread' | 'archive'
+type Mode = 'all' | 'split' | 'recent' | 'archive'
 interface Props {
   store: IndexStore
   machines: MachineIndex[]
@@ -38,17 +41,18 @@ interface Action {
   deliberate?: boolean
   run(): void
 }
-type Group = '线程' | '等你处理'
 interface Result {
-  group: string
+  key: string
   name: string
+  heading?: string
+  entry?: Entry
+  found?: Found
   icon?: LucideIcon
   shortcut?: string
-  entry?: Entry
   deliberate?: boolean
-  expand?: Group
-  run?(split: boolean): void
+  run?(how: Opening): void
 }
+const second = 20, heading = 28
 
 export function CommandBar({ store, machines, mac, layout, setLayout, compose, toggle, settings, destination }: Props) {
   const { panes } = layout, floating = !!activeFloat(layout)
@@ -58,13 +62,12 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const recent = useRecent(store, machines[0].connection.state === 'online', selected)
   const [panel, setPanel] = useState<{ mode: Mode }>()
   const mode = panel?.mode, split = mode === 'split'
-  const scoped = mode === 'thread', archive = mode === 'archive'
+  const archive = mode === 'archive'
   const now = useReminderClock(panel && machines)
   const library = useSyncExternalStore(store.library.subscribe, store.library.getSnapshot)
-  const items = useMemo(() => catalog(mode && !archive && !scoped ? machines : [], recent, now, library),
+  const items = useMemo(() => catalog(mode && !archive ? machines : [], recent, now, library),
     [machines, recent, mode, now, library])
-  const visited = items.latest.filter(item => item.rank)
-  const [group, setGroup] = useState<Group>()
+  const visited = useMemo(() => items.latest.filter(item => item.rank), [items])
   const [query, setQuery] = useState('')
   const [preedit, setPreedit] = useState(false)
   const composing = useRef(false)
@@ -79,7 +82,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     target?.focus({ preventScroll: true })
   }, [layout, panel])
   const q = query.trim().toLowerCase()
-  const messages = useMessages(store.bridge, machines, mode && mode !== 'recent' && !archive && !preedit ? query.trim() : '', scoped ? selected : undefined)
+  const finding = !!mode && mode !== 'recent' && !archive
+  const search = useSearch(store.bridge, machines, finding && !preedit ? query.trim() : '')
 
   function show(mode: Mode, reverse = false) {
     let initial: number | undefined
@@ -95,7 +99,6 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     }
     setQuery('')
     setPreedit(false)
-    setGroup(undefined)
     selection.reset(initial)
     setPanel({ mode })
   }
@@ -108,12 +111,17 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     setLayout(current => focus(current, i))
     focusPane()
   }
-  function openThread(entry: Pick<Entry, 'index' | 'thread' | 'request'>, right: boolean) {
-    const { thread, index, request } = entry
-    window.dispatchEvent(new CustomEvent('lumi-open', {
-      detail: { host: index.host, machine: index.connection.machine?.id, thread: thread.id, request, newPane: right },
-    }))
+  function openThread({ index, thread, request }: Pick<Entry, 'index' | 'thread' | 'request'>, how: Opening, hit?: Hit, terms?: string[]) {
+    const at = request ? { request } : hit && { source: hit.thread, seq: hit.seq, message: hit.message, terms }
+    const detail = { host: index.host, machine: index.connection.machine?.id, thread: thread.id, ...at }
+    // Stay here to open the next one and compare.
+    if (how === 'float') return window.dispatchEvent(new CustomEvent('lumi-float', { detail }))
+    dismiss()
+    window.dispatchEvent(new CustomEvent('lumi-open', { detail: { ...detail, newPane: split || how === 'beside' } }))
     if (!request) focusPane(mode === 'recent' ? 'edit' : 'read')
+  }
+  function intent(e: { shiftKey: boolean, metaKey: boolean, ctrlKey: boolean }): Opening {
+    return e.shiftKey ? 'float' : (mac ? e.metaKey : e.ctrlKey) ? 'beside' : 'here'
   }
   const picker = (field: 'cwd' | 'effort' | 'model' | 'permission') => () =>
     window.dispatchEvent(new CustomEvent('lumi-setting', { detail: field }))
@@ -154,7 +162,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   }
   if (t) {
     const thread = t.id, online = machine.connection.state === 'online'
-    actions.push({ name: '在当前线程中搜索', icon: Search, run: () => show('thread') })
+    actions.push({ name: '在当前线程中搜索', icon: Search, run: () => window.dispatchEvent(new Event('lumi-find')) })
     if (online && !t.nativeAgent) actions.push({
       name: '新建侧聊', icon: MessageSquarePlus, run: () => store.fork(threadRef(machine, t), undefined, 'side'),
     })
@@ -182,39 +190,70 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const getArchive = useMemo(archiveCatalog, [archive])
   const done = archive ? getArchive(machines, library) : []
   const archived = useMemo(() => archive ? match(done, q) : undefined, [archive, done, q])
-  const matches = useMemo(() => ({
-    '线程': q && !scoped && !archive ? match(items.threads, q) : [],
-    '等你处理': !archive && !split && !scoped ? match(items.inbox, q) : [],
-  }), [q, items, scoped, split, archive])
-  const expanded = archived ?? (group && matches[group])
-  const limit = usePreviewLimit()
-  const rows: Result[] = []
-  function entries(group: string, list: Entry[]) {
-    for (const entry of list) rows.push({ group, name: entry.name, entry })
-  }
-  function preview(group: Group) {
-    const list = matches[group]
-    if (list.length <= limit + 1) return entries(group, list)
-    // A broad path or machine match should leave room for actual messages.
-    entries(group, list.slice(0, limit))
-    rows.push({ group, expand: group, name: '查看全部 ' + list.length + (group === '线程' ? ' 个线程' : ' 条待办') })
-  }
-  if (mode === 'recent') entries('最近线程', visited)
-  else if (mode && !scoped && !expanded) {
-    if (!q) entries('最近线程', items.latest)
-    if (!split) preview('等你处理')
-    if (q) preview('线程')
-    for (const action of actions) {
-      if (split && action !== actions[0]) continue
-      if (!fuzzy(action.name, q) && (!action.alias || !fuzzy(action.alias, q))) continue
-      rows.push({ ...action, group: '命令', shortcut: actionKey(action.name, mac),
-        run: split ? () => compose(undefined, true) : action.run })
+  // Names answer at once. Messages and places follow when the machines do,
+  // below everything that is already on screen.
+  const settled = search.stale ? search.query.toLowerCase() : q
+  const terms = useMemo(() => query.trim().split(/\s+/), [query])
+  const named = useMemo(() => {
+    const hits = new Map<string, Ranked>()
+    if (!q || !finding) return hits
+    const rank = ranker(q)
+    for (const entry of split ? items.threads : [...items.threads, ...items.inbox]) {
+      const value = rank(entry)
+      if (value < ranks.name) continue
+      const key = identity(entry.index, entry.thread.id)
+      if (value > (hits.get(key)?.rank ?? 0)) hits.set(key, { entry, rank: value })
     }
+    return hits
+  }, [q, finding, split, items])
+  const below = useMemo(() => {
+    const hits = new Map<string, Ranked & { found?: Found }>()
+    if (!finding || !searchable(settled)) return hits
+    const known = new Map<string, Entry>(), rank = ranker(settled)
+    for (const entry of items.threads) {
+      const key = identity(entry.index, entry.thread.id)
+      known.set(key, entry)
+      if (rank(entry) === ranks.place) hits.set(key, { entry, rank: ranks.place })
+    }
+    for (const found of search.found) {
+      const key = (found.machine || '@' + found.host) + '/' + found.hit.thread, entry = known.get(key)
+      if (entry) hits.set(key, { entry, found, rank: Math.max(found.score, hits.get(key)?.rank ?? 0) })
+    }
+    return hits
+  }, [settled, finding, items, search.found])
+  const rows = useMemo(() => {
+    const rows: Result[] = []
+    const entries = (list: Entry[], heading?: string) => list.forEach((entry, i) =>
+      rows.push({ key: heading + identity(entry.index, entry.thread.id) + (entry.request ?? ''), name: entry.name, entry, heading: i ? undefined : heading }))
+    if (!q) {
+      if (finding || mode === 'recent') entries(finding ? items.latest : visited, '最近线程')
+      if (finding && !split) entries(items.inbox, '等你处理')
+      return rows
+    }
+    for (const { entry } of [...named.values()].sort(compare)) {
+      const key = identity(entry.index, entry.thread.id)
+      rows.push({ key, name: entry.name, entry, found: below.get(key)?.found })
+    }
+    return rows
+  }, [q, finding, mode, split, items, visited, named, below])
+  const offered: Result[] = [], unlikely: Result[] = []
+  if (finding) for (const action of split ? actions.slice(0, 1) : actions) {
+    const value = Math.max(score(action.name, q), action.alias ? score(action.alias, q) : 0)
+    if (!value) continue
+    const list = !q || value > 1 ? offered : unlikely
+    list.push({ ...action, key: action.name, heading: q || list.length ? undefined : '命令', shortcut: actionKey(action.name, mac),
+      run: split ? () => compose(undefined, true) : action.run })
   }
+  const messages = useMemo(() => [...below].filter(([key]) => !named.has(key)).map(([key, hit]) => ({ key, ...hit })).sort(compare)
+    .map(({ key, entry, found }): Result => ({ key, name: entry.name, entry, found })), [below, named])
+  const results = [...rows, ...offered, ...messages, ...unlikely]
+  const extra = useMemo(() => results.map(row => (row.heading ? heading : 0) +
+    (row.entry?.title || row.found && !named.has(row.key) ? second : 0)), [rows, messages, results.length])
+  const first = q && results[0]?.deliberate ? results.findIndex(row => !row.deliberate) : 0
 
   // Search never starts a paid turn. Keep sending out of the selection
   // model altogether, including while the first page is still in flight.
-  const canCreate = !!q && !!mode && !scoped && !archive && mode !== 'recent'
+  const canCreate = !!q && finding
   const dest = canCreate && destination ? destinationIndex(machines, destination) : undefined
   const instance = dest?.status?.instances.find(i => i.id === (destination?.instance || dest.status?.default))
   const cwd = destination?.cwd || dest?.connection.machine?.home
@@ -228,66 +267,52 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   async function create(right: boolean) {
     if (!cwd || !instance || !destination?.machine || dest?.connection.state !== 'online') return
     dismiss()
+    const from = document.activeElement
     try {
       const thread = await store.bridge.command<string>(dest.host, 'thread.create', {
         harness: instance.id, cwd, ...destination.settings, parts: [{ kind: 'text', text: query }],
       }, { machine: destination.machine })
-      setLayout(current => open(current, { host: dest.host, machine: destination.machine, thread }, split || right))
-      focusPane()
+      const item = { host: dest.host, machine: destination.machine, thread }
+      setLayout(current => {
+        // The sidebar can list it first. Leave it where the user has put it.
+        if (everything(current).some(p => same(p, item))) return current
+        if (document.activeElement === from) {
+          focusPane()
+          return open(current, item, split || right)
+        }
+        // They are busy elsewhere by now. Open it beside without taking over.
+        const { focused, active } = current
+        return { ...open(current, item, true), focused, active }
+      })
     } catch (e) {
       // An unconfirmed command may already have created a remote thread.
       if (!(e as { uncertain?: boolean }).uncertain) compose(query, split || right, library.project ?? null)
       fail(e as Error)
     }
   }
-  function changeGroup(next?: Group) {
-    selection.reset()
-    setGroup(next)
-    input.current?.focus()
-  }
-  const count = expanded?.length ?? rows.length + messages.hits.length
-  const first = q && rows[0]?.deliberate ? messages.hits.length ? rows.length : -1 : 0
   const selection = useResultSelection({
-    count, first, pending: messages.pending,
-    more: !expanded && messages.hits.length > 0 && (messages.pending || !!messages.more),
-    choose: execute,
+    count: archived?.length ?? results.length,
+    key: i => archived ? identity(archived[i].index, archived[i].thread.id) : results[i].key,
+    first, pending: search.pending, settled: search.stale ? rows.length + offered.length : Infinity, choose: execute,
   })
   const { dialog, input, active } = selection
-  function execute(i: number, right: boolean) {
-    if (expanded) {
-      if (!expanded[i]) return
-      dismiss()
-      openThread(expanded[i], split || right)
-      return
-    }
-    const hit = messages.hits[i - rows.length]
-    if (hit) {
-      const { host, thread: source, seq, message } = hit
-      const thread = scoped ? selected.thread : source
-      dismiss()
-      window.dispatchEvent(new CustomEvent('lumi-open', {
-        detail: { host, machine: hit.machine, thread, source, seq, message, terms: query.trim().split(/\s+/), newPane: !scoped && (split || right) },
-      }))
-      focusPane('read')
-      return
-    }
-    const row = rows[i]
+  const wide = usePreviewSpace() && mode !== 'recent'
+  const current = archived ? archived[active] && { entry: archived[active], found: undefined } : results[active]
+  function execute(i: number, how: Opening) {
+    if (archived) return archived[i] && openThread(archived[i], how)
+    const row = results[i]
     if (!row) return
-    if (row.expand) return changeGroup(row.expand)
+    // A name says which conversation, not where to read it.
+    const found = named.has(row.key) ? undefined : row.found
+    if (row.entry) return openThread(row.entry, how, found?.hit, found?.terms)
     dismiss()
-    if (row.entry) openThread(row.entry, split || right)
-    else row.run?.(split || right)
+    row.run?.(how)
   }
   useLayoutEffect(() => {
     if (!panel) return
     dialog.current!.showModal()
     input.current?.focus()
   }, [panel])
-  useLayoutEffect(() => {
-    if (!panel) return
-    if (active === 0) dialog.current?.querySelector('.command-results')?.scrollTo(0, 0)
-    else dialog.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [panel, active, query, group])
 
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (composing.current || e.isComposing || e.keyCode === 229) return
@@ -295,12 +320,12 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     const cycle = e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab'
     const stop = () => { e.preventDefault(); e.stopPropagation() }
     if (dialog.current?.open) {
-      if (e.key === 'Escape') { stop(); if (group) changeGroup(); else dismiss() }
+      if (e.key === 'Escape') { stop(); dismiss() }
       else if (e.target instanceof HTMLButtonElement) return
       else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || mode === 'recent' && cycle) {
         stop()
         selection.step(e.key === 'ArrowUp' || cycle && e.shiftKey ? -1 : 1)
-      } else if (e.key === 'Enter') { stop(); if (!e.repeat) selection.confirm(primary) }
+      } else if (e.key === 'Enter') { stop(); if (!e.repeat) selection.confirm(intent(e)) }
       else if (e.key === 'Tab' && !e.shiftKey && !cycle && canCreate) { stop(); draft() }
       return
     }
@@ -321,9 +346,9 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (!e.repeat || e.altKey) action.run()
   })
   const release = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key === 'Control' && dialog.current?.open && mode === 'recent' && !composing.current && !e.isComposing) execute(active, false)
+    if (e.key === 'Control' && dialog.current?.open && mode === 'recent' && !composing.current && !e.isComposing) execute(active, 'here')
   })
-  const search = useEffectEvent((e: Event) => show((e as CustomEvent).detail === 'archive' ? 'archive' : 'all'))
+  const begin = useEffectEvent((e: Event) => show((e as CustomEvent).detail === 'archive' ? 'archive' : 'all'))
   const blur = useEffectEvent(() => {
     // Losing window focus can suspend an IME mid-phrase. Only a commit
     // or a new, non-composing edit may make that text searchable.
@@ -334,7 +359,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   useEffect(() => {
     const events = new AbortController()
     const options = { capture: true, signal: events.signal }
-    window.addEventListener('lumi-search', search, options)
+    window.addEventListener('lumi-search', begin, options)
     window.addEventListener('keydown', key, options)
     window.addEventListener('keyup', release, options)
     window.addEventListener('compositionstart', () => { composing.current = true }, options)
@@ -343,34 +368,39 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     return () => events.abort()
   }, [])
 
-  function option({ name, entry, shortcut, icon: Icon, expand }: Omit<Result, 'group'>, i: number) {
-    const summary = entry?.thread
-    const state = entry && (entry.index.connection.state !== 'online' ? '状态未知'
-      : entry.thread.archived ? '已搞定' : snoozed(entry.thread, now) ? '稍后 · ' + reminderLabel(entry.thread.snoozedUntil!, now)
-      : status(entry.thread, now).text || '空闲')
-    return <div role="option" className={expand && 'command-more'} aria-selected={active === i} id={'command-' + i}
-      data-thread={summary?.id} onPointerMove={e => { if (e.movementX || e.movementY) selection.reset(i) }}
-      onMouseDown={e => e.preventDefault()} onClick={e => execute(i, mac ? e.metaKey : e.ctrlKey)}>
-      {expand ? <ChevronRight size={14} /> : Icon ? <Icon /> : <span className="dot" style={{ background: color(summary, entry?.index.status) }} />}
-      <span className="command-name">{name}</span>
-      {entry && !entry.title && (entry.group || entry.project) && <span className="command-request" title={entry.thread.cwd}>
-        {[entry.group, entry.project].filter(Boolean).join(' · ')}</span>}
-      {entry?.title && <span className="command-request">{entry.title}</span>}
-      {shortcut ? <kbd>{shortcut}</kbd> : entry && <small>{entry.machine} · {state}</small>}
-    </div>
+  function option(i: number) {
+    const { name, entry, found, shortcut, icon: Icon, key, heading } = results[i]
+    const thread = entry?.thread
+    const state = entry && status(entry.thread, now)
+    const text = !entry ? '' : entry.index.connection.state !== 'online' ? '离线' : entry.thread.archived ? '已搞定'
+      : snoozed(entry.thread, now) ? '稍后 · ' + reminderLabel(entry.thread.snoozedUntil!, now) : state!.text
+    const snippet = named.has(key) ? undefined : found
+    const where = entry && [entry.group || entry.project, entry.index.host && entry.machine].filter(Boolean).join(' · ')
+    return <>
+      {heading && <div className="command-group">{heading}</div>}
+      <div role="option" aria-selected={active === i} id={'command-' + i} data-thread={thread?.id} data-seq={snippet?.hit.seq}
+        onPointerMove={e => { if (e.movementX || e.movementY) selection.reset(i) }}
+        onMouseDown={e => e.preventDefault()} onClick={e => execute(i, intent(e))}>
+        {Icon ? <Icon /> : <span className="dot" style={{ background: color(thread, entry?.index.status) }} />}
+        <span className="command-name">{q && entry ? <Marked text={name} terms={terms} /> : name}</span>
+        {entry && findFloat(layout, { host: entry.index.host, machine: entry.index.connection.machine?.id, thread: entry.thread.id }) &&
+          <PictureInPicture2 size={13} aria-label="已在画中画" />}
+        {shortcut ? <kbd>{shortcut}</kbd> : entry && <small title={entry.thread.cwd}>
+          {where && <><Marked text={where} terms={q ? terms : []} /> · </>}<span data-icon={state!.icon}>{text}</span></small>}
+        {entry?.title ? <div className="command-second command-request">{entry.title}</div>
+          : snippet && <div className="command-second"><span><Snippet hit={snippet.hit} terms={snippet.terms} line /></span>
+            {snippet.count > 1 && <small>{snippet.count} 条</small>}</div>}
+      </div>
+    </>
   }
-  const label = archive ? '已搞定' : mode === 'recent' ? '最近线程' : split ? '在右边分屏'
-    : scoped && t ? '在「' + (t.name || t.id) + '」中搜索消息…' : '搜索或新建…'
+  const label = archive ? '已搞定' : mode === 'recent' ? '最近线程' : split ? '在右边分屏' : '搜索或新建…'
   return <dialog className="command-bar" ref={dialog} data-mode={mode} aria-label={label}
     onCancel={e => { e.preventDefault(); if (!composing.current) dismiss() }}
     onPointerDown={e => { if (e.target === dialog.current) dismiss() }}>
     {panel && <>
       {mode !== 'recent' && <div className="command-input">
         {archive ? <><Archive size={18} /><span className="command-scope">已搞定 · {done.length}</span></>
-          : group ? <button title="返回全部结果 · Esc" onClick={() => changeGroup()}><ArrowLeft size={18} /></button>
           : split ? <Columns2 size={18} /> : <Search size={18} />}
-        {group && <span className="command-scope">{group} · {expanded?.length}</span>}
-        {scoped && t && q && <span className="command-scope" title={t.name || t.id}>{t.name || t.id}</span>}
         <input ref={input} role="combobox" aria-label={label} placeholder={archive ? '搜索标题、来源或目录…' : label} autoComplete="off"
           aria-expanded="true" aria-controls="commands" aria-activedescendant={active >= 0 ? 'command-' + active : undefined}
           onCompositionStart={() => { setPreedit(true); selection.cancel() }}
@@ -379,30 +409,20 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
           value={query} onChange={e => {
             setPreedit((e.nativeEvent as InputEvent).isComposing ?? composing.current)
             setQuery(e.target.value)
-            changeGroup()
+            selection.reset()
           }} />
       </div>}
-      {archived ? <ArchiveResults entries={archived} machines={machines} store={store} now={now} query={q}
-        mac={mac} active={active} move={selection.reset} scroll={selection.cancel} open={(entry, right) => {
-          dismiss()
-          openThread(entry, right)
-        }} /> : <div className="command-results" id="commands" role="listbox" aria-label={label}
-        onWheel={selection.cancel} onPointerDown={selection.cancel}>
-        {expanded && <WindowedOptions count={expanded.length} cursor={active}>
-          {i => option({ name: expanded[i].name, entry: expanded[i] }, i)}
-        </WindowedOptions>}
-        {expanded?.length === 0 && <div className="command-notice">{q ? '没有匹配的会话' : '这里还没有会话'}</div>}
-        {rows.map((row, i) => <div key={i}>
-          {rows[i - 1]?.group !== row.group && <div className="command-group">{row.group}</div>}
-          {option(row, i)}
-        </div>)}
-        {q && mode !== 'recent' && !expanded && <>
-          <div className="command-group">{messages.hits.some(h => h.role === 'command' || h.role === 'file') ? '消息与活动' : '消息'}</div>
-          {messages.hits.length > 0 && <MessageList messages={messages} machines={machines} query={query}
-            offset={rows.length} active={active} move={selection.reset} open={(i, e) => execute(i, mac ? e.metaKey : e.ctrlKey)} />}
-          {messages.notices.map((notice, i) => <div key={i} className="command-notice">{notice}</div>)}
-        </>}
-      </div>}
+      <div className="command-body">
+        {archived ? <ArchiveResults entries={archived} machines={machines} store={store} now={now} query={q}
+          active={active} move={selection.reset} scroll={selection.cancel} intent={intent} open={openThread} />
+          : <div className="command-results" id="commands" role="listbox" aria-label={label}
+            onWheel={selection.cancel} onPointerDown={selection.cancel}>
+            <WindowedOptions extra={extra} cursor={active}>{option}</WindowedOptions>
+            {q && finding && !results.length && !search.pending && <div className="command-notice">没有匹配的会话</div>}
+            {search.notices.map(notice => <div key={notice} className="command-notice">{notice}</div>)}
+          </div>}
+        {wide && <Preview store={store} mac={mac} entry={current?.entry} found={current?.found} terms={terms} now={now} open={openThread} />}
+      </div>
       {canCreate && <div className="command-create">
         <button onClick={e => draft(mac ? e.metaKey : e.ctrlKey)}>
           <Plus size={15} />新建草稿<kbd>Tab</kbd>

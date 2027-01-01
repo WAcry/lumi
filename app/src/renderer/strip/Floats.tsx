@@ -4,10 +4,11 @@ import { color, status, threadRef, type MachineIndex } from '../../shared/sideba
 import type { IndexStore } from '../indexStore'
 import { BlockMemory } from '../pane/blockState'
 import { Pane } from '../pane/Pane'
+import type { Target } from '../threadStore'
 import { StatusIcon } from '../StatusIcon'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { anchor, margins, resolve, snap, stack, stretch, type Area, type Rect } from './floating'
-import { activeFloat, anchorKey, dismissFloat, dock, float, frontmost, key, minWidth, setBoxes, shelve, type Float, type Layout } from './layout'
+import { activeFloat, anchorKey, dismissFloat, dock, float, frontmost, key, minWidth, same, setBoxes, shelve, type Address, type Float, type Layout } from './layout'
 import type { useLayout } from './useLayout'
 import './floats.css'
 
@@ -17,11 +18,12 @@ interface Props {
   store: IndexStore
   machines: MachineIndex[]
   state: ReturnType<typeof useLayout>
+  target?: Target & Address
 }
 
 // Picture-in-picture windows over the columns. Each one is a live pane in a
 // small frame, so a reply or an approval works the same way in both.
-export function Floats({ store, machines, state }: Props) {
+export function Floats({ store, machines, state, target }: Props) {
   const { layout, setLayout } = state
   const { floats } = layout
   const layer = useRef<HTMLDivElement>(null)
@@ -71,14 +73,15 @@ export function Floats({ store, machines, state }: Props) {
         setLayout(layout => setBoxes(layout, new Map([...loose, [key(item), box]])))
       }
       return <FloatWindow key={key(item)} {...{ store, state, item, index, rect, area, others, place, setLayout }}
+        target={target && same(target, item) ? target : undefined}
         depth={order!.indexOf(item)} focused={item === active} />
     })}
   </div>
 }
 
-function FloatWindow({ store, state, item, index, rect, area, others, place, depth, focused, setLayout }: {
+function FloatWindow({ store, state, item, index, rect, area, others, place, depth, focused, target, setLayout }: {
   store: IndexStore, state: ReturnType<typeof useLayout>, item: Float, index: MachineIndex, rect: Rect, area: Area
-  others(): Rect[], place(rect: Rect): void, depth: number, focused: boolean, setLayout: Dispatch<SetStateAction<Layout>>
+  others(): Rect[], place(rect: Rect): void, depth: number, focused: boolean, target?: Target, setLayout: Dispatch<SetStateAction<Layout>>
 }) {
   const box = useRef<HTMLElement>(null)
   const gesture = useRef<{ x: number, y: number, from: Rect, handle?: string, next?: Rect, stow?: boolean }>(undefined)
@@ -93,8 +96,8 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
   const raise = () => setLayout(layout => layout.active === anchorKey(item) && frontmost(layout)!.z === item.z ? layout : float(layout, item, true))
 
   // The window can go away under the pointer, by a shortcut for example.
-  useEffect(() => () => { if (gesture.current) target() }, [])
-  function target(near = false, over = false) {
+  useEffect(() => () => { if (gesture.current) aim() }, [])
+  function aim(near = false, over = false) {
     document.documentElement.toggleAttribute('data-moving-float', near)
     document.documentElement.toggleAttribute('data-over-shelf', over)
   }
@@ -120,16 +123,16 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
     if (g.handle) return
     // The shelf is right below. Show it as a target on the way there.
     const near = box.current!.parentElement!.getBoundingClientRect().bottom - e.clientY < 120
-    target(near)
+    aim(near)
     const { left, right, top } = document.querySelector('.lift-targets')!.getBoundingClientRect()
     g.stow = near && e.clientX >= left && e.clientX <= right && e.clientY >= top
-    target(near, g.stow)
+    aim(near, g.stow)
   }
   function end(cancelled = false) {
     const g = gesture.current
     gesture.current = undefined
     delete box.current!.dataset.moving
-    target()
+    aim()
     if (!g?.next) return
     if (cancelled) draw(g.from)
     else if (g.stow) setLayout(layout => shelve(layout, item))
@@ -145,7 +148,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, place, dep
     style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex: depth, '--accent': accent } as CSSProperties}
     onPointerDownCapture={e => { if (!(e.target as Element).closest('.float-actions')) raise() }}
     onFocusCapture={e => { if (!e.target.closest('.float-actions')) raise() }}>
-    <BlockMemory><Pane compact host={item.host} threadId={item.thread} store={store} focused={focused} close={close}
+    <BlockMemory><Pane compact host={item.host} threadId={item.thread} store={store} focused={focused} target={target} close={close}
       anchor={state.anchors.get(anchorKey(item))} remember={value => state.remember(anchorKey(item), value)}
       bar={<div className="float-bar" tabIndex={0} role="group" aria-label={'移动画中画 ' + name}
         title={[name, current.text, '拖动可移动，双击放回窗格'].filter(Boolean).join('\n')}

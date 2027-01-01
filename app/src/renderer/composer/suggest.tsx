@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { ChevronRight, Server } from 'lucide-react'
 import type { EditorView } from '@codemirror/view'
-import { fuzzy, score } from '../fuzzy'
+import { score } from '../fuzzy'
 import { place } from '../position'
 import { byActivity, color, instanceName, mainThread } from '../../shared/sidebar'
 import { flags, icons as chipIcons, label, list, replace, type Chip, type Target } from './parts'
@@ -32,7 +32,7 @@ function references(t: Target, q: string): Item[] {
   const machine = t.store.getSnapshot().find(m => m.host === t.host && m.connection.machine?.id === t.machine)
   for (const thread of machine ? byActivity(machine) : t.threads.values()) {
     if (!q && (thread.archived || !mainThread(thread) && !thread.pinned)) continue
-    if (thread.id === t.thread?.id || !fuzzy(thread.name + ' ' + thread.id, q)) continue
+    if (thread.id === t.thread?.id || !score(thread.name, q.toLowerCase()) && !(q.length > 4 && thread.id.toLowerCase().startsWith(q.toLowerCase()))) continue
     items.push({ kind: 'thread', name: thread.name || thread.id, detail: '线程 · ' + instanceName(thread.instance, t.status),
       color: color(thread, t.status), chip: { kind: 'thread', id: thread.id } })
     // Leave room for files on the first screen. Typing a name searches all threads.

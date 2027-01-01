@@ -1,54 +1,58 @@
 package ledger
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"maps"
+	"math/bits"
+	"slices"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/WAcry/lumi/internal/core"
 )
 
-func indexEvent(tx *sql.Tx, record Record) error {
-	thread, ok := strings.CutPrefix(record.Topic, "thread/")
-	if !ok {
-		return nil
+// The index stores no text. Its rowid is the address of a passage, ordered
+// by conversation and then by position, so that grouping and scoping never
+// read a message: conversation (22 bits), event (31), passage (9), and whether
+// it tells conversations apart. What the user said and which files changed
+// does. What an agent said or ran on the way is often much the same.
+const (
+	passageBits  = 10
+	positionBits = 31 + passageBits
+	maxPassages  = 1 << (passageBits - 1)
+)
+
+func rowID(conversation, seq int64, n int, role string) int64 {
+	id := conversation<<positionBits | seq<<passageBits | int64(n)<<1
+	if role == "user" || role == "file" {
+		id |= 1
 	}
-	var e core.Event
-	if err := json.Unmarshal(record.Data, &e); err != nil {
-		return err
-	}
-	rowid := max(e.At.UnixNano(), 1)
-	add := func(text, role string, message core.MessageID, sender core.ThreadID) error {
-		if text == "" {
-			return nil
+	return id
+}
+
+// A passage is a searchable piece of an event.
+type passage struct {
+	text, role string
+	message    core.MessageID
+	sender     core.ThreadID
+}
+
+func passages(e core.Event) (out []passage) {
+	add := func(p passage) {
+		if p.text != "" && len(out) < maxPassages {
+			out = append(out, p)
 		}
-		// Independent sessions can commit out of order. Start at the event
-		// timestamp and take the first free rowid, including within a batch.
-		if e.At.IsZero() {
-			if err := tx.QueryRow("SELECT coalesce(max(rowid),0)+1 FROM search").Scan(&rowid); err != nil {
-				return err
-			}
-		} else if err := tx.QueryRow(`WITH RECURSIVE slot(id) AS (
-			VALUES(?) UNION ALL SELECT id+1 FROM slot
-			WHERE EXISTS(SELECT 1 FROM search WHERE rowid=slot.id))
-			SELECT max(id) FROM slot`, rowid).Scan(&rowid); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO search(rowid,body,thread,seq,message,role,sender,at) VALUES(?,?,?,?,?,?,?,?)`,
-			rowid, searchBody(text), thread, record.Seq, message, role, sender, e.At.Format(time.RFC3339Nano))
-		rowid++
-		return err
 	}
 	switch e.Kind {
 	case core.EvMessage, core.EvSent:
-		return add(e.Text, "assistant", "", "")
+		add(passage{text: e.Text, role: "assistant"})
 	case core.EvToolCompleted:
-		body, role := toolSearchText(e.Tool)
-		return add(body, role, "", "")
+		text, role := toolSearchText(e.Tool)
+		add(passage{text: text, role: role})
 	case core.EvRequestResolved:
 		if e.Request == nil || e.Request.Kind != core.RequestQuestion || e.Resolution == nil {
 			return nil
@@ -59,27 +63,53 @@ func indexEvent(tx *sql.Tx, record Record) error {
 				lines = append(lines, q.Text+" "+e.Resolution.Answers[q.ID])
 			}
 		}
-		role := "user"
+		p := passage{text: strings.Join(lines, "\n"), role: "user"}
 		if e.Resolution.By != "" {
-			role = "agent"
+			p.role, p.sender = "agent", e.Resolution.By
 		}
-		return add(strings.Join(lines, "\n"), role, "", e.Resolution.By)
+		add(p)
 	case core.EvInput:
 		if e.Origin == core.OriginUser && e.AnswerTo == "" {
-			var id core.MessageID
+			p := passage{text: e.Text, role: "user"}
 			if len(e.Markers) == 1 {
-				id = e.Markers[0]
+				p.message = e.Markers[0]
 			}
-			if err := add(e.Text, "user", id, ""); err != nil {
-				return err
-			}
+			add(p)
 		}
 		for _, m := range e.Delivered {
 			if m.Kind != "answer" && m.From != "lumi" && m.From != "" {
-				if err := add(m.Text, "agent", m.ID, m.From); err != nil {
-					return err
-				}
+				add(passage{m.Text, "agent", m.ID, m.From})
 			}
+		}
+	}
+	return out
+}
+
+func indexEvent(tx *sql.Tx, record Record) error {
+	thread, ok := strings.CutPrefix(record.Topic, "thread/")
+	if !ok {
+		return nil
+	}
+	var e core.Event
+	if err := json.Unmarshal(record.Data, &e); err != nil {
+		return err
+	}
+	found := passages(e)
+	if len(found) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec("INSERT OR IGNORE INTO conversations(thread) VALUES(?)", thread); err != nil {
+		return err
+	}
+	var conversation int64
+	if err := tx.QueryRow("SELECT n FROM conversations WHERE thread=?", thread).Scan(&conversation); err != nil {
+		return err
+	}
+	for n, p := range found {
+		body, parts := searchColumns(p.text)
+		if _, err := tx.Exec("INSERT INTO search(rowid,body,parts) VALUES(?,?,?)",
+			rowID(conversation, record.Seq, n, p.role), body, parts); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -118,72 +148,6 @@ func toolSearchText(tool *core.ToolCall) (string, string) {
 	return "", ""
 }
 
-func cjk(r rune) bool {
-	return r >= 0x1100 && unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
-}
-
-// Exactly one extra space on each side, even between adjacent runes.
-// This is reversible without storing a second copy of the message.
-func searchBody(text string) string {
-	var b strings.Builder
-	start := 0
-	for i, r := range text {
-		if cjk(r) {
-			b.WriteString(text[start:i])
-			b.WriteByte(' ')
-			b.WriteRune(r)
-			b.WriteByte(' ')
-			start = i + utf8.RuneLen(r)
-		}
-	}
-	if start == 0 {
-		return text
-	}
-	b.WriteString(text[start:])
-	return b.String()
-}
-
-func quotePhrase(s string) string {
-	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, "\x00", " "), `"`, `""`) + `"`
-}
-
-// Segment contributes local events 1..Through to a conversation. Offset
-// counts the inherited events that precede it in the visible timeline.
-type Segment struct {
-	Thread  core.ThreadID
-	Through int64
-	Offset  int64
-}
-
-func searchMatch(query string, scope []Segment) string {
-	var terms []string
-	for term := range strings.FieldsSeq(query) {
-		if strings.IndexFunc(term, func(r rune) bool {
-			return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.Is(unicode.Co, r)
-		}) < 0 {
-			continue
-		}
-		phrase := quotePhrase(searchBody(term))
-		if last, _ := utf8.DecodeLastRuneInString(term); !cjk(last) {
-			phrase += "*"
-		}
-		terms = append(terms, phrase)
-	}
-	if len(terms) == 0 {
-		return ""
-	}
-	match := "body : (" + strings.Join(terms, " AND ") + ")"
-	if len(scope) != 0 {
-		// Intersect posting lists before reading the matching messages.
-		threads := make([]string, len(scope))
-		for i, source := range scope {
-			threads[i] = quotePhrase(string(source.Thread))
-		}
-		match += " AND thread : (" + strings.Join(threads, " OR ") + ")"
-	}
-	return match
-}
-
 type SearchHit struct {
 	Thread  core.ThreadID  `json:"thread"`
 	Seq     int64          `json:"seq"`
@@ -194,97 +158,414 @@ type SearchHit struct {
 	Snippet string         `json:"snippet"`
 }
 
-type SearchPage struct {
-	Hits   []SearchHit `json:"hits"`
-	Cursor int64       `json:"cursor,omitempty,string"`
+func (d *DB) hit(ctx context.Context, thread core.ThreadID, rowid int64, terms []term) (SearchHit, error) {
+	h := SearchHit{Thread: thread, Seq: rowid >> passageBits & (1<<(positionBits-passageBits) - 1)}
+	var data []byte
+	if err := d.QueryRowContext(ctx, "SELECT data FROM events WHERE topic=? AND seq=?", "thread/"+string(thread), h.Seq).Scan(&data); err != nil {
+		return h, err
+	}
+	var e core.Event
+	if err := json.Unmarshal(data, &e); err != nil {
+		return h, err
+	}
+	found, n := passages(e), int(rowid>>1&(maxPassages-1))
+	if n >= len(found) {
+		return h, errors.New("the search index does not match the history")
+	}
+	p := found[n]
+	h.Message, h.Role, h.Sender, h.At, h.Snippet = p.message, p.role, p.sender, e.At, snippet(p.text, terms)
+	return h, nil
 }
 
-// JSON message text is valid UTF-8, so this marker cannot occur in it.
-const matchStart = "\xff"
+// How well the messages of a conversation match, from worst to best.
+const (
+	matchSpread = iota // the terms are in different messages
+	matchNamed         // some are in its name or directory, the rest in messages
+	matchNear          // one message has them all, but not every CJK term word for word
+	matchAll           // one message has them all
+	matchPhrase        // one message has them in a row, as typed
+)
 
-func (d *DB) Search(ctx context.Context, query string, scope []Segment, cursor int64, limit int) (SearchPage, error) {
-	page := SearchPage{Hits: []SearchHit{}}
-	match := searchMatch(query, scope)
-	if match == "" {
+// Candidate is a conversation to rank, with what identifies it besides its
+// messages.
+type Candidate struct {
+	ID       core.ThreadID
+	Name     string
+	Cwd      string
+	Activity time.Time
+	Archived bool
+}
+
+type Conversation struct {
+	Score int       `json:"score"` // higher is better, comparable between machines
+	Count int       `json:"count"` // matching messages
+	Hit   SearchHit `json:"hit"`   // the best of them
+}
+
+type Conversations struct {
+	// Set when the query only matched once its phrases were taken apart.
+	Query         string         `json:"query,omitempty"`
+	Conversations []Conversation `json:"conversations"`
+	More          bool           `json:"more,omitempty"`
+}
+
+type ranked struct {
+	*Candidate
+	match, count int
+	row          int64
+}
+
+func (r *ranked) score() int { return r.match<<1 | int(r.row&1) }
+
+func (r *ranked) compare(o *ranked) int {
+	if r.match == o.match && r.Archived != o.Archived {
+		if r.Archived {
+			return 1
+		}
+		return -1
+	}
+	return cmp.Or(o.score()-r.score(), o.Activity.Compare(r.Activity))
+}
+
+// improve keeps the better match, then the more telling one, then the newest.
+func (r *ranked) improve(match int, row int64) {
+	if r.row == 0 || match > r.match || match == r.match && cmp.Or(row&1-r.row&1, row-r.row) > 0 {
+		r.match, r.row = match, row
+	}
+}
+
+func all(terms []term, format func(term) string, operator string) string {
+	parts := make([]string, len(terms))
+	for i, t := range terms {
+		parts[i] = format(t)
+	}
+	return strings.Join(parts, operator)
+}
+
+func exact(t term) string { return phrase(t) }
+
+func (d *DB) ids(ctx context.Context, yield func(int64), query string, args ...any) error {
+	rows, err := d.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		yield(id)
+	}
+	return rows.Err()
+}
+
+// Search ranks conversations by their messages. Every term has to be in one
+// of them, or in the conversation's name or directory. A conversation that
+// matches by name alone is left to the client, which knows more names.
+func (d *DB) Search(ctx context.Context, query string, threads []Candidate, limit int) (Conversations, error) {
+	page, err := d.search(ctx, query, threads, limit)
+	if err != nil || len(page.Conversations) > 0 {
+		return page, err
+	}
+	apart, err := d.takeApart(ctx, query, threads)
+	if err != nil || apart == query {
+		return page, err
+	}
+	page, err = d.search(ctx, apart, threads, limit)
+	page.Query = apart
+	for i := range page.Conversations {
+		c := &page.Conversations[i]
+		c.Score = min(c.Score, matchNear<<1|c.Score&1)
+	}
+	return page, err
+}
+
+// takeApart finds the words in a CJK phrase typed without spaces. The index
+// is the dictionary: each word is the longest run of characters that some
+// message or name contains.
+func (d *DB) takeApart(ctx context.Context, query string, threads []Candidate) (string, error) {
+	var words []string
+	for _, field := range strings.Fields(query) {
+		p := pieces(field)
+		if len(p) < 4 || len(p) > 32 || !slices.ContainsFunc(p, func(p piece) bool { return p.cjk }) {
+			words = append(words, field)
+			continue
+		}
+		for from := 0; from < len(p); {
+			to := from
+			for to < len(p) {
+				word := field[p[from].at:p[to].end]
+				known := slices.ContainsFunc(threads, func(c Candidate) bool { return strings.Contains(c.Name, word) })
+				if !known {
+					err := d.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM search WHERE search MATCH ?)",
+						phrase(term{words: wordsOf(p[from : to+1])})).Scan(&known)
+					if err != nil {
+						return "", err
+					}
+				}
+				if !known {
+					break
+				}
+				to++
+			}
+			if to == from {
+				return query, nil
+			}
+			words = append(words, field[p[from].at:p[to-1].end])
+			from = to
+		}
+	}
+	return strings.Join(words, " "), nil
+}
+
+func (d *DB) search(ctx context.Context, query string, threads []Candidate, limit int) (Conversations, error) {
+	page := Conversations{Conversations: []Conversation{}}
+	terms := searchTerms(query)
+	if len(terms) == 0 {
 		return page, nil
 	}
 	if limit <= 0 {
 		limit = 30
 	}
 	limit = min(limit, 100)
-	q := `SELECT rowid,thread,seq,message,role,sender,at,highlight(search,0,?,'')
-		FROM search WHERE search MATCH ?`
-	args := []any{matchStart, match}
-	if len(scope) != 0 {
-		// Apply fork boundaries before LIMIT so a long continuation in
-		// any source cannot hide a hit or create an empty cursor page.
-		q += " AND seq <= CASE thread" + strings.Repeat(" WHEN ? THEN ?", len(scope)) + " ELSE 0 END"
-		for _, source := range scope {
-			args = append(args, source.Thread, source.Through)
-		}
-	}
-	if cursor > 0 {
-		q += " AND rowid<?"
-		args = append(args, cursor)
-	}
-	// Walk the posting list backwards without sorting all the hits.
-	rows, err := d.QueryContext(ctx, q+" ORDER BY rowid DESC LIMIT ?", append(args, limit+1)...)
+	known, err := d.conversations(ctx, threads)
 	if err != nil {
 		return page, err
 	}
-	defer rows.Close()
-	var rowid int64
-	for rows.Next() {
-		if len(page.Hits) == limit {
-			page.Cursor = rowid
+
+	// From the widest match to the narrowest. The widest counts messages.
+	type arm struct {
+		match int
+		query string
+	}
+	arms := []arm{{matchAll, all(terms, exact, " AND ")}}
+	if slices.ContainsFunc(terms, func(t term) bool { return t.near > 0 }) {
+		arms = slices.Insert(arms, 0, arm{matchNear, all(terms, term.loose, " AND ")})
+	}
+	if len(terms) > 1 {
+		arms = append(arms, arm{matchPhrase, phrase(terms...)})
+	}
+	found := map[int64]*ranked{}
+	for i, a := range arms {
+		// Rows arrive one conversation at a time.
+		var current *ranked
+		number := int64(-1)
+		err := d.ids(ctx, func(row int64) {
+			if n := row >> positionBits; n != number {
+				number, current = n, found[n]
+				if current == nil && known[n] != nil {
+					current = &ranked{Candidate: known[n]}
+					found[n] = current
+				}
+			}
+			if current == nil {
+				return
+			}
+			if i == 0 {
+				current.count++
+			}
+			current.improve(a.match, row)
+		}, "SELECT rowid FROM search WHERE search MATCH ?", a.query)
+		if err != nil {
+			return page, err
+		}
+		if len(found) == 0 {
 			break
 		}
-		var h SearchHit
-		var at, marked string
-		if err = rows.Scan(&rowid, &h.Thread, &h.Seq, &h.Message, &h.Role, &h.Sender, &at, &marked); err != nil {
-			return page, err
-		}
-		if h.At, err = time.Parse(time.RFC3339Nano, at); err != nil {
-			return page, err
-		}
-		h.Snippet = searchSnippet(marked)
-		page.Hits = append(page.Hits, h)
 	}
-	return page, rows.Err()
+	results := slices.SortedFunc(maps.Values(found), (*ranked).compare)
+	if len(terms) > 1 && len(results) < limit {
+		spread, err := d.spread(ctx, terms, known, found, limit+1-len(results))
+		if err != nil {
+			return page, err
+		}
+		results = append(results, spread...)
+	}
+	if page.More = len(results) > limit; page.More {
+		results = results[:limit]
+	}
+	for _, r := range results {
+		hit, err := d.hit(ctx, r.ID, r.row, terms)
+		if err != nil {
+			return page, err
+		}
+		page.Conversations = append(page.Conversations, Conversation{r.score(), r.count, hit})
+	}
+	return page, nil
 }
 
-// Let FTS locate the first actual phrase, including prefix matches, accents
-// and punctuation. Undo only the spaces added by searchBody.
-func searchSnippet(marked string) string {
-	first := strings.Index(marked, matchStart)
-	body := strings.ReplaceAll(marked, matchStart, "")
-	var text []rune
-	start := 0
-	var prev rune
-	for i, r := range body {
-		if i == first {
-			start = max(0, len(text)-60)
+func (d *DB) conversations(ctx context.Context, threads []Candidate) (map[int64]*Candidate, error) {
+	byID := make(map[core.ThreadID]*Candidate, len(threads))
+	for i := range threads {
+		byID[threads[i].ID] = &threads[i]
+	}
+	known := make(map[int64]*Candidate, len(threads))
+	rows, err := d.QueryContext(ctx, "SELECT n,thread FROM conversations")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n int64
+		var thread core.ThreadID
+		if err := rows.Scan(&n, &thread); err != nil {
+			return nil, err
 		}
-		if r == ' ' {
-			next, _ := utf8.DecodeRuneInString(body[i+1:])
-			if cjk(prev) || cjk(next) {
-				prev = r
-				continue
+		if c := byID[thread]; c != nil {
+			known[n] = c
+		}
+	}
+	return known, rows.Err()
+}
+
+// spread finds conversations that have every term, but in no single message.
+func (d *DB) spread(ctx context.Context, terms []term, known map[int64]*Candidate, found map[int64]*ranked, limit int) ([]*ranked, error) {
+	said := map[int64]uint{}
+	for i, t := range terms {
+		err := d.ids(ctx, func(n int64) { said[n] |= 1 << i },
+			"SELECT DISTINCT rowid>>? FROM search WHERE search MATCH ?", positionBits, t.loose())
+		if err != nil {
+			return nil, err
+		}
+	}
+	type partial struct {
+		*ranked
+		number int64
+		named  uint
+	}
+	var results []partial
+	for n, in := range said {
+		c := known[n]
+		if c == nil || found[n] != nil {
+			continue
+		}
+		p := partial{&ranked{Candidate: c, match: matchSpread}, n, 0}
+		name, path := pieces(c.Name), directory(c.Cwd)
+		for i, t := range terms {
+			if t.in(name) || strings.Contains(path, t.path) {
+				p.named |= 1 << i
+				p.match = matchNamed
 			}
 		}
-		prev = r
-		text = append(text, r)
-		if i >= first && len(text)-start > 200 {
-			break
+		if in|p.named == 1<<len(terms)-1 {
+			results = append(results, p)
 		}
 	}
-	text = text[start:]
-	if start > 0 {
-		text[0] = '…'
+	slices.SortFunc(results, func(a, b partial) int { return a.compare(b.ranked) })
+	results = results[:min(len(results), limit)]
+	out := make([]*ranked, len(results))
+	for i, p := range results {
+		// Show what its name doesn't already say.
+		rows := map[int64]uint{}
+		for i, t := range terms {
+			err := d.ids(ctx, func(row int64) { rows[row] |= 1 << i }, "SELECT rowid FROM search WHERE search MATCH ? AND rowid BETWEEN ? AND ?",
+				t.loose(), p.number<<positionBits, (p.number+1)<<positionBits-1)
+			if err != nil {
+				return nil, err
+			}
+		}
+		p.count = len(rows)
+		most := -1
+		for row, terms := range rows {
+			if n := bits.OnesCount(terms &^ p.named); n > most {
+				most, p.row = n, row
+			} else if n == most {
+				p.improve(p.match, row)
+			}
+		}
+		out[i] = p.ranked
 	}
-	if len(text) > 200 {
-		text = text[:200]
-		text[199] = '…'
+	return out, nil
+}
+
+type SearchPage struct {
+	Hits   []SearchHit `json:"hits"`
+	Count  int         `json:"count,omitempty"` // of all pages, on the first one
+	Cursor int64       `json:"cursor,omitempty,string"`
+}
+
+// Segment contributes local events 1..Through to a conversation. Offset
+// counts the inherited events that precede it in the visible timeline.
+type Segment struct {
+	Thread  core.ThreadID
+	Through int64
+	Offset  int64
+}
+
+// SearchThread lists the matching messages of one conversation and its
+// inherited history, newest first. Without a message that has every term,
+// it lists those with any.
+func (d *DB) SearchThread(ctx context.Context, query string, scope []Segment, cursor int64, limit int) (SearchPage, error) {
+	page := SearchPage{Hits: []SearchHit{}}
+	terms := searchTerms(query)
+	if len(terms) == 0 {
+		return page, nil
 	}
-	return string(text)
+	if limit <= 0 {
+		limit = 30
+	}
+	limit = min(limit, 100)
+	type source struct {
+		thread          core.ThreadID
+		from, to, shift int64 // shift turns a rowid into a place in the timeline
+	}
+	var sources []source
+	for _, s := range scope {
+		err := d.ids(ctx, func(n int64) {
+			from := n << positionBits
+			through := min(s.Through, 1<<(positionBits-passageBits)-1)
+			sources = append(sources, source{s.Thread, from, from + (through+1)<<passageBits - 1, s.Offset<<passageBits - from})
+		}, "SELECT n FROM conversations WHERE thread=?", s.Thread)
+		if err != nil {
+			return page, err
+		}
+	}
+	count := func(match string) (total int, err error) {
+		for _, s := range sources {
+			var n int
+			if err := d.QueryRowContext(ctx, "SELECT count(*) FROM search WHERE search MATCH ? AND rowid BETWEEN ? AND ?", match, s.from, s.to).Scan(&n); err != nil {
+				return 0, err
+			}
+			total += n
+		}
+		return total, nil
+	}
+	match := all(terms, term.loose, " AND ")
+	total, err := count(match)
+	if err == nil && total == 0 && len(terms) > 1 {
+		match = all(terms, term.loose, " OR ")
+		total, err = count(match)
+	}
+	if err != nil {
+		return page, err
+	}
+	if cursor == 0 {
+		page.Count = total
+	}
+	for _, s := range sources {
+		to := s.to
+		if cursor > 0 {
+			to = min(to, cursor-s.shift-1)
+		}
+		var rows []int64
+		if err := d.ids(ctx, func(row int64) { rows = append(rows, row) },
+			"SELECT rowid FROM search WHERE search MATCH ? AND rowid BETWEEN ? AND ? ORDER BY rowid DESC LIMIT ?",
+			match, s.from, to, limit+1-len(page.Hits)); err != nil {
+			return page, err
+		}
+		for _, row := range rows {
+			if len(page.Hits) == limit {
+				return page, nil
+			}
+			hit, err := d.hit(ctx, s.thread, row, terms)
+			if err != nil {
+				return page, err
+			}
+			page.Hits = append(page.Hits, hit)
+			page.Cursor = row + s.shift
+		}
+	}
+	page.Cursor = 0
+	return page, nil
 }

@@ -48,7 +48,7 @@ export function restoreReading<S extends HTMLElement, T extends Element>(
   const anchor = v.measurementsCache[index]
   const target = follow ? height : anchor.start + Math.min(offset, Math.max(0, anchor.size - 1))
   // Grow the sizer before writing a target beyond the previous end.
-  const sizer = v.scrollElement.querySelector<HTMLElement>('.rows, .timeline, .command-messages')
+  const sizer = v.scrollElement.querySelector<HTMLElement>('.rows, .timeline, .command-window')
   if (sizer) sizer.style.height = height + 'px'
   // Render the corrected range before the browser delivers its scroll
   // event. Otherwise a large jump can unmount the reading anchor.

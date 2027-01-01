@@ -20,6 +20,7 @@ import { Relations, openThread } from './Relations'
 import { ChildApprovals } from './ChildApprovals'
 import { RecordKey } from './blockState'
 import { atEnd, promptStops, ReadingMark } from './reading'
+import { FindBar } from '../commands/FindBar'
 import { highlightMessage, revealMatch } from './search'
 import { Composer } from '../composer/Composer'
 import { ChipContent, ImageChip, type Part } from '../composer/parts'
@@ -599,14 +600,18 @@ export function Pane({ host, threadId, store, focused, target, autoFocus, close,
       } catch (e) { fail(e as Error) }
     },
   }), [index, thread, store, host, outcomes, history])
+  const [found, setFound] = useState<Target>()
+  useEffect(() => setFound(undefined), [target])
+  const goal = found ?? target
   useEffect(() => {
-    if (data.ready && !data.restoring && target) void history.navigate(target)
-  }, [target, data.ready, data.restoring, history])
+    if (data.ready && !data.restoring && goal) void history.navigate(goal)
+  }, [goal, data.ready, data.restoring, history])
   if (!thread) return null
   return <>
     {bar ?? <Header {...ctx} close={close} usage={data.usage} />}
+    <div className="find-anchor"><FindBar bridge={store.bridge} host={host} thread={threadId} focused={focused} go={setFound} /></div>
     {data.restoring ? <div className="conversation" /> :
-      <Conversation key={data.epoch} focused={focused} compact={compact} data={data} history={history} ctx={ctx} terms={target?.terms} remember={value => {
+      <Conversation key={data.epoch} focused={focused} compact={compact} data={data} history={history} ctx={ctx} terms={goal?.terms} remember={value => {
         saved.current = value
         remember(value)
       }} />}

@@ -29,7 +29,7 @@ For `thread.send`, pass `"steer":true` and the positive `turn` number from the
 running thread to insert input at its next tool boundary. Missing or stale
 turns queue input for a new turn. A retry keeps the original turn number.
 
-Retry mutations with the same id and arguments within 24 hours. Subscriptions, `thread.page`, `thread.around`, `thread.userMessage`, `thread.preview`, `search`, `caps.list`, `fs.directories`, `fs.search`,
+Retry mutations with the same id and arguments within 24 hours. Subscriptions, `thread.page`, `thread.around`, `thread.userMessage`, `thread.preview`, `thread.search`, `search`, `caps.list`, `fs.directories`, `fs.search`,
 `request.read`, `draft.get`, `prefs.get`, `status` and `config.get` bypass the command cache.
 
 | op | args | result |
@@ -54,7 +54,8 @@ Retry mutations with the same id and arguments within 24 hours. Subscriptions, `
 | thread.page | thread, before, limit | first, seq, events |
 | thread.around | thread, one of message, request or seq, limit | first, seq, anchor, events |
 | thread.userMessage | thread, seq, mode (previous or next) | nearest user message sequence, or 0 |
-| search | query, optional thread, cursor, limit | hits, cursor? |
+| search | query, optional limit | conversations, query?, more? |
+| thread.search | thread, query, optional cursor, limit | hits, count?, cursor? |
 | thread.interrupt | thread, turn (the number observed in the snapshot or summary) | true |
 | budget.reset | thread | true |
 | thread.stop | thread, optional reason | true |
@@ -216,10 +217,10 @@ The desktop uses that sequence of ranges for virtual scrolling and restores
 the local sequence for `thread.around`. The agent tool `thread_read` follows
 the same boundaries. Native fork markers are opaque.
 
-A scoped `search` follows the same pinned prefixes. Each hit reports the
+`thread.search` follows the same pinned prefixes. Each hit reports the
 original `thread` and its local `seq`. To open a hit inside a branch, keep
-the branch selected and locate the matching source range. Global searches
-return the original events once regardless of how many branches inherit them.
+the branch selected and locate the matching source range. `search` counts
+each message once, at its source, regardless of how many branches inherit it.
 
 `thread.configure` patches the selected `settings`, for example
 `{"thread":"thr_…","settings":{"model":"echo-plus","effort":"high","permission":"edits"}}`.
@@ -406,35 +407,57 @@ disables). Open panes, recent activity, pins, reminders, pending messages
 and requests keep the tree visible. So does any saved draft on an
 unarchived member. Explicit archive keeps the draft intact.
 
-### Message search
+### Search
 
-`search` covers all threads on this machine, including archived and stopped
-threads. Supply `thread` to search just that conversation. Each hit is
-`{thread, seq, message?, role, sender?, at, snippet}`. The sequence identifies
-the event in that thread. Roles are `user`, `assistant` (including interim
-messages and explicit sends), `agent`, `command` and `file`. Completed tool
-events contribute the displayed command or changed paths. Output, patch
-bodies and other tool arguments are excluded. Render these snippets as
-literal text. Inbound agent deliveries carry
-`sender` and `message`. User input also carries `message` when available.
-A question and its answer are indexed at the decision event, with `sender`
-for a delegated answer. Secret fields are excluded.
-Several deliveries can share a sequence. Use `thread.around` with the hit's
-`thread` and `seq` to open any result.
+`search` ranks all conversations on this machine by their messages, including
+archived and stopped ones. Each result is `{score, count, hit}`: how well the
+conversation matches, how many of its messages do, and the best of them. The
+default `limit` is 30 and the maximum is 100. `more` says that others matched.
 
-Whitespace separates terms. All terms must match, in any order. Each term
-matches adjacent tokens, with a prefix match on its final token when the
-term ends in a non-CJK character. Han, Hiragana, Katakana and Hangul are
-tokenized one character at a time. Quotes and operators have no special
-syntax. Terms with no tokens are dropped. An empty query returns `hits:[]`.
-Matching ignores case and Latin diacritics. The `snippet` contains source text
-and may include Markdown. It starts up to 60 characters before the first
-match and fits 200 characters including
-`…` at cut edges. The client strips Markdown before trimming and highlighting.
+`score` is comparable between machines. It is twice the level, plus one when
+the best hit is the user's own text or a changed file:
 
-Hits are newest first. The default `limit` is 30 and the maximum is 100.
-Pass the returned opaque string `cursor` unchanged with the same query and
-thread filter to get the next page. The final page omits the cursor.
+| Level | The terms are |
+| --- | --- |
+| 4 | in one message, in a row as typed |
+| 3 | in one message |
+| 2 | in one message, with the characters of a CJK term close together |
+| 1 | partly in the name or directory, the rest in messages |
+| 0 | in different messages |
+
+Results are sorted by level, archived conversations last, then by score and by
+activity. A conversation whose name alone matches is not returned. The client
+knows every name, and also groups, projects and machines.
+
+`thread.search` lists the matching messages of one conversation, newest first,
+with the history it inherited. If no message has every term, it lists those
+with any. The first page carries the total `count`. Pass the opaque `cursor`
+unchanged to get the next page. The last page omits it.
+
+A hit is `{thread, seq, message?, role, sender?, at, snippet}`. The sequence
+identifies the event in that thread. Roles are `user`, `assistant` (including
+interim messages and explicit sends), `agent`, `command` and `file`. Completed
+tool events contribute the displayed command or changed paths. Output, patch
+bodies and other tool arguments are excluded. Render these snippets as literal
+text. Inbound agent deliveries carry `sender` and `message`. User input also
+carries `message` when available. A question and its answer are indexed at the
+decision event, with `sender` for a delegated answer. Secret fields are
+excluded. Several deliveries can share a sequence. Use `thread.around` with the
+hit's `thread` and `seq` to open any result.
+
+Whitespace separates terms, in any order. A term matches adjacent words, and
+its last word may be unfinished once it has two characters. A lone letter is
+ignored. Words inside identifiers match too: `store.ts` finds `threadStore.ts`.
+Han, Hiragana, Katakana and Hangul are indexed one character at a time. A CJK
+term of three or more different characters also matches where they stand close
+together, as does one of two when there are other terms. If nothing matches, a
+longer CJK phrase is taken apart into words that the messages and names do
+contain, and `query` returns them separated by spaces. Quotes and operators have
+no special syntax. Matching ignores case and Latin diacritics.
+
+The `snippet` contains source text and may include Markdown. It starts up to 60
+characters before the place where the most terms come together and fits 200
+characters including `…` at cut edges.
 
 ### Thread history
 

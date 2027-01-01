@@ -673,7 +673,7 @@ test('Electron tail paint, three history prepends, deep search jump and streamin
   await page.locator('.pane[data-new]').waitFor()
   await page.keyboard.press(mod + 'k')
   await page.getByRole('combobox').fill('712 批验证')
-  const hit = page.locator('.command-messages [role=option]')
+  const hit = page.locator('.command-results [role=option]')
   assert.equal(await hit.getAttribute('data-seq'), '3559')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
@@ -885,9 +885,9 @@ test('multi-line input is one edit and search reveals matches in open replies an
   await page.locator('.tile').evaluate(el => { el.style.maxWidth = '360px' })
   for (const [term, user] of [['最后一条记录', false], ['已经确认', false], ['已经确认', true]]) {
     await page.keyboard.press(mod + 'f')
-    await page.getByRole('combobox').fill(term)
-    const hits = page.locator('.command-messages [role=option]')
-    await (user ? hits.last() : hits.first()).click()
+    await page.locator('.find input').fill(term)
+    await page.locator('.find [role=status]').getByText('2/2').waitFor()
+    if (user) await page.keyboard.press('Enter')
     await page.waitForFunction(term => CSS.highlights.get('lumi-search')?.values().next().value?.toString() === term &&
       document.querySelector('.transcript').ariaBusy !== 'true', term)
     await settle(page)

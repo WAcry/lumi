@@ -148,7 +148,9 @@ export function App({ store, mac }: Props) {
     }
     function lift(event: Event) {
       const item = locate(event)?.item
-      if (item) setLayout(current => float(current, item))
+      if (!item) return
+      setLayout(current => float(current, item))
+      if (item.seq !== undefined) setTarget(item)
     }
     function navigate(event: Event) {
       const found = locate(event)

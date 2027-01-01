@@ -202,7 +202,7 @@ func TestSearchPinnedHistory(t *testing.T) {
 			id  ID
 			msg core.MessageID
 		}{{leaf, c}, {fork, b}, {root, a}} {
-			page, err := r.Search(r.Context(), "needle", leaf, cursor, 1)
+			page, err := r.SearchThread(r.Context(), "needle", leaf, cursor, 1)
 			check(r.T, err)
 			if len(page.Hits) != 1 || page.Hits[0].Message != want.msg || page.Hits[0].Thread != want.id ||
 				page.Hits[0].Seq == 0 || (page.Cursor == 0) != (want.id == root) {
@@ -229,9 +229,13 @@ func TestSearchPinnedHistory(t *testing.T) {
 				r.Fatalf("visible prompts %v: got %d before %d", seqs, before, after)
 			}
 		}
-		global, err := r.Search(r.Context(), "needle", "", 0, 30)
+		global, err := r.Search(r.Context(), "needle", 0)
 		check(r.T, err)
-		if len(global.Hits) != 6 {
+		total := 0
+		for _, c := range global.Conversations {
+			total += c.Count
+		}
+		if len(global.Conversations) != 3 || total != 6 {
 			r.Fatal("global search duplicated or missed a local event", global)
 		}
 	})
