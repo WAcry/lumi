@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowLeftRight, Columns2, Replace, X } from 'lucide-react'
 import { color, type MachineIndex, type ThreadRef } from '../../shared/sidebar'
 import type { ProjectRef } from '../../shared/library'
@@ -29,6 +29,8 @@ interface Props {
   onDestination(value: Destination): void
   newColor: string
   onNewColor(color: string): void
+  // The map, over the columns and under the floats.
+  children?: ReactNode
 }
 
 // Subscriptions and editor mounts follow the viewport. Native sessions
@@ -52,7 +54,7 @@ function measure(gap: HTMLElement): Pair {
   }
 }
 
-export function Strip({ store, machines, state, target, newColor, onNewColor, onDestination, project, prefill }: Props) {
+export function Strip({ store, machines, state, target, newColor, onNewColor, onDestination, project, prefill, children }: Props) {
   const { layout, setLayout, scroll, scrolled, anchors, remember } = state
   const { panes, focused, stowed } = layout
   const [created, setCreated] = useState<string>()
@@ -167,6 +169,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
       })}
     </div>
     <div className="strip-indicator" ref={indicator} hidden />
+    {children}
     <Floats store={store} machines={machines} state={state} />
     <Shelf store={store} machines={machines} layout={layout}
       dismiss={item => setLayout(current => dismissStowed(current, item))}

@@ -1,114 +1,130 @@
-.conversation-map {
-  --map-line: color-mix(in srgb, var(--ink) 23%, var(--paper));
-  --map-active: color-mix(in srgb, var(--frame-bottom) 72%, var(--ink));
-  width: min(1380px, 94vw); height: min(900px, 90dvh);
-  max-width: none; max-height: calc(100dvh - var(--titlebar) - 12px);
-  margin: auto; padding: 0; border: 0; overflow: hidden; outline: none;
-  color: var(--ink); background: var(--paper); border-radius: var(--r-overlay);
-  box-shadow: var(--modal-shadow); app-region: no-drag;
-}
-.conversation-map[open] { display: flex; flex-direction: column; animation: pop 140ms var(--ease); }
-.conversation-map::backdrop { background: rgb(20 16 26 / 14%); }
-.conversation-map :focus-visible { outline-color: var(--map-active); }
-.map-head, .map-head h2, .map-search, .map-zoom, .map-actions, .map-actions button, .map-summary {
-  display: flex; align-items: center; gap: 8px;
-}
-.map-head { padding: 11px 14px 11px 20px; color: var(--muted); border-bottom: .5px solid var(--line); }
-.map-head h2 { font-size: 15px; font-weight: 600; margin: 0 16px 0 0; color: var(--ink); white-space: nowrap; }
-.map-head h2 span, .map-zoom button, .map-search small, .map-count {
-  font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 400;
-}
-.map-head button { flex: none; width: 28px; height: 28px; }
-.map-search {
-  flex: 1; min-width: 0; max-width: 380px; height: 32px; background: var(--wash-ink);
-  padding: 0 4px 0 10px; border-radius: var(--r-row); gap: 3px; margin-right: auto;
-}
-.map-search:focus-within { box-shadow: 0 0 0 1px var(--map-active); }
-.map-search input { min-width: 0; flex: 1; color: var(--ink); outline: none; margin: 0 4px; }
-.map-search small { margin-right: 4px; white-space: nowrap; }
-.map-search button { width: 24px; height: 24px; }
-.map-zoom { gap: 0; }
-.map-zoom button:nth-child(2) { width: 46px; }
-.map-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 28%, 360px); }
+/* The map takes the place of the columns. They keep their size and scroll
+   position underneath. */
+.strip-wrap:has(> .map) > :is(.strip, .strip-nav, .strip-indicator) { visibility: hidden; }
+.map { position: absolute; inset: 0 0 var(--shelf, 0px); animation: map 140ms var(--ease); }
+@keyframes map { from { opacity: 0; } }
+.map > .strip-nav { gap: 4px; color: var(--muted); }
+.map > .strip-nav span { color: var(--ink); font-weight: 600; margin: 0 4px 0 2px; }
+.map > .strip-nav small { font-size: inherit; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.map > .strip-nav button { padding: 0 7px; gap: 5px; }
+.map > .strip-nav .map-waiting { color: var(--amber-text); background: var(--amber-bg); font-weight: 500; }
+
 .map-viewport {
-  display: flex; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; cursor: grab;
-  background: linear-gradient(color-mix(in srgb, var(--paper) 65%, transparent), color-mix(in srgb, var(--paper) 54%, transparent)),
-    var(--wash);
-  outline: none;
+  position: absolute; inset: 0; display: flex; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-width: none; outline: none;
+  border-radius: var(--r-pane); box-shadow: inset 0 0 0 1px var(--pane-edge);
+  background: color-mix(in srgb, var(--paper) 34%, transparent);
+  /* A translucent scroller is otherwise painted again on every move. */
+  will-change: scroll-position;
 }
-.map-viewport:active { cursor: grabbing; }
-.map-surface { flex: none; margin: auto; position: relative; }
+.map-viewport[data-panning] { cursor: grabbing; }
+.map-viewport[data-panning] .map-card { pointer-events: none; }
+.map-canvas { box-sizing: content-box; flex: none; overflow: clip; }
+/* A layer of its own. While zooming, the hint keeps it from being painted
+   again at every size on the way. */
+.map-surface { position: relative; transform-origin: 0 0; backface-visibility: hidden; }
+.map-surface[data-zooming] { will-change: transform; }
+/* To see the canvas move where there are no cards. */
+.map-surface::before {
+  content: ""; position: absolute; inset: -3000px; pointer-events: none;
+  background: radial-gradient(circle, color-mix(in srgb, var(--ink) 13%, transparent) 1px, transparent 1.5px) 0 0 / 34px 34px;
+}
 .map-lines {
-  position: absolute; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: var(--map-line);
-  stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
+  position: absolute; width: 100%; height: 100%; overflow: visible; pointer-events: none; fill: none;
+  stroke: color-mix(in srgb, var(--ink) 32%, var(--paper)); stroke-width: calc(1.4px / var(--scale)); stroke-linejoin: round;
 }
-.map-lines .map-alternate { stroke-dasharray: 3 4; }
-.map-lines .map-path { stroke: var(--map-active); stroke-width: 2; }
-.map-node {
-  position: absolute; justify-content: start; gap: 9px; padding: 0 9px;
-  text-align: left; border-radius: var(--r-card); cursor: default;
-  transition: background-color var(--t-hover), box-shadow var(--t-hover);
+.map-lines [data-link=fork] { stroke-dasharray: calc(6px / var(--scale)) calc(4px / var(--scale)); }
+.map-lines [data-link=side] { stroke-linecap: round; stroke-dasharray: 0 calc(4.5px / var(--scale)); stroke-width: calc(2px / var(--scale)); }
+.map-trail { stroke: var(--frame-focus); }
+
+.map-card {
+  position: absolute; width: 272px; height: 148px; display: flex; flex-direction: column; padding: 9px 12px; gap: 4px;
+  border-radius: var(--r-card); --card: var(--paper); background: var(--card); outline: none;
+  box-shadow: 0 0 0 1px var(--pane-edge), var(--pane-shadow); transition: box-shadow var(--t-hover);
 }
-.map-node[data-ancestor], .map-node:has(.map-count) { background: var(--selected); }
-.map-node[aria-current] { box-shadow: inset 0 0 0 1px var(--map-active); }
-.map-node[aria-selected=true] {
-  background: var(--paper); box-shadow: 0 0 0 1.5px var(--map-active), var(--pane-shadow);
+.map-card:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 20%, transparent), 0 2px 5px rgb(39 27 50 / 12%), 0 8px 22px -6px rgb(39 27 50 / 22%); }
+.map-card[aria-current] { box-shadow: 0 0 0 var(--ring, 1.5px) var(--frame-focus), var(--pane-shadow); }
+.map-card:focus-visible { outline: 2px solid var(--frame-focus); outline-offset: 2px; }
+.map-card[aria-current]:focus-visible { outline-offset: 0; }
+.map-card[data-archived] > :is(.map-title, .map-body) { opacity: .55; }
+.map-title { flex: none; display: flex; align-items: center; gap: 7px; line-height: 20px; }
+.map-title bdi { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-title .dot { background: var(--accent); }
+.map-title small { flex: none; margin-left: auto; font-size: 12px; color: var(--muted); }
+.map-mark { color: var(--muted); }
+.map-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* The shared digest, cut to the card. */
+.map-card .digest { flex: 1; gap: 5px; font-size: 12.5px; line-height: 19px; }
+.map-card .digest-user { align-self: start; max-width: 100%; padding: 0; background: none; color: var(--muted); -webkit-line-clamp: 1; }
+.map-card .digest-reply { min-height: 0; overflow: hidden; }
+/* A soft end, only for text that goes on. Without anything to scroll there
+   is no timeline. A mask would do the same but is slow to paint. */
+:is(.map-card .digest-reply, .map-ask)::after {
+  content: ""; position: sticky; bottom: 0; display: block; height: 20px; margin-top: -20px; visibility: hidden;
+  background: linear-gradient(transparent, var(--card)); animation: cut linear; animation-timeline: scroll(nearest);
 }
-.map-viewport:focus-visible .map-node[aria-selected=true] { outline: 1px solid var(--map-active); outline-offset: 3px; }
-.map-node[data-match=false]:not(:hover, [data-ancestor]) { opacity: .48; }
-.map-node[data-match=true]:not([aria-selected=true]) { background: color-mix(in srgb, var(--match) 38%, transparent); }
-.map-icon {
-  flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
-  background: color-mix(in srgb, currentColor 10%, var(--paper));
+@keyframes cut { from, to { visibility: visible; } }
+.map-card .digest-step { margin-top: auto; line-height: 19px; }
+.map-card .digest-step svg { display: none; }
+
+.map-card[data-waiting] { --card: color-mix(in srgb, var(--amber) 11%, var(--paper)); box-shadow: 0 0 0 var(--ring, 1.5px) var(--amber), var(--pane-shadow); }
+.map-card[data-icon=attention] .map-title small { color: var(--amber-text); font-weight: 500; }
+.map-ask { flex: 1; min-height: 0; overflow: hidden; }
+.map-ask .decision {
+  display: flex; flex-direction: column; min-height: 100%; padding: 0; background: none; box-shadow: none; border-radius: 0;
+  font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere;
 }
-.map-label { flex: 1; min-width: 0; }
-.map-label bdi, .map-label small span, .map-parent bdi { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.map-label bdi { font-weight: 500; line-height: 20px; }
-.map-label small { display: flex; align-items: center; white-space: nowrap; gap: 6px; font-size: 11.5px; color: var(--muted); line-height: 17px; }
-.map-label small strong { font-weight: 600; color: var(--ink); }
-.map-node[data-icon=archived] bdi { color: var(--muted); }
-.map-node[data-icon=attention] small span, .map-node[data-icon=error] small span { color: var(--amber-text); }
-.map-node[data-icon=running] small span { color: var(--map-active); }
-.map-preview { display: flex; flex-direction: column; min-height: 0; border-left: .5px solid var(--line); }
-.map-detail { padding: 24px 22px 16px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; user-select: text; }
-.map-detail h3 { font-weight: 600; margin: 0; font-size: 17px; line-height: 1.45; }
-.map-summary, .map-messages small, .map-empty, .map-parent { font-size: 12px; color: var(--muted); }
-.map-summary { margin: 6px 0 12px; line-height: 1.6; }
-.map-parent {
-  gap: 5px; max-width: 100%; padding: 4px 6px; margin-left: -6px; white-space: nowrap;
+.map-ask :is(.decision-title, [aria-label=拒绝原因]) { display: none; }
+.map-ask .decision strong { font-size: 12px; line-height: 18px; }
+.map-ask p { margin: 0 0 4px; }
+.map-ask .detail { margin: 2px 0 0; }
+.map-ask :is(.decision-controls button, .decision input:is([type=text], [type=password])) { height: 26px; padding: 0 11px; }
+.map-ask .decision-controls { display: flex; justify-content: end; gap: 6px; margin: auto 0 0; padding-top: 6px; }
+/* The last answer field shares its row with the button. */
+.map-ask .decision:has(fieldset) .decision-controls { margin-top: -32px; }
+.map-ask .decision fieldset { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 6px; }
+.map-ask .decision fieldset:last-of-type { margin: 0; }
+.map-ask .decision fieldset > input { flex: 1 1 100%; margin-right: 88px; }
+.map-ask legend { margin-bottom: 4px; }
+.map-ask .decision label { height: 24px; padding: 0 9px; border-radius: var(--r-control); background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
+.map-ask .decision label:has(:checked) { background: color-mix(in srgb, var(--amber) 26%, var(--paper)); box-shadow: inset 0 0 0 1px var(--amber); }
+.map-ask .decision label:has(:focus-visible) { outline: 1.5px solid var(--amber); }
+.map-ask label input { position: absolute; opacity: 0; pointer-events: none; }
+
+.map-actions { position: absolute; top: 6px; right: 6px; display: flex; border-radius: var(--r-control); background: inherit; opacity: 0; }
+.map-card:is(:hover, :focus-visible) .map-actions { opacity: 1; }
+.map-actions button { width: 26px; height: 24px; color: var(--muted); }
+.map-actions button:hover { color: var(--ink); }
+
+/* On the edge, where the line to the children starts. */
+.map-fold { position: absolute; left: 100%; top: 50%; translate: -50% -50%; height: 32px; padding: 0 6px; }
+.map-fold:not(:disabled):hover { background: none; }
+.map-fold span {
+  display: flex; align-items: center; justify-content: center; gap: 3px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
+  font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted);
+  background: var(--paper); box-shadow: 0 0 0 1px var(--pane-edge), var(--pane-shadow);
 }
-.map-parent bdi { color: var(--ink); margin-left: 2px; }
-.map-messages { margin-top: 18px; border-top: .5px solid var(--line); padding-top: 16px; }
-.map-messages p { margin: 6px 0 20px; font: 13.5px/1.65 var(--body-font); white-space: pre-wrap; }
-.map-actions { margin-top: auto; padding: 12px 16px; border-top: .5px solid var(--line); justify-content: end; }
-.map-actions button { height: 32px; padding: 0 10px; font-size: 13px; border-radius: var(--r-row); gap: 5px; }
-.map-actions button:first-child { color: var(--muted); margin-right: auto; }
-.map-actions button:last-child { background: var(--ink); color: var(--paper); }
-.map-actions button:last-child:hover { opacity: .82; }
-.map-empty { margin: auto; }
-@media (max-width: 800px) {
-  .conversation-map { width: calc(100vw - 24px); }
-  .map-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 58% 42%; }
-  .map-preview { flex-direction: row; border: 0; border-top: .5px solid var(--line); }
-  .map-detail { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 10px 16px; }
-  .map-detail > * { flex: none; }
-  .map-detail h3 { font-size: 14px; order: -2; }
-  .map-summary { margin: 4px 0; }
-  .map-actions { margin: 0; align-self: start; padding: 8px 12px 8px 0; border: 0; gap: 3px; }
-  .map-actions button { padding: 0 8px; }
-  .map-actions span { display: none; }
-  .map-messages { margin-top: 4px; border: 0; padding: 0; order: -1; }
-  .map-messages small { float: left; margin: 2px 8px 0 0; }
-  .map-messages p { margin: 0 0 6px; }
-  .map-head { padding: 8px 10px; gap: 4px; }
-  .map-head h2 { margin: 0 8px 0 2px; }
+.map-fold:hover span { color: var(--ink); }
+.map-fold span:has(> .lucide-minus) { padding: 0; }
+.map-card:not(:hover, :focus-visible, :has(:focus-visible)) > .map-fold:has(.lucide-minus) { visibility: hidden; }
+.map-fold[data-urgent=waiting] span { background: var(--amber); color: var(--on-amber); }
+
+[data-compact] .map-fold span { transform: scale(calc(.9 / var(--scale))); }
+
+/* Too small to read a reply. Keep the title legible at any zoom. */
+.map-surface[data-compact] { --ring: calc(1.5px / var(--scale)); }
+.map-surface[data-compact] .map-card:not(:hover, [aria-current], [data-waiting]) { box-shadow: 0 0 0 calc(1px / var(--scale)) var(--pane-edge); }
+.map-surface[data-compact] .map-card { padding: calc(6px / var(--scale)) calc(7px / var(--scale)); }
+[data-compact] .map-title {
+  flex: 1; display: grid; grid-template: auto 1fr / auto 1fr auto; gap: 0 calc(5px / var(--scale)); align-items: start;
+  font-size: calc(clamp(10px, 8px + 9px * var(--scale), 13px) / var(--scale)); line-height: 1.3;
 }
-@media (max-width: 600px) {
-  .conversation-map { width: calc(100vw - 12px); }
-  .map-head h2, .map-zoom { display: none; }
-}
-@media (max-height: 540px) {
-  .conversation-map { margin: var(--titlebar) auto auto; height: calc(100dvh - var(--titlebar) - 8px); }
-  .map-head { padding-block: 6px; }
-  .map-search { height: 28px; }
+[data-compact] .map-title bdi { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+[data-compact] .map-title :is(.dot, .status-icon) { align-self: start; margin-top: .35em; width: .5em; height: .5em; }
+[data-compact] .map-title .status-icon { width: 1em; height: 1em; margin-top: .15em; }
+[data-compact] .map-title .map-mark { width: .95em; height: .95em; margin-top: .18em; }
+[data-compact] .map-title small { grid-column: 2 / -1; margin: 0; align-self: end; font-size: .88em; }
+[data-compact] .map-card[data-waiting] { --card: color-mix(in srgb, var(--amber) 30%, var(--paper)); }
+@media (prefers-color-scheme: dark) {
+  .map-card:not([data-waiting]) { --card: color-mix(in srgb, var(--paper), white 3%); }
 }

@@ -9,10 +9,11 @@ import { Zoom } from './Zoom'
 import { SettingsDialog } from './settings/SettingsDialog'
 import { Sidebar } from './library/Sidebar'
 import { ConversationMap } from './map/ConversationMap'
+import { useMap } from './map/useMap'
 import { Glance } from './preview/Glance'
 import { glance } from './preview/hover'
 import { Strip } from './strip/Strip'
-import { blank, float, insert, open, replace, same, selected, splitWidth, type Address } from './strip/layout'
+import { blank, float, focus, insert, open, replace, same, selected, splitWidth, type Address } from './strip/layout'
 import { useLayout, fitSidebar, sidebarWidth } from './strip/useLayout'
 import { ResizeHandle } from './strip/ResizeHandle'
 import type { Target } from './threadStore'
@@ -43,6 +44,7 @@ export function App({ store, mac }: Props) {
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const state = useLayout(store, machines[0].connection.state === 'online')
   const { layout, setLayout, setWidth, setCollapsed } = state
+  const map = useMap(store, layout, mac)
   const viewport = useSyncExternalStore(subscribeWidth, viewportWidth)
   // Leave room for one 360px pane, the gap and both window margins.
   const limit = Math.min(viewport - 378, sidebarWidth.max)
@@ -109,6 +111,7 @@ export function App({ store, mac }: Props) {
     setLayout(current => split ? insert(current, current.focused + 1, blank) : open(current, blank))
     setTarget(undefined)
     setPeek(false)
+    map.close()
     requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane[data-new] .cm-content')?.focus({ preventScroll: true }))
   }
 
@@ -156,6 +159,7 @@ export function App({ store, mac }: Props) {
       })
       setTarget(item.message || item.seq !== undefined || item.request ? item : undefined)
       setPeek(false)
+      map.close()
     }
     window.addEventListener('lumi-open', navigate)
     window.addEventListener('lumi-float', lift)
@@ -189,7 +193,7 @@ export function App({ store, mac }: Props) {
       if (!resizing && !e.currentTarget.querySelector('dialog[open]')) setPeek(false)
     }}>
       <Sidebar store={store} machines={machines} layout={layout} mac={mac} collapsed={collapsed && !narrow}
-        toggle={toggle} settings={showSettings} compose={() => compose()} notice={visible && notice} />
+        toggle={toggle} settings={showSettings} map={!!map.target} compose={() => compose()} notice={visible && notice} />
       {!collapsed && <ResizeHandle className="resize" label="调整侧边栏宽度" min={sidebarWidth.min} max={limit}
         width={width} onDragging={setResizing} measure={() => delta => setWidth(Math.min(limit, fitSidebar(width + delta)))}
         reset={() => setWidth(sidebarWidth.initial)} />}
@@ -198,10 +202,12 @@ export function App({ store, mac }: Props) {
     <main>{state.loading ? <div className="card">正在读取布局…</div> :
       <Strip store={store} machines={machines} state={state} target={target}
         newColor={newColor || fallback} onNewColor={setNewColor} project={project} prefill={prefill}
-        onDestination={setDestination} />}</main>
+        onDestination={setDestination}>
+        {map.target && <ConversationMap key={JSON.stringify(map.target)} store={store} machines={machines} target={map.target}
+          layout={layout} close={map.close} ground={() => setLayout(current => focus(current, current.focused))} />}
+      </Strip>}</main>
     <CommandBar store={store} machines={machines} mac={mac} layout={layout} setLayout={setLayout}
       compose={compose} toggle={toggle} destination={destination} settings={showSettings} />
-    <ConversationMap store={store} />
     <Glance store={store} machines={machines} />
     <SettingsDialog store={store} machines={machines} mac={mac} open={settings} close={() => setSettings(false)} />
     {error && <div className="error" role="alert">{error}</div>}

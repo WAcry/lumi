@@ -23,6 +23,8 @@ export function Zoom({ store, mac }: { store: IndexStore, mac: boolean }) {
     }
     function wheel(e: WheelEvent) {
       if (e.defaultPrevented || e.shiftKey || e.altKey || !e.deltaY || !(mac ? e.metaKey : e.ctrlKey)) return
+      // The map has a zoom of its own.
+      if ((e.target as Element).closest?.('.map-viewport')) return
       e.preventDefault()
       e.stopPropagation()
       const delta = e.deltaY * store.getPreferences().zoom / 100
