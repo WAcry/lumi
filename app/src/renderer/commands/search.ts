@@ -5,6 +5,7 @@ import type { Summary } from '../../shared/messages'
 import { instanceName, mainThread, type MachineIndex } from '../../shared/sidebar'
 import { anchorKey, key, type Address } from '../strip/layout'
 import { score } from '../fuzzy'
+import { searchable } from './terms'
 
 type Origin = Pick<MachineIndex, 'host' | 'connection' | 'status'>
 export interface Entry {
@@ -12,10 +13,11 @@ export interface Entry {
   thread: Summary
   machine: string
   name: string
-  fields: string[]
+  fields: string[] // what else names it, in lower case
   rank: number
   group?: string
   project?: string
+  // A request that waits in this conversation, when it is what matched.
   title?: string
   request?: string
 }
@@ -31,13 +33,12 @@ function names(index: MachineIndex, library?: Library) {
   return (thread: Summary) => labels.get(resolve(thread))
 }
 
+const directory = (dir = '') => dir.replaceAll('\\', '/').toLowerCase()
+
 function entryFor(index: Origin, thread: Summary, machine: string, rank: number, group?: string, project?: string): Entry {
-  const name = thread.name || thread.id
-  const fields = [name.toLowerCase(), thread.id.toLowerCase(), thread.cwd?.toLowerCase() ?? '',
-    machine.toLowerCase(), index.host.toLowerCase(), index.connection.machine?.name?.toLowerCase() ?? '']
-  if (group) fields.push(group.toLowerCase())
-  if (project) fields.push(project.toLowerCase())
-  return { index, thread, name, machine, fields, rank, group, project }
+  const fields = [directory(thread.cwd)]
+  for (const name of [machine, index.host, index.connection.machine?.name, group, project]) if (name) fields.push(name.toLowerCase())
+  return { index, thread, name: thread.name || thread.id, machine, fields, rank, group, project }
 }
 
 export interface ArchivedEntry extends Entry {
@@ -119,7 +120,7 @@ export function catalog(machines: MachineIndex[], recent: Address[], now = Date.
       threads.push(entry)
       if (connection.state === 'online') for (const item of attentionItems(thread, now)) {
         const title = item.request?.title ?? item.title
-        inbox.push({ ...entry, title, request: item.request?.id, fields: [...entry.fields, title.toLowerCase()] })
+        inbox.push({ ...entry, title, request: item.request?.id })
       }
     }
   }
@@ -128,30 +129,41 @@ export function catalog(machines: MachineIndex[], recent: Address[], now = Date.
   return { threads, latest, inbox }
 }
 
-// Prefer the visible title. Only an exact field can beat a title prefix.
-function relevance(fields: string[], query: string) {
-  let best = score(fields[0], query)
-  if (best) best += 15
-  if (best >= 135) return best < 150 && fields.includes(query, 1) ? 150 : best
-  for (let i = 1; i < fields.length; i++) best = Math.max(best, score(fields[i], query))
-  return best
+// Messages score from 0 to 9, two to a level (see Conversations in
+// internal/ledger). Names and requests come above all of them. A project or
+// directory says less than a message with every term.
+export const ranks = { name: 10, place: 5 }
+
+// Ids match from their beginning, paths and machines only as written.
+// Scattered letters would find something in all of them.
+export function ranker(query: string) {
+  const terms = query.split(/\s+/).map(text => ({ text, path: directory(text), id: text.startsWith('thr_') && text.length > 4,
+    place: searchable(text) }))
+  return ({ thread, title, fields }: Entry) => {
+    const name = thread.name || ''
+    const named = (q: string) => Math.max(score(name, q), title ? score(title, q) : 0)
+    const whole = named(query)
+    let worst = 0
+    for (const { text, path, id, place } of terms) {
+      const value = (terms.length > 1 ? named(text) : whole) || (id && thread.id.toLowerCase().startsWith(text) ? 5 : 0)
+      if (value) worst = Math.min(worst || value, value)
+      else if (!place || !fields.some(field => field.includes(path))) return whole && ranks.name + 2 * whole
+    }
+    return worst ? ranks.name + 2 * Math.max(worst, whole) : ranks.place
+  }
+}
+
+export interface Ranked { entry: Entry, rank: number }
+
+// Within a level, what is still open comes first, then the more telling
+// message, then the most recent.
+export function compare(a: Ranked, b: Ranked) {
+  return (b.rank >> 1) - (a.rank >> 1) || Number(a.entry.thread.archived) - Number(b.entry.thread.archived) ||
+    b.rank - a.rank || newest(a.entry.thread.activity, b.entry.thread.activity)
 }
 
 export function match<T extends Entry>(items: T[], query: string) {
   if (!query) return items
-  const terms = query.split(/\s+/)
-  const hits: { item: T, score: number }[] = []
-  for (const item of items) {
-    // Terms can match different fields in any order, e.g. parent and child.
-    let total = 0
-    for (const term of terms) {
-      const value = relevance(item.fields, term)
-      if (!value) { total = 0; break }
-      total += value
-    }
-    if (!total) continue
-    if (terms.length > 1 && item.fields[0].includes(query)) total += 30
-    hits.push({ item, score: total + item.rank / 5 })
-  }
-  return hits.sort((a, b) => b.score - a.score).map(hit => hit.item)
+  const rank = ranker(query.toLowerCase())
+  return items.map(entry => ({ entry, rank: rank(entry) })).filter(hit => hit.rank).sort(compare).map(hit => hit.entry)
 }

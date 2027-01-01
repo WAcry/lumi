@@ -689,7 +689,7 @@ test('Electron tail paint, three history prepends, deep search jump and streamin
   await page.locator('.pane[data-new]').waitFor()
   await page.keyboard.press(mod + 'k')
   await page.getByRole('combobox').fill('712 批验证')
-  const hit = page.locator('.command-messages [role=option]')
+  const hit = page.locator('.command-results [role=option]')
   assert.equal(await hit.getAttribute('data-seq'), '3559')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')

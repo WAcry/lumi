@@ -42,7 +42,7 @@ Long or multiline opening messages can trigger a separate title request on the s
 - Delegated threads inherit the parent's permission preset at creation. The assigning agent can answer ordinary questions. Approvals remain with the user, who can also handle a descendant's request from the parent pane.
 - Agents deliver results explicitly and can use `thread_read` to page back through the branch and its inherited history. Knowing a thread ID on the same daemon is enough to read or message it.
 
-Press Ctrl+K to find threads, messages, commands and changed paths. Enter opens a match. Tab takes the query to a draft. Ctrl+F searches the current conversation, including history inherited at a fork.
+Press Ctrl+K to find conversations by name, message, command or changed path, with a preview of each. Enter opens one, Ctrl+Enter opens it beside the current one, and Shift+Enter opens it picture-in-picture and keeps searching. Tab takes the query to a draft. Ctrl+F searches the current conversation, including history inherited at a fork.
 
 Use the up and down chevrons to step through your messages. They skip incoming messages from other threads. One more step up takes you to the beginning, even in a thread with no user messages. **Back to latest** resumes following the conversation.
 

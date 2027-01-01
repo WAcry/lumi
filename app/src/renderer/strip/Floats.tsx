@@ -4,10 +4,11 @@ import { color, status, threadRef, type MachineIndex } from '../../shared/sideba
 import type { IndexStore } from '../indexStore'
 import { BlockMemory } from '../pane/blockState'
 import { Pane } from '../pane/Pane'
+import type { Target } from '../threadStore'
 import { StatusIcon } from '../StatusIcon'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { anchor, margins, resolve, snap, stretch, vacancy, type Area, type Rect } from './floating'
-import { anchorKey, dismissFloat, dock, float, frontmost, key, minWidth, same, setBox, shelve, type Float, type Layout } from './layout'
+import { anchorKey, dismissFloat, dock, float, frontmost, key, minWidth, same, setBox, shelve, type Address, type Float, type Layout } from './layout'
 import type { useLayout } from './useLayout'
 import './floats.css'
 
@@ -17,11 +18,12 @@ interface Props {
   store: IndexStore
   machines: MachineIndex[]
   state: ReturnType<typeof useLayout>
+  target?: Target & Address
 }
 
 // Picture-in-picture windows over the columns. Each one is a live pane in a
 // small frame, so a reply or an approval works the same way in both.
-export function Floats({ store, machines, state }: Props) {
+export function Floats({ store, machines, state, target }: Props) {
   const { layout, setLayout } = state
   const { floats } = layout
   const layer = useRef<HTMLDivElement>(null)
@@ -69,14 +71,15 @@ export function Floats({ store, machines, state }: Props) {
       if (!index?.threads.has(item.thread) || !rect) return null
       const others = () => floats.flatMap(p => p === item ? [] : rects.get(key(p)) ?? [])
       return <FloatWindow key={key(item)} {...{ store, state, item, index, rect, area, others, setLayout }}
+        target={target && same(target, item) ? target : undefined}
         depth={order!.indexOf(item)} focused={!!layout.floating && item === front} />
     })}
   </div>
 }
 
-function FloatWindow({ store, state, item, index, rect, area, others, depth, focused, setLayout }: {
+function FloatWindow({ store, state, item, index, rect, area, others, depth, focused, target, setLayout }: {
   store: IndexStore, state: ReturnType<typeof useLayout>, item: Float, index: MachineIndex, rect: Rect, area: Area
-  others(): Rect[], depth: number, focused: boolean, setLayout: Dispatch<SetStateAction<Layout>>
+  others(): Rect[], depth: number, focused: boolean, target?: Target, setLayout: Dispatch<SetStateAction<Layout>>
 }) {
   const box = useRef<HTMLElement>(null)
   const gesture = useRef<{ x: number, y: number, from: Rect, handle?: string, next?: Rect, stow?: boolean }>(undefined)
@@ -138,7 +141,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, depth, foc
     style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex: depth, '--accent': accent } as CSSProperties}
     onPointerDownCapture={e => { if (!(e.target as Element).closest('.float-actions')) raise() }}
     onFocusCapture={e => { if (!e.target.closest('.float-actions')) raise() }}>
-    <BlockMemory><Pane compact host={item.host} threadId={item.thread} store={store} focused={focused} close={close}
+    <BlockMemory><Pane compact host={item.host} threadId={item.thread} store={store} focused={focused} target={target} close={close}
       anchor={state.anchors.get(anchorKey(item))} remember={value => state.remember(anchorKey(item), value)}
       bar={<div className="float-bar" tabIndex={0} role="group" aria-label={'移动画中画 ' + name}
         title={name + '\n拖动可移动，双击放回窗格'}

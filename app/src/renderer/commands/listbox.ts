@@ -1,25 +1,6 @@
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
-import { useSizes } from '../density'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 
-function subscribe(resize: () => void) {
-  window.addEventListener('resize', resize)
-  return () => window.removeEventListener('resize', resize)
-}
-
-// Reserve the field, footer, section headings and at least two message
-// rows. Derive this before the first paint so incoming hits don't move
-// a selection that the user has already made.
-function available() {
-  const dialog = innerHeight <= 460 ? innerHeight - 32 : innerHeight * .74
-  const controls = (innerHeight <= 460 ? 40 : 48) + (innerWidth <= 480 ? 64 : 44)
-  return Math.min(462, dialog - controls) - 76
-}
-
-export function usePreviewLimit() {
-  const space = useSyncExternalStore(subscribe, available)
-  const { row } = useSizes()
-  return Math.max(1, Math.min(6, Math.floor(space / row) - 3))
-}
+export type Opening = 'here' | 'beside' | 'float'
 
 // Wheel and scrollbar movement can leave a previously hovered option
 // outside the window, even unmounted. Never open that invisible target.
@@ -39,22 +20,30 @@ function visibleSelection(dialog: HTMLDialogElement, active: number) {
 
 interface SelectionOptions {
   count: number
+  key(i: number): string
   first: number
+  // Rows from here on are about to be replaced.
+  settled: number
   pending: boolean
-  more: boolean
-  choose(index: number, beside: boolean): void
+  choose(index: number, how: Opening): void
 }
 
-// The cursor is where the user asked to go. The highlight can only move
-// as far as the last loaded row until the next page arrives.
-export function useResultSelection({ count, first, pending, more, choose }: SelectionOptions) {
+// Results can arrive above or below the chosen row. Stay on what the user
+// chose, and on the best match until they choose.
+export function useResultSelection({ count, key, first, settled, pending, choose }: SelectionOptions) {
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const [cursor, setCursor] = useState<number>()
-  const [waiting, setWaiting] = useState<{ beside: boolean }>()
+  const [cursor, setCursor] = useState<{ index: number, key?: string }>()
+  const [waiting, setWaiting] = useState<Opening>()
   const arrowTarget = useRef<number>(undefined)
-  const active = Math.min(cursor ?? first, count - 1)
-  const catchingUp = more && cursor !== undefined && cursor >= count
+  const at = useMemo(() => {
+    if (cursor?.key === undefined) return -1
+    if (cursor.index < count && key(cursor.index) === cursor.key) return cursor.index
+    for (let i = 0; i < count; i++) if (key(i) === cursor.key) return i
+    return -1
+  }, [cursor, count, key])
+  const active = at >= 0 ? at : Math.min(cursor?.index ?? first, count - 1)
+  const missing = pending && (active < 0 || active >= settled)
 
   function cancel() {
     arrowTarget.current = undefined
@@ -62,24 +51,18 @@ export function useResultSelection({ count, first, pending, more, choose }: Sele
   }
   function reset(index?: number) {
     cancel()
-    setCursor(index)
+    setCursor(index === undefined ? undefined : { index, key: index < count ? key(index) : undefined })
   }
   function step(direction: 1 | -1) {
     cancel()
-    let next: number
-    if (!count) {
-      if (!pending) return
-      // Arrow keys can arrive even before the debounced request starts.
-      next = Math.max(0, (cursor ?? -1) + direction)
-    } else if (catchingUp) next = cursor + direction
-    else if (more && direction > 0 && active === count - 1) next = count
-    else if (active < 0) next = direction > 0 ? 0 : count - 1
-    else next = (active + direction + count) % count
+    // Arrow keys can arrive before the first results do.
+    if (!count) return pending ? setCursor({ index: Math.max(0, (cursor?.index ?? -1) + direction) }) : undefined
+    const next = active < 0 ? direction > 0 ? 0 : count - 1 : (active + direction + count) % count
     arrowTarget.current = next
-    setCursor(next)
+    setCursor({ index: next, key: key(next) })
   }
-  function confirm(beside: boolean) {
-    if (catchingUp || active < 0 && pending) return setWaiting({ beside })
+  function confirm(how: Opening) {
+    if (missing) return setWaiting(how)
     if (active < 0) return
     // Arrow navigation has an explicit target even before the virtualizer
     // mounts the row. Wheel and pointer input revoke it.
@@ -90,17 +73,17 @@ export function useResultSelection({ count, first, pending, more, choose }: Sele
         return
       }
     }
-    choose(active, beside)
+    choose(active, how)
   }
 
-  const resume = useEffectEvent((beside: boolean) => {
-    if (active >= 0 && document.activeElement === input.current) choose(active, beside)
+  const resume = useEffectEvent((how: Opening) => {
+    if (active >= 0 && document.activeElement === input.current) choose(active, how)
   })
   useEffect(() => {
-    if (!waiting || pending || catchingUp) return
+    if (!waiting || missing) return
     setWaiting(undefined)
-    resume(waiting.beside)
-  }, [waiting, pending, catchingUp])
+    resume(waiting)
+  }, [waiting, missing])
 
   return { dialog, input, active, reset, step, confirm, cancel }
 }

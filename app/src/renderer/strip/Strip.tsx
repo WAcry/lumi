@@ -167,7 +167,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
       })}
     </div>
     <div className="strip-indicator" ref={indicator} hidden />
-    <Floats store={store} machines={machines} state={state} />
+    <Floats store={store} machines={machines} state={state} target={target} />
     <Shelf store={store} machines={machines} layout={layout}
       dismiss={item => setLayout(current => dismissStowed(current, item))}
       restore={item => { navigating.current = true; setLayout(current => unstow(current, item)) }}

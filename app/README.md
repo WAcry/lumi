@@ -89,19 +89,20 @@ npm test
 
 ## 命令栏与快捷键
 
-- 用 Ctrl+K 或侧栏搜索按钮查找会话、请求、操作和消息。用上下键选中，Enter 打开，Ctrl+Enter 在右边打开。结果多时点“查看全部”浏览完整列表。Esc 返回上一层或退出。没有匹配项时回车会留在搜索框。
+- 用 Ctrl+K 或侧栏搜索按钮查找会话、请求和操作。每个会话占一行，命中消息时附上最相关的一句和命中条数。右侧预览匹配的消息和最近一次问答，点击其中一条会打开到那里。窗口窄于 800 像素时只显示列表。
 - 按 Tab 或点“新建草稿”把文字带到输入框。已有草稿会保留。点“新建并发送”会沿用底栏显示的机器、实例、目录及新建会话的模型和权限设置。
-- 标题在本地即时匹配。停止输入 150 毫秒后查历史。输入路径和 `@` 文件名时，等 100 毫秒再查磁盘。中文输入法组词期间不发出查询，按 Tab 或 Enter 确认目录时可等候当前查询完成。
-- 输入一个汉字、日文假名或韩文字符即可搜索消息，其他文字至少需要两个字符。多个词用空格分开，支持英文前缀。“消息”汇总所有在线机器的结果，包括已归档线程，按时间从新到旧排列。离线或搜索失败的机器单独提示。向下滚动或用方向键接近末尾时自动翻页。
-- “消息与活动”还会查找执行过的命令和变更的文件路径，打开结果会展开对应操作并标出命中位置。命令输出和差异正文只在对话里显示。只有建立活动索引后记录的工具操作支持这种查找。
-- 命令栏把消息片段中的 Markdown 转为单行纯文本，再高亮搜索词。首处命中前最多显示 6 个字符，链接和图片只显示标签或替代文字。
-- 点击或按 Enter 跳到原消息，Ctrl+点击或 Ctrl+Enter 在右边打开。长线程用 `thread.around` 直接取消息 ID 或事件序号附近的一页。目标行居中，底色在约 2 秒内淡出，搜索词保留高亮约 6 秒。Ctrl+F 或命令“在当前线程中搜索”会查找本线程和分叉时继承的历史，跳转后仍留在原窗格。
+- 标题在本地即时匹配。停止输入 100 毫秒后查历史，新结果到达前保留原来的列表。输入路径和 `@` 文件名时，等 100 毫秒再查磁盘。中文输入法组词期间不发出查询，按 Tab 或 Enter 确认目录时可等候当前查询完成。
+- 排序依次是标题、操作、同一条消息里的全部词、分散在标题和各条消息里的词。同一档里，已搞定的靠后，你说过的话和改动的文件靠前，然后看最近活动。ID 只匹配开头，路径和机器名只匹配连续的文字。
+- 一个汉字、日文假名或韩文字符就能查消息，其他文字至少两个字符。用空格分开多个词，顺序不限。`store` 能找到 `threadStore`。中文不必逐字记准，几个字挨得近也算命中，连着写的长句没有结果时会按历史里出现过的词拆开。离线或搜索失败的机器单独提示。
+- 执行过的命令和变更的文件路径也能找到，打开后会展开对应操作并标出命中位置。命令输出和差异正文只在对话里显示，不参与搜索。
+- 片段中的 Markdown 转为单行纯文本，再高亮搜索词。一行放不下时从命中处附近截起，链接和图片只显示标签或替代文字。
+- Enter 或点击打开，Ctrl+Enter 或 Ctrl+点击并排打开，Shift+Enter 或 Shift+点击用画中画打开并留在搜索里，可以连开几个对照。长线程用 `thread.around` 直接取消息 ID 或事件序号附近的一页。目标行居中，底色在约 2 秒内淡出，搜索词保留高亮约 6 秒。
 - 悬停用户消息可以看发送时间、复制或重新编辑。插入当前回合的消息上方有“引导”标记。移到回答下方左侧可复制、分叉或开侧聊。悬停时间可看精确时间和回合用时。
 - 对话历史显示已保存的审批决定、拒绝理由及每道问题的回答。没有记录具体决定时显示“已处理”。
 - Ctrl+Tab 按最近使用顺序切换，Shift+Tab 反向，松开 Ctrl 提交。本机按设备在 `recent` 偏好中最多保存 50 条记录，Ctrl+Tab 最多轮换最近访问的 8 个线程。Ctrl+1…8 聚焦指定窗格，Ctrl+9 聚焦最后一个，Ctrl+W 关闭，Ctrl+B 切换侧栏，Ctrl+. 按摘要回合号打断。Ctrl+\\ 进入分屏选择，确认前不改变布局。
 - macOS 上除 Ctrl+Tab 和 Ctrl+Shift+Tab 外，其他快捷键用 ⌘ 替代 Ctrl。输入法组合期间禁用应用快捷键。
 - Ctrl+L 聚焦输入框。Ctrl+Shift+M、Ctrl+Shift+E、Ctrl+Shift+P 分别选择模型、推理强度和权限。Ctrl+Shift+D 选择工作目录，Ctrl+Shift+L 新建侧聊。
-- 构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令栏、消息搜索和 2,000 个线程下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成命令栏、消息搜索、新建线程和最近线程四组截图。
+- 构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令栏、消息搜索和 2,000 个线程下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成命令栏、搜索、画中画对照、新建线程和最近线程的截图。
 
 ## 外观和阅读位置测试
 
@@ -165,7 +166,8 @@ npm test
 | 找回同名子线程 | [archive-restored-light.png](screenshots/archive-restored-light.png) | [archive-restored-dark.png](screenshots/archive-restored-dark.png) |
 | 用户消息 | [user-actions-light.png](screenshots/user-actions-light.png) | [user-actions-dark.png](screenshots/user-actions-dark.png) |
 | 回答操作 | [turn-actions-light.png](screenshots/turn-actions-light.png) | [turn-actions-dark.png](screenshots/turn-actions-dark.png) |
-| 消息搜索 | [search-light.png](screenshots/search-light.png) | [search-dark.png](screenshots/search-dark.png) |
+| 搜索和预览 | [search-light.png](screenshots/search-light.png) | [search-dark.png](screenshots/search-dark.png) |
+| 搜索时用画中画对照 | [search-compare-light.png](screenshots/search-compare-light.png) | [search-compare-dark.png](screenshots/search-compare-dark.png) |
 | 新建线程 | [commands-new-light.png](screenshots/commands-new-light.png) | [commands-new-dark.png](screenshots/commands-new-dark.png) |
 | 最近线程 | [recent-light.png](screenshots/recent-light.png) | [recent-dark.png](screenshots/recent-dark.png) |
 | 首屏 | [first-light.png](screenshots/first-light.png) | [first-dark.png](screenshots/first-dark.png) |
