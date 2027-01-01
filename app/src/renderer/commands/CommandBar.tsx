@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
 import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquarePlus, PanelBottomClose, PanelLeft, Pencil, PictureInPicture2, Pin,
   Shield, TextCursorInput,
@@ -31,6 +32,8 @@ interface Props {
   setLayout: Dispatch<SetStateAction<Layout>>
   settings(): void
   toggle(): void
+  // Takes away the map while it covers the columns.
+  uncover?(): void
   compose(text?: string, split?: boolean, scope?: ProjectRef | null): void
   destination?: Destination
 }
@@ -39,6 +42,8 @@ interface Action {
   icon: LucideIcon
   alias?: string
   deliberate?: boolean
+  // Not about the column in use.
+  apart?: boolean
   run(): void
 }
 interface Result {
@@ -54,7 +59,7 @@ interface Result {
 }
 const second = 20, heading = 28
 
-export function CommandBar({ store, machines, mac, layout, setLayout, compose, toggle, settings, destination }: Props) {
+export function CommandBar({ store, machines, mac, layout, setLayout, compose, toggle, uncover, settings, destination }: Props) {
   const { panes } = layout, floating = !!activeFloat(layout)
   const selected = select(layout), { host } = selected
   const machine = machines.find(m => m.host === host)!
@@ -107,7 +112,17 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     setPanel(undefined)
     selection.cancel()
   }
+  // Commands mean the column in use. If the map covers it, show it first, and
+  // never close or stop something the user couldn't see.
+  function perform(action: Action) {
+    if (uncover && !floating && !action.apart) {
+      flushSync(uncover)
+      if (action.deliberate) return
+    }
+    action.run()
+  }
   function go(i: number) {
+    uncover?.()
     setLayout(current => focus(current, i))
     focusPane()
   }
@@ -126,26 +141,26 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const picker = (field: 'cwd' | 'effort' | 'model' | 'permission') => () =>
     window.dispatchEvent(new CustomEvent('lumi-setting', { detail: field }))
   const actions: Action[] = [
-    { name: '新建线程', icon: Plus, run: () => compose() },
+    { name: '新建线程', icon: Plus, apart: true, run: () => compose() },
   ]
   if (panes.length > 1 || selected.thread) actions.push({
     name: '关闭窗格', icon: X, deliberate: true,
     run() { setLayout(current => activeFloat(current) ? dismissFloat(current, selected) : close(current, current.focused)); focusPane() },
   })
   actions.push(
-    { name: '在右边分屏', icon: Columns2, run: () => show('split') },
-    { name: '切换侧边栏', icon: PanelLeft, run: toggle },
-    { name: '查看已搞定', alias: '查看归档', icon: Archive, run: () => show('archive') },
-    { name: '设置', icon: Settings, run: settings },
+    { name: '在右边分屏', icon: Columns2, apart: true, run: () => show('split') },
+    { name: '切换侧边栏', icon: PanelLeft, apart: true, run: toggle },
+    { name: '查看已搞定', alias: '查看归档', icon: Archive, apart: true, run: () => show('archive') },
+    { name: '设置', icon: Settings, apart: true, run: settings },
   )
-  if (t) actions.push({ name: 'Agent 地图', alias: '会话关系图', icon: Workflow, run: () =>
+  if (t) actions.push({ name: 'Agent 地图', alias: '会话关系图', icon: Workflow, apart: true, run: () =>
     window.dispatchEvent(new CustomEvent('lumi-map', { detail: threadRef(machine, t) })) })
   if (t) actions.push({ name: '切换画中画', alias: floating ? '放回窗格' : '小窗 PiP', icon: PictureInPicture2, run() {
     setLayout(current => floating ? dock(current, selected) : float(current, selected, true))
     focusPane()
   } })
   if (layout.floats?.length || layout.stowed?.some(p => p.float)) actions.push({
-    name: '收起或展开画中画', alias: '隐藏画中画', icon: PanelBottomClose, run() { setLayout(toggleFloats); focusPane() },
+    name: '收起或展开画中画', alias: '隐藏画中画', icon: PanelBottomClose, apart: true, run() { setLayout(toggleFloats); focusPane() },
   })
   if (!t || !t.nativeAgent && t.state !== 'stopped') {
     actions.push(
@@ -242,7 +257,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (!value) continue
     const list = !q || value > 1 ? offered : unlikely
     list.push({ ...action, key: action.name, heading: q || list.length ? undefined : '命令', shortcut: actionKey(action.name, mac),
-      run: split ? () => compose(undefined, true) : action.run })
+      run: split ? () => compose(undefined, true) : () => perform(action) })
   }
   const messages = useMemo(() => [...below].filter(([key]) => !named.has(key)).map(([key, hit]) => ({ key, ...hit })).sort(compare)
     .map(({ key, entry, found }): Result => ({ key, name: entry.name, entry, found })), [below, named])
@@ -343,7 +358,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     const action = actions.find(a => commandKeys[a.name as keyof typeof commandKeys] === shortcut)
     if (!action) return
     stop()
-    if (!e.repeat || e.altKey) action.run()
+    if (!e.repeat || e.altKey) perform(action)
   })
   const release = useEffectEvent((e: KeyboardEvent) => {
     if (e.key === 'Control' && dialog.current?.open && mode === 'recent' && !composing.current && !e.isComposing) execute(active, 'here')

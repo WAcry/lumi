@@ -177,8 +177,13 @@ export function layout(index: MachineIndex, current: string, linked: typeof rela
 
   // Add columns only until the family fits the height. One that can't fit
   // grows both ways, so an overview has the shape of the window.
-  let rows = measure(nodes, 1)
-  for (let columns = 1; rows > area.rows && columns / area.columns < rows / area.rows;) rows = measure(nodes, ++columns)
+  let low = 1, high = nodes.length
+  while (low < high) {
+    const columns = low + high >> 1, rows = measure(nodes, columns)
+    if (rows <= area.rows || columns / area.columns >= rows / area.rows) high = columns
+    else low = columns + 1
+  }
+  const rows = measure(nodes, low)
   const tops = new Map<MapNode, number>()
   let next = 0, right = 0
   for (const root of roots) {

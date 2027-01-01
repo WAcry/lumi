@@ -44,7 +44,7 @@ export function App({ store, mac }: Props) {
   const machines = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const state = useLayout(store, machines[0].connection.state === 'online')
   const { layout, setLayout, setWidth, setCollapsed } = state
-  const map = useMap(store, layout, mac)
+  const map = useMap(store, layout)
   const viewport = useSyncExternalStore(subscribeWidth, viewportWidth)
   // Leave room for one 360px pane, the gap and both window margins.
   const limit = Math.min(viewport - 378, sidebarWidth.max)
@@ -215,7 +215,7 @@ export function App({ store, mac }: Props) {
           layout={layout} close={map.close} ground={() => setLayout(current => focus(current, current.focused))} />}
       </Strip>}</main>
     <CommandBar store={store} machines={machines} mac={mac} layout={layout} setLayout={setLayout}
-      compose={compose} toggle={toggle} destination={destination} settings={showSettings} />
+      compose={compose} toggle={toggle} uncover={map.target && map.close} destination={destination} settings={showSettings} />
     <Glance store={store} machines={machines} />
     <SettingsDialog store={store} machines={machines} mac={mac} open={settings} close={() => setSettings(false)} />
     {error && <div className="error" role="alert">{error}</div>}

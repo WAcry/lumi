@@ -55,9 +55,10 @@ export function ConversationMap({ store, machines, target, layout, ground, close
   const [hover, setHover] = useState<string>()
   const [menu, setMenu] = useState<MenuState>()
   const [view, setView] = useState({ left: 0, top: 0, right: 0, bottom: 0 })
-  // A point on the canvas and where it must stay on screen through the next
-  // change of zoom, size or arrangement.
-  const pin = useRef<{ id?: string, x: number, y: number, left: number, top: number }>(undefined)
+  // Points on the canvas and where they must stay on screen through the next
+  // change of zoom, size or arrangement. The first one still there counts.
+  const pin = useRef<{ id?: string, x: number, y: number, left: number, top: number }[]>([])
+  const sized = useRef<typeof area>(undefined)
   // Where to go once the next arrangement is on screen.
   const wanted = useRef<string>(target.thread)
   let selected = graph && (graph.byId.get(id) ?? graph.origin)
@@ -100,9 +101,9 @@ export function ConversationMap({ store, machines, target, layout, ground, close
     keep(onscreen(selected!) ? selected! : graph.nodes.reduce((a, b) =>
       Math.hypot(b.x - x, b.y - y) < Math.hypot(a.x - x, a.y - y) ? b : a))
   }
-  function keep({ id, x, y }: MapNode) {
-    const at = look()
-    pin.current = { id, x, y, left: x * live.current + at.left, top: y * live.current + at.top }
+  function keep(node: MapNode) {
+    const at = look(), scale = live.current
+    pin.current = [...ancestors(node)].map(({ id, x, y }) => ({ id, x, y, left: x * scale + at.left, top: y * scale + at.top }))
   }
   function reveal(node: MapNode) {
     const at = look(), edge = 14, scale = live.current
@@ -130,13 +131,19 @@ export function ConversationMap({ store, machines, target, layout, ground, close
     fold(next)
   }
   function hold() {
-    const p = pin.current!, node = p.id ? graph!.byId.get(p.id) : undefined, at = look()
-    viewport.current!.scrollBy((node?.x ?? p.x) * live.current + at.left - p.left, (node?.y ?? p.y) * live.current + at.top - p.top)
+    const now = ({ id }: { id?: string }) => {
+      const node = id ? graph!.byId.get(id) : undefined
+      return node?.shown ? node : undefined
+    }
+    const p = pin.current.find(now) ?? pin.current[0], { x, y } = now(p) ?? p, at = look()
+    viewport.current!.scrollBy(x * live.current + at.left - p.left, y * live.current + at.top - p.top)
   }
   // Paint each new level of detail at its own size.
   useLayoutEffect(() => { delete surface.current?.dataset.zooming }, [scale])
   useLayoutEffect(() => {
     if (!graph || !area || !scale) return
+    const resized = sized.current !== area
+    sized.current = area
     const next = wanted.current && graph.byId.get(wanted.current)
     if (next) {
       if (!next.shown) return show(next)
@@ -145,8 +152,14 @@ export function ConversationMap({ store, machines, target, layout, ground, close
       return focus()
     }
     hold()
-    measure()
+    // A card in view stays in view in a smaller window.
+    if (resized && pin.current[0].id === selected!.id) reveal(selected!)
+    else measure()
+    // The card with the keyboard may be gone. Its parent takes over.
+    if (selected!.id !== id && document.activeElement === document.body) focus()
   }, [graph, scale, area])
+  // Hold on to the newly selected card from now on.
+  useLayoutEffect(measure, [id])
 
   function focus() {
     surface.current?.querySelector<HTMLElement>('[aria-selected=true]')?.focus({ preventScroll: true })
@@ -198,7 +211,7 @@ export function ConversationMap({ store, machines, target, layout, ground, close
     const value = Math.abs(raw.current - 1) < .05 ? 1 : raw.current
     if (value === live.current) return
     const at = look(), box = surface.current!, canvas = box.parentElement!
-    pin.current = { x: (x - at.left) / live.current, y: (y - at.top) / live.current, left: x, top: y }
+    pin.current = [{ x: (x - at.left) / live.current, y: (y - at.top) / live.current, left: x, top: y }]
     live.current = value
     box.dataset.zooming = ''
     box.style.transform = 'scale(' + value + ')'
@@ -254,6 +267,26 @@ export function ConversationMap({ store, machines, target, layout, ground, close
     const card = (target as Element).closest<HTMLElement>('.map-card')
     return card ? graph?.byId.get(card.dataset.thread!) : undefined
   }
+  // Nobody answers a request they can only see a part of. Bring it into view
+  // first, or open it if a picture-in-picture window is in the way.
+  function guard(e: MouseEvent) {
+    const ask = (e.target as Element).closest('.map-ask')
+    if (!ask || !(e.target as Element).closest('button')) return
+    function seen() {
+      const r = ask!.getBoundingClientRect(), box = viewport.current!.getBoundingClientRect()
+      return r.left >= box.left && r.top >= box.top && r.right <= box.right && r.bottom <= box.bottom &&
+        ![...document.querySelectorAll('.float')].some(el => {
+          const f = el.getBoundingClientRect()
+          return f.left < r.right && f.right > r.left && f.top < r.bottom && f.bottom > r.top
+        })
+    }
+    if (seen()) return
+    e.preventDefault()
+    e.stopPropagation()
+    const node = cardAt(e.target)!
+    reveal(node)
+    if (!seen()) go(node, 'open')
+  }
   function click(e: MouseEvent) {
     const node = cardAt(e.target)
     const act = (e.target as Element).closest<HTMLElement>('[data-act]')?.dataset.act as Parameters<typeof go>[1] | undefined
@@ -308,7 +341,7 @@ export function ConversationMap({ store, machines, target, layout, ground, close
   const compact = !!scale && scale < readable
   const waiting = [...graph?.byId.values() ?? []].filter(waits)
   const online = index?.connection.state === 'online'
-  return <section className="map" aria-label="Agent 地图" onKeyDown={key}
+  return <section className="map" aria-label="Agent 地图"
     onFocusCapture={() => { if (floating) ground() }} onPointerDownCapture={() => { if (floating) ground() }}>
     <nav className="strip-nav" aria-label="地图" onMouseDown={e => e.preventDefault()}>
       <button aria-label="关闭地图" title="关闭地图 · Esc" onClick={close}><X size={15} /></button>
@@ -321,7 +354,7 @@ export function ConversationMap({ store, machines, target, layout, ground, close
         onClick={overview}>{Math.round(scale * 100)}%</button>}
     </nav>
     <div className="map-viewport" ref={viewport} role="tree" aria-label="会话关系图" tabIndex={-1}
-      onScroll={() => { glance.hide(); measure() }} onClick={click}
+      onKeyDown={key} onScroll={() => { glance.hide(); measure() }} onClickCapture={guard} onClick={click}
       onMouseDown={e => { if (e.button === 1 || (e.target as Element).closest('[data-act]')) e.preventDefault() }}
       onAuxClick={e => { const node = cardAt(e.target); if (node && e.button === 1) go(node, 'beside') }}
       onPointerDown={start} onPointerMove={pan} onPointerUp={stop} onLostPointerCapture={stop}
@@ -348,7 +381,7 @@ export function ConversationMap({ store, machines, target, layout, ground, close
             return <Card key={n.id} store={store} index={index!} thread={n.thread} x={n.x} y={n.y} level={n.depth + 1}
               icon={state.icon} state={state.icon === 'running' ? '' : state.text} current={n === graph.origin}
               selected={n === selected} compact={compact}
-              folded={n.folded ? n.folded.count : n.children.length ? 0 : undefined}
+              folded={n.folded ? n.folded.count : n.children.length ? 0 : undefined} open={n.children.length > 0}
               urgent={n.folded?.waiting ? 'waiting' : n.folded?.running ? 'running' : undefined} beside={split.title} />
           })}
         </div>

@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 
 	"github.com/WAcry/lumi/internal/core"
@@ -14,18 +15,29 @@ type ThreadPreview struct {
 	Activity  string `json:"activity,omitempty"`
 }
 
-// Preview walks the local topic backwards. Limit the scan itself, including
-// skipped events, and only bring short, visible fields out of SQLite.
+// Preview shows the latest prompt and what came after it. Limit the scan
+// itself, including skipped events, and only bring short, visible fields out
+// of SQLite.
 func (d *DB) Preview(ctx context.Context, thread core.ThreadID) (ThreadPreview, error) {
-	const assistantLimit = 1600
-	rows, err := d.QueryContext(ctx, `SELECT octet_length(data), data->>'kind',
-		substr(CASE
-			WHEN data->>'kind'='input' AND data->>'origin'='user' AND data->>'answerTo' IS NULL
-				THEN coalesce(data->>'text','')
-			WHEN data->>'kind'='input' AND data->>'origin'='agent' THEN (
+	const promptLimit, assistantLimit = 400, 1600
+	topic := "thread/" + string(thread)
+	var p ThreadPreview
+	var start int64
+	// A long turn can be thousands of events away from its prompt.
+	err := d.QueryRowContext(ctx, `SELECT seq, text FROM (SELECT seq, substr(CASE data->>'origin'
+			WHEN 'user' THEN CASE WHEN data->>'answerTo' IS NULL THEN coalesce(data->>'text','') END
+			WHEN 'agent' THEN (
 				SELECT value->>'text' FROM json_each(data,'$.delivered')
 				WHERE value->>'kind'='task' AND value->>'from' NOT IN ('','lumi')
 				ORDER BY key DESC LIMIT 1)
+		END,1,?) AS text FROM events WHERE topic=? AND data->>'kind'='input' ORDER BY seq DESC)
+		WHERE text IS NOT NULL LIMIT 1`, promptLimit+1, topic).Scan(&start, &p.User)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ThreadPreview{}, err
+	}
+	p.User = previewText(p.User, promptLimit)
+	rows, err := d.QueryContext(ctx, `SELECT octet_length(data), data->>'kind',
+		substr(CASE
 			WHEN data->>'kind'='message' THEN data->>'text'
 			WHEN data->>'kind' IN ('tool.started','tool.completed') THEN CASE
 				-- Claude MCP titles can include arbitrary arguments.
@@ -37,12 +49,11 @@ func (d *DB) Preview(ctx context.Context, thread core.ThreadID) (ThreadPreview, 
 		CASE WHEN data->>'kind'='tool.completed' AND data->>'$.tool.status'='ok' THEN
 			substr(coalesce(data->>'$.tool.changes[0].moveTo',data->>'$.tool.changes[0].path'),-256)
 		END
-		FROM events WHERE topic=? ORDER BY seq DESC LIMIT 160`, assistantLimit+1, "thread/"+string(thread))
+		FROM events WHERE topic=? AND seq>? ORDER BY seq DESC LIMIT 160`, assistantLimit+1, topic, start)
 	if err != nil {
 		return ThreadPreview{}, err
 	}
 	defer rows.Close()
-	var p ThreadPreview
 	remaining := 4 << 20
 	for remaining > 0 && rows.Next() {
 		var size int
@@ -53,13 +64,6 @@ func (d *DB) Preview(ctx context.Context, thread core.ThreadID) (ThreadPreview, 
 		}
 		remaining -= size
 		switch kind {
-		case core.EvInput:
-			// An image-only prompt also starts a new exchange. Never pair
-			// it with an answer or tool call from before its delivery.
-			if text.Valid {
-				p.User = previewText(text.String, 400)
-				return p, nil
-			}
 		case core.EvMessage:
 			if p.Assistant == "" {
 				p.Assistant = previewText(text.String, assistantLimit)

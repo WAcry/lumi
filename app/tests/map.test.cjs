@@ -207,6 +207,35 @@ test('the canvas moves past its cards, keeps them in place while folding and sho
   assert.deepEqual(errors, [])
 })
 
+test('the map keeps its place and the keyboard when a card goes away or the window shrinks', async t => {
+  const f = await fixture(t, 8, '', undefined, { seed: 'relations' })
+  const { page, dir, seeded, errors } = f
+  const parent = seeded[0].id
+  const client = await connect(t, dir)
+  await show(page, parent)
+  await card(page, parent).focus()
+  await page.keyboard.press('ArrowRight')
+  const gone = await selected(page)
+  assert.notEqual(gone, parent)
+  const before = await card(page, parent).boundingBox()
+  await client.command('thread.archive', { thread: gone, archived: true })
+  await card(page, gone).waitFor({ state: 'detached' })
+  await settle(page)
+  const after = await card(page, parent).boundingBox()
+  assert.ok(Math.hypot(after.x - before.x, after.y - before.y) < 2, JSON.stringify([before, after]))
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.thread), parent)
+  // It still has children on show, so it is not announced as folded.
+  assert.equal(await card(page, parent).getAttribute('aria-expanded'), 'true')
+  await page.keyboard.press('ArrowRight')
+  const reading = await selected(page)
+  assert.notEqual(reading, parent)
+  await f.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(700, 420))
+  await page.waitForFunction(() => innerWidth === 700)
+  await delay(200)
+  await inView(page, reading)
+  assert.deepEqual(errors, [])
+})
+
 test('a request is answered on its card when it fits, and opens its conversation when it does not', async t => {
   const { page, seeded, errors } = await fixture(t, 8, '', (cli, env, seeded) => {
     cli('send', seeded[1].id, 'approval')
@@ -219,6 +248,16 @@ test('a request is answered on its card when it fits, and opens its conversation
   const waiting = map(page).getByTitle('下一个等你处理的会话')
   await waiting.getByText('等你处理 3').waitFor()
   await card(page, short).getByText('运行迁移测试').waitFor()
+  // With a part of it out of sight, the button brings it into view first.
+  await card(page, short).evaluate(el => {
+    const box = el.closest('[role=tree]')
+    box.scrollBy(el.getBoundingClientRect().left - box.getBoundingClientRect().left + 90, 0)
+  })
+  await settle(page)
+  const allow = await button(card(page, short), '允许').boundingBox()
+  await page.mouse.click(allow.x + allow.width / 2, allow.y + allow.height / 2)
+  await inView(page, short)
+  assert.equal(await button(card(page, short), '允许').isEnabled(), true)
   await button(card(page, short), '允许').click()
   await card(page, short).getByText('allowed').waitFor()
   assert.equal(await page.evaluate(() => document.activeElement.dataset.thread), short)
@@ -267,6 +306,14 @@ test('picture-in-picture stays above the map, and only going to a column leaves 
   assert.equal(await page.locator('.float').count(), 2)
   assert.equal(await pane(page, a).count(), 1)
   assert.equal(await input.innerText(), '保留这个问题')
+
+  // The same from the command bar, which acts on the column in use.
+  await show(page, a)
+  await page.keyboard.press('Control+k')
+  await page.getByRole('combobox').fill('关闭窗格')
+  await page.getByRole('option', { name: '关闭窗格' }).click()
+  await map(page).waitFor({ state: 'hidden' })
+  assert.equal(await pane(page, a).count(), 1)
 
   // Lifting the only column out leaves the map up. Putting it back doesn't.
   await show(page, a)

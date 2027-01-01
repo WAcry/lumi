@@ -160,6 +160,7 @@ func Open(path string) (*DB, error) {
  CREATE TABLE IF NOT EXISTS events(topic TEXT,seq INTEGER,data TEXT,PRIMARY KEY(topic,seq));
  CREATE INDEX IF NOT EXISTS request_events ON events(topic,(data->>'$.request.id'),seq DESC)
   WHERE data->>'kind' IN ('request','request.resolved');
+ CREATE INDEX IF NOT EXISTS inputs ON events(topic,seq) WHERE data->>'kind'='input';
  CREATE INDEX IF NOT EXISTS user_messages ON events(topic,seq) WHERE `+userMessageFilter+`;
  CREATE TABLE IF NOT EXISTS conversations(n INTEGER PRIMARY KEY,thread TEXT UNIQUE NOT NULL);
  CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(

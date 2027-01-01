@@ -60,16 +60,18 @@ interface Props {
   // The number of conversations folded into this one, and the most urgent
   // state among them. Undefined without any children.
   folded?: number
+  // Some of its children are on show.
+  open: boolean
   urgent?: 'waiting' | 'running'
   beside: string
 }
 
-export const Card = memo(function Card({ store, index, thread: t, x, y, level, icon, state, current, selected, compact, folded, urgent, beside }: Props) {
+export const Card = memo(function Card({ store, index, thread: t, x, y, level, icon, state, current, selected, compact, folded, open, urgent, beside }: Props) {
   const name = t.name || t.id
   const kind = role(t), Mark = marks[kind]
   const item = index.connection.state === 'online' ? t.inbox?.find(item => item.request) : undefined
   return <div className="map-card" role="treeitem" aria-label={name} aria-description={[kind, state].filter(Boolean).join(' · ')}
-    aria-level={level} aria-expanded={folded === undefined ? undefined : !folded} aria-selected={selected} aria-current={current || undefined} tabIndex={selected ? 0 : -1}
+    aria-level={level} aria-expanded={folded === undefined ? undefined : open} aria-selected={selected} aria-current={current || undefined} tabIndex={selected ? 0 : -1}
     data-thread={t.id} data-icon={icon} data-waiting={!!item || undefined} data-archived={t.archived || undefined}
     style={{ left: x, top: y, '--accent': color(t, index.status) } as React.CSSProperties}
     {...compact && glance.on({ host: index.host, machine: index.connection.machine?.id, thread: t.id })}>

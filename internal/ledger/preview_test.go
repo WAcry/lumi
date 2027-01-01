@@ -96,12 +96,13 @@ func TestPreviewLimits(t *testing.T) {
 	for i := range events {
 		events[i].Kind = core.EvUsage
 	}
+	// The prompt of a long turn stays, however far back its last words are.
 	appendEvents(t, d, "t", events...)
-	checkPreview(t, d, ThreadPreview{})
+	checkPreview(t, d, ThreadPreview{User: strings.Repeat("🚀", 399) + "…"})
 	appendEvents(t, d, "t",
 		core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: "outside byte window"},
 		core.Event{Kind: core.EvNotice, Text: strings.Repeat("x", 4<<20)},
 		core.Event{Kind: core.EvMessage, Text: "still recent"},
 	)
-	checkPreview(t, d, ThreadPreview{Assistant: "still recent"})
+	checkPreview(t, d, ThreadPreview{User: "outside byte window", Assistant: "still recent"})
 }
