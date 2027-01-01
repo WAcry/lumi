@@ -53,7 +53,7 @@ function Connections({ thread, index, menu, close, store }: Props & {
     const accent = color(t, index.status)
     function preview() {
       close()
-      window.dispatchEvent(new CustomEvent('lumi-preview', { detail: threadRef(index, t) }))
+      window.dispatchEvent(new CustomEvent('lumi-float', { detail: threadRef(index, t) }))
     }
     function navigate(beside: boolean) {
       close()
@@ -77,7 +77,7 @@ function Connections({ thread, index, menu, close, store }: Props & {
         <span className="relation-name">{label}<small>{detail}</small></span>
         <small data-icon={current.icon}>{t.archived ? '已搞定' : current.text}</small>
       </button>
-      <button className="relation-preview" aria-label={'预览 ' + label} title="浮窗预览 · Shift + 点击"
+      <button className="relation-preview" aria-label={'画中画 ' + label} title="画中画 · Shift + 点击"
         onClick={preview}><PictureInPicture2 size={14} /></button>
       <button className="relation-beside" aria-label={'并排打开 ' + label} title="并排打开"
         onClick={() => navigate(true)}><Columns2 size={14} /></button>

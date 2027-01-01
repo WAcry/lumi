@@ -1,0 +1,43 @@
+.digest {
+  display: flex; flex-direction: column; gap: 8px; min-height: 0;
+  font: 13px/1.55 var(--body-font); overflow-wrap: anywhere;
+}
+.digest-user {
+  align-self: end; flex: none; max-width: 88%; padding: 5px 10px;
+  background: var(--wash-ink); border-radius: var(--r-row);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.digest-reply > :first-child { margin-top: 0; }
+.digest-reply > :last-child { margin-bottom: 0; }
+.digest-reply > *, .digest-reply :is(p, pre) { margin: 5px 0; font-size: inherit; }
+.digest-reply :is(h1, h2, h3, h4) { font-weight: 600; }
+.digest-reply :is(ol, ul) { padding-left: 1.5em; }
+.digest-reply pre { white-space: pre-wrap; padding: 6px 8px; border-radius: var(--r-control); background: var(--wash-ink); }
+.digest-reply code { font: 12px var(--system-mono); }
+.digest-reply table { border-collapse: collapse; }
+.digest-reply :is(td, th) { text-align: start; padding: 2px 8px; border: 1px solid var(--line); }
+.digest-step { display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; font-size: 12px; color: var(--muted); }
+.digest-step span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.digest-step[data-tone=attention] { color: var(--amber-text); }
+.digest-empty { color: var(--muted); min-height: 1lh; }
+.spin { animation: rotate 1.4s linear infinite; }
+
+.glance {
+  position: fixed; z-index: 4; width: 336px; max-width: calc(100vw - 16px); max-height: min(420px, 60vh);
+  display: flex; flex-direction: column; border-radius: var(--r-card); background: var(--paper);
+  box-shadow: 0 0 0 1px var(--pane-edge), 0 3px 8px rgb(25 21 35 / 9%), 0 16px 44px -8px rgb(25 21 35 / 28%);
+  animation: glance 130ms var(--ease);
+}
+@keyframes glance { from { opacity: 0; translate: -4px 0; } }
+.glance-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 0; }
+.glance-head .dot { background: var(--accent); }
+.glance-head strong { font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.glance-detail { padding: 2px 14px 10px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glance-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 14px 12px; user-select: text; }
+.glance-actions { display: flex; gap: 2px; padding: 5px 6px; border-top: .5px solid var(--line); font-size: 12.5px; }
+.glance-actions button { height: 28px; gap: 5px; padding: 0 9px; border-radius: var(--r-row); color: var(--muted); }
+.glance-actions button:hover { color: var(--ink); }
+.glance-actions button:last-child { margin-left: auto; color: var(--ink); }
+@media (prefers-color-scheme: dark) {
+  .glance { background: color-mix(in srgb, var(--paper), white 3%); box-shadow: 0 0 0 1px rgb(255 255 255 / 11%), 0 3px 8px rgb(0 0 0 / 22%), 0 18px 46px -8px rgb(0 0 0 / 60%); }
+}

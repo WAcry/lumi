@@ -366,7 +366,7 @@ without session events, background work alone stops deferring it.
 `thread.preview` reads the latest exchange on this thread from durable events.
 It stops at the last user input or delegated task, 160 events, or after
 consuming 4 MiB of events. The optional fields `user`, `assistant`
-and `activity` have limits of 240, 420 and 120 characters. A file change can
+and `activity` have limits of 400, 1600 and 120 characters. A file change can
 supply the activity's basename. The command does not read inherited history,
 open a native session, acknowledge a reminder or subscribe to updates.
 

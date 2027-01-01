@@ -90,7 +90,7 @@ func TestPreviewLimits(t *testing.T) {
 		core.Event{Kind: core.EvToolStarted, Tool: &core.ToolCall{Title: long}},
 	)
 	checkPreview(t, d, ThreadPreview{
-		User: strings.Repeat("🚀", 239) + "…", Assistant: strings.Repeat("🚀", 419) + "…", Activity: strings.Repeat("🚀", 119) + "…",
+		User: strings.Repeat("🚀", 399) + "…", Assistant: strings.Repeat("🚀", 1599) + "…", Activity: strings.Repeat("🚀", 119) + "…",
 	})
 	events := make([]core.Event, 160)
 	for i := range events {

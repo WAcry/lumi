@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
-import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquarePlus, PanelLeft, Pencil, Pin,
+import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquarePlus, PanelBottomClose, PanelLeft, Pencil, PictureInPicture2, Pin,
   ChevronRight, Shield, TextCursorInput,
   PinOff, Plus, Search, Settings, Square, Workflow, X, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
@@ -7,7 +7,7 @@ import { color, harnessName, status, threadRef, type MachineIndex } from '../../
 import type { ProjectRef } from '../../shared/library'
 import type { IndexStore } from '../indexStore'
 import { destinationIndex, type Destination } from '../composer/drafts'
-import { close, focus, open, same, type Layout } from '../strip/layout'
+import { close, dismissFloat, dock, float, focus, open, same, selected as select, step, toggleFloats, type Layout } from '../strip/layout'
 import { fuzzy } from '../fuzzy'
 import { useRecent } from './recent'
 import { archiveCatalog, catalog, match, type Entry } from './search'
@@ -51,8 +51,8 @@ interface Result {
 }
 
 export function CommandBar({ store, machines, mac, layout, setLayout, compose, toggle, settings, destination }: Props) {
-  const { panes, focused } = layout
-  const selected = panes[focused], { host } = selected
+  const { panes, floating } = layout
+  const selected = select(layout), { host } = selected
   const machine = machines.find(m => m.host === host)!
   const t = selected.thread && machine.threads.get(selected.thread)
   const recent = useRecent(store, machines[0].connection.state === 'online', selected)
@@ -73,10 +73,12 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   useLayoutEffect(() => {
     if (!moveFocus.current) return
     const selector = moveFocus.current === 'read' ? '.transcript' : '.cm-content'
-    moveFocus.current = undefined
     const pane = document.querySelector<HTMLElement>('.pane[data-focused=true]')
-    const target = pane?.querySelector<HTMLElement>(selector) ?? pane
-    target?.focus({ preventScroll: true })
+    // A new float is measured before it appears.
+    if (!pane) return
+    moveFocus.current = undefined
+    const target = pane.querySelector<HTMLElement>(selector) ?? pane
+    target.focus({ preventScroll: true })
   }, [layout, panel])
   const q = query.trim().toLowerCase()
   const messages = useMessages(store.bridge, machines, mode && mode !== 'recent' && !archive && !preedit ? query.trim() : '', scoped ? selected : undefined)
@@ -122,7 +124,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   ]
   if (panes.length > 1 || selected.thread) actions.push({
     name: '关闭窗格', icon: X, deliberate: true,
-    run() { setLayout(current => close(current, current.focused)); focusPane() },
+    run() { setLayout(current => current.floating ? dismissFloat(current, selected) : close(current, current.focused)); focusPane() },
   })
   actions.push(
     { name: '在右边分屏', icon: Columns2, run: () => show('split') },
@@ -132,19 +134,26 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   )
   if (t) actions.push({ name: 'Agent 地图', alias: '会话关系图', icon: Workflow, run: () =>
     window.dispatchEvent(new CustomEvent('lumi-map', { detail: threadRef(machine, t) })) })
+  if (t) actions.push({ name: '切换画中画', alias: floating ? '放回窗格' : '小窗 PiP', icon: PictureInPicture2, run() {
+    setLayout(current => floating ? dock(current, selected) : float(current, selected, true))
+    focusPane()
+  } })
+  if (layout.floats?.length || layout.stowed?.some(p => p.box)) actions.push({
+    name: '收起或展开画中画', alias: '隐藏画中画', icon: PanelBottomClose, run() { setLayout(toggleFloats); focusPane() },
+  })
   if (!t || !t.nativeAgent && t.state !== 'stopped') {
     actions.push(
       { name: '聚焦输入框', icon: TextCursorInput, run: () => document.querySelector<HTMLElement>('.pane[data-focused=true] .cm-content')?.focus({ preventScroll: true }) },
-      { name: '切换模型', icon: Cpu, run: picker('model') },
+      // A float has one line to answer with and no settings.
+      ...floating ? [] : [{ name: '切换模型', icon: Cpu, run: picker('model') },
       { name: '切换推理强度', icon: Gauge, run: picker('effort') },
-      { name: '切换权限', icon: Shield, run: picker('permission') },
+      { name: '切换权限', icon: Shield, run: picker('permission') }],
     )
     if (!t) actions.push({ name: '选择工作目录', icon: Folder, run: picker('cwd') })
   }
-  if (focused > 0) actions.push({ name: '聚焦左窗格', icon: ArrowLeft, run: () => go(focused - 1) })
-  if (focused + 1 < panes.length) actions.push({
-    name: '聚焦右窗格', icon: ArrowRight, run: () => go(focused + 1),
-  })
+  for (const [name, icon, direction] of [['聚焦左窗格', ArrowLeft, -1], ['聚焦右窗格', ArrowRight, 1]] as const) {
+    if (step(layout, direction)) actions.push({ name, icon, run() { setLayout(current => step(current, direction) ?? current); focusPane() } })
+  }
   if (t) {
     const thread = t.id, online = machine.connection.state === 'online'
     actions.push({ name: '在当前线程中搜索', icon: Search, run: () => show('thread') })

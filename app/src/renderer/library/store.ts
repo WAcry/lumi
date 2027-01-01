@@ -85,8 +85,16 @@ export function libraryStore(initial = emptyLibrary(), db?: IDBDatabase) {
       else drafts.delete(project.id)
       save({ ...state, drafts })
     },
-    markRead(key: string, at: string) {
-      if (state.read.get(key) !== at) save({ ...state, read: new Map(state.read).set(key, at) })
+    // An empty time makes the latest reply unread again.
+    markRead(items: Iterable<readonly [key: string, at: string]>) {
+      const read = new Map(state.read)
+      let changed = false
+      for (const [key, at] of items) {
+        if (read.get(key) === at) continue
+        read.set(key, at)
+        changed = true
+      }
+      if (changed) save({ ...state, read })
     },
     update(change: (current: Library) => Library) { save(change(state)) },
     async flush() {

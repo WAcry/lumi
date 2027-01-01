@@ -1,12 +1,11 @@
-.pane-header > button.pane-stow { margin-left: auto; cursor: default; color: var(--muted); }
-.pane-header > .pane-stow ~ button.usage { margin-left: 0; }
+.pane-header > button.pane-lift { margin-left: auto; cursor: default; color: var(--muted); }
+.pane-header > .pane-lift ~ button.usage { margin-left: 0; }
 .shelf-restore .draft-flag { flex: none; color: var(--muted); }
-.progress-body .draft-flag { display: block; margin-top: 3px; }
 
 .strip-wrap[data-shelf] { --shelf: 38px; }
 .strip-wrap[data-shelf] .strip { bottom: calc(var(--shelf) - var(--bleed)); }
 .strip-wrap[data-shelf] .strip-indicator { bottom: calc(var(--shelf) - 5px); }
-.shelf, .stow-target {
+.shelf, .lift-targets {
   position: absolute;
   inset: auto 0 0;
   display: flex;
@@ -16,17 +15,18 @@
   align-items: center;
   font-size: 12.5px;
 }
-.stow-target {
-  display: none;
-  z-index: 2;
-  justify-content: center;
-  border-radius: var(--r-row);
-  background: var(--paper);
-  box-shadow: var(--shadow);
+.lift-targets { display: none; z-index: 3; }
+:is([data-dragging-thread], [data-moving-float]) .lift-targets { display: flex; }
+[data-moving-float] .lift-targets [data-to=float] { display: none; }
+.lift-targets > div {
+  position: relative; flex: 1; height: 100%; display: flex; align-items: center; justify-content: center; gap: 7px;
+  border-radius: var(--r-row); background: var(--paper); box-shadow: var(--shadow); transition: background-color var(--t-hover);
 }
-[data-dragging-pane] .stow-target { display: flex; }
-.stow-target::after { content: ""; position: absolute; inset: 0 -5px -6px; }
-.stow-target:hover { box-shadow: inset 0 0 0 1.5px var(--accent); }
+/* The edge of the window counts too. */
+.lift-targets > div::after { content: ""; position: absolute; inset: 0 -3px -6px; }
+:is(.lift-targets > div:hover, [data-over-shelf] .lift-targets > div) {
+  background: color-mix(in srgb, var(--accent) 12%, var(--paper)); box-shadow: inset 0 0 0 1.5px var(--accent);
+}
 .shelf { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior: contain; }
 .shelf-item {
   display: flex;
@@ -40,7 +40,7 @@
   box-shadow: var(--row-shadow);
   transition: background-color var(--t-hover);
 }
-.shelf-item:is(:hover, :focus-within, [data-preview]) { background: var(--selected); }
+.shelf-item:is(:hover, :focus-within) { background: var(--selected); }
 .shelf-item > button { color: var(--muted); flex: none; width: 22px; height: 22px; }
 .shelf-item > button.shelf-restore {
   flex: auto;
@@ -53,122 +53,13 @@
   white-space: nowrap;
 }
 .shelf-item > .shelf-restore:hover { background: transparent; }
-.shelf-restore bdi, .shelf-restore small, .progress-grip bdi, .progress-actions span {
+.shelf-restore bdi, .shelf-restore small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.shelf-restore .dot, .progress-grip .dot { background: var(--accent); }
+.shelf-restore .dot { background: var(--accent); }
 .shelf-item[data-icon=unread] bdi { font-weight: 600; }
-.shelf-item:is([data-icon=running], [data-icon=starting]) .shelf-restore > svg:first-child { color: var(--accent); animation: rotate 1.4s linear infinite; }
 .shelf-item[data-icon=attention] { background: var(--amber-bg); }
-.shelf-item[data-icon=attention] .shelf-restore :is(svg, small),
-.progress-actions [data-icon=attention], .progress-request { color: var(--amber-text); }
+.shelf-item[data-icon=attention] .shelf-restore :is(svg, small) { color: var(--amber-text); }
 .shelf-restore small { font-size: 11.5px; flex: none; max-width: 44%; }
-.shelf-item[data-icon=error] .shelf-restore svg, .progress-actions [data-icon=error] { color: var(--danger); }
-.shelf-preview[aria-pressed=true] { background: var(--hover); color: var(--ink); }
-
-.progress-layer {
-  position: absolute;
-  inset: 0 0 var(--shelf, 0px);
-  pointer-events: none;
-  z-index: 2;
-  container: preview / size;
-}
-.progress {
-  position: absolute;
-  --w: min(328px, 100% - 20px);
-  --h: min(218px, max(140px, 100% - 188px), 100% - 20px);
-  width: var(--w);
-  height: var(--h);
-  left: clamp(10px, var(--x, 100%), 100% - var(--w) - 10px);
-  top: clamp(10px, var(--y, 50px), 100% - var(--h) - 10px);
-  display: flex;
-  flex-direction: column;
-  pointer-events: auto;
-  border-radius: var(--r-card);
-  background: var(--paper);
-  box-shadow: var(--modal-shadow);
-  font-size: 13px;
-}
-@container preview (width >= 400px) and (height >= 385px) {
-  .progress[data-large] {
-    --w: min(476px, 100% - 20px);
-    --h: min(378px, 100% - 132px);
-  }
-  .progress[data-large] .progress-user { -webkit-line-clamp: 4; }
-}
-@container preview (width < 400px) or (height < 385px) {
-  .progress-size { display: none; }
-}
-[data-dragging-thread] .progress { pointer-events: none; }
-.progress-head, .progress-grip, .progress-actions { display: flex; align-items: center; gap: 6px; }
-.progress-head { flex: none; padding: 5px 6px 3px; }
-.progress-grip { min-width: 0; flex: 1; height: 26px; cursor: grab; touch-action: none; border-radius: var(--r-control); }
-.progress-grip:active { cursor: grabbing; }
-.progress-grip svg { color: var(--faint); }
-.progress-grip bdi { font-weight: 600; }
-.progress-head > button { flex: none; color: var(--muted); width: 24px; height: 24px; }
-.progress-body {
-  min-height: 0;
-  flex: 1;
-  padding: 4px 14px 8px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  overflow-wrap: anywhere;
-  user-select: text;
-  font-family: var(--body-font);
-  line-height: 1.55;
-}
-.progress-user {
-  margin: 0 0 8px auto;
-  width: fit-content;
-  max-width: 92%;
-  padding: 5px 9px;
-  background: var(--wash-ink);
-  border-radius: var(--r-row);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.progress-reply > *, .progress-reply :is(p, pre) { margin: 4px 0; font-size: inherit; }
-.progress-reply :is(ol, ul) { padding-left: 1.5em; }
-.progress-reply pre { white-space: pre-wrap; }
-.progress-reply code { font: 12px var(--system-mono); }
-.progress-reply table { border-collapse: collapse; width: 100%; }
-.progress-reply :is(td, th) { text-align: start; padding: 2px 5px; border: 1px solid var(--line); }
-.progress-request, .progress-activity {
-  padding: 4px 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-.progress-actions, .progress-activity, .progress-body > span { font-size: 12px; color: var(--muted); }
-.progress-actions { flex: none; padding: 5px 8px 6px 14px; border-top: 1px solid var(--line); }
-.progress-actions span { margin-right: auto; }
-.progress-actions button { flex: none; gap: 4px; padding: 0 7px; height: 25px; }
-.progress-actions button:last-child { color: var(--ink); background: var(--wash-ink); }
-.progress-actions button:last-child:hover { background: var(--line); }
-
-/* Even a 640 × 400 window at 175% zoom needs a usable composer. Fold
-   the preview's controls into one row and lead with the latest progress. */
-@container preview (height < 290px) {
-  .progress {
-    --h: clamp(54px, 100% - 96px, 138px);
-    top: clamp(4px, var(--y, 4px), 100% - var(--h) - 4px);
-  }
-  .progress-head { padding: 2px 4px; }
-  .progress-grip { height: 24px; margin-right: 124px; }
-  .progress-actions { position: absolute; inset: 2px 34px auto auto; gap: 2px; padding: 0; border: 0; }
-  .progress-actions span { display: none; }
-  .progress-body { padding: 0 10px 4px; font-size: 12px; }
-  .progress-user { margin: 0; max-width: 100%; padding: 0; background: none; -webkit-line-clamp: 1; }
-  .progress-body:has(.progress-reply, .progress-activity, .progress-request) .progress-user { display: none; }
-  .progress-reply > :first-child { margin-top: 0; }
-}
-@container preview (height < 168px) {
-  .progress-body { line-height: 20px; max-height: 20px; padding-block: 0; }
-  .progress-request, .progress-activity { padding-block: 0; }
-}

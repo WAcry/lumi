@@ -1,7 +1,7 @@
 import type { Attention, Summary } from './messages'
 import { attentionItems, reminderTime, snoozed } from './reminders'
 import { projectTitles } from './projects'
-import { byActivity, mainThread, type MachineIndex } from './sidebar'
+import { byActivity, mainThread, rank, type MachineIndex } from './sidebar'
 import { distinctMachines, identity, placements, projectKey, working, type Group, type Library, type Origin } from './library'
 
 export interface Project {
@@ -63,7 +63,7 @@ function entry(index: Origin, thread: Summary, family: string, project: string, 
       cached.index.host === index.host && cached.family === family && cached.unread === unread) return cached
   const item = {
     key, index, thread, project, family, unread,
-    label: thread.name || thread.id, time: Date.parse(thread.activity) || 0,
+    label: thread.name || thread.id, time: rank(thread),
   }
   entries.set(thread, item)
   return item

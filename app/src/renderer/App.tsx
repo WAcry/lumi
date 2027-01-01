@@ -9,8 +9,10 @@ import { Zoom } from './Zoom'
 import { SettingsDialog } from './settings/SettingsDialog'
 import { Sidebar } from './library/Sidebar'
 import { ConversationMap } from './map/ConversationMap'
+import { Glance } from './preview/Glance'
+import { glance } from './preview/hover'
 import { Strip } from './strip/Strip'
-import { blank, insert, open, replace, same, splitWidth, type Address } from './strip/layout'
+import { blank, float, insert, open, replace, same, selected, splitWidth, type Address } from './strip/layout'
 import { useLayout, fitSidebar, sidebarWidth } from './strip/useLayout'
 import { ResizeHandle } from './strip/ResizeHandle'
 import type { Target } from './threadStore'
@@ -68,10 +70,10 @@ export function App({ store, mac }: Props) {
   const destination = starter?.scope === project?.id ? starter?.where : undefined
   const setDestination = useCallback((where: Destination) => setStarter({ scope: project?.id, where }), [project?.id])
   const [newColor, setNewColor] = useState('')
-  const selected = layout.panes[layout.focused]
-  const machine = machines.find(m => m.host === selected.host) ?? machines[0]
+  const active = selected(layout)
+  const machine = machines.find(m => m.host === active.host) ?? machines[0]
   const fallback = color(undefined, machines[0].status, '#d97a4a')
-  const accent = selected.thread ? color(machine.threads.get(selected.thread), machine.status) : newColor || fallback
+  const accent = active.thread ? color(machine.threads.get(active.thread), machine.status) : newColor || fallback
   const [peek, setPeek] = useState(false)
   const [resizing, setResizing] = useState(false)
   const [error, setError] = useState('')
@@ -128,13 +130,23 @@ export function App({ store, mac }: Props) {
       setError((event as CustomEvent<string>).detail)
       timer = window.setTimeout(() => setError(''), 4500)
     }
-    function navigate(event: Event) {
+    function locate(event: Event) {
       const target = (event as CustomEvent<Navigation>).detail
       const index = store.getSnapshot().find(machine => machine.host === target.host)
       if (!index || target.machine && target.machine !== index.connection.machine?.id) return
-      const item = { ...target, machine: index.connection.machine?.id }
-      const thread = item.thread && index?.threads.get(item.thread)
-      if (thread && index?.connection.state === 'online' && due(thread, Date.now())) {
+      glance.hide()
+      return { index, item: { ...target, machine: index.connection.machine?.id } }
+    }
+    function lift(event: Event) {
+      const item = locate(event)?.item
+      if (item) setLayout(current => float(current, item))
+    }
+    function navigate(event: Event) {
+      const found = locate(event)
+      if (!found) return
+      const { index, item } = found
+      const thread = item.thread && index.threads.get(item.thread)
+      if (thread && index.connection.state === 'online' && due(thread, Date.now())) {
         store.send({ ...threadRef(index, thread), op: 'thread.snooze', until: '' })
       }
       setLayout(current => {
@@ -146,10 +158,12 @@ export function App({ store, mac }: Props) {
       setPeek(false)
     }
     window.addEventListener('lumi-open', navigate)
+    window.addEventListener('lumi-float', lift)
     window.addEventListener('keydown', key, true)
     window.addEventListener('lumi-error', notify)
     return () => {
       window.removeEventListener('lumi-open', navigate)
+      window.removeEventListener('lumi-float', lift)
       window.removeEventListener('keydown', key, true)
       window.removeEventListener('lumi-error', notify)
       clearTimeout(timer)
@@ -188,6 +202,7 @@ export function App({ store, mac }: Props) {
     <CommandBar store={store} machines={machines} mac={mac} layout={layout} setLayout={setLayout}
       compose={compose} toggle={toggle} destination={destination} settings={showSettings} />
     <ConversationMap store={store} />
+    <Glance store={store} machines={machines} />
     <SettingsDialog store={store} machines={machines} mac={mac} open={settings} close={() => setSettings(false)} />
     {error && <div className="error" role="alert">{error}</div>}
   </div></Reading>

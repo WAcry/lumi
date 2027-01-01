@@ -9,12 +9,13 @@ import type { Destination, Prefill } from '../composer/drafts'
 import { BlockMemory } from '../pane/blockState'
 import { Header, Pane } from '../pane/Pane'
 import { source } from './drag'
-import { anchorKey, close, dismissStowed, focus, key, minWidth, replace, resetWidths, resize, same, stow, type Address, type Pair } from './layout'
+import { anchorKey, close, dismissStowed, everything, float, focus, key, minWidth, replace, resetWidths, resize, same, shelve, unstow, type Address, type Pair } from './layout'
 import type { useLayout } from './useLayout'
 import { useDrop } from './useDrop'
 import { ResizeHandle } from './ResizeHandle'
 import { StripNavigation } from './StripNavigation'
-import { Shelf, StowAction } from './Shelf'
+import { Floats } from './Floats'
+import { Lift, Shelf } from './Shelf'
 import { useViewport } from './useViewport'
 import './strip.css'
 
@@ -64,7 +65,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
   useLayoutEffect(() => {
     if (!navigating.current) return
     navigating.current = false
-    const pane = strip.current!.children[focused].querySelector<HTMLElement>('.pane')
+    const pane = strip.current!.parentElement!.querySelector<HTMLElement>('.pane[data-focused=true]')
     const target = pane?.querySelector<HTMLElement>('.cm-content') ?? pane
     target?.focus({ preventScroll: true })
   }, [layout])
@@ -72,22 +73,21 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
   const origin = machines.find(m => m.host === source?.host)
   const tint = source && origin ? color(origin.threads.get(source.thread), origin.status) : 'var(--accent)'
 
-  function collect(item: ThreadRef, picture = false) {
+  function lift(item: ThreadRef, to: 'shelf' | 'float') {
     const match = (p: Address) => same(p, item)
-    if (picture) window.dispatchEvent(new CustomEvent('lumi-preview', { detail: { ...item, force: true } }))
     // Pressing a different title temporarily focuses it. If that press
     // turned into a drag to the shelf, keep the original keyboard target.
     const old = source && beforeDrag.current
-    if (match(panes[focused]) || document.activeElement?.matches('.pane-stow')) navigating.current = true
+    if (match(panes[focused]) || document.activeElement?.matches('.pane-lift')) navigating.current = true
     setLayout(current => {
-      const next = stow(current, current.panes.findIndex(match))
+      const next = (to === 'float' ? float : shelve)(current, item)
       const prior = old ? next.panes.findIndex(p => key(p) === old) : -1
       return prior < 0 ? next : focus(next, prior)
     })
   }
 
-  const sessions = panes.concat(stowed ?? [])
-  return <StowAction value={collect}><div className="strip-wrap" data-shelf={!!stowed?.length || undefined}>
+  const sessions = everything(layout)
+  return <Lift value={lift}><div className="strip-wrap" data-shelf={!!stowed?.length || undefined}>
     {current !== undefined && current < panes.length && <StripNavigation layout={layout}
       current={current} machines={machines} choose={i => {
         navigating.current = true
@@ -101,7 +101,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
         const id = key(pane)
         const index = machines.find(m => m.host === pane.host)!
         const thread = pane.thread ? index.threads.get(pane.thread) : undefined
-        const active = focused === i
+        const active = focused === i && !layout.floating
         const live = mounted.has(id) || active || thread?.state === 'running' || thread?.inbox?.some(a => a.request)
         const dismiss = () => setLayout(close(layout, i))
         const accent = pane.thread ? color(thread, index.status) : newColor
@@ -113,9 +113,9 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
             data-new={pane.thread === null || undefined} data-focused={active} tabIndex={-1}
             onPointerDownCapture={e => {
               beforeDrag.current = key(panes[focused])
-              if (!active && !(e.target as Element).closest('.pane-stow')) setLayout(focus(layout, i))
+              if (!active && !(e.target as Element).closest('.pane-lift')) setLayout(focus(layout, i))
             }}
-            onFocusCapture={e => { if (!active && !e.target.closest('.pane-stow')) setLayout(focus(layout, i)) }}>
+            onFocusCapture={e => { if (!active && !e.target.closest('.pane-lift')) setLayout(focus(layout, i)) }}>
             <BlockMemory>{pane.thread === null ? <>
               <div className="pane-header">
                 <strong>新建线程</strong>
@@ -167,8 +167,10 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
       })}
     </div>
     <div className="strip-indicator" ref={indicator} hidden />
+    <Floats store={store} machines={machines} state={state} />
     <Shelf store={store} machines={machines} layout={layout}
       dismiss={item => setLayout(current => dismissStowed(current, item))}
+      restore={item => { navigating.current = true; setLayout(current => unstow(current, item)) }}
       activate={({ host, machine, thread }, newPane) => {
         const owner = store.getSnapshot().find(m => m.host === host)
         if (!owner || machine && owner.connection.machine && owner.connection.machine.id !== machine) return
@@ -176,5 +178,5 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
         setCreated(key({ host, thread }))
         window.dispatchEvent(new CustomEvent('lumi-open', { detail: { host, machine, thread, newPane } }))
       }} />
-  </div></StowAction>
+  </div></Lift>
 }

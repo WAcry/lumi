@@ -6,7 +6,7 @@ import type { IndexStore } from '../indexStore'
 import { match } from '../commands/search'
 import { plainSnippet } from '../commands/snippet'
 import { threadModelLabel } from '../models'
-import { usePreview } from '../preview'
+import { usePreview } from '../preview/usePreview'
 import { layout, role, type Graph, type MapNode } from './layout'
 import { MapCanvas } from './MapCanvas'
 import './map.css'
@@ -106,7 +106,7 @@ function MapDialog({ store, index, graph, dismiss }: Props) {
     if (!picture) detail.newPane = newPane
     dialog.current!.close()
     dismiss()
-    window.dispatchEvent(new CustomEvent(picture ? 'lumi-preview' : 'lumi-open', { detail: picture ? { ...detail, force: true } : detail }))
+    window.dispatchEvent(new CustomEvent(picture ? 'lumi-float' : 'lumi-open', { detail }))
   }
   function key(e: KeyboardEvent) {
     e.stopPropagation()

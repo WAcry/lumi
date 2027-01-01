@@ -22,19 +22,15 @@
 .row[aria-selected=true] { background: var(--selected); box-shadow: var(--row-shadow); }
 .row[aria-selected=true] .name { font-weight: 500; }
 .row-actions {
-  display: none; flex: none; align-items: center; gap: 2px; color: var(--muted);
+  display: none; flex: none; align-items: center; gap: 1px; color: var(--muted);
   margin: 0 -6px 0 auto; padding-left: 2px; font-size: 12px;
 }
-.row-actions button { height: 24px; min-width: 24px; }
+.row-actions button { height: 24px; width: 24px; }
 .row-actions button:hover { color: var(--ink); }
 .thread[data-later] .row-actions { display: flex; }
-.thread[data-later] .row-actions [data-icon=clock] { gap: 4px; padding: 0 6px; font-variant-numeric: tabular-nums; }
-.thread[data-later]:not(:hover, [data-menu]) .row-beside { display: none; }
-.row-actions .row-done { padding: 0 5px; gap: 3px; }
-.row-actions .row-done:hover { color: var(--ink); background: var(--selected); }
+.thread[data-later] .row-actions [data-icon=clock] { gap: 4px; padding: 0 6px; width: auto; font-variant-numeric: tabular-nums; }
+.thread[data-later]:not(:hover, [data-menu]) :is(.row-float, .row-beside) { display: none; }
 .row[data-kind=request] .row-actions { grid-column: 3; grid-row: 1; margin-right: 0; }
-.tree { container-type: inline-size; }
-@container (max-width: 260px) { .row-actions .row-done span { display: none; } }
 :is(.thread:hover, .thread[data-menu], .tree:focus-visible .thread[data-active=true]) .row-actions { display: flex; }
 :is(.thread:hover, .thread[data-menu], .tree:focus-visible .thread[data-active=true]):has(.row-actions) :is(.status, .age) { display: none; }
 .archive-link {

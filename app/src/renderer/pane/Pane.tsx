@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, ArrowUpRight, ChevronUp, ChevronDown, Clock3, RotateCw, CornerUpRight, ArchiveRestore, GitFork, MessageSquarePlus, PencilLine, X } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
@@ -8,7 +8,7 @@ import { threadStore, type Anchor, type Resolution, type Row, type Target, type 
 import { useRead } from '../library/useRead'
 import { restoreReading, useReadingAnchor, useSizes } from '../density'
 import { dragThread } from '../strip/drag'
-import { StowAction, StowButton } from '../strip/Shelf'
+import { Lift, LiftButton } from '../strip/Shelf'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { Answer, Reasoning } from './Markdown'
 import { CopyButton, measurePrompt, UserMessage } from './Content'
@@ -34,6 +34,9 @@ interface Props {
   anchor?: Anchor
   remember(anchor?: Anchor): void
   close(): void
+  // A float has its own title bar and room for little else.
+  compact?: boolean
+  bar?: ReactNode
 }
 type Thread = Summary & { cwd?: string }
 
@@ -46,7 +49,7 @@ export function Header({ thread, usage, store, index, close }: {
 }) {
   const [editing, setEditing] = useState(false)
   const [menu, setMenu] = useState<MenuState>()
-  const collect = useContext(StowAction)
+  const lift = useContext(Lift)
   const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
     function rename() {
@@ -64,12 +67,12 @@ export function Header({ thread, usage, store, index, close }: {
   const current = connection.state === 'online' ? status(thread, now) : { text: '状态未知', icon: '' }
   return <><div ref={bar} className="pane-header" draggable={!editing}
     onContextMenu={e => {
-      if (editing || (e.target as Element).closest('button:not(.pane-stow)')) return
+      if (editing || (e.target as Element).closest('button:not(.pane-lift)')) return
       e.preventDefault()
       setMenu({ index, thread, x: e.clientX, y: e.clientY,
-        collect: picture => collect(threadRef(index, thread), picture) })
+        place: { float: () => lift(threadRef(index, thread), 'float'), stow: () => lift(threadRef(index, thread), 'shelf') } })
     }}
-    onDragStart={e => dragThread(e.dataTransfer, store, host, thread.id, thread.name || thread.id, color(thread, index.status), true)}>
+    onDragStart={e => dragThread(e.dataTransfer, store, host, thread.id, thread.name || thread.id, color(thread, index.status))}>
     <span className="dot" style={{ backgroundColor: color(thread, index.status) }} />
     {editing ? <input autoFocus aria-label="线程名" defaultValue={thread.name} maxLength={100}
       onFocus={e => e.target.select()} onBlur={() => setEditing(false)} onKeyDown={e => {
@@ -90,7 +93,7 @@ export function Header({ thread, usage, store, index, close }: {
       disabled={connection.state !== 'online'} onClick={() => store.archive(threadRef(index, thread), false)}>
       <ArchiveRestore size={14} /><span>已搞定</span>
     </button> : <span className="pane-status" data-icon={current.icon}>{current.text}</span>}
-    <StowButton item={threadRef(index, thread)} />
+    <LiftButton item={threadRef(index, thread)} />
     <ContextUsage thread={thread} usage={usage} store={store} index={index} />
     <Relations index={index} thread={thread} store={store} />
     <button title="关闭" aria-label="关闭窗格" onClick={close}><X size={15} /></button>
@@ -129,7 +132,7 @@ function Chip({ part, ctx }: { part: Part, ctx: Context }) {
   const { index } = ctx
   const content = <ChipContent part={part} target={{ ...index, cwd: ctx.thread.cwd ?? '', store: ctx.store,
     thread: ctx.thread, instance: ctx.thread.instance, machine: index.connection.machine?.id ?? '' }} />
-  if (part.kind === 'thread') return <button className="chip" data-kind="thread" title={'浮窗预览 · Ctrl / ⌘ + 单击并排打开\n' + part.id} draggable
+  if (part.kind === 'thread') return <button className="chip" data-kind="thread" title={'单击用画中画打开，Ctrl / ⌘ + 单击并排打开'} draggable
     onDragStart={e => dragThread(e.dataTransfer, ctx.store, index.host, part.id)}
     onPointerDown={e => {
       const el = document.activeElement
@@ -142,7 +145,7 @@ function Chip({ part, ctx }: { part: Part, ctx: Context }) {
       // pointer preview can resume typing in the same pane immediately.
       if (!open && e.detail) composing.current?.focus({ preventScroll: true })
       composing.current = null
-      window.dispatchEvent(new CustomEvent(open ? 'lumi-open' : 'lumi-preview', {
+      window.dispatchEvent(new CustomEvent(open ? 'lumi-open' : 'lumi-float', {
         detail: { host: index.host, machine: index.connection.machine?.id, thread: part.id, newPane: true },
       }))
     }}>{content}</button>
@@ -205,8 +208,8 @@ const RecordView = memo(function RecordView({ row, partial, ctx, reveal, toolSeq
       const harness = contact?.harness === 'claude' ? 'Claude' : contact?.harness === 'codex' ? 'Codex' : contact?.harness
       const accent = color(contact, index.status)
       return <div className="agent-message" style={{ borderColor: accent }}>
-        <button style={{ color: accent }} title="打开会话 · Shift + 单击预览"
-          onClick={e => window.dispatchEvent(new CustomEvent(e.shiftKey ? 'lumi-preview' : 'lumi-open', {
+        <button style={{ color: accent }} title="打开会话，Shift + 单击用画中画打开"
+          onClick={e => window.dispatchEvent(new CustomEvent(e.shiftKey ? 'lumi-float' : 'lumi-open', {
           detail: { host: index.host, machine: index.connection.machine?.id, thread: peer, newPane: e.ctrlKey || e.metaKey, ...target },
         }))}>{sent ? '发给' : '来自'} {contact?.name || peer}{harness && '（' + harness + '）'}<ArrowUpRight size={13} /></button>
         {sent ? row.text : row.message.text}
@@ -301,8 +304,9 @@ const PromptSteps = memo(function PromptSteps({ stops, earlier, later, scrolled,
   </div>
 })
 
-function Conversation({ history, data, ctx, remember, terms, focused: active }: {
+function Conversation({ history, data, ctx, remember, terms, focused: active, compact }: {
   focused: boolean
+  compact?: boolean
   terms?: string[]
   remember(anchor?: Anchor): void
   history: ThreadStore, data: ReturnType<ThreadStore['getSnapshot']>, ctx: Context
@@ -330,7 +334,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
   const footer = tail?.kind === 'turn' && ctx.locate(tail.seq).thread === ctx.thread.id
   const v = useVirtualizer({
     count: rows.length, getScrollElement: () => box.current,
-    paddingEnd: !tail ? 0 : footer ? 12 : 44,
+    paddingEnd: !tail ? 0 : footer || compact ? 12 : 44,
     getItemKey: useCallback(i => rows[i].id, [rows]),
     // Start a live snapshot at the tail. Mounting the first screen of rows
     // just to scroll past it wastes a full Markdown render and measurement.
@@ -574,7 +578,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
   </div>
 }
 
-export function Pane({ host, threadId, store, focused, target, autoFocus, close, anchor, remember }: Props) {
+export function Pane({ host, threadId, store, focused, target, autoFocus, close, anchor, remember, compact, bar }: Props) {
   const index = useSyncExternalStore(store.subscribe, () => store.getSnapshot().find(m => m.host === host)!)
   const thread = index.threads.get(threadId)
   const saved = useRef(anchor)
@@ -598,9 +602,9 @@ export function Pane({ host, threadId, store, focused, target, autoFocus, close,
   }, [target, data.ready, data.restoring, history])
   if (!thread) return null
   return <>
-    <Header {...ctx} close={close} usage={data.usage} />
+    {bar ?? <Header {...ctx} close={close} usage={data.usage} />}
     {data.restoring ? <div className="conversation" /> :
-      <Conversation key={data.epoch} focused={focused} data={data} history={history} ctx={ctx} terms={target?.terms} remember={value => {
+      <Conversation key={data.epoch} focused={focused} compact={compact} data={data} history={history} ctx={ctx} terms={target?.terms} remember={value => {
         saved.current = value
         remember(value)
       }} />}

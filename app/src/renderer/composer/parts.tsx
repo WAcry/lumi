@@ -118,7 +118,7 @@ class ChipWidget extends WidgetType {
     node.dataset.kind = part.kind
     const text = label(part, target)
     if (part.kind !== 'tool' && part.kind !== 'skill') {
-      node.title = part.kind === 'thread' ? '浮窗预览 · Ctrl / ⌘ + 单击并排打开\n' + part.id : 'path' in part ? part.path : text
+      node.title = part.kind === 'thread' ? '打开画中画 · Ctrl / ⌘ + 单击并排打开\n' + part.id : 'path' in part ? part.path : text
     }
     const root = createRoot(node)
     roots.set(node, { root, part })
@@ -132,7 +132,7 @@ class ChipWidget extends WidgetType {
         // the editor with its original selection before the preview mounts.
         view.focus()
         const current = currentTarget()
-        window.dispatchEvent(new CustomEvent(e.ctrlKey || e.metaKey ? 'lumi-open' : 'lumi-preview', {
+        window.dispatchEvent(new CustomEvent(e.ctrlKey || e.metaKey ? 'lumi-open' : 'lumi-float', {
           detail: { host: current.host, machine: current.machine, thread: part.id, newPane: true },
         }))
       }

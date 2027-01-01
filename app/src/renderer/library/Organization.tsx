@@ -42,6 +42,7 @@ export function Organization({ panel, library, storage, data, machines, filter, 
   const { point, page } = panel
   const title = titles[page]
   const [error, setError] = useState('')
+  const unread = [...data.items.values()].filter(t => t.unread && (!library.project || t.project === library.project.id))
   function assign(entries: Entry[], group?: Group) {
     const keys = new Set(entries.map(t => t.key))
     storage.update(prev => arrange(entries.length ? prev : { ...prev, project: undefined }, machines, keys, group))
@@ -129,6 +130,10 @@ export function Organization({ panel, library, storage, data, machines, filter, 
         <strong>筛选</strong>
         {(Object.keys(filters) as Filter[]).map(key => <button key={key} onClick={() => { filterBy(key); updated() }}>
           {filters[key].label}{filter === key && <Check size={14} />}</button>)}
+        {unread.length > 0 && <><hr /><button onClick={() => {
+          storage.markRead(unread.map(({ key, thread }) => [key, thread.replyAt!] as const))
+          updated()
+        }}>全部标为已读<small>{unread.length}</small></button></>}
         <hr />
         <strong>全部项目</strong>
         {(['projects', 'recent'] as const).map(view => <button key={view} onClick={() => {

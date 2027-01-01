@@ -25,9 +25,8 @@ export function ThreadRow({ row, now, store, project }: Props) {
   const { text, icon } = connection.state === 'online' ? status(t, now, row.item!.unread) : { text: '状态未知', icon: '' }
   const Icon = icons[icon as keyof typeof icons]
   const draft = store.library.getSnapshot().threadDrafts.has(row.item!.key)
-  const title = [label, host || '本机', t.cwd, threadModelLabel(t), text,
-    q?.title || attention?.title || t.status, q?.detail, row.item!.unread && '未读', draft && '有未发送的草稿', !attention && 'Shift + 点击预览']
-    .filter(Boolean).join('\n')
+  const title = attention && [label, host || '本机', t.cwd, threadModelLabel(t), text,
+    q?.title || attention?.title || t.status, q?.detail].filter(Boolean).join('\n')
   const dot = <span className="dot" style={{ backgroundColor: color(t, index.status) }} title={instanceName(t.instance, index.status)} />
   const remote = host && <small className="remote-label" title={host}>{host}</small>
   if (attention) {
@@ -47,15 +46,16 @@ export function ThreadRow({ row, now, store, project }: Props) {
       </span>}
     </>
   }
-  const location = project && (!icon || icon === 'unread') && t.status === 'idle' ? project.detail || project.name : ''
+  const quiet = !icon || icon === 'unread'
+  const location = project && quiet && t.status === 'idle' ? project.detail || project.name : ''
   return <>
     {dot}
-    <span className="name" title={title}>{label}</span>
+    <span className="name">{label}</span>
     {remote}
     {!!row.count && <span className="branch-count" title={row.count + ' 个分叉'}>{row.count}</span>}
-    {row.parent !== 'snoozed' && <span className="status" title={title} data-icon={icon}>
-      {Icon ? <Icon size={13} /> : draft && <PencilLine size={12} aria-label="有未发送的草稿" />}
-      <span className={location ? 'project-label' : undefined}>{location || text}</span>
+    {row.parent !== 'snoozed' && <span className="status" title={quiet ? undefined : text} data-icon={icon}>
+      {Icon ? <Icon size={13} aria-label={quiet ? undefined : text} /> : draft && <PencilLine size={12} aria-label="有未发送的草稿" />}
+      {quiet && <span className={location ? 'project-label' : undefined}>{location || text}</span>}
     </span>}
   </>
 }

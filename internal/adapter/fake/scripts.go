@@ -85,6 +85,8 @@ func (s *Session) script(ctx context.Context, prompt string) bool {
 		s.stream(ctx, core.EvTextDelta)
 	case "script:thinking":
 		s.stream(ctx, core.EvReasoningDelta)
+	case "script:work":
+		s.work(ctx)
 	default:
 		n, err := strconv.Atoi(strings.TrimPrefix(prompt, "script:long "))
 		if err != nil || n < 1 {
@@ -138,6 +140,48 @@ func (s *Session) stream(ctx context.Context, kind core.EventKind) {
 		return
 	}
 	s.finish(text.String())
+}
+
+// A long turn at an agent's pace. Use it to watch a conversation from a
+// small window, or several at once. It only ends when interrupted.
+func (s *Session) work(ctx context.Context) {
+	pause := func(d time.Duration) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(d):
+			return true
+		}
+	}
+	files := []string{"layout.ts", "Strip.tsx", "Shelf.tsx", "drag.ts", "viewport.ts"}
+	for i := 0; ; i++ {
+		file := files[i%len(files)]
+		id := fmt.Sprint("work-", i)
+		tool := core.ToolCall{Name: "commandExecution", Title: "Shell: rg -n place src/renderer/strip/" + file, Command: "rg -n place src/renderer/strip/" + file}
+		s.Emit(core.Event{Kind: core.EvToolStarted, ItemID: id, Tool: &tool})
+		if !pause(1400 * time.Millisecond) {
+			break
+		}
+		done := tool
+		done.Status, done.Output = "ok", file+":42"
+		s.Emit(core.Event{Kind: core.EvToolCompleted, ItemID: id, Tool: &done})
+		var text strings.Builder
+		for _, r := range fmt.Sprintf("看完了 `%s`。落点计算依赖窗格的实际宽度，窗口变化时要重新测量。接下来检查它和收纳栏之间的交接。", file) {
+			s.Emit(core.Event{Kind: core.EvTextDelta, ItemID: id + "-text", Text: string(r), Offset: text.Len()})
+			text.WriteRune(r)
+			if !pause(35 * time.Millisecond) {
+				break
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		s.Emit(core.Event{Kind: core.EvMessage, ItemID: id + "-text", Text: text.String()})
+		if !pause(900 * time.Millisecond) {
+			break
+		}
+	}
+	s.Emit(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeInterrupted})
 }
 
 func (s *Session) receipt(r core.Resolution) {

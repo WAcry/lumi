@@ -7,7 +7,7 @@ import { catalog, filters, sidebarRows, type Entry, type Filter, type Row } from
 import { identity, projectRef } from '../../shared/library'
 import { visibleOwner, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
-import type { Layout } from '../strip/layout'
+import { selected as select, type Layout } from '../strip/layout'
 import { useReminderClock } from '../useReminderClock'
 import { at } from './Popup'
 import { SidebarList } from './SidebarList'
@@ -37,7 +37,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
   const batch = useBatch(store)
   const now = useReminderClock(machines)
   const data = useMemo(() => catalog(machines, library, now), [machines, library.placements, now, library.pins, library.read, library.projectNames, library.projectPins])
-  const current = layout.panes[layout.focused]
+  const current = select(layout)
   const machine = machines.find(m => m.host === current.host)
   const owner = machine && current.thread && visibleOwner(machine, current.thread, now)
   const focused = owner && machine ? identity(machine, owner) : undefined

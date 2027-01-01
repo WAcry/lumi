@@ -1,0 +1,156 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const { close, dismissFloat, dock, everything, float, focus, insert, open, place, restore, selected, setBox, shelve, step, stow, toggleFloats, unstow, editLayout } =
+  require('../src/renderer/strip/layout.ts')
+const { anchor, edge, gutter, margins, resolve, snap, stretch, vacancy } = require('../src/renderer/strip/floating.ts')
+
+const at = thread => ({ host: '', machine: 'here', thread })
+const layout = { panes: ['a', 'b', 'c'].map((t, i) => ({ ...at(t), width: 380 + i * 10 })), focused: 1 }
+const names = items => items.map(p => p.thread)
+const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+test('a conversation has one place, and returns to its column with its width from a float or the shelf', () => {
+  let next = float(layout, at('b'))
+  assert.deepEqual(names(next.panes), ['a', 'c'])
+  assert.equal(selected(next).thread, 'a')
+  assert.deepEqual(dock(next, at('b')).panes, layout.panes)
+  assert.deepEqual(open(next, at('b')).panes, layout.panes)
+  // Moving other columns meanwhile keeps the slot relative to its neighbours.
+  next = float(next, at('a'))
+  assert.deepEqual(names(dock(dock(next, at('b')), at('a')).panes), ['a', 'b', 'c'])
+  const box = { x: 10, y: 48, width: 340, height: 240, right: true }
+  const shelved = shelve(setBox(next, at('b'), box), at('b'))
+  assert.deepEqual(names(shelved.stowed), ['b'])
+  assert.deepEqual(names(shelved.floats), ['a'])
+  const back = unstow(shelved, shelved.stowed[0])
+  assert.deepEqual(back.floats.find(p => p.thread === 'b').box, box)
+  assert.equal(back.stowed.length, 0)
+  assert.equal(selected(back).thread, 'b')
+  // A stowed column has no box, so it comes back as a column.
+  assert.deepEqual(unstow(stow(layout, 1), stow(layout, 1).stowed[0]).panes, layout.panes)
+})
+
+test('every way of opening a float moves it instead of showing the conversation twice', () => {
+  const lone = float(layout, at('d'))
+  for (const next of [open(lone, at('d')), open(lone, at('d'), true), insert(lone, 0, at('d')),
+    place(lone, 1, 'center', at('d')), place(lone, 1, 'before', at('d')), dock(lone, at('d'))]) {
+    assert.equal(next.floats.length, 0)
+    assert.equal(everything(next).filter(p => p.thread === 'd').length, 1)
+    assert.equal(selected(next).thread, 'd')
+  }
+  // Without a column of its own, a plain open replaces the focused one.
+  assert.deepEqual(names(open(lone, at('d')).panes), ['a', 'd', 'c'])
+  assert.deepEqual(names(dock(lone, at('d')).panes), ['a', 'b', 'd', 'c'])
+  const only = float({ panes: [layout.panes[0]], focused: 0 }, at('a'))
+  assert.deepEqual(names(only.panes), [null])
+  assert.deepEqual(names(dock(only, at('a')).panes), ['a'])
+})
+
+test('focus follows the front float until a column is used or the float goes away', () => {
+  let next = float(float(layout, at('d'), true), at('e'), true)
+  assert.equal(selected(next).thread, 'e')
+  next = float(next, at('d'), true)
+  assert.equal(selected(next).thread, 'd')
+  assert.equal(next.floats.length, 2)
+  assert.equal(selected(dismissFloat(next, at('e'))).thread, 'd')
+  assert.equal(selected(dismissFloat(next, at('d'))).thread, 'b')
+  assert.equal(selected(focus(next, 2)).thread, 'c')
+  assert.equal(selected(float(layout, at('d'))).thread, 'b')
+  assert.equal(selected(close(next, 0)).thread, 'd')
+})
+
+test('floats survive a restart, a missing list and a host that connects late', () => {
+  const box = { x: 12, y: 48, width: 300, height: 200, right: true }
+  const saved = JSON.parse(JSON.stringify(setBox(float(float(layout, at('b')), { host: 'work', machine: 'far', thread: 'r' }), at('b'), box)))
+  const next = restore(saved, ['', 'work'])
+  assert.deepEqual(next.floats.map(p => [p.thread, p.gap, p.box]), [['b', 1, box], ['r', undefined, undefined]])
+  assert.equal(restore({ ...layout, floats: null }, ['']).floats, undefined)
+  const waiting = { hosts: [''], identities: new Map([['', 'here']]), connecting: true }
+  const edited = editLayout(saved, waiting, state => open(state, at('z')))
+  assert.deepEqual(names(edited.floats), ['b', 'r'])
+  assert.equal(edited.stowed?.length ?? 0, 0)
+})
+
+test('new windows fill a free column from the top right without covering each other or the composer corner', () => {
+  const area = { width: 1222, height: 812 }
+  const placed = []
+  for (let i = 0; i < 9; i++) {
+    const slot = vacancy(placed, area)
+    assert.ok(slot.x >= edge && slot.x + slot.width <= area.width - edge)
+    assert.ok(slot.y >= 48 && slot.y + slot.height <= area.height - edge)
+    assert.ok(!placed.some(p => overlaps(p, slot)), 'slot ' + i)
+    placed.push(slot)
+  }
+  assert.equal(placed[0].x, placed[2].x)
+  assert.equal(placed[1].y, placed[0].y + placed[0].height + gutter)
+  assert.ok(placed[3].x < placed[2].x)
+  // Someone who keeps them on the left gets the next one there too.
+  assert.equal(vacancy([{ x: 10, y: 48, width: 348, height: 240 }], area).x, 10)
+  for (const size of [{ width: 360, height: 240 }, { width: 640, height: 300 }]) {
+    const slots = Array.from({ length: 6 }).reduce(list => [...list, vacancy(list, size)], [])
+    for (const s of slots) {
+      assert.ok(s.x >= edge && s.y >= edge && s.x + s.width <= size.width - edge && s.y + s.height <= size.height - edge)
+    }
+  }
+})
+
+test('a window keeps its corner across resizes, snaps to neighbours and never leaves the area', () => {
+  const area = { width: 1200, height: 800 }
+  const rect = { x: 842, y: 550, width: 348, height: 240 }
+  const box = anchor(rect, area)
+  assert.deepEqual(resolve(box, area), rect)
+  const small = resolve(box, { width: 700, height: 500 })
+  assert.deepEqual([small.x + small.width, small.y + small.height], [690, 490])
+  assert.deepEqual(resolve(box, area), rect)
+  assert.deepEqual(resolve(box, { width: 300, height: 180 }), { x: 10, y: 10, width: 280, height: 160 })
+  const other = { x: 842, y: 48, width: 348, height: 240 }
+  assert.deepEqual(snap({ ...rect, x: 836, y: 291 }, [other], area), { ...rect, x: 842, y: 296 })
+  assert.deepEqual(snap({ ...rect, x: 480, y: 52 }, [other], area), { ...rect, x: 486, y: 48 })
+  assert.deepEqual(snap({ ...rect, x: 600, y: 400 }, [other], area), { ...rect, x: 600, y: 400 })
+  assert.deepEqual(stretch(rect, 'nw', -5000, 5000, area), { x: 10, y: 640, width: 1180, height: 150 })
+  assert.deepEqual(stretch(rect, 'e', -5000, 0, area), { ...rect, width: 260 })
+})
+
+test('the keyboard walks from the columns into the floats and back', () => {
+  let next = float(float(layout, at('d')), at('e'))
+  const seen = []
+  for (let now = next; now; now = step(now, 1)) { seen.push(selected(now).thread); next = now }
+  assert.deepEqual(seen, ['b', 'c', 'd', 'e'])
+  next = step(step(next, -1), -1)
+  assert.equal(selected(next).thread, 'c')
+  assert.equal(next.floating, false)
+  assert.equal(step(focus(layout, 0), -1), undefined)
+})
+
+test('floats clear the view together and come back where they were', () => {
+  const box = { x: 10, y: 48, width: 340, height: 240, right: true }
+  const open = setBox(setBox(float(float(layout, at('d')), at('b')), at('d'), box), at('b'), { ...box, y: 300 })
+  const away = toggleFloats(stow(open, 0))
+  assert.equal(away.floats.length, 0)
+  assert.deepEqual(names(away.stowed).sort(), ['a', 'b', 'd'])
+  const back = toggleFloats(away)
+  assert.deepEqual(names(back.floats).sort(), ['b', 'd'])
+  assert.deepEqual(back.floats.find(p => p.thread === 'd').box, box)
+  assert.deepEqual(names(back.stowed), ['a'], 'a stowed column stays on the shelf')
+})
+
+test('the shelf takes a conversation from a column, a float or nowhere, once', () => {
+  assert.deepEqual(names(shelve(layout, at('b')).stowed), ['b'])
+  const next = shelve(shelve(layout, at('d')), at('d'))
+  assert.deepEqual(names(next.stowed), ['d'])
+  assert.deepEqual(next.panes, layout.panes)
+  assert.equal(next.focused, layout.focused)
+})
+
+test('text makes way for windows at the sides only while every column stays readable', () => {
+  const area = { width: 1224, height: 860 }
+  const right = { x: area.width - 348 - edge, y: 48, width: 348, height: 260 }, left = { ...right, x: edge }
+  const taken = 348 + 3 * edge, none = { left: 0, right: 0 }
+  assert.deepEqual(margins([right], area, [null], 360), { left: 0, right: taken })
+  assert.deepEqual(margins([right], area, [null, null], 360), { left: 0, right: taken })
+  assert.deepEqual(margins([right], area, [null, null, null], 360), none)
+  assert.deepEqual(margins([left, right], area, [null, null], 360), { left: 0, right: taken }, 'one side when both do not fit')
+  assert.deepEqual(margins([{ ...right, x: 400 }], area, [null], 360), none, 'in the middle it covers the text')
+  assert.deepEqual(margins([right], area, [418, 800], 360), { left: 0, right: taken })
+  assert.deepEqual(margins([right], area, [800, 418], 360), none)
+})

@@ -17,7 +17,7 @@ type ThreadPreview struct {
 // Preview walks the local topic backwards. Limit the scan itself, including
 // skipped events, and only bring short, visible fields out of SQLite.
 func (d *DB) Preview(ctx context.Context, thread core.ThreadID) (ThreadPreview, error) {
-	const assistantLimit = 420
+	const assistantLimit = 1600
 	rows, err := d.QueryContext(ctx, `SELECT octet_length(data), data->>'kind',
 		substr(CASE
 			WHEN data->>'kind'='input' AND data->>'origin'='user' AND data->>'answerTo' IS NULL
@@ -57,7 +57,7 @@ func (d *DB) Preview(ctx context.Context, thread core.ThreadID) (ThreadPreview, 
 			// An image-only prompt also starts a new exchange. Never pair
 			// it with an answer or tool call from before its delivery.
 			if text.Valid {
-				p.User = previewText(text.String, 240)
+				p.User = previewText(text.String, 400)
 				return p, nil
 			}
 		case core.EvMessage:

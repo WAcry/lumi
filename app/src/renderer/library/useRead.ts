@@ -33,7 +33,7 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
       }
       timer = window.setTimeout(() => {
         if (document.querySelector('dialog[open]')) return schedule()
-        if (reply?.isConnected && document.hasFocus() && !document.hidden) library.markRead(key, at!)
+        if (reply?.isConnected && document.hasFocus() && !document.hidden) library.markRead([[key, at!]])
       }, 450)
     }
     const observer = new IntersectionObserver(entries => {

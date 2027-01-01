@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { Check, CheckSquare, ChevronDown, ChevronRight, Clock3, Columns2, Ellipsis, Folder, FolderOpen,
-  GitFork, History, Inbox, Layers2, Pin, Plus, Square } from 'lucide-react'
+  GitFork, History, Inbox, Layers2, PictureInPicture2, Pin, Plus, Square } from 'lucide-react'
 import { useReadingAnchor, useSizes } from '../density'
 import { canSnooze, reminderLabel } from '../../shared/reminders'
 import { threadRef } from '../../shared/sidebar'
 import { filters, type Row, type Entry, type Catalog, type Filter } from '../../shared/catalog'
 import type { IndexStore } from '../indexStore'
+import { glance } from '../preview/hover'
 import { ThreadRow } from './ThreadRow'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { at, type Point } from './Popup'
@@ -62,8 +63,9 @@ function Heading({ row, menu }: { row: Row, menu(point: Point): void }) {
   </>
 }
 
-function preview(item: Entry) {
-  window.dispatchEvent(new CustomEvent('lumi-preview', { detail: idOf(item) }))
+function float(item: Entry) {
+  glance.hide()
+  window.dispatchEvent(new CustomEvent('lumi-float', { detail: idOf(item) }))
 }
 
 export function SidebarList({ store, mac, rows, current, opened, view, now, toggle, show, multi, drag, projects, filter, clearFilter }: Props) {
@@ -95,6 +97,13 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
     if (box.current) box.current.scrollTop = 0
   }, [view])
 
+  // Space shows the current row, and the arrows carry the card along.
+  function look(row: Row) {
+    const el = row.item && document.getElementById(rowId(row.key))
+    if (el) glance.pin(idOf(row.item!), el)
+  }
+  useEffect(() => { if (active && glance.getSnapshot()?.pinned) look(active) }, [active?.key])
+
   function activate(i: number, keepFocus = false) {
     const row = rows[i]
     if (!row) return
@@ -109,10 +118,10 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
     store.archive(idOf(row.item), true)
   }
   function open(row: Row, newPane: boolean, shift = false) {
-    if (shift && row.latest) return preview(row.latest)
+    if (shift && row.latest) return float(row.latest)
     if (!row.item) return toggle(row)
     if (multi.selected && row.kind === 'thread') return multi.toggle(row.item, rows, shift)
-    if (shift) return preview(row.item)
+    if (shift) return float(row.item)
     window.dispatchEvent(new CustomEvent('lumi-open', {
       detail: { ...idOf(row.item), request: row.attention?.request?.id, newPane },
     }))
@@ -151,9 +160,9 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
         break
       case 'Enter': open(active, e.ctrlKey || e.metaKey, e.shiftKey); break
       case ' ':
-        if (active.latest) preview(active.latest)
-        else if (active.item && !multi.selected) preview(active.item)
-        else open(active, false, e.shiftKey)
+        if (!active.item || multi.selected) open(active, false, e.shiftKey)
+        else if (glance.getSnapshot()?.pinned) glance.hide()
+        else look(active)
         break
       case 'a':
         if (!multi.selected || !(e.ctrlKey || e.metaKey)) return
@@ -186,6 +195,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
 
   return <>
     <div ref={box} className="tree" role="tree" tabIndex={0} aria-label="线程" aria-multiselectable={!!multi.selected}
+      onScroll={() => { if (!glance.getSnapshot()?.pinned) glance.hide() }} onBlur={() => glance.hide()}
       aria-activedescendant={active && visible.some(item => item.index === position) ? rowId(active.key) : undefined}>
       <div className="rows" style={{ height: list.getTotalSize() }}>
         {visible.map(({ index: i, start }) => {
@@ -212,6 +222,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
             style={{ height: row.kind === 'request' ? 56 : size, transform: 'translateY(' + (start + gap(row, i)) + 'px)' }}
             draggable={!multi.selected && (!!t || !!row.group)}
             {...drag.handlers(row)}
+            {...item && !multi.selected && glance.on(idOf(item))}
             onContextMenu={e => {
               e.preventDefault()
               activate(i)
@@ -238,7 +249,11 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
             </> : row.kind === 'more'
               ? <><ChevronDown size={13} />{row.label}</>
               : <Heading row={row} menu={point => context(row, point)} />}
-            {!multi.selected && (split || later || scheduled) && <div className="row-actions" onClick={e => e.stopPropagation()}>
+            {!multi.selected && item && <div className="row-actions" onClick={e => e.stopPropagation()}>
+              <button type="button" tabIndex={-1} className="row-float" title="画中画 · Shift + 点击" aria-label={'画中画 ' + row.label}
+                onClick={() => { activate(i, true); float(item!) }}>
+                <PictureInPicture2 size={14} />
+              </button>
               {split && <button type="button" tabIndex={-1} className="row-beside"
                 title={'在右侧打开 · ' + (mac ? '⌘Enter' : 'Ctrl+Enter')} aria-label={'在右侧打开 ' + row.label}
                 onClick={() => { activate(i); split() }}>
@@ -255,9 +270,9 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
                 <Clock3 size={14} />
                 {scheduled && <span>{reminderLabel(scheduled, now)}</span>}
               </button>}
-              {done && <button type="button" className="row-done" tabIndex={-1} aria-label="搞定" title="在 Lumi 中归档"
+              {done && <button type="button" className="row-done" tabIndex={-1} aria-label="搞定" title="搞定 · Delete"
                 onClick={() => { activate(i); archive(row) }}>
-                <Check size={14} /><span>搞定</span>
+                <Check size={14} />
               </button>}
             </div>}
           </div>

@@ -23,7 +23,7 @@ export function useViewport(layout: Layout, scroll: number | null) {
       else box.scrollLeft = scroll
     }
     // Resizing and dismissing a shelf item leave the reading pane alone.
-    else if (prev.panes === panes && prev.stowed === layout.stowed || prev.focused !== focused || prev.panes.length !== panes.length
+    else if (prev.panes === panes && prev.stowed === layout.stowed && prev.floats === layout.floats && !layout.floating || prev.focused !== focused || prev.panes.length !== panes.length
       || key(prev.panes[prev.focused]) !== key(panes[focused])) {
       tiles[focused].scrollIntoView({ inline: 'nearest', block: 'nearest' })
     }

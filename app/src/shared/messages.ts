@@ -51,6 +51,8 @@ export interface Summary {
   queue?: { id: string, text: string, count: number, steering?: boolean }
   turn: number
   activity: string
+  // Set by the client. See applyUpdate.
+  rank?: string
   pinned: boolean
   order: number
   archived: boolean

@@ -1,0 +1,86 @@
+.floats { position: absolute; inset: 0 0 var(--shelf, 0px); pointer-events: none; z-index: 2; isolation: isolate; }
+.card.pane.float {
+  position: absolute; pointer-events: auto; flex: none;
+  --body-text: 13px; --leading: 1.55; --code-text: 11.5px; --group-space: 8px; --card-space: 5px 10px;
+  border-radius: var(--r-card);
+  box-shadow: 0 0 0 1px var(--pane-edge), 0 2px 6px rgb(25 21 35 / 10%), 0 12px 32px -8px rgb(25 21 35 / 26%);
+  animation: lift 180ms var(--ease);
+}
+@keyframes lift { from { opacity: 0; scale: .94; } }
+.pane.float[data-focused=true] { box-shadow: 0 0 0 1.5px var(--frame-focus), 0 2px 6px rgb(25 21 35 / 12%), 0 14px 36px -8px rgb(25 21 35 / 32%); }
+.pane.float[data-moving] { box-shadow: 0 0 0 1px var(--pane-edge), 0 6px 14px rgb(25 21 35 / 12%), 0 26px 52px -10px rgb(25 21 35 / 36%); }
+.float[data-moving] .conversation { pointer-events: none; }
+[data-over-shelf] .float[data-moving] { opacity: .6; }
+/* Let a conversation dragged from the sidebar reach the columns below. */
+[data-dragging-thread] .pane.float { pointer-events: none; opacity: .35; transition: opacity 140ms; }
+
+.float-bar {
+  flex: none; display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 5px 0 12px;
+  font-size: 12.5px; cursor: grab; touch-action: none; outline-offset: -2px; border-radius: var(--r-card) var(--r-card) 0 0;
+}
+.float-bar:active { cursor: grabbing; }
+.float-bar bdi { font-weight: 600; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.float-bar .dot { background: var(--accent); }
+.float-bar .pane-status { flex: 0 1 auto; font-size: 11.5px; }
+.float-actions { display: flex; margin-left: auto; cursor: default; }
+.float-actions button { width: 24px; height: 24px; color: var(--muted); }
+.float-actions button:hover { color: var(--ink); }
+.status-icon { flex: none; color: var(--muted); }
+.status-icon[data-icon=running], .status-icon[data-icon=starting] { color: var(--accent); }
+.status-icon[data-icon=running] { animation: rotate 1.4s linear infinite; }
+.status-icon[data-icon=attention] { color: var(--amber-text); }
+.status-icon[data-icon=error] { color: var(--danger); }
+
+.float :is(.timeline, .child-approvals) { width: calc(100% - 24px); }
+.float .transcript { scroll-padding-bottom: 8px; }
+.float .record { padding-block: 3px; }
+.float .record[data-record=turn] { display: none; }
+.float .user-actions { display: none; }
+.float .user-message { max-width: 90%; }
+.float .prompt-steps { display: none; }
+.float .transcript-nav { right: 50%; translate: 50%; bottom: 6px; }
+.float .latest { height: 26px; font-size: 12px; padding-inline: 10px; }
+.float .native-footer { padding: 5px; }
+
+/* One line to answer with. The settings stay in the full pane. */
+.pane.float .composer { width: 100%; margin: 0; padding: 0 8px 8px; }
+.float .composer-settings { display: none; }
+.float .composer-surface { border-radius: 11px; box-shadow: 0 0 0 .5px var(--edge); background: none; padding: 0; }
+.float .composer-card { border-radius: 11px; padding: 2px 3px 2px 11px; box-shadow: none; background: var(--tint); }
+.float .composer-card:focus-within { background: none; }
+.float .composer-editor { padding-block: 4px; }
+.float .composer-actions :is(.composer-stop, .send-group button) { height: 25px; }
+.float .composer-actions .composer-stop { width: 25px; border-radius: 8px; }
+.float .send-group { border-radius: 8px; }
+.float .composer-attach { display: none; }
+
+.float-edge { position: absolute; touch-action: none; }
+.float-edge:is([data-edge=n], [data-edge=s]) { inset-inline: 10px; height: 7px; cursor: ns-resize; }
+.float-edge:is([data-edge=e], [data-edge=w]) { inset-block: 10px; width: 7px; cursor: ew-resize; }
+.float-edge[data-edge*=n] { top: -3px; }
+.float-edge[data-edge*=s] { bottom: -3px; }
+.float-edge[data-edge*=e] { right: -3px; }
+.float-edge[data-edge*=w] { left: -3px; }
+.float-edge:is([data-edge=nw], [data-edge=se]) { width: 14px; height: 14px; cursor: nwse-resize; }
+.float-edge:is([data-edge=ne], [data-edge=sw]) { width: 14px; height: 14px; cursor: nesw-resize; }
+.card.pane.float { overflow: visible; }
+.float > .conversation { overflow: hidden; }
+@media (prefers-color-scheme: dark) {
+  .card.pane.float { background: color-mix(in srgb, var(--paper), white 3%); box-shadow: 0 0 0 1px rgb(255 255 255 / 11%), 0 2px 6px rgb(0 0 0 / 24%), 0 14px 36px -8px rgb(0 0 0 / 58%); }
+}
+
+/* Windows parked at a side move the text over instead of covering it. The
+   text stays centred when there is enough space anyway. */
+.strip-wrap[data-room] .tile {
+  --from: 20px; --to: 20px;
+  --reading: min(760px, 100% - var(--from) - var(--to));
+}
+.strip-wrap[data-room] .tile:first-child { --from: var(--left); }
+.strip-wrap[data-room] .tile:last-child { --to: var(--right); }
+.strip-wrap[data-room] .strip > .tile[data-auto]:first-child { flex-basis: calc(var(--left) - 20px); }
+.strip-wrap[data-room] .strip > .tile[data-auto]:last-child { flex-basis: calc(var(--right) - 20px); }
+.strip-wrap[data-room] .tile :is(.timeline, .composer, .child-approvals) {
+  width: var(--reading);
+  margin-left: clamp(var(--from), (100% - var(--reading)) / 2, 100% - var(--to) - var(--reading));
+}
+.strip-wrap[data-room] .tile .transcript-nav { right: calc(var(--to) - 4px); }
