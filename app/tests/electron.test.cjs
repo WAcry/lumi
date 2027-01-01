@@ -402,7 +402,10 @@ test('End resumes following the live transcript through later streaming growth',
   await box.getByText(/第 10 批验证完成/).waitFor()
   await send(page, 'script:stream')
   await box.locator('[data-writing=true]').waitFor()
-  await box.evaluate(el => { el.scrollTop -= 320 })
+  // Use the wheel, as a person would. The pane stops following on the input
+  // itself, while a bare scrollTop write can lose to the next delta.
+  await box.hover()
+  await page.mouse.wheel(0, -320)
   await page.locator('.latest').waitFor()
   const height = await box.evaluate(el => el.scrollHeight)
   await box.press('End')
