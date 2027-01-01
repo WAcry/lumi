@@ -15,7 +15,7 @@ test('instance colours are scoped to the host, with thread and harness fallbacks
 })
 
 const { emptyLibrary, identity, arrange, dissolve, projectKey, placements } = require('../dist/shared/library')
-const { catalog, sidebarRows } = require('../dist/shared/catalog')
+const { catalog, holding, sidebarRows } = require('../dist/shared/catalog')
 
 function flatten(machines, closed, now = Date.now()) {
   const library = emptyLibrary()
@@ -162,12 +162,18 @@ test('requests and conversations keep their places while the list is held', () =
   const local = index('')
   applyUpdate(local, snapshot([a, b]))
   const library = emptyLibrary(), now = Date.parse('2026-12-21T00:00:00Z')
-  const before = catalog([local], library, now)
-  const hold = new Map([...before.items].map(([key, item]) => [key, item.time]))
+  const hold = holding(catalog([local], library, now))
   applyUpdate(local, { t: 'ev', topic: 'index', ev: { ...b, turnAt: '2026-12-20T03:00:00Z' } })
   const names = data => [data.pending, data.threads].map(rows => rows.map(r => r.label))
   assert.deepEqual(names(catalog([local], library, now, hold)), [['a', 'b'], ['a', 'b']])
   assert.deepEqual(names(catalog([local], library, now)), [['b', 'a'], ['b', 'a']])
+  // New requests show right away, below the ones someone may be pressing.
+  for (const [id, hour] of [['c', '04'], ['d', '05']]) {
+    applyUpdate(local, { t: 'ev', topic: 'index', ev: summary(id, { inbox, turnAt: '2026-12-20T' + hour + ':00:00Z' }) })
+  }
+  const shown = data => sidebarRows(data, library).filter(r => r.parent === 'attention').map(r => r.label)
+  assert.deepEqual(shown(catalog([local], library, now, hold)), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(shown(catalog([local], library, now)), ['d', 'c', '再显示 2 个'])
 })
 
 test('calendar reminders cross midnight, weekends, year boundaries and DST in local time', () => {

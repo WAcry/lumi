@@ -89,8 +89,15 @@ function inheritPin(order: Map<string, number>, index: MachineIndex, { thread, k
 // Ranks by key. Passing the ranks from a moment ago keeps the list still
 // while someone is pointing at it.
 export type Hold = ReadonlyMap<string, number>
+export function holding({ items, pending }: Catalog): Hold {
+  return new Map([...[...items].map(([key, item]) => [key, item.time] as const), ...pending.map((row, i) => [row.key, i] as const)])
+}
+// Requests shown before the list is expanded.
+const few = 2
+
 export function catalog(machines: MachineIndex[], library: Library, now: number, hold?: Hold) {
-  const pending: Row[] = [], pinned: Entry[] = [], later: Entry[] = [], threads: Entry[] = []
+  let pending: Row[] = [], fresh = 0
+  const pinned: Entry[] = [], later: Entry[] = [], threads: Entry[] = []
   const projects = new Map<string, Project>()
   const projectPins = new Set(library.projectPins)
   const items = new Map<string, Entry>()
@@ -152,9 +159,17 @@ export function catalog(machines: MachineIndex[], library: Library, now: number,
     threads.sort((a, b) => time(b) - time(a))
     pending.sort((a, b) => time(b.item!) - time(a.item!))
   }
+  if (hold) {
+    // A new request must show, but not where someone is about to press a
+    // button for another one.
+    const known = pending.filter(row => hold.has(row.key)).sort((a, b) => hold.get(a.key)! - hold.get(b.key)!)
+    const added = pending.filter(row => !hold.has(row.key)).sort((a, b) => a.item!.time - b.item!.time)
+    pending = [...known.slice(0, few), ...added, ...known.slice(few)]
+    fresh = added.length
+  }
   pinned.sort((a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity) || a.thread.order - b.thread.order)
   later.sort((a, b) => reminderTime(a.thread.snoozedUntil) - reminderTime(b.thread.snoozedUntil))
-  return { items, pending, pinned, later, threads, archiveCount, projects, origins }
+  return { items, pending, fresh, pinned, later, threads, archiveCount, projects, origins }
 }
 export type Catalog = ReturnType<typeof catalog>
 
@@ -233,13 +248,13 @@ function appendFamilies(rows: Row[], items: Entry[], parent: string, library: Li
 export function sidebarRows(data: Catalog, library: Library, filter: Filter = 'all', current?: string) {
   const rows: Row[] = []
   const { fold, project } = library
-  const { pending, pinned, later, threads, projects } = data
+  const { pending, fresh, pinned, later, threads, projects } = data
   const match = (item: Entry) => matches(item, library, filter)
   const open = (key: string) => !fold.get(key)
   if (pending.length) {
     rows.push({ key: 'attention', kind: 'attention', label: '等你处理', count: pending.length, expanded: open('attention'), level: 1 })
     if (open('attention')) {
-      const visible = fold.has('attention') ? pending.length : Math.min(2, pending.length)
+      const visible = fold.has('attention') ? pending.length : Math.min(few + fresh, pending.length)
       for (let i = 0; i < visible; i++) rows.push(pending[i])
       if (visible < pending.length) rows.push(more('attention', pending.length - visible))
     }

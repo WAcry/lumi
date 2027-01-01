@@ -3,7 +3,7 @@ import {
   Archive, Check, ChevronDown, ChevronRight, Ellipsis, Folder, FolderInput, FolderPlus, Layers3, ListChecks, ListFilter,
   PanelLeftClose, PanelLeftOpen, Pin, Search, Settings, SquarePen, Undo2, Workflow, X,
 } from 'lucide-react'
-import { catalog, filters, sidebarRows, type Entry, type Filter, type Hold, type Row } from '../../shared/catalog'
+import { catalog, filters, holding, sidebarRows, type Entry, type Filter, type Hold, type Row } from '../../shared/catalog'
 import { identity, projectRef } from '../../shared/library'
 import { visibleOwner, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -167,7 +167,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
       <button aria-label="结束多选" title="结束多选 · Esc" onClick={multi.end}><X size={15} /></button>
     </div>}
     <SidebarList store={store} mac={mac} rows={visible} current={focused} opened={opened} now={now}
-      still={on => setHold(on ? new Map([...data.items].map(([key, item]) => [key, item.time])) : undefined)}
+      still={on => setHold(on ? holding(data) : undefined)}
       projects={!library.project || reviewing ? data.projects : undefined} filter={filter} clearFilter={() => setFilter('all')}
       view={JSON.stringify([library.view, library.project, filter, reviewing])} toggle={toggleSection} show={show} drag={drag} multi={multi} />
     {!!data.archiveCount && <button className="archive-link" data-kind="archive" title="查看在 Lumi 中归档的会话"
