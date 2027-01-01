@@ -48,18 +48,26 @@ type Read struct {
 	IncludeTools *bool  `json:"include_tools,omitempty" jsonschema:"Include one-line tool summaries. Defaults to true."`
 }
 
-// A scoped search uses exactly the immutable prefixes visible to Read.
-// Hits retain their source coordinates. Global search sees each event once.
-func (b *Bus) Search(ctx context.Context, query string, thread ID, cursor int64, limit int) (ledger.SearchPage, error) {
-	var scope []ledger.Segment
-	if thread != "" {
-		var err error
-		_, _, scope, err = b.history(Read{Thread: thread})
-		if err != nil {
-			return ledger.SearchPage{}, err
-		}
+// Search ranks every conversation on this machine. A branch answers only for
+// its own messages, so inherited ones are found once, at their source.
+func (b *Bus) Search(ctx context.Context, query string, limit int) (ledger.Conversations, error) {
+	b.mu.Lock()
+	threads := make([]ledger.Candidate, 0, len(b.state.Threads))
+	for id, t := range b.state.Threads {
+		threads = append(threads, ledger.Candidate{ID: id, Name: t.Name, Cwd: t.Cwd, Activity: t.Activity, Archived: t.Archived})
 	}
-	return b.db.Search(ctx, query, scope, cursor, limit)
+	b.mu.Unlock()
+	return b.db.Search(ctx, query, threads, limit)
+}
+
+// SearchThread uses exactly the immutable prefixes visible to Read. Hits
+// retain their source coordinates.
+func (b *Bus) SearchThread(ctx context.Context, query string, thread ID, cursor int64, limit int) (ledger.SearchPage, error) {
+	_, _, scope, err := b.history(Read{Thread: thread})
+	if err != nil {
+		return ledger.SearchPage{}, err
+	}
+	return b.db.SearchThread(ctx, query, scope, cursor, limit)
 }
 
 // UserMessage skips directly over unloaded stretches of tool activity.

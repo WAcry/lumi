@@ -240,22 +240,25 @@ func TestSearchAndAroundBySeq(t *testing.T) {
 	}
 	must(t, s.Bus.Archive(ids[0], bus.Archive{Archived: true}, ""))
 	must(t, s.Bus.Stop(bus.User, ids[1], "", ""))
-	args := CommandArgs{Query: "wel 搜索", Limit: 1}
+	args := CommandArgs{Query: "wel 搜索"}
+	var found ledger.Conversations
+	must(t, c.CallID("find", "search", args, &found))
+	if got := found.Conversations; len(got) != 2 || got[0].Hit.Thread != ids[1] || got[1].Hit.Thread != ids[0] || found.More {
+		t.Fatal(found)
+	}
+	hit := found.Conversations[0].Hit
+	args.Thread = hit.Thread
 	var page ledger.SearchPage
-	must(t, c.CallID("find", "search", args, &page))
-	if len(page.Hits) != 1 || page.Hits[0].Thread != ids[1] || page.Cursor == 0 {
+	must(t, c.CallID("find", "thread.search", args, &page))
+	if len(page.Hits) != 1 || page.Hits[0] != hit || page.Count != 1 || page.Cursor != 0 {
 		t.Fatal(page)
 	}
-	args.Cursor = page.Cursor
-	var rest ledger.SearchPage
-	must(t, c.CallID("find", "search", args, &rest))
-	if len(rest.Hits) != 1 || rest.Hits[0].Thread != ids[0] || rest.Cursor != 0 {
-		t.Fatal(rest)
+	if err := c.Call("thread.search", CommandArgs{Query: "wel"}, nil); err == nil {
+		t.Fatal("searched an unknown thread")
 	}
 	if cached, err := s.DB.Command("find"); err != nil || cached != nil {
 		t.Fatal("cached search", err)
 	}
-	hit := page.Hits[0]
 	if hit.Seq != 2 || hit.Role != "assistant" || hit.Message != "" || hit.Snippet != "Welcome 搜索结果" {
 		t.Fatal(hit)
 	}

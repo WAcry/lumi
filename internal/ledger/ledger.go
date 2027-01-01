@@ -130,7 +130,7 @@ func Open(path string) (*DB, error) {
 	var version int
 	var initialized bool
 	err = db.QueryRow(`SELECT user_version, EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table') FROM pragma_user_version`).Scan(&version, &initialized)
-	if err == nil && version != 2 && (initialized || version != 0) {
+	if err == nil && version != 3 && (initialized || version != 0) {
 		err = fmt.Errorf("unsupported Lumi database format %d at %s, use a fresh LUMI_HOME", version, path)
 	}
 	if err != nil {
@@ -160,9 +160,9 @@ func Open(path string) (*DB, error) {
  CREATE INDEX IF NOT EXISTS request_events ON events(topic,(data->>'$.request.id'),seq DESC)
   WHERE data->>'kind' IN ('request','request.resolved');
  CREATE INDEX IF NOT EXISTS user_messages ON events(topic,seq) WHERE `+userMessageFilter+`;
+ CREATE TABLE IF NOT EXISTS conversations(n INTEGER PRIMARY KEY,thread TEXT UNIQUE NOT NULL);
  CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
-  body, thread, seq UNINDEXED, message UNINDEXED, role UNINDEXED, sender UNINDEXED, at UNINDEXED,
-  tokenize='unicode61 remove_diacritics 2');
+  body, parts, content='', columnsize=0, prefix='2 3', tokenize='unicode61 remove_diacritics 2');
  CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,result BLOB,expires INTEGER);
  CREATE INDEX IF NOT EXISTS expiry ON commands(expires);
  CREATE TABLE IF NOT EXISTS drafts(thread TEXT NOT NULL,version TEXT NOT NULL,device TEXT NOT NULL,
@@ -171,7 +171,7 @@ func Open(path string) (*DB, error) {
  CREATE TABLE IF NOT EXISTS prefs(device TEXT,key TEXT,value TEXT NOT NULL,PRIMARY KEY(device,key));
  CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,expires INTEGER);
  INSERT INTO machine SELECT ? WHERE NOT EXISTS (SELECT 1 FROM machine);
- PRAGMA user_version=2;
+ PRAGMA user_version=3;
  COMMIT;
  `, core.NewMachineID())
 	d := &DB{DB: db, BlobDir: filepath.Join(filepath.Dir(path), "blobs")}

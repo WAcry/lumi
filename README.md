@@ -12,7 +12,7 @@ npm ci
 npm run dev
 ```
 
-The desktop and `lumid` use protocol 3. Update and restart the local and remote daemons together with the desktop. The database format remains at version 2. For a database from before format 2, point `LUMI_HOME` at a fresh directory and keep the old one for use with its original build.
+The desktop and `lumid` use protocol 3. Update and restart the local and remote daemons together with the desktop. The database format is version 3. For a database in an older format, point `LUMI_HOME` at a fresh directory and keep the old one for use with its original build.
 
 For the command line, build with `go build ./cmd/lumid`. Run `lumid help` for the command list. See [daemon configuration](internal/daemon/README.md) for accounts, data directories and SSH.
 

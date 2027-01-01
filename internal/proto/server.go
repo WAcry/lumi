@@ -155,7 +155,7 @@ func (s *Server) Handle(ctx context.Context, rw io.ReadWriteCloser) {
 					defer stopSearch()
 					p.command(search, m)
 				}()
-			case "thread.interrupt", "request.resolve", "caps.list", "fs.directories", "thread.page", "thread.around", "thread.userMessage", "thread.preview", "search":
+			case "thread.interrupt", "request.resolve", "caps.list", "fs.directories", "thread.page", "thread.around", "thread.userMessage", "thread.preview", "thread.search", "search":
 				go p.command(ctx, m)
 			default:
 				p.command(ctx, m)
@@ -302,7 +302,7 @@ func (p *peer) command(ctx context.Context, m Packet) {
 		return
 	}
 	switch m.Op {
-	case "status", "config.get", "thread.page", "thread.around", "thread.userMessage", "thread.preview", "request.read", "search", "caps.list", "fs.directories", "fs.search", "prefs.get", "draft.get":
+	case "status", "config.get", "thread.page", "thread.around", "thread.userMessage", "thread.preview", "thread.search", "request.read", "search", "caps.list", "fs.directories", "fs.search", "prefs.get", "draft.get":
 		r, _ := p.execute(ctx, m)
 		reply(r)
 
@@ -428,7 +428,9 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		}
 		return result(s.DB.Preview(ctx, a.Thread))
 	case "search":
-		return result(b.Search(ctx, a.Query, a.Thread, a.Cursor, a.Limit))
+		return result(b.Search(ctx, a.Query, a.Limit))
+	case "thread.search":
+		return result(b.SearchThread(ctx, a.Query, a.Thread, a.Cursor, a.Limit))
 	case "thread.fork":
 		return committed(b.Fork(a.Thread, bus.Fork{Seq: a.Seq, Mode: a.Mode, Expected: a.Expected}, m.ID))
 	case "thread.promote":
