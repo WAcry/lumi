@@ -210,6 +210,25 @@ func TestSearchPinnedHistory(t *testing.T) {
 			}
 			cursor = page.Cursor
 		}
+		// The same inherited messages are visited in visible order, skipping
+		// every user message added to a source after its fork boundary.
+		_, _, scope, err := r.history(Read{Thread: leaf})
+		check(r.T, err)
+		var seqs []int64
+		for i, msg := range []core.MessageID{c, b, a} {
+			at, err := r.db.ContextSeq(scope[i].Thread, msg)
+			check(r.T, err)
+			seqs = append(seqs, at+scope[i].Offset)
+		}
+		for i := 1; i < len(seqs); i++ {
+			before, err := r.UserMessage(r.Context(), leaf, seqs[i-1], "previous")
+			check(r.T, err)
+			after, err := r.UserMessage(r.Context(), leaf, seqs[i], "next")
+			check(r.T, err)
+			if before != seqs[i] || after != seqs[i-1] {
+				r.Fatalf("visible prompts %v: got %d before %d", seqs, before, after)
+			}
+		}
 		global, err := r.Search(r.Context(), "needle", "", 0, 30)
 		check(r.T, err)
 		if len(global.Hits) != 6 {
@@ -242,7 +261,7 @@ func TestForkIsAnIndependentConversation(t *testing.T) {
 		synctest.Wait()
 		_, end, err := r.db.Bounds("thread/" + string(child))
 		check(r.T, err)
-		if _, err := r.Fork(child, Fork{Seq: end-1, Mode: "branch"}, ""); err == nil {
+		if _, err := r.Fork(child, Fork{Seq: end - 1, Mode: "branch"}, ""); err == nil {
 			r.Fatal("forked at arbitrary event")
 		}
 		r.send(User, child, "private")

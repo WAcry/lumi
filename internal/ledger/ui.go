@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -166,6 +167,50 @@ func (d *DB) ExpiredBlobs(now time.Time) ([]string, error) {
 		paths = append(paths, path)
 	}
 	return paths, rows.Err()
+}
+
+// Match the user bubbles in the transcript, including failed sends and
+// image-only prompts. Question receipts and other threads' tasks are separate.
+const userMessageFilter = `data->>'origin'='user' AND (
+	(data->>'kind'='input' AND coalesce(data->>'answerTo','')='') OR
+	(data->>'kind'='notice' AND coalesce(data->>'error','')!=''))`
+
+// UserMessage finds the nearest prompt across a fork's pinned segments.
+// Both the exclusive cursor and the result use visible timeline coordinates.
+func (d *DB) UserMessage(ctx context.Context, scope []Segment, seq int64, next bool) (int64, error) {
+	order := " DESC"
+	if next {
+		order = " ASC"
+	}
+	for i, src := range scope {
+		// History lists the local thread first, then its ancestors.
+		if next {
+			src = scope[len(scope)-1-i]
+		}
+		first, last := int64(1), src.Through
+		if next {
+			if seq >= src.Offset+last {
+				continue
+			}
+			first = max(first, seq-src.Offset+1)
+		} else {
+			last = min(last, seq-src.Offset-1)
+		}
+		if first > last {
+			continue
+		}
+		var hit int64
+		err := d.QueryRowContext(ctx, `SELECT seq FROM events WHERE topic=? AND seq BETWEEN ? AND ? AND `+userMessageFilter+` ORDER BY seq`+order+` LIMIT 1`,
+			"thread/"+string(src.Thread), first, last).Scan(&hit)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		return src.Offset + hit, nil
+	}
+	return 0, nil
 }
 
 func (d *DB) ContextSeq(thread core.ThreadID, message core.MessageID) (int64, error) {

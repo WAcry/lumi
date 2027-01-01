@@ -2,6 +2,7 @@ const { test } = require('node:test')
 const { setImmediate: settle } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 const { threadStore } = require('../src/renderer/threadStore.ts')
+const { promptStops } = require('../src/renderer/pane/reading.ts')
 
 function harness(t, command, anchor, summaries) {
   let frame, receive, notifications = 0, stopped = false
@@ -329,6 +330,96 @@ function forkPage(host, op, { thread, before, limit }) {
     ({ kind: 'message', text: thread + (first + i) }))
   return Promise.resolve({ first, seq: before - 1, events })
 }
+
+test('prompt steps use the selected bubble at a clamped end and the reading position after manual scroll', async t => {
+  const h = harness(t, assert.fail)
+  h.snapshot(1,
+    { kind: 'input', origin: 'agent', delivered: [{ id: 'assignment', from: 'parent', text: 'task' }] },
+    { kind: 'input', origin: 'user', parts: [{ kind: 'image' }], markers: ['photo'] },
+    { kind: 'input', origin: 'user', answerTo: 'question', text: 'already on the card' },
+    { kind: 'sent', to: 'parent', text: 'update' },
+    { kind: 'input', origin: 'user', steer: true, markers: ['steer'] },
+    { kind: 'input', origin: 'agent', delivered: [{ id: 'question', from: 'sibling', text: 'hello' }] })
+  h.receive({ t: 'pending', data: { id: 'sending', text: 'follow up' } })
+  const { rows } = h.flush()
+  assert.equal(promptStops(rows, 0).next.id, 'photo')
+  assert.equal(promptStops(rows, 1).previous, undefined)
+  assert.equal(promptStops(rows, 1, undefined, true).previous.id, 'photo')
+  const last = promptStops(rows, rows.length).previous
+  await h.store.jumpUser('previous', last)
+  assert.equal(h.flush().position.id, 'sending')
+  const prompt = promptStops(rows, 0, 'sending').previous
+  assert.equal(prompt.id, 'steer')
+  assert.equal(promptStops(rows, 0, prompt.id).previous.id, 'photo')
+  assert.equal(promptStops(rows, 0, prompt.id).next.id, 'sending')
+  h.stop()
+})
+
+test('a prompt jump through fork history reads only the selected segment and comes back to live', async t => {
+  const calls = []
+  const h = harness(t, async (host, op, args) => {
+    if (op === 'thread.userMessage') {
+      calls.push([args.thread, args.mode, args.seq])
+      return args.mode === 'previous' ? 2 : 6
+    }
+    const page = await forkPage(host, op, args)
+    page.events[0] = { kind: 'input', origin: 'user', markers: ['ancestor'] }
+    return page
+  }, undefined, ancestry)
+  h.snapshot(1, { kind: 'input', origin: 'user', markers: ['child'] })
+  await h.store.jumpUser('previous')
+  const before = h.flush()
+  assert.equal(before.historical, true)
+  assert.deepEqual(before.position, { id: 'ancestor', prompt: true, offset: 0 })
+  assert.equal(before.laterPrompts, true)
+  await h.store.jumpUser('next')
+  assert.equal(h.flush().position.id, 'child')
+  assert.equal(h.flush().historical, false)
+  assert.deepEqual(calls, [['worker', 'previous', 6], ['worker', 'next', 3]])
+  h.stop()
+})
+
+test('manual scroll, latest and a newer jump each win over an outstanding prompt lookup', async t => {
+  let lookup
+  const h = harness(t, async (_, op) => {
+    assert.equal(op, 'thread.userMessage')
+    return lookup.promise
+  })
+  h.snapshot(600, { kind: 'input', origin: 'user', markers: ['task'] }, { kind: 'message', text: 'tail' })
+  for (const interrupt of [
+    () => h.store.cancelUserJump(),
+    () => h.store.latest(),
+    () => h.store.jumpUser('previous', h.flush().rows[0]),
+  ]) {
+    lookup = Promise.withResolvers()
+    const jump = h.store.jumpUser('previous')
+    interrupt()
+    const before = h.flush()
+    lookup.resolve(25)
+    await jump
+    assert.equal(h.flush(), before, 'stale lookup must not load a page or move the viewport')
+  }
+  assert.equal(h.flush().position.id, 'task')
+  h.stop()
+})
+
+test('a new prompt after a long answer enables next even if its position arrives before the subscription', async t => {
+  const h = harness(t, async (_, op, args) => {
+    if (op === 'thread.userMessage') return args.mode === 'previous' ? 10 : 601
+    return { first: 10, seq: 10, events: [{ kind: 'input', origin: 'user', text: 'initial' }] }
+  })
+  h.snapshot(600, { kind: 'message', text: 'long answer' })
+  await h.store.jumpUser('previous')
+  assert.equal(h.flush().laterPrompts, false)
+  h.receive({ t: 'pending', data: { id: 'followup', text: 'continue' } })
+  assert.equal(h.flush().laterPrompts, true)
+  await h.store.jumpUser('next')
+  h.receive({ t: 'ev', seq: 601, ev: { kind: 'notice', origin: 'user', markers: ['followup'], error: 'cancelled' } })
+  assert.equal(h.flush().historical, false)
+  assert.deepEqual(h.flush().position, { id: 'followup', prompt: true, offset: 0 })
+  assert.equal(h.flush().rows.filter(row => row.kind === 'user').length, 1)
+  h.stop()
+})
 
 test('a nested fork pages through immutable prefixes and addresses the local turn after new input', async t => {
   const h = harness(t, forkPage, undefined, ancestry)

@@ -44,6 +44,8 @@ Long or multiline opening messages can trigger a separate title request on the s
 
 Press Ctrl+K to find threads, messages, commands and changed paths. Enter opens a match. Tab takes the query to a draft. Ctrl+F searches the current conversation, including history inherited at a fork.
 
+Use the up and down chevrons to step through your messages. They skip incoming messages from other threads. One more step up takes you to the beginning, even in a thread with no user messages. **Back to latest** resumes following the conversation.
+
 Explore the [project sidebar](app/screenshots/projects-light.png), [conversation map](app/screenshots/map-dark.png), [picture-in-picture](app/screenshots/progress-light.png), [three-column workspace](app/screenshots/strip-three-light.png) and the [relationship panel](app/screenshots/relations-light.png). The [screenshot gallery](app/README.md#截图) shows both themes.
 
 See the [collaboration design](docs/harness-design.md), [desktop design](docs/phase1.md), [workspace decisions](docs/research/session-organization.md) and [wire protocol](internal/proto/README.md).

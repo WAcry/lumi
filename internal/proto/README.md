@@ -29,7 +29,7 @@ For `thread.send`, pass `"steer":true` and the positive `turn` number from the
 running thread to insert input at its next tool boundary. Missing or stale
 turns queue input for a new turn. A retry keeps the original turn number.
 
-Retry mutations with the same id and arguments within 24 hours. Subscriptions, `thread.page`, `thread.around`, `thread.preview`, `search`, `caps.list`, `fs.directories`, `fs.search`,
+Retry mutations with the same id and arguments within 24 hours. Subscriptions, `thread.page`, `thread.around`, `thread.userMessage`, `thread.preview`, `search`, `caps.list`, `fs.directories`, `fs.search`,
 `request.read`, `draft.get`, `prefs.get`, `status` and `config.get` bypass the command cache.
 
 | op | args | result |
@@ -53,6 +53,7 @@ Retry mutations with the same id and arguments within 24 hours. Subscriptions, `
 | thread.snooze | thread, until (string), optional expected | true |
 | thread.page | thread, before, limit | first, seq, events |
 | thread.around | thread, one of message, request or seq, limit | first, seq, anchor, events |
+| thread.userMessage | thread, seq, mode (previous or next) | nearest user message sequence, or 0 |
 | search | query, optional thread, cursor, limit | hits, cursor? |
 | thread.interrupt | thread, turn (the number observed in the snapshot or summary) | true |
 | budget.reset | thread | true |
@@ -472,6 +473,12 @@ Keep the cursor unchanged. Match the message id in the `markers` of an
 `input` or rejection `notice` to replace the bubble in place. Only confirmed
 inputs enter the conversation history. Further queued messages stay in the
 index queue preview until their delivery starts.
+
+`thread.userMessage` finds a displayed user message strictly before or after
+`seq`. Both numbers count from the beginning of the inherited history, across
+pinned fork boundaries. Steers and failed user sends count. Agent deliveries
+and answers displayed on question cards do not. Zero means there is no match
+in that direction. The desktop can then jump to the very beginning.
 
 `thread.page` returns events strictly before `before`. Use the earliest
 loaded `first` as the next cursor. `thread.around` centers on the input

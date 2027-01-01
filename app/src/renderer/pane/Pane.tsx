@@ -1,6 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowUpRight, Clock3, RotateCw, CornerUpRight, ArchiveRestore, GitFork, MessageSquarePlus, PencilLine, X } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, ChevronUp, ChevronDown, Clock3, RotateCw, CornerUpRight, ArchiveRestore, GitFork, MessageSquarePlus, PencilLine, X } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
 import { color, status, threadRef, type MachineIndex, type ThreadRef } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -18,7 +18,7 @@ import { PendingRequest, RequestCard } from './RequestCard'
 import { Relations, openThread } from './Relations'
 import { ChildApprovals } from './ChildApprovals'
 import { RecordKey } from './blockState'
-import { atEnd, ReadingMark } from './reading'
+import { atEnd, promptStops, ReadingMark } from './reading'
 import { highlightMessage, revealMatch } from './search'
 import { Composer } from '../composer/Composer'
 import { ChipContent, ImageChip, type Part } from '../composer/parts'
@@ -275,6 +275,32 @@ const RecordView = memo(function RecordView({ row, partial, ctx, reveal, toolSeq
   }
 })
 
+// The transcript paints every streaming frame. These buttons only change
+// when the reader crosses a message or the available history changes.
+const PromptSteps = memo(function PromptSteps({ stops, earlier, later, scrolled, jump, cancelScroll }: {
+  stops: ReturnType<typeof promptStops>
+  earlier: boolean
+  later: boolean
+  scrolled: boolean
+  jump: ThreadStore['jumpUser']
+  cancelScroll(): void
+}) {
+  const previous = !!stops.previous || earlier
+  function step(mode: 'previous' | 'next') {
+    cancelScroll()
+    void jump(mode, stops[mode])
+  }
+  return <div className="prompt-steps" role="group" aria-label="用户消息导航">
+    <button aria-label="上一条用户消息" title={!previous && scrolled ? '跳到对话顶部' : '上一条用户消息'}
+      disabled={!previous && !scrolled} onClick={() => step('previous')}>
+      <ChevronUp size={16} />
+    </button>
+    <button aria-label="下一条用户消息" title="下一条用户消息" disabled={!stops.next && !later} onClick={() => step('next')}>
+      <ChevronDown size={16} />
+    </button>
+  </div>
+})
+
 function Conversation({ history, data, ctx, remember, terms, focused: active }: {
   focused: boolean
   terms?: string[]
@@ -284,7 +310,13 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
   const box = useRef<HTMLDivElement>(null)
   const top = useRef(0)
   const { rows, streams, position, historical } = data
-  const [away, setAway] = useState(historical || !!position.id)
+  const [away, setAway] = useState(historical || !!position.id || !!position.top)
+  const [released, setReleased] = useState<typeof position>()
+  const selected = position.prompt && position !== released ? position.id : undefined
+  function releasePrompt() {
+    history.cancelUserJump()
+    if (selected) setReleased(position)
+  }
   const left = useRef(away)
   const first = useRef(data.first)
   useLayoutEffect(() => { first.current = data.first }, [data.first])
@@ -292,12 +324,17 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
   // a page. End anchoring preserves the visible key across the insertion.
   const reading = away && first.current === data.first
   const sizes = useSizes()
+  const tail = rows.at(-1)
+  // The normal turn footer already has room on its right. Keep approval
+  // controls, pending sends and the last line of a streaming reply clear.
+  const footer = tail?.kind === 'turn' && ctx.locate(tail.seq).thread === ctx.thread.id
   const v = useVirtualizer({
     count: rows.length, getScrollElement: () => box.current,
+    paddingEnd: !tail ? 0 : footer ? 12 : 44,
     getItemKey: useCallback(i => rows[i].id, [rows]),
     // Start a live snapshot at the tail. Mounting the first screen of rows
     // just to scroll past it wastes a full Markdown render and measurement.
-    initialOffset: v => historical || position.id ? 0 : v.getTotalSize(),
+    initialOffset: v => historical || position.id || position.top ? 0 : v.getTotalSize(),
     estimateSize: i => rows[i].kind === 'turn' ? sizes.turn : rows[i].kind === 'user' ? sizes.user : sizes.record,
     overscan: 8, anchorTo: reading ? 'start' : 'end', followOnAppend: !away && !historical && !left.current,
     scrollEndThreshold: 0,
@@ -330,6 +367,13 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
     mark.clear()
     last.current = position
     const el = box.current!
+    if (position.top) {
+      setReading(true)
+      el.ariaBusy = 'false'
+      v.scrollToOffset(0)
+      rememberTop(el)
+      return
+    }
     const index = rows.findIndex(row => row.id === position.id)
     if (index < 0 || index === rows.length - 1 && position.offset === undefined && !position.terms) {
       setReading(historical)
@@ -345,7 +389,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
         if (last.current !== position || box.current !== el) return
         if (reached && position.terms) revealMatch(el)
         el.ariaBusy = 'false'
-        if (!historical && atEnd(el)) setReading(false)
+        if (!position.prompt && !historical && atEnd(el)) setReading(false)
         // A single user scroll can cancel the command before this callback
         // runs. Its offset differs from the last write in scrollToFn.
         if (reached || el.scrollTop !== top.current) rememberTop(el)
@@ -384,6 +428,12 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
   // Wheel and keys can precede the actual scroll by a frame. Stop following
   // immediately so an incoming delta cannot swallow that step.
   const follow = !away && !historical
+  const y = v.scrollOffset ?? 0
+  const head = follow ? undefined : v.getVirtualItemForOffset(y + 1)
+  const cursor = head?.index ?? rows.length
+  const clipped = !!head && y - head.start > 8
+  const stops = useMemo(() => promptStops(rows, cursor, selected, clipped), [rows, cursor, selected, clipped])
+  const canStep = data.first > 1 || historical || v.getTotalSize() > (v.scrollRect?.height ?? Infinity) + .5
   const lastReply = active && data.ready && ctx.thread.replyAt && visible.find(item => {
     const row = rows[item.index]
     return row.kind === 'text' && row.at === ctx.thread.replyAt
@@ -402,6 +452,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
     setReading(true)
   }
   function latest() {
+    releasePrompt()
     remember()
     if (historical) return history.latest()
     setReading(false)
@@ -443,7 +494,9 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
       data-first={data.first} onScroll={e => {
         const el = e.currentTarget
         const positioning = el.ariaBusy === 'true'
-        if (!historical && !positioning && atEnd(el)) setReading(false)
+        const moved = !positioning && Math.abs(top.current - el.scrollTop) * window.devicePixelRatio > .5
+        if (moved) releasePrompt()
+        if (!historical && !positioning && (!selected || moved) && atEnd(el)) setReading(false)
         // A zoom rescales the scroll offset to the nearest device pixel
         // before ResizeObserver can pin the new bottom. Ignore that fraction
         // while still honoring a real one-pixel scroll away from the end.
@@ -453,14 +506,17 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
         if (historical && el.scrollHeight - el.clientHeight - el.scrollTop < 240) history.newer()
       }}
       onWheel={e => {
-        if (e.defaultPrevented || e.deltaY >= 0) return
+        if (e.defaultPrevented || !e.deltaY || e.ctrlKey) return
         for (let node = e.target as Element; node !== e.currentTarget; node = node.parentElement!) {
           if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)) return
         }
-        leave(e.currentTarget)
+        releasePrompt()
+        if (e.deltaY < 0) leave(e.currentTarget)
+        else if (!historical && atEnd(e.currentTarget)) setReading(false)
       }}
       onKeyDown={e => {
         if (e.target !== e.currentTarget || e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return
+        if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) releasePrompt()
         if (e.key === 'End') {
           e.preventDefault()
           latest()
@@ -487,6 +543,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
         // The enclosing pane takes focus in the capture phase. Stop following
         // in the same commit, before it can scroll the pressed control away.
         v.cancelScroll()
+        history.cancelUserJump()
         const el = e.currentTarget
         if (!atEnd(el)) setReading(true)
       }}>
@@ -494,7 +551,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
         {visible.map(item => {
           const row = rows[item.index]
           return <div className="record" key={item.key} data-id={row.id} data-record={row.kind}
-            data-index={item.index} ref={v.measureElement} style={{ transform: 'translateY(' + item.start + 'px)' }}>
+            data-prompt-target={selected === row.id || undefined} data-index={item.index} ref={v.measureElement} style={{ transform: 'translateY(' + item.start + 'px)' }}>
             <RecordKey value={row.id}>
               <RecordView row={row} ctx={ctx}
                 previous={row.kind === 'turn' ? rows[item.index - 1] : undefined}
@@ -507,9 +564,13 @@ function Conversation({ history, data, ctx, remember, terms, focused: active }: 
         })}
       </div>
     </div>
-    {(historical || away) && <button className="latest" onClick={latest}>
-      <ArrowDown size={14} />回到最新
-    </button>}
+    <div className="transcript-nav">
+      {(historical || away) && <button className="latest" onClick={latest}>
+        <ArrowDown size={14} />回到最新
+      </button>}
+      {canStep && <PromptSteps stops={stops} earlier={data.first > 1} later={data.laterPrompts}
+        scrolled={y > .5} jump={history.jumpUser} cancelScroll={v.cancelScroll} />}
+    </div>
   </div>
 }
 

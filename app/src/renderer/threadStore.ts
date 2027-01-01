@@ -347,8 +347,13 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
   let olderPending = false, newerPending = false
   let ready = false
   let restoring = false
-  let position: { id?: string, offset?: number, request?: string, terms?: string[], toolSeq?: number } = {}
-  let pendingJump: { target: Target, seq?: number } | undefined
+  let position: { id?: string, offset?: number, prompt?: boolean, top?: boolean, request?: string, terms?: string[], toolSeq?: number } = {}
+  type Destination = Target & { prompt?: true }
+  let pendingJump: { target: Destination, seq?: number } | undefined
+  let userSeek = 0
+  // A long answer can put the last prompt in a detached window. Remember
+  // where the prompt list ends until a new bubble arrives on the live feed.
+  let noUserAfter: number | undefined
   function read() {
     if (view.dirty) {
       view.syncAnswers(live, offset)
@@ -360,7 +365,8 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         steer: pending.steer, truncated: pending.truncated })
       view.dirty = false
     }
-    return { rows, streams: new Map(streams), first: view.first, historical: view !== live,
+    return { rows, streams: new Map(streams), first: view.first, last: view.seq, historical: view !== live,
+      laterPrompts: view !== live && (!!pending || noUserAfter === undefined || view.seq < noUserAfter),
       usage: live.usage, ready, restoring, position, epoch }
   }
   let snapshot = read()
@@ -388,12 +394,16 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     frame ||= requestAnimationFrame(publish)
   }
 
-  function show(history: History, next: typeof position = {}, immediate = false) {
-    generation++
+  function beginNavigation() {
     pendingJump = undefined
+    olderPending = newerPending = false
+    return ++generation
+  }
+
+  function show(history: History, next: typeof position = {}, immediate = false) {
+    beginNavigation()
     epoch++
     restoring = false
-    olderPending = newerPending = false
     view = history
     view.dirty = true
     position = next
@@ -406,6 +416,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
       case 'reset':
       case 'snapshot':
         pending = null
+        noUserAfter = undefined
         streams.clear()
         live = new History(boundaries)
         ready = update.t === 'snapshot'
@@ -433,7 +444,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         if (!pending && !update.data) break
         pending = update.data
         live.dirty = true
-        if (view === live) notify()
+        if (view === live || noUserAfter !== undefined) notify()
         break
       case 'ev': {
         const event = update.ev as Wire
@@ -450,7 +461,9 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
           }
           streams.clear()
         }
+        const firstNew = live.rows.length
         live.append(update.seq + offset, event)
+        if (live.rows[firstNew]?.kind === 'user') noUserAfter = undefined
         if (pendingJump?.seq !== undefined && live.seq >= pendingJump.seq) void navigate(pendingJump.target)
         if (event.kind === 'request.resolved') view.dirty = true
         notify()
@@ -569,7 +582,61 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     }
   }
 
-  async function navigate(destination: Target) {
+  // Use the visible bubble when possible, including an unconfirmed send.
+  // Beyond a loaded edge ask for a sequence, then read just that window.
+  async function jumpUser(mode: 'previous' | 'next', row?: Row) {
+    if (!ready) return
+    const seek = ++userSeek
+    const token = beginNavigation()
+    const stale = () => token !== generation || seek !== userSeek
+    const previous = mode === 'previous'
+    const edge = previous ? snapshot.first : snapshot.last
+    function land(window: History, id?: string) {
+      const next = id ? { id, offset: 0, prompt: true } : { top: true }
+      if (window !== view) return show(window, next, true)
+      position = next
+      if (!frame) publish()
+    }
+    if (row?.kind === 'user') return land(view, row.id)
+    if (previous && edge <= 1) return land(view)
+    if (!previous && view === live) return
+    try {
+      const seq = await bridge.command<number>(host, 'thread.userMessage', { thread, seq: edge, mode })
+      if (stale()) return
+      if (previous && view === live && !live.rows.some(r => r.kind === 'user' && r.seq >= edge)) {
+        noUserAfter = seq
+      }
+      if (!seq && !previous) {
+        const arrived = live.rows.find(r => r.kind === 'user' && r.seq > edge)
+        if (arrived || pending) return land(live, arrived?.id ?? pending?.id)
+        noUserAfter = edge
+        notify()
+        return
+      }
+      if (seq > live.seq) {
+        // The lookup can beat the subscription on a new message.
+        pendingJump = { target: { seq: seq - offset, prompt: true }, seq }
+        return
+      }
+      // Zero is the absolute top, including any inherited history or
+      // assignment that preceded the first human message.
+      const at = seq || 1
+      let window = view
+      if (at >= live.first) window = live
+      else if (at < view.first || at > view.seq) {
+        const page = await windowAt(at, token)
+        if (stale()) return
+        window = withWindow(page)
+      }
+      if (!seq) return land(window)
+      const hit = window.rows.find(r => r.seq === seq && r.kind === 'user')
+      if (hit) land(window, hit.id)
+    } catch (e) {
+      if (!stale()) fail(e as Error)
+    }
+  }
+
+  async function navigate(destination: Destination) {
     const { message, seq, source = thread, request, terms } = destination
     if (!ready || (!message && seq === undefined && !request)) return
     const from = segment(source)
@@ -577,9 +644,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
     // Zero names the boundary before the first local turn. A branch
     // already has a prefix there, even with no local events of its own.
     const beginning = seq === 0 && !message && !request
-    const token = ++generation
-    pendingJump = undefined
-    olderPending = newerPending = false
+    const token = beginNavigation()
     try {
       function find(history: History, anchor?: number) {
         if (beginning) return offset
@@ -601,6 +666,7 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
             row.kind === 'agent' || row.kind === 'sent' || row.kind === 'request'))
       }
       function place(row?: Row, anchor?: number) {
+        if (destination.prompt && row?.kind === 'user') return { id: row.id, offset: 0, prompt: true }
         const position = { id: row?.id, request, terms }
         return row?.kind === 'tools' ? { ...position, toolSeq: anchor } : position
       }
@@ -660,7 +726,11 @@ export function threadStore(bridge: Bridge, host: string, thread: string, fail: 
         frame = 0
       }
     },
-    older, newer, navigate, locate,
+    older, newer, navigate, locate, jumpUser,
+    cancelUserJump() {
+      userSeek++
+      if (pendingJump?.target.prompt) pendingJump = undefined
+    },
     latest: () => show(live),
   }
 }

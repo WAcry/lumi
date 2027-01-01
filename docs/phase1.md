@@ -236,6 +236,7 @@
   - `thread.page {thread, before: seq, limit}` 取更早的一页。
 - **客户端：** 把事件投影成记录，向上滚动接近顶部时取上一页，插到前面。由虚拟列表保证画面不跳（调研 R1）。
 - **定位请求**先查本地请求索引，缺失时用 `thread.around` 按完整请求 ID 直接取页。**定位消息**先查已订阅的记录，必要时用 `thread.around` 取附近的一页。有 `message` 时按消息 ID 定位，同一批投递的多条代理消息也能区分。其余结果按事件序号 `seq` 定位。离实时末尾较远时使用独立历史窗口，支持双向分页。
+- **上一条／下一条用户消息**按对话中的用户气泡跳转，包括插话和图片，跳过其他线程的来信。超出当前页时，用 `thread.userMessage` 查上一个或下一个序号，只加载目标附近的一页。第一条用户消息前还有内容时，再向上跳到对话顶部。没有用户消息的会话也能直接向上到顶。“回到最新”单独恢复跟随。
 - 搜索跳转后将目标行居中，底色在约 2 秒内淡出。用 CSS Custom Highlight API 在排版后的文字上标出搜索词，约 6 秒后或下次跳转时清除。
 - **不在客户端做持久缓存。** lumid 就在本机或局域网里，取一页足够快；以后如果远程延迟成问题，再加缓存。
 
@@ -337,7 +338,7 @@ Codex 适配器在启动线程前就能通过 `skills/list` 查询 skill。查�
 |---|---|
 | `thread.fork {thread, seq?, mode?, expected?}` | 创建分支、侧聊或重新编辑，返回线程 ID |
 | `thread.promote {thread, expected?}` | 将侧聊转为独立会话 |
-| `thread/<id>` 的 `tail` 订阅、`thread.page`、`thread.around` | 8.2 |
+| `thread/<id>` 的 `tail` 订阅、`thread.page`、`thread.around`、`thread.userMessage` | 8.2 |
 | `search {query, thread?, cursor?, limit?}` | 搜索消息、命令和变更路径，返回命中记录和可选的下一页游标（第 7 节） |
 | `thread.send` 接受 `parts` | 9.3；各适配器做转换 |
 | `thread.configure {thread, settings}` | 模型、推理强度、权限，下一回合生效（9.1）。`core.Settings` 随每次投递传给适配器 |

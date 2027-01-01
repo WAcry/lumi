@@ -182,6 +182,46 @@ func TestAroundAndFrameBudget(t *testing.T) {
 	}
 }
 
+func TestAdjacentUserMessage(t *testing.T) {
+	s := setup(t)
+	id, err := s.Bus.Create(bus.User, bus.Spawn{Task: "not delivered"}, "")
+	must(t, err)
+	var events []ledger.Record
+	for _, e := range []core.Event{
+		{Kind: core.EvInput, Origin: core.OriginAgent, Delivered: []core.Delivered{{From: "parent", Kind: "task", Text: "assignment"}}},
+		{Kind: core.EvInput, Origin: core.OriginUser, Parts: []core.Part{{Kind: core.PartImage}}},
+		{Kind: core.EvInput, Origin: core.OriginUser, AnswerTo: "question", Text: "already shown on a card"},
+		{Kind: core.EvRequestResolved, Origin: core.OriginUser},
+		{Kind: core.EvInput, Origin: core.OriginLumi, Text: "resume"},
+		{Kind: core.EvInput, Origin: core.OriginAgent, Delivered: []core.Delivered{{From: "sibling", Text: "reply"}}},
+		{Kind: core.EvInput, Origin: core.OriginUser, Steer: true, Text: "one more thing"},
+		{Kind: core.EvNotice, Origin: core.OriginUser, Error: "not delivered", Text: "try again"},
+		{Kind: core.EvMessage, Text: "assistant"},
+	} {
+		events = append(events, ledger.Record{Topic: "thread/" + string(id), Data: ledger.JSON(e)})
+	}
+	must(t, s.DB.Commit(ledger.State{}, ledger.State{}, nil, events, "", nil))
+	c := connect(t, s)
+	for _, tc := range []struct {
+		mode      string
+		seq, want int64
+	}{
+		{"next", 1, 2}, {"next", 2, 7}, {"next", 7, 8}, {"next", 8, 0},
+		{"previous", 9, 8}, {"previous", 8, 7}, {"previous", 7, 2}, {"previous", 2, 0},
+	} {
+		var got int64
+		must(t, c.CallID("jump", "thread.userMessage", CommandArgs{Thread: id, Seq: tc.seq, Mode: tc.mode}, &got))
+		if got != tc.want {
+			t.Errorf("%s from %d: got %d, want %d", tc.mode, tc.seq, got, tc.want)
+		}
+	}
+	for _, q := range []CommandArgs{{Thread: id, Seq: 4}, {Thread: id, Mode: "next"}, {Thread: "missing", Mode: "previous", Seq: 2}} {
+		if err := c.Call("thread.userMessage", q, nil); err == nil {
+			t.Fatalf("accepted invalid cursor: %+v", q)
+		}
+	}
+}
+
 func TestSearchAndAroundBySeq(t *testing.T) {
 	s := setup(t)
 	c := connect(t, s)

@@ -85,6 +85,31 @@ func main() {
 		if mode == "library" {
 			seedProject(&t, i, start, threads)
 		}
+		if mode == "prompts" && i > 0 {
+			t.Parent, t.Root, t.Depth, t.Pinned = threads[0].ID, threads[0].ID, 1, true
+			appendEvent := func(e core.Event) {
+				events = append(events, ledger.Record{Topic: "thread/" + string(id), Data: ledger.JSON(e)})
+			}
+			fromParent := func(text string) {
+				appendEvent(core.Event{Kind: core.EvInput, Origin: core.OriginAgent,
+					Delivered: []core.Delivered{{From: t.Parent, ID: core.NewMessageID(), Kind: "task", Text: text}}})
+			}
+			fromParent("请核对这个项目的发布流程。")
+			if i == 1 || i == 3 {
+				appendEvent(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: "先检查变更记录。"})
+			}
+			for n := range 780 {
+				appendEvent(core.Event{Kind: core.EvNotice, Text: fmt.Sprintf("核对第 %d 项", n+1)})
+			}
+			fromParent("我会处理发版。")
+			if i == 1 {
+				appendEvent(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Steer: true, Text: "加上回滚方案。"})
+				fromParent("还需要检查部署环境。")
+				appendEvent(core.Event{Kind: core.EvInput, Origin: core.OriginUser, Text: "汇总结果。"})
+			}
+			appendEvent(core.Event{Kind: core.EvMessage, Text: "检查完成，发布和回滚步骤已核实。"})
+			appendEvent(core.Event{Kind: core.EvTurnCompleted, Outcome: core.OutcomeDone})
+		}
 		if relations && i == 0 {
 			t.Turn = 1
 			for _, ev := range []core.Event{

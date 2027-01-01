@@ -1,3 +1,19 @@
+import type { Row } from '../threadStore'
+
+// A jump near the bottom may be clamped: several different prompts can
+// share the same scrollTop. Keep stepping from the selected bubble until
+// the reader scrolls, then use the first visible record again.
+export function promptStops(rows: Row[], cursor: number, selected?: string, clipped = false): { previous?: Row, next?: Row } {
+  const index = selected ? rows.findIndex(row => row.kind === 'user' && row.id === selected) : -1
+  const at = index < 0 ? cursor : index
+  // If the first visible prompt starts above the viewport, let ↑ reveal its beginning.
+  let before = index < 0 && clipped ? at : at - 1
+  let after = at + 1
+  while (before >= 0 && rows[before]?.kind !== 'user') before--
+  while (after < rows.length && rows[after].kind !== 'user') after++
+  return { previous: rows[before], next: rows[after] }
+}
+
 // scrollHeight and clientHeight round to CSS pixels independently. At
 // fractional zoom the browser can report a gap of 1 even at its true limit,
 // or 0 a physical pixel above it. Compare the timeline and viewport on the

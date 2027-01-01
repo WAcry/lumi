@@ -75,7 +75,7 @@
 
 .decision button[aria-disabled=true] { opacity: .4; }
 .conversation { font-size: var(--body-text); line-height: var(--leading); flex: 1; position: relative; min-height: 0; }
-.transcript { container-type: size; height: 100%; overflow: auto; overflow-anchor: none; outline: none; }
+.transcript { container-type: size; height: 100%; overflow: auto; overflow-anchor: none; scroll-padding-bottom: 44px; outline: none; }
 .timeline, .pane .composer { width: min(760px, 100% - 40px); margin: 0 auto; }
 .pane .composer { margin-block: 4px 12px; }
 .timeline { position: relative; user-select: text; }
@@ -118,20 +118,35 @@
 .inherited-turn button { font-size: 11.5px; gap: 5px; max-width: 100%; height: 24px; white-space: nowrap; }
 .inherited-turn button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .inherited-turn button svg { flex: none; }
-.pane .latest {
+.transcript-nav {
   position: absolute;
-  bottom: 12px;
-  right: 20px;
-  gap: 4px;
-  padding: 4px 12px;
+  right: 16px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.pane .latest, .prompt-steps {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
   border-radius: var(--r-row);
   height: 30px;
-  font-size: 12.5px;
-  color: var(--muted);
   background: var(--paper);
-  box-shadow: var(--shadow);
+  box-shadow: 0 0 0 .5px var(--line), var(--row-shadow);
 }
+.pane .latest { gap: 4px; padding: 4px 12px; font-size: 12.5px; }
+.prompt-steps { padding: 2px; }
+.prompt-steps button { width: 28px; height: 26px; border-radius: 7px; }
+.prompt-steps button:disabled { opacity: .33; }
 .pane .latest:not(:disabled):hover { background: color-mix(in srgb, var(--paper), var(--ink) 5%); }
+.record[data-prompt-target] .user-message { animation: prompt-arrive 1.45s var(--ease); }
+@keyframes prompt-arrive {
+  0%, 24% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}
 
 .markdown { display: grid; gap: var(--group-space); grid-template-columns: minmax(0, 1fr); }
 .md-block { overflow-x: auto; }

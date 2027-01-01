@@ -62,6 +62,18 @@ func (b *Bus) Search(ctx context.Context, query string, thread ID, cursor int64,
 	return b.db.Search(ctx, query, scope, cursor, limit)
 }
 
+// UserMessage skips directly over unloaded stretches of tool activity.
+func (b *Bus) UserMessage(ctx context.Context, thread ID, seq int64, mode string) (int64, error) {
+	if seq < 1 || (mode != "previous" && mode != "next") {
+		return 0, errors.New("specify a positive seq and previous or next")
+	}
+	_, _, scope, err := b.history(Read{Thread: thread})
+	if err != nil {
+		return 0, err
+	}
+	return b.db.UserMessage(ctx, scope, seq, mode == "next")
+}
+
 func (b *Bus) history(q Read) (Thread, string, []ledger.Segment, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
