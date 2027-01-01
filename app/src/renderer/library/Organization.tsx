@@ -205,8 +205,9 @@ export function Organization({ panel, library, storage, data, machines, filter, 
           } else if (panel.page === 'create') assign(panel.entries, { id: 'group:' + crypto.randomUUID(), name })
         }}>
           <strong>{title}</strong>
+          {/* Enter right after a drop is enough. Typing replaces the suggestion. */}
           <input name="title" aria-label="任务组名称" placeholder="任务组名称" maxLength={60}
-            defaultValue={existing ? existing.name : ''} onFocus={e => e.target.select()} />
+            defaultValue={existing ? existing.name : panel.page === 'create' ? panel.entries[0]?.label.slice(0, 60) : ''} onFocus={e => e.target.select()} />
           {panel.page === 'create' && <p>{panel.entries.length ? '移入 ' + panel.entries.length + ' 个会话' : '把会话拖进组里，工作目录保持不变。'}</p>}
           {error && <p role="alert">{error}</p>}
           <div className="library-confirm">
