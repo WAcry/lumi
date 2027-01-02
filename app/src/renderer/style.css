@@ -155,7 +155,7 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--dim); }
 @keyframes pop { from { opacity: 0; scale: .97; } }
 .menu { max-height: calc(100dvh - var(--titlebar) - 14px); overflow-y: auto; margin: 0; padding: 4px; color: var(--ink); width: 194px; }
 .menu::backdrop { background: transparent; }
-.menu button { justify-content: start; gap: 8px; height: 30px; padding: 0 12px; width: 100%; }
+.menu button { justify-content: start; gap: 8px; height: 30px; padding: 0 12px; width: 100%; white-space: nowrap; }
 .menu button svg { margin-left: auto; color: var(--muted); }
 .menu button:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .menu input { width: 100%; padding: 8px; }

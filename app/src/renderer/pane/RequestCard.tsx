@@ -2,6 +2,7 @@ import type { Bridge } from '../bridge'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, MessageCircleQuestion, ShieldQuestion } from 'lucide-react'
 import type { Prompt, Question, Resolution } from '../threadStore'
+import { inUse } from '../windows'
 
 function Field({ question, change }: { question: Question, change: (value: string) => void }) {
   const group = useId()
@@ -66,7 +67,7 @@ function LargeDetail({ text }: { text: string }) {
       <button aria-label="下一段" title="下一段" disabled={index === last}
         onClick={() => setPosition({ index: index + 1, bottom: false })}><ChevronRight /></button>
       <button aria-label="末尾" title="末尾" onClick={() => setPosition({ index: last, bottom: true })}><ChevronLast /></button>
-      <button onClick={() => navigator.clipboard.writeText(text).then(
+      <button onClick={() => inUse().navigator.clipboard.writeText(text).then(
         () => setCopy('已复制'), () => setCopy('复制失败'))}>{copy}</button>
     </div>
     <div className="detail" tabIndex={0} ref={box} onKeyDown={e => {

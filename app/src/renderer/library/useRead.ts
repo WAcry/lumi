@@ -2,6 +2,7 @@ import { useEffect, type RefObject } from 'react'
 import { identity, type Origin } from '../../shared/library'
 import type { Summary } from '../../shared/messages'
 import type { LibraryStore } from './store'
+import { viewOf } from '../windows'
 
 // The summary may run ahead of the transcript after reconnect. A glance at
 // the map, an offscreen column or an old search result must not clear dots.
@@ -16,7 +17,10 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     if (!el || !at || !record || library.getSnapshot().read.get(key) === at) return
     const reply = el.querySelector<HTMLElement>('.record[data-id="' + CSS.escape(record) + '"]')
     if (!reply) return
-    const pane = el.closest<HTMLElement>('.pane')
+    const pane = el.closest<HTMLElement>('.pane'), view = viewOf(el), page = view.document
+    // A window on the desktop can be watched while another app has the keyboard.
+    const looking = () => !page.hidden && (page.hasFocus() && active ||
+      (page.hasFocus() || view !== window) && !!pane?.matches(':hover:not([data-folded])'))
     let timer: number | undefined
     let paneVisible = false, replyVisible = false
     // React may unmount a modal without a native close event. Only watch
@@ -25,8 +29,8 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     function schedule() {
       clearTimeout(timer)
       blocker.disconnect()
-      if (!paneVisible || !replyVisible || !document.hasFocus() || document.hidden || !active && !pane?.matches(':hover:not([data-folded])')) return
-      const dialog = document.querySelector('dialog[open]')
+      if (!paneVisible || !replyVisible || !looking()) return
+      const dialog = page.querySelector('dialog[open]')
       if (dialog) {
         blocker.observe(dialog, { attributes: true, attributeFilter: ['open'] })
         for (let node = dialog.parentElement; node; node = node.parentElement) {
@@ -35,8 +39,8 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
         return
       }
       timer = window.setTimeout(() => {
-        if (document.querySelector('dialog[open]')) return schedule()
-        if (reply?.isConnected && document.hasFocus() && !document.hidden) library.markRead([[key, at!]])
+        if (page.querySelector('dialog[open]')) return schedule()
+        if (reply?.isConnected && looking()) library.markRead([[key, at!]])
       }, 450)
     }
     const observer = new IntersectionObserver(entries => {
@@ -52,17 +56,17 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     observer.observe(reply)
     // Also while it moves about: a folded window may have been pinned open.
     for (const type of ['pointerover', 'pointerleave']) pane?.addEventListener(type, schedule)
-    window.addEventListener('focus', schedule)
-    window.addEventListener('blur', schedule)
-    document.addEventListener('visibilitychange', schedule)
+    view.addEventListener('focus', schedule)
+    view.addEventListener('blur', schedule)
+    page.addEventListener('visibilitychange', schedule)
     return () => {
       observer.disconnect()
       blocker.disconnect()
       clearTimeout(timer)
       for (const type of ['pointerover', 'pointerleave']) pane?.removeEventListener(type, schedule)
-      window.removeEventListener('focus', schedule)
-      window.removeEventListener('blur', schedule)
-      document.removeEventListener('visibilitychange', schedule)
+      view.removeEventListener('focus', schedule)
+      view.removeEventListener('blur', schedule)
+      page.removeEventListener('visibilitychange', schedule)
     }
   }, [record, box, at, key, library, active])
 }

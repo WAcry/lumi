@@ -25,6 +25,7 @@ import { FindBar } from '../commands/FindBar'
 import { highlightMessage, revealMatch } from './search'
 import { Composer } from '../composer/Composer'
 import { ChipContent, ImageChip, type Part } from '../composer/parts'
+import { inUse, viewOf } from '../windows'
 import './pane.css'
 
 interface Props {
@@ -63,11 +64,11 @@ export function useRename() {
 }
 
 export function NameField({ host, thread, store, close }: { host: string, thread: Summary, store: IndexStore, close(): void }) {
-  const [before] = useState(() => document.activeElement)
+  const [before] = useState(() => inUse().document.activeElement as HTMLElement | null)
   function done() {
     close()
     // Back to the message they were writing.
-    if (before instanceof HTMLElement && before !== document.body) before.focus({ preventScroll: true })
+    if (before && !before.matches('body')) before.focus({ preventScroll: true })
   }
   return <input autoFocus aria-label="会话名" defaultValue={thread.name} maxLength={100}
     onFocus={e => e.target.select()} onBlur={close} onKeyDown={e => {
@@ -155,8 +156,8 @@ function Chip({ part, ctx }: { part: Part, ctx: Context }) {
     {...glance.on({ host: index.host, machine: index.connection.machine?.id, thread: part.id }, 'top')}
     onDragStart={e => dragThread(e.dataTransfer, ctx.store, index.host, part.id)}
     onPointerDown={e => {
-      const el = document.activeElement
-      composing.current = el instanceof HTMLElement && el.matches('.cm-content') &&
+      const el = e.currentTarget.ownerDocument.activeElement as HTMLElement | null
+      composing.current = el?.matches('.cm-content') &&
         el.closest('.pane') === e.currentTarget.closest('.pane') ? el : null
     }}
     onClick={e => {
@@ -544,14 +545,14 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
       data-first={data.first} onScroll={e => {
         const el = e.currentTarget
         const positioning = el.ariaBusy === 'true'
-        const moved = !positioning && Math.abs(top.current - el.scrollTop) * window.devicePixelRatio > .5
+        const moved = !positioning && Math.abs(top.current - el.scrollTop) * viewOf(el).devicePixelRatio > .5
         if (moved) releasePrompt()
         const passing = moved && pass(el)
         if (!historical && !positioning && (!selected || moved) && atEnd(el)) setReading(false)
         // A zoom rescales the scroll offset to the nearest device pixel
         // before ResizeObserver can pin the new bottom. Ignore that fraction
         // while still honoring a real one-pixel scroll away from the end.
-        else if (passing || (top.current - el.scrollTop) * window.devicePixelRatio > .5) setReading(true)
+        else if (passing || (top.current - el.scrollTop) * viewOf(el).devicePixelRatio > .5) setReading(true)
         if (!positioning) rememberTop(el)
         if (el.scrollTop < 240) history.older()
         if (historical && el.scrollHeight - el.clientHeight - el.scrollTop < 240) history.newer()

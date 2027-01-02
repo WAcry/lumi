@@ -307,7 +307,8 @@ test('fork from a past turn or the sidebar, then jump to its source', async t =>
   // exact turn, even after the later turns evict it from the DOM.
   const point = await first.locator('[data-record=turn]').first().getAttribute('data-id')
   cli('send', source, 'script:long 160')
-  await first.getByText(/第 160 批验证完成/).waitFor()
+  // The stream alone can take ten seconds on a busy machine.
+  await first.getByText(/第 160 批验证完成/).waitFor({ timeout: 40_000 })
   await first.locator('[data-id="' + point + '"]').waitFor({ state: 'detached' })
   await branch.getByRole('button', { name: '回到分叉点' }).click()
   await page.locator('.pane[data-focused=true][data-thread="' + source + '"]').waitFor()

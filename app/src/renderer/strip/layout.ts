@@ -1,3 +1,5 @@
+import type { Bounds } from '../../shared/messages'
+
 export interface Address { host: string, thread: string | null, machine?: string }
 // A column shows one conversation. Others can wait in it, as tabs on either
 // side of that one.
@@ -17,6 +19,9 @@ export interface Float extends Address {
   thread: string, width: number | null, gap?: number, mates?: string[], box?: Box, z: number, folded?: true | 'all'
   // Where the user has put the tag, if it isn't at the corner of the window.
   tag?: Box
+  // A window of its own on the desktop. This is the free area of that screen,
+  // and what box and tag are then measured in.
+  desk?: Bounds
 }
 // A conversation has exactly one place. Focus is on a column, unless active
 // names the float that has it. That need not be the topmost one.
@@ -165,13 +170,33 @@ export function setBoxes(layout: Layout, boxes: ReadonlyMap<string, Box>, tags: 
 }
 
 // Clear the view in one go, and open the same windows again. Ones folded by
-// hand stay that way, unless there are no others to open.
+// hand stay that way, unless there are no others to open. Those on the desktop
+// aren't in this view.
 export function toggleFloats(layout: Layout): Layout {
-  const { floats } = layout
+  const floats = layout.floats?.filter(p => !p.desk)
   if (!floats?.length) return layout
-  if (floats.some(p => !p.folded)) return { ...grounded(layout), floats: floats.map(p => p.folded ? p : { ...p, folded: 'all' }) }
+  const each = (change: (p: Float) => Float) => layout.floats!.map(p => p.desk ? p : change(p))
+  if (floats.some(p => !p.folded)) return { ...activeFloat(layout)?.desk ? layout : grounded(layout), floats: each(p => p.folded ? p : { ...p, folded: 'all' }) }
   const together = floats.some(p => p.folded === 'all')
-  return { ...layout, floats: floats.map(p => together && p.folded !== 'all' ? p : { ...p, folded: undefined }) }
+  return { ...layout, floats: each(p => together && p.folded !== 'all' ? p : { ...p, folded: undefined }) }
+}
+
+// From wherever it is onto the desktop. With a tag, it is folded there.
+export function toDesk(layout: Layout, address: Address, { desk, box, tag }: Required<Pick<Float, 'desk' | 'box'>> & Pick<Float, 'tag'>): Layout {
+  const next = float(layout, address), item = findFloat(next, address)
+  return item ? update(next, item, { desk, box, tag, folded: tag && true }) : layout
+}
+
+// Moved on the desktop, maybe to another screen.
+export function setDesk(layout: Layout, address: Address, place: Pick<Float, 'desk' | 'box' | 'tag'>): Layout {
+  const item = findFloat(layout, address)
+  return item?.desk ? update(layout, item, place) : layout
+}
+
+// Back over the columns, where there is room.
+export function toApp(layout: Layout, address: Address): Layout {
+  const item = findFloat(layout, address)
+  return item?.desk ? raise(update(layout, item, { desk: undefined, box: undefined, tag: undefined, folded: undefined }), item) : layout
 }
 
 // The last pane leaves a new-thread landing page, which makes way for the

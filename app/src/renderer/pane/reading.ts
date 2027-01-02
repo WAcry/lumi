@@ -64,11 +64,11 @@ export class ReadingMark {
 
     const top = view.getBoundingClientRect().top
     const x = row.getBoundingClientRect().left + 12
-    const caret = document.caretPositionFromPoint(x, top + 10)
-    const text = caret?.offsetNode
+    const caret = view.ownerDocument.caretPositionFromPoint(x, top + 10)
+    const text = caret?.offsetNode as Text | undefined
     // An open dialog may obscure the transcript. Retain the previous
     // bookmark so a second change in the dialog still uses the same line.
-    if (!caret || !(text instanceof Text) || !text.length || !row.contains(text)) return
+    if (!caret || text?.nodeType !== Node.TEXT_NODE || !text.length || !row.contains(text)) return
     // A scrollable command preview keeps its own position.
     const inner = text.parentElement?.closest('pre')
     if (inner && inner !== view && inner.scrollHeight > inner.clientHeight) return this.clear()

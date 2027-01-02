@@ -94,6 +94,26 @@
 .float .send-group { border-radius: var(--r-mark); }
 .float .composer-attach { display: none; }
 
+/* A window of its own on the desktop, which the system rounds and lifts. */
+.desk {
+  position: fixed; inset: 0; overflow: hidden; font-family: var(--ui-font); background: var(--paper);
+  --titlebar: 0px; --frame-focus: color-mix(in srgb, var(--frame-bottom) 56%, #4c415f);
+}
+.desk .card.pane.float { inset: 0; width: auto !important; height: auto !important; translate: none !important; border-radius: 0; box-shadow: none; animation: none; transition: none; }
+.desk .float-bar { border-radius: 0; }
+/* On its way there, until it is let go. */
+:is(.float, .float-tag, .float-ghost)[data-out] { opacity: 0 !important; }
+.desk :is(.float-tag, .desk-tag) {
+  position: absolute; inset: 0; width: 100%; translate: none !important; display: flex; align-items: center; justify-content: start; gap: 7px;
+  height: 100%; padding: 0 11px 0 9px; border-radius: 0; font-size: 12px; color: var(--read); cursor: default; touch-action: none; outline: none;
+}
+.desk .float-tag { padding: 0; }
+.desk .float-tag > span { opacity: 1; background: none; box-shadow: none; }
+.desk-tag bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-tag > svg:not(.status-icon) { color: var(--muted); }
+.desk-tag:is(:hover, :focus-visible, [data-icon=unread], [data-icon=attention], [data-icon=error]) { color: var(--ink); background: none; }
+.desk-tag[data-icon=attention] { background: color-mix(in srgb, var(--amber) 14%, var(--paper)); }
+
 .float-edge { position: absolute; touch-action: none; }
 .float-edge:is([data-edge=n], [data-edge=s]) { inset-inline: 10px; height: 7px; cursor: ns-resize; }
 .float-edge:is([data-edge=e], [data-edge=w]) { inset-block: 10px; width: 7px; cursor: ew-resize; }

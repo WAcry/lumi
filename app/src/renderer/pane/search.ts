@@ -1,4 +1,5 @@
 import { matches } from '../commands/terms'
+import { viewOf } from '../windows'
 
 export function highlightMessage(row: HTMLElement, terms: string[]) {
   const tint = row.animate([
@@ -31,7 +32,8 @@ export function highlightMessage(row: HTMLElement, terms: string[]) {
     }
   }
   paint()
-  CSS.highlights.set('lumi-search', highlight)
+  const { highlights } = viewOf(row).CSS
+  highlights.set('lumi-search', highlight)
   // Shiki can replace the plain code after the row has been positioned.
   const observer = new MutationObserver(paint)
   observer.observe(row, { childList: true, subtree: true, characterData: true })
@@ -40,7 +42,7 @@ export function highlightMessage(row: HTMLElement, terms: string[]) {
     observer.disconnect()
     clearTimeout(timer)
     tint.cancel()
-    if (CSS.highlights.get('lumi-search') === highlight) CSS.highlights.delete('lumi-search')
+    if (highlights.get('lumi-search') === highlight) highlights.delete('lumi-search')
   }
   return clear
 }
@@ -48,7 +50,7 @@ export function highlightMessage(row: HTMLElement, terms: string[]) {
 // The virtualizer centers the message, which can be many screens tall.
 // Only correct the search once it settles so a user scroll can cancel it.
 export function revealMatch(view: HTMLElement) {
-  const highlight = CSS.highlights.get('lumi-search')
+  const highlight = viewOf(view).CSS.highlights.get('lumi-search')
   const first = highlight?.values().next().value
   if (!(first instanceof Range) || !view.contains(first.startContainer)) return
   const command = first.startContainer.parentElement?.closest<HTMLElement>('.tool-command code')

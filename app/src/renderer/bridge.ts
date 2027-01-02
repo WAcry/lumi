@@ -1,4 +1,4 @@
-import type { CommandTarget, MainMessage, PreferenceChange, Preferences, ToMain, Update } from '../shared/messages'
+import type { CommandTarget, DeskChange, MainMessage, PreferenceChange, Preferences, ToMain, Update } from '../shared/messages'
 
 type Listener = (update: Update) => void
 
@@ -7,6 +7,7 @@ type Listener = (update: Update) => void
 // listener of that host.
 export function bridge(port: MessagePort) {
   let next = 1
+  let moved: ((change: Extract<MainMessage, { t: 'desk' }>) => void) | undefined
   let prepareClose: (() => Promise<string | undefined>) | undefined
   const replies = new Map<number, { resolve(v: unknown): void, reject(e: Error): void }>()
   const topics = new Map<string, Set<Listener>>()
@@ -24,6 +25,8 @@ export function bridge(port: MessagePort) {
       replies.delete(data.id)
       if (data.ok) reply?.resolve(data.result)
       else reply?.reject(Object.assign(new Error(data.error ?? '命令失败'), { uncertain: data.uncertain }))
+    } else if (data.t === 'desk') {
+      moved?.(data)
     } else if (data.t === 'update') {
       const { host, update } = data
       if ('topic' in update) {
@@ -61,6 +64,9 @@ export function bridge(port: MessagePort) {
         t: 'upload', id: next++, host, machine, name: file.name, data: await file.arrayBuffer(),
       })
     },
+    desk(change: DeskChange) { post({ t: 'desk', ...change }) },
+    onDesk(handler: typeof moved) { moved = handler },
+    front() { post({ t: 'front' }) },
     open(url: string) { post({ t: 'open', url }) },
     views(host: string, machine: string, views: string[]) { post({ t: 'views', host, machine, views }) },
     subscribe(host: string, topic: string, listener: Listener, tail?: number) {

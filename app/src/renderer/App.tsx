@@ -14,7 +14,9 @@ import { useMap } from './map/useMap'
 import { Glance } from './preview/Glance'
 import { glance } from './preview/hover'
 import { Strip } from './strip/Strip'
-import { blank, float, focus, insert, open, openTab, replace, tab, same, selected, splitWidth, columnGap, minWidth, type Address } from './strip/layout'
+import { blank, findFloat, float, focus, insert, open, openTab, replace, tab, same, selected, splitWidth, columnGap, minWidth, toDesk, type Address } from './strip/layout'
+import { spotOnDesk } from './strip/Desks'
+import { inUse, surface } from './windows'
 import { useLayout, fitSidebar, sidebarWidth } from './strip/useLayout'
 import { ResizeHandle } from './strip/ResizeHandle'
 import type { Target } from './threadStore'
@@ -78,7 +80,7 @@ export function App({ store, mac }: Props) {
     const target = pane?.querySelector<HTMLElement>('.cm-content') ?? pane
     target?.focus({ preventScroll: true })
   }, [opened])
-  const showSettings = () => { setPeek(false); setSettings(true) }
+  const showSettings = () => { surface(); setPeek(false); setSettings(true) }
   const [target, setTarget] = useState<Navigation>()
   const [prefill, setPrefill] = useState<Prefill>()
   const { project } = library
@@ -145,6 +147,7 @@ export function App({ store, mac }: Props) {
       : { ...insert(current, current.focused + 1, blank), focused: current.focused, active: current.active })
     setLayout(current => split ? insert(current, current.focused + 1, blank)
       : inTab ? tab(current, current.focused, blank) : open(current, blank))
+    surface()
     setTarget(undefined)
     setPeek(false)
     map.close()
@@ -153,6 +156,7 @@ export function App({ store, mac }: Props) {
   }
 
   function toggle() {
+    surface()
     clearTimeout(peekTimer.current)
     if (narrow) return setPeek(value => !value)
     setPeek(false)
@@ -199,16 +203,24 @@ export function App({ store, mac }: Props) {
       glance.hide()
       return { index, item: { ...target, machine: index.connection.machine?.id } }
     }
+    const zoom = () => store.getPreferences().zoom / 100
     function lift(event: Event) {
       const item = locate(event)?.item
       if (!item) return
       openedAt.current = performance.now()
-      setLayout(current => float(current, item, item.type))
+      // Asked for in a window on the desktop, where Lumi may be out of sight.
+      const apart = inUse() !== window
+      setLayout(current => apart && !findFloat(current, item) ? toDesk(current, item, spotOnDesk(current, zoom())) : float(current, item, item.type))
       if (item.seq !== undefined || item.request) setTarget(item)
+    }
+    function detach(event: Event) {
+      const item = locate(event)?.item
+      if (item) setLayout(current => toDesk(current, item, spotOnDesk(current, zoom(), item)))
     }
     function navigate(event: Event) {
       const found = locate(event)
       if (!found) return
+      surface()
       const { index, item } = found
       const thread = item.thread && index.threads.get(item.thread)
       if (thread && index.connection.state === 'online' && due(thread, Date.now())) {
@@ -228,12 +240,14 @@ export function App({ store, mac }: Props) {
     }
     window.addEventListener('lumi-open', navigate)
     window.addEventListener('lumi-float', lift)
+    window.addEventListener('lumi-desk', detach)
     window.addEventListener('keydown', key, true)
     window.addEventListener('keydown', type)
     window.addEventListener('lumi-error', notify)
     return () => {
       window.removeEventListener('lumi-open', navigate)
       window.removeEventListener('lumi-float', lift)
+      window.removeEventListener('lumi-desk', detach)
       window.removeEventListener('keydown', key, true)
       window.removeEventListener('keydown', type)
       window.removeEventListener('lumi-error', notify)

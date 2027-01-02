@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, Clock3, Columns2, Copy, FolderInput, GitFork, ListChecks, MailCheck, MailOpen, Maximize2, MessageSquare, MessageSquarePlus,
-  Minimize2, Pencil, PictureInPicture2, Pin, PinOff, Square, Undo2, Map as MapIcon, X, AppWindow } from 'lucide-react'
+  Minimize2, Pencil, PictureInPicture2, Pin, PinOff, Square, SquareArrowOutUpRight, Undo2, Map as MapIcon, X, AppWindow } from 'lucide-react'
 import { identity, isUnread, working } from '../shared/library'
 import { threadRef, type MachineIndex } from '../shared/sidebar'
 import type { Summary } from '../shared/messages'
 import { canSnooze, localDateTime, reminderOptions, snoozed } from '../shared/reminders'
 import type { IndexStore } from './indexStore'
+import { inUse, viewOf } from './windows'
 
 export interface MenuState {
   index: Pick<MachineIndex, 'host' | 'connection'>
@@ -17,7 +18,7 @@ export interface MenuState {
   beside?(): void
   tab?(): void
   // Where else this conversation can go from its current place.
-  place?: { float?(): void, dock?(): void, pin?(): void, fold?(): void, close?(): void, others?(): void }
+  place?: { float?(): void, dock?(): void, back?(): void, pin?(): void, fold?(): void, close?(): void, others?(): void }
   // Opened on the map itself.
   map?: boolean
   organize?(): void
@@ -64,19 +65,19 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
   const key = identity(menu.index, thread)
   const unread = isUnread(store.library.getSnapshot(), key, t)
   useLayoutEffect(() => {
-    const panel = dialog.current!
+    const panel = dialog.current!, view = viewOf(panel)
     if (!panel.open) panel.showModal()
     function fit() {
-      panel.style.left = Math.max(6, Math.min(menu.x, innerWidth - panel.offsetWidth - 6)) + 'px'
-      const top = (document.querySelector('.drag-region')?.clientHeight ?? 0) + 5
-      panel.style.top = Math.max(top, Math.min(menu.y, innerHeight - panel.offsetHeight - 6)) + 'px'
+      panel.style.left = Math.max(6, Math.min(menu.x, view.innerWidth - panel.offsetWidth - 6)) + 'px'
+      const top = (view.document.querySelector('.drag-region')?.clientHeight ?? 0) + 5
+      panel.style.top = Math.max(top, Math.min(menu.y, view.innerHeight - panel.offsetHeight - 6)) + 'px'
     }
     fit()
     const observer = new ResizeObserver(fit)
     observer.observe(panel)
-    window.addEventListener('resize', fit)
+    view.addEventListener('resize', fit)
     panel.querySelector<HTMLElement>('input,button:enabled')?.focus({ preventScroll: true })
-    return () => { observer.disconnect(); window.removeEventListener('resize', fit) }
+    return () => { observer.disconnect(); view.removeEventListener('resize', fit) }
   }, [menu, page])
 
   function choose(until: string) {
@@ -91,7 +92,7 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
       if (page === 'custom' || page === 'rename' || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
       e.preventDefault()
       const buttons = Array.from(e.currentTarget.querySelectorAll('button:enabled')) as HTMLButtonElement[]
-      const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
+      const i = buttons.indexOf(e.currentTarget.ownerDocument.activeElement as HTMLButtonElement)
       const offset = e.key === 'ArrowDown' ? 1 : -1
       const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (i + offset + buttons.length) % buttons.length
       buttons[next]?.focus()
@@ -122,6 +123,8 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
         : <button onClick={menu.place?.float ?? (() => window.dispatchEvent(new CustomEvent('lumi-float', { detail: target })))}>
           画中画<PictureInPicture2 size={14} />
         </button>}
+      {menu.place?.back ? <button onClick={menu.place.back}>收回 Lumi<PictureInPicture2 size={14} /></button>
+        : <button onClick={() => window.dispatchEvent(new CustomEvent('lumi-desk', { detail: target }))}>移到桌面<SquareArrowOutUpRight size={14} /></button>}
       {menu.place?.pin && <button onClick={menu.place.pin}>固定张开<Pin size={14} /></button>}
       {menu.place?.fold && <button onClick={menu.place.fold}>缩在原地<Minimize2 size={14} /></button>}
       {menu.place?.others && <button onClick={menu.place.others}>关闭其他标签页<X size={14} /></button>}
@@ -139,7 +142,7 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
         {unread ? <>标为已读<MailOpen size={14} /></> : <>标为未读<MailCheck size={14} /></>}
       </button>}
       {menu.select && <button onClick={menu.select}>多选整理<ListChecks size={14} /></button>}
-      <button onClick={() => void navigator.clipboard.writeText(thread)}>复制 ID<Copy size={14} /></button>
+      <button onClick={() => void inUse().navigator.clipboard.writeText(thread)}>复制 ID<Copy size={14} /></button>
       <hr />
       {!t.nativeAgent && <button disabled={offline}
         onClick={() => void store.fork(target, undefined, 'side')}>新建侧聊<MessageSquarePlus size={14} /></button>}

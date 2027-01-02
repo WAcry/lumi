@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { CopyButton } from '../pane/Content'
 import type { Capability, Chip, Target } from './parts'
 import { place } from '../position'
+import { viewOf } from '../windows'
 
 type Mention = Extract<Chip, { kind: 'skill' | 'tool' }>
 type Props = {
@@ -39,6 +40,7 @@ export function CapabilityChip({ part, target, children, describe }: Props) {
 
   useLayoutEffect(() => {
     if (!pane) return
+    const page = pane.ownerDocument, view = viewOf(pane)
     const release = place(panel.current!, trigger.current!, { limit: 340 })
     function outside(e: Event) {
       const node = e.target as Node
@@ -47,17 +49,17 @@ export function CapabilityChip({ part, target, children, describe }: Props) {
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         e.stopPropagation()
-        if (panel.current?.contains(document.activeElement)) trigger.current?.focus({ preventScroll: true })
+        if (panel.current?.contains(page.activeElement)) trigger.current?.focus({ preventScroll: true })
         show(false)
       }
     }
-    window.addEventListener('keydown', key, true)
-    document.addEventListener('pointerdown', outside, true)
-    document.addEventListener('scroll', outside, true)
+    view.addEventListener('keydown', key, true)
+    page.addEventListener('pointerdown', outside, true)
+    page.addEventListener('scroll', outside, true)
     return () => {
-      window.removeEventListener('keydown', key, true)
-      document.removeEventListener('pointerdown', outside, true)
-      document.removeEventListener('scroll', outside, true)
+      view.removeEventListener('keydown', key, true)
+      page.removeEventListener('pointerdown', outside, true)
+      page.removeEventListener('scroll', outside, true)
       release.dispose()
     }
   }, [pane])

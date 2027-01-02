@@ -136,8 +136,8 @@ export function mount(parent: HTMLElement, project: string | undefined, parts: I
 
   function addFiles(source: FileList | DataTransfer, range: { from: number, to: number } = selection()) {
     const paths: Inline[] = []
-    const files = source instanceof DataTransfer ? source.files : source
-    const items = source instanceof DataTransfer ? [...source.items].filter(i => i.kind === 'file') : []
+    const files = 'files' in source ? source.files : source
+    const items = 'files' in source ? [...source.items].filter(i => i.kind === 'file') : []
     for (const [i, file] of [...files].entries()) {
       const directory = items[i]?.webkitGetAsEntry()?.isDirectory
       if (!directory && (file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name))) actions.attach(file)
@@ -222,7 +222,7 @@ export function mount(parent: HTMLElement, project: string | undefined, parts: I
     } else addFiles(data, { from: pos, to: pos })
   }, capture)
   card.addEventListener('dragleave', hide, capture)
-  document.addEventListener('dragend', hide, capture)
+  parent.ownerDocument.addEventListener('dragend', hide, capture)
 
   return {
     view, addFiles, blocked, refreshCapabilities: menu.refreshCapabilities,

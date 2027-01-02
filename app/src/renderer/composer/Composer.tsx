@@ -229,7 +229,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     editor.current = edit
     setDoc(edit.view.state)
     // The pane holds the focus while its draft is being read.
-    if (autoFocus || document.activeElement === root.current!.closest('.pane')) edit.view.focus()
+    if (autoFocus || root.current!.closest('.pane') === root.current!.ownerDocument.activeElement) edit.view.focus()
     const persist = () => latest.current.flush()
     const unbind = draft.bind({
       flush: persist,
@@ -276,7 +276,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   return <div className="composer" data-thread={thread?.id} onBlur={e => {
     // A project picker or draft filter opened right after typing should
     // already see this draft. Keep normal typing and IME edits debounced.
-    if (e.relatedTarget instanceof HTMLElement && !e.currentTarget.contains(e.relatedTarget) && !editor.current?.blocked()) flush()
+    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && !editor.current?.blocked()) flush()
   }}>
     {wrongMachine ? <div role="alert">{images.length || info?.reference
       ? '请连接原机器，或移除图片和引用后重新选择机器' : '机器已更换，请重新选择目标机器'}</div>

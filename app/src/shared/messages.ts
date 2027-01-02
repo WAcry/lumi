@@ -147,11 +147,22 @@ export interface Config {
 // also keep a stable id to replay an unacknowledged write after a restart.
 export interface CommandTarget { machine: string, id?: string }
 
+export interface Bounds { x: number, y: number, width: number, height: number }
+// To a small window on the desktop, by the name it was opened with.
+export interface DeskChange {
+  name: string, bounds?: Bounds
+  // How small the user can make it. Without this, it has one size.
+  least?: { width: number, height: number }
+  opacity?: number, show?: boolean, focus?: boolean, close?: boolean
+}
+
 export type MainMessage =
   | { t: 'prepare-close', attempt: number }
   | { t: 'init', mac: boolean, preferences: Preferences, info: AppInfo }
   | { t: 'update', host: string, update: Update }
   | { t: 'res', id: number, ok: boolean, result?: unknown, error?: string, uncertain?: boolean }
+  // The user or the system has moved a small window, or wants it closed.
+  | { t: 'desk', name: string, bounds?: Bounds, area?: Bounds }
 
 // Renderer → main. Main forwards allowlisted ops; lumid validates arguments.
 export type ToMain =
@@ -164,4 +175,6 @@ export type ToMain =
   | { t: 'views', host: string, machine: string, views: string[] }
   | { t: 'sub', host: string, topic: string, tail?: number }
   | { t: 'unsub', host: string, topic: string }
+  | { t: 'desk' } & DeskChange
+  | { t: 'front' } // the main window
   | { t: 'open', url: string } // http(s) links open in the system browser

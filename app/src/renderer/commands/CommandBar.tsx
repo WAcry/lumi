@@ -2,14 +2,14 @@ import { flushSync } from 'react-dom'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
 import { Archive, ArrowLeft, ArrowRight, Bell, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquare, MessageSquarePlus, Minimize2, PanelLeft, Pencil, PictureInPicture2, Pin,
   Shield, TextCursorInput,
-  PinOff, Plus, Search, Settings, Square, Map as MapIcon, X, AppWindow, type LucideIcon } from 'lucide-react'
+  PinOff, Plus, Search, Settings, Square, SquareArrowOutUpRight, Map as MapIcon, X, AppWindow, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, harnessName, status, threadRef, type MachineIndex } from '../../shared/sidebar'
 import { distinctMachines, identity, isUnread, projectKey, projectRef, working } from '../../shared/library'
 import { projectTitles } from '../../shared/projects'
 import type { IndexStore } from '../indexStore'
 import { destinationIndex, type Destination, type Start } from '../composer/drafts'
-import { activeFloat, close, dismissFloat, dock, everything, findFloat, float, focus, open, same, selected as select, step, tabs, toggleFloats, turn, type Layout } from '../strip/layout'
+import { activeFloat, close, dismissFloat, dock, everything, findFloat, float, focus, open, same, raise, selected as select, step, tabs, toApp, toggleFloats, turn, type Layout } from '../strip/layout'
 import { score } from '../fuzzy'
 import { useRecent } from './recent'
 import { archiveCatalog, catalog, compare, match, ranker, ranks, type Entry, type Ranked } from './search'
@@ -23,6 +23,7 @@ import { Marked, Snippet } from './Marks'
 import { StatusIcon } from '../StatusIcon'
 import { Preview, usePreviewSpace } from './Preview'
 import { useResultSelection, type Opening } from './listbox'
+import { inUse, surface } from '../windows'
 import './commands.css'
 
 type Mode = 'all' | 'split' | 'recent' | 'archive'
@@ -94,6 +95,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const search = useSearch(store.bridge, machines, finding && !preedit ? query.trim() : '')
 
   function show(mode: Mode, reverse = false) {
+    surface()
     let initial: number | undefined
     if (mode === 'recent') {
       const now = Date.now()
@@ -126,6 +128,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   }
   function go(i: number) {
     uncover?.()
+    surface()
     setLayout(current => focus(current, i))
     focusPane()
   }
@@ -174,10 +177,19 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   if (t) actions.push({ name: 'Agent 地图', alias: '会话关系图', icon: MapIcon, apart: true, run: () =>
     window.dispatchEvent(new CustomEvent('lumi-map', { detail: threadRef(machine, t) })) })
   if (t) actions.push({ name: '切换画中画', alias: floating ? '放回窗格' : '小窗 PiP', icon: PictureInPicture2, run() {
+    surface()
     setLayout(current => floating ? dock(current, selected) : float(current, selected, true))
     focusPane()
   } })
-  if (layout.floats?.length) actions.push({
+  if (t) actions.push(activeFloat(layout)?.desk ? { name: '收回 Lumi', alias: '独立小窗口', icon: PictureInPicture2, run() {
+    surface()
+    setLayout(current => toApp(current, selected))
+    focusPane()
+  } } : { name: '移到桌面', alias: '独立小窗口 桌面 PiP', icon: SquareArrowOutUpRight, run() {
+    window.dispatchEvent(new CustomEvent('lumi-desk', { detail: threadRef(machine, t) }))
+    setLayout(current => raise(current, selected))
+  } })
+  if (layout.floats?.some(p => !p.desk)) actions.push({
     name: '缩起或张开画中画', alias: '隐藏画中画', icon: Minimize2, apart: true, run() { setLayout(toggleFloats); focusPane() },
   })
   if (!t || !t.nativeAgent && t.state !== 'stopped') {
@@ -218,7 +230,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       { name: t.archived ? '恢复会话' : '搞定', alias: t.archived ? '取消归档' : '归档', icon: Archive, deliberate: true,
         run: () => store.archive(threadRef(machine, t), !t.archived) },
     )
-    actions.push({ name: '复制 ID', icon: Copy, deliberate: true, run: () => navigator.clipboard.writeText(thread).catch(fail) })
+    actions.push({ name: '复制 ID', icon: Copy, deliberate: true, run: () => inUse().navigator.clipboard.writeText(thread).catch(fail) })
   }
   function fail(e: Error) {
     window.dispatchEvent(new CustomEvent('lumi-error', { detail: e.message }))

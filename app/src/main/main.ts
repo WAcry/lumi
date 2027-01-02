@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, Menu, MessageChannelMain, nativeTheme, scre
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { Client, Unconfirmed } from './client'
+import { desks } from './desks'
 import { rememberWindow, windowBounds } from './window'
 import { profileID, readPreferences, savePreferences } from './preferences'
 import { dial, home, hosts } from './transport'
@@ -28,7 +29,7 @@ const TOPIC = /^(index|thread\/thr_[0-9A-HJKMNP-TV-Z]{26})$/
 let quitting = false
 app.on('before-quit', () => { quitting = true })
 
-function connect(win: BrowserWindow) {
+function connect(win: BrowserWindow, small: ReturnType<typeof desks>) {
   const { port1, port2 } = new MessageChannelMain()
   const clients = new Map<string, Client>()
   const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
@@ -47,6 +48,7 @@ function connect(win: BrowserWindow) {
     if (closing) return
     // Stop new edits while the renderer commits its final snapshots.
     win.setEnabled(false)
+    small.enable(false)
     closing = setTimeout(() => finishClose('暂时无法确认草稿是否已保存。'), 10_000)
     send({ t: 'prepare-close', attempt: ++closeAttempt })
   }
@@ -54,7 +56,10 @@ function connect(win: BrowserWindow) {
     if (!closing || closed) return
     clearTimeout(closing)
     closing = undefined
-    if (reason) win.setEnabled(true)
+    if (reason) {
+      win.setEnabled(true)
+      small.enable(true)
+    }
     if (reason && dialog.showMessageBoxSync(win, {
       type: 'warning', message: reason, detail: '现在关闭可能会丢失未保存的内容。',
       buttons: ['暂不关闭', '仍要关闭'], defaultId: 0, cancelId: 0,
@@ -63,6 +68,7 @@ function connect(win: BrowserWindow) {
       return
     }
     win.off('close', requestClose)
+    small.clear()
     if (quitting) app.quit()
     else win.close()
   }
@@ -97,6 +103,12 @@ function connect(win: BrowserWindow) {
       if (data.attempt === closeAttempt) finishClose(data.reason)
       return
     }
+    if (data?.t === 'desk') return small.change(data)
+    if (data?.t === 'front') {
+      if (win.isMinimized()) win.restore()
+      win.show()
+      return win.focus()
+    }
     if (data?.t === 'open') {
       if (typeof data.url !== 'string') return
       try {
@@ -127,7 +139,10 @@ function connect(win: BrowserWindow) {
           const previous = preferences
           preferences = savePreferences(preferencesDir, previous, data.change)
           if (preferences.theme !== previous.theme) nativeTheme.themeSource = preferences.theme
-          if (preferences.zoom !== previous.zoom) win.webContents.setZoomFactor(preferences.zoom / 100)
+          if (preferences.zoom !== previous.zoom) {
+            win.webContents.setZoomFactor(preferences.zoom / 100)
+            small.zoom(preferences.zoom / 100)
+          }
           done(preferences)
           if (preferences.machines !== previous.machines) syncClients()
         } catch (err) { fail((err as Error).message) }
@@ -155,6 +170,7 @@ function connect(win: BrowserWindow) {
   win.webContents.postMessage('lumi', null, [port2])
   send({ t: 'init', mac, preferences: { ...preferences, machines: hosts(preferences.machines).slice(1) },
     info: { version: app.getVersion(), home, log: join(home, 'logs', 'lumid.log') } })
+  small.connect(send)
   syncClients()
   return close
 }
@@ -174,21 +190,24 @@ function openWindow() {
   })
   const themeChanged = () => {
     win.setBackgroundColor(background())
+    small.theme()
     if (!mac) win.setTitleBarOverlay(overlay())
   }
   nativeTheme.on('updated', themeChanged)
   let disconnect: (() => void) | undefined
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  const small = desks(win, () => quitting)
+  small.zoom(preferences.zoom / 100)
   win.webContents.on('will-navigate', event => event.preventDefault())
   win.webContents.on('did-finish-load', () => {
     // Chromium also keeps a per-origin zoom. Restore this desktop profile's
     // choice on every navigation, including a reload of the local file.
     win.webContents.setZoomFactor(preferences.zoom / 100)
     disconnect?.()
-    disconnect = connect(win)
+    disconnect = connect(win, small)
   })
   win.on('closed', () => {
     nativeTheme.off('updated', themeChanged)
+    small.clear()
     disconnect?.()
   })
   win.on('close', () => rememberWindow(preferencesDir, win))

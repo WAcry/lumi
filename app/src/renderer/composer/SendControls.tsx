@@ -49,7 +49,7 @@ function DeliveryMenu({ steer, choose }: Pick<Props, 'steer' | 'choose'>) {
         if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
           e.preventDefault()
           const [a, b] = popup.current!.querySelectorAll('button')
-          const next = a === document.activeElement ? b : a
+          const next = a === a.ownerDocument.activeElement ? b : a
           next.focus()
         }
         if (e.key === 'Escape') {

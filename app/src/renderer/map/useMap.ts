@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { IndexStore } from '../indexStore'
 import { key as paneKey, type Layout } from '../strip/layout'
+import { surface } from '../windows'
 
 export interface Target { host: string, machine?: string, thread: string }
 
@@ -30,7 +31,9 @@ export function useMap(store: IndexStore, layout: Layout) {
       const { host, machine, thread } = detail
       const index = store.getSnapshot().find(m => m.host === host)
       const id = index?.connection.machine?.id
-      if (index?.threads.has(thread) && (!machine || machine === id)) setTarget({ host, machine: id, thread })
+      if (!index?.threads.has(thread) || machine && machine !== id) return
+      surface()
+      setTarget({ host, machine: id, thread })
     }
     window.addEventListener('lumi-map', show)
     return () => window.removeEventListener('lumi-map', show)

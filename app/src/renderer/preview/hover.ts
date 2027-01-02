@@ -43,6 +43,8 @@ function controller() {
         // counts as well as an enter.
         onPointerMove(e: PointerEvent) {
           const anchor = e.currentTarget
+          // There is no room for a card in a window on the desktop.
+          if (anchor.ownerDocument !== document) return
           if (e.pointerType === 'touch' || e.buttons || anchor === ignored || anchor === waiting) return
           if (state?.anchor === anchor) return disarm()
           disarm()

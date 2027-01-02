@@ -6,6 +6,8 @@ import { indexStore } from './indexStore'
 import { libraryStore, openLibrary } from './library/store'
 import { openJournal } from './composer/journal'
 import { reportLeaving } from './pointer'
+import { watchDrags } from './strip/drag'
+import { connectWindows } from './windows'
 import type { MainMessage } from '../shared/messages'
 import './style.css'
 import './composer/chips.css'
@@ -27,7 +29,9 @@ async function receivePort(event: MessageEvent) {
       const reason = await store.drafts.prepareClose(() => window.dispatchEvent(new Event('lumi-flush')))
       return reason || library.flush()
     })
-    reportLeaving()
+    connectWindows(client)
+    reportLeaving(document)
+    watchDrags(document)
     createRoot(document.getElementById('root')!).render(
       <LucideProvider size={16} strokeWidth={1.75}>
         <App store={store} mac={data.mac} />

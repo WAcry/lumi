@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import type { IndexStore } from '../indexStore'
 import type { Anchor } from '../threadStore'
-import { anchorKey, bindLayout, editLayout, everything, initial, key, type Layout } from './layout'
+import { activeFloat, anchorKey, bindLayout, editLayout, everything, initial, key, type Layout } from './layout'
 
 export const sidebarWidth = { min: 200, initial: 260, max: 400 }
 export function fitSidebar(width: number) {
@@ -67,6 +67,8 @@ export function useLayout(store: IndexStore, online: boolean) {
           setCollapsed(prev => prev || value.sidebar.collapsed)
         }
         next = { panes: value.panes, focused: value.focused, floats: value.floats, active: value.active }
+        // Lumi has just been opened, not one of its windows on the desktop.
+        if (activeFloat(next)?.desk) next.active = undefined
       }
       const bindings = routes(store)
       for (const action of actions) next = editLayout(next, bindings, action)

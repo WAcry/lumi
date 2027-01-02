@@ -90,6 +90,17 @@ export function unfold(tag: Rect, { width, height }: { width: number, height: nu
   return { x: clamp(x, edge, area.width - edge - width), y: clamp(tag.y, edge, area.height - edge - height), width, height }
 }
 
+// From the bottom right corner up and then to the left, clear of the others.
+export function corner(others: Rect[], area: Area): Rect {
+  const width = Math.min(348, area.width - 2 * edge), height = Math.min(400, area.height - 2 * edge)
+  const right = area.width - edge - width, bottom = area.height - edge - height
+  for (let x = right; x >= edge; x -= width + gutter) for (let y = bottom; y >= edge; y -= height + gutter) {
+    if (!others.some(o => overlaps(o, { x, y, width, height }))) return { x, y, width, height }
+  }
+  const step = 26 * (others.length % 8)
+  return { x: Math.max(edge, right - step), y: Math.max(edge, bottom - step), width, height }
+}
+
 // It would hide other tags that are close by. Then it opens next to all of
 // them instead, so the pointer can go from one tag to the next.
 export function aside(rect: Rect, tag: Rect, others: Rect[], area: Area): Rect {

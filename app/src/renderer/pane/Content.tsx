@@ -2,6 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNod
 import { Check, ChevronRight, Copy, WrapText } from 'lucide-react'
 import { useBlockState } from './blockState'
 import { Reading } from '../density'
+import { inUse } from '../windows'
 
 export function CopyButton({ text, label }: { text: string, label: string }) {
   const [copied, setCopied] = useState(false)
@@ -13,7 +14,7 @@ export function CopyButton({ text, label }: { text: string, label: string }) {
   const title = copied ? '已复制' : label
   return <button className="copy-content" aria-label={title} title={title} onClick={async () => {
     try {
-      await navigator.clipboard.writeText(text)
+      await inUse().navigator.clipboard.writeText(text)
       setCopied(true)
     } catch {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: '无法写入剪贴板' }))
