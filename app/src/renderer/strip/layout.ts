@@ -8,8 +8,9 @@ export interface Pane extends Address { width: number | null }
 export interface Stowed extends Pane { thread: string, gap: number, float?: boolean, box?: Box, hidden?: { at: number, z: number } }
 // A picture-in-picture window. It has no gap if it was never a column. Once
 // moved it has a box, measured from the nearest edges so it stays in its
-// corner when the window is resized.
-export interface Box { x: number, y: number, width: number, height: number, right?: boolean, bottom?: boolean }
+// corner when the window is resized. An auto box only kept a window in its
+// spot while the user moved another one. It still makes way.
+export interface Box { x: number, y: number, width: number, height: number, right?: boolean, bottom?: boolean, auto?: boolean }
 export interface Float extends Pane { thread: string, gap?: number, box?: Box, z: number }
 // A conversation has exactly one place. Focus is on a column, unless active
 // names the float that has it. That need not be the topmost one.

@@ -1,11 +1,15 @@
 .floats { position: absolute; inset: 0 0 var(--shelf, 0px); pointer-events: none; z-index: 2; isolation: isolate; }
 .card.pane.float {
-  position: absolute; pointer-events: auto; flex: none;
+  position: absolute; inset: 0 auto auto 0; pointer-events: auto; flex: none;
   --body-text: 13px; --leading: 1.55; --code-text: 11.5px; --group-space: 8px; --card-space: 5px 10px;
   border-radius: var(--r-card);
   box-shadow: 0 0 0 1px var(--pane-edge), 0 2px 6px rgb(25 21 35 / 10%), 0 12px 32px -8px rgb(25 21 35 / 26%);
   animation: lift 180ms var(--ease);
+  /* Only the place glides. The text would wrap anew for each width. */
+  transition: translate 220ms var(--ease);
 }
+/* Under the pointer and at the edge of a resized app window they keep up. */
+.card.pane.float[data-moving], .floats[data-resized] .card.pane.float { transition: none; }
 @keyframes lift { from { opacity: 0; scale: .94; } }
 .pane.float[data-focused=true] { box-shadow: 0 0 0 1.5px var(--frame-focus), 0 2px 6px rgb(25 21 35 / 12%), 0 14px 36px -8px rgb(25 21 35 / 32%); }
 .pane.float[data-moving] { box-shadow: 0 0 0 1px var(--pane-edge), 0 6px 14px rgb(25 21 35 / 12%), 0 26px 52px -10px rgb(25 21 35 / 36%); }

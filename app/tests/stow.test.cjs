@@ -409,6 +409,8 @@ test('the whole drop area stows a window, and losing the window mid-drag clears 
   await float(page, c).evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
   const target = page.locator('.lift-targets')
   async function carry(id) {
+    // The ones left behind glide into the free space.
+    await settle(page)
     const bar = await float(page, id).locator('.float-bar').boundingBox()
     await page.mouse.move(bar.x + 60, bar.y + 14)
     await page.mouse.down()
@@ -602,5 +604,119 @@ test('a requested split can borrow the sidebar width and restore it after the co
   await page.reload()
   await pane(page, b).locator('.cm-content').waitFor()
   assert.equal(await page.locator('.frame').getAttribute('data-collapsed'), 'false')
+  assert.deepEqual(errors, [])
+})
+
+const resize = async ({ app, page }, width, height) => {
+  await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setContentSize(width, height), [width, height])
+  await page.waitForFunction(width => innerWidth === width, width)
+  await settle(page)
+}
+const rects = locator => locator.evaluateAll(async els => (await Promise.all(els.flatMap(el => el.getAnimations().map(a => a.finished))), els).map(el => {
+  const { x, y, width, height } = el.getBoundingClientRect()
+  return { x, y, width, height }
+}))
+const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+async function use(page, id) {
+  await pane(page, id).locator('.pane-header').click({ position: { x: 14, y: 6 } })
+  await settle(page)
+}
+
+test('windows leave the column in use, stay put otherwise, and never cover its input box', async t => {
+  const f = await fixture(t, 8, '', undefined, { seed: 'columns' })
+  const { page, seeded, errors } = f
+  const [a, b, c, d, e] = seeded.map(s => s.id)
+  await resize(f, 1480, 900)
+  await row(page, a).click()
+  for (const id of [b, c]) await row(page, id).click({ modifiers: [mod] })
+  await pane(page, c).locator('.cm-content').click()
+  for (const id of [d, e]) await row(page, id).click({ modifiers: ['Shift'] })
+  await float(page, e).waitFor()
+  await settle(page)
+  const windows = () => rects(page.locator('.float'))
+  const clear = async id => {
+    const [column] = await rects(pane(page, id)), all = await windows()
+    assert.ok(all.length && !all.some(w => overlap(w, column)), 'nothing covers the column in use')
+    return all
+  }
+  const first = await clear(c)
+  await use(page, a)
+  assert.deepEqual(await windows(), first, 'another column in use is no reason to move')
+  // Also while a window has the keyboard.
+  await float(page, d).locator('.cm-content').click()
+  await settle(page)
+  assert.deepEqual(await windows(), first)
+  await use(page, b)
+  const second = await clear(b)
+  assert.equal(second[0].height, first[0].height)
+
+  // One the user has placed stays where it is. The other still makes way.
+  const [column] = await rects(pane(page, c)), bar = await float(page, d).locator('.float-bar').boundingBox()
+  await page.mouse.move(bar.x + 60, bar.y + 14)
+  await page.mouse.down()
+  await page.mouse.move(column.x + 90, bar.y + 14, { steps: 5 })
+  await page.mouse.up()
+  await settle(page)
+  const [placed, left] = await windows()
+  assert.deepEqual(left, second[1], 'moving one leaves the other alone')
+  await use(page, c)
+  assert.deepEqual((await windows())[0], placed)
+  await use(page, left.x > (await rects(pane(page, b)))[0].x ? b : a)
+  const [same, moved] = await windows()
+  assert.deepEqual(same, placed)
+  assert.notEqual(moved.x, left.x)
+
+  // Two narrow columns. They stay at the right, above the input boxes.
+  await float(page, d).getByLabel(/^关闭画中画/).click()
+  await pane(page, c).getByLabel('关闭窗格').click()
+  await resize(f, 1100, 640)
+  await row(page, d).click({ modifiers: ['Shift'] })
+  await float(page, d).waitFor()
+  await use(page, b)
+  const narrow = await windows()
+  const input = pane(page, b).locator('.composer')
+  const covered = async () => { const [box] = await rects(input); return (await windows()).some(w => overlap(w, box)) }
+  assert.equal(await covered(), false)
+  await use(page, a)
+  assert.deepEqual(await windows(), narrow)
+  await pane(page, b).locator('.cm-content').fill('第一行\n第二行\n第三行\n第四行\n第五行\n第六行')
+  await settle(page)
+  assert.equal(await covered(), false, 'a longer draft pushes them up')
+  assert.deepEqual(errors, [])
+})
+
+test('the first item on the shelf makes no windows overlap, and an empty shelf puts them back', async t => {
+  const f = await fixture(t, 8, '', undefined, { seed: 'columns' })
+  const { page, seeded, errors } = f
+  const [a, b, c, d, e] = seeded.map(s => s.id)
+  await resize(f, 1480, 900)
+  await row(page, a).click()
+  await row(page, e).click({ modifiers: [mod] })
+  for (const id of [b, c, d]) await row(page, id).click({ modifiers: ['Shift'] })
+  await float(page, d).waitFor()
+  await settle(page)
+  // From here on they keep their own spots.
+  await float(page, b).locator('.float-bar').focus()
+  await page.keyboard.press('ArrowLeft')
+  await settle(page)
+  const windows = () => rects(page.locator('.float'))
+  const before = await windows()
+  assert.ok(before[1].y + before[1].height < before[2].y && before[2].y + before[2].height > 870)
+  await collect(page, e)
+  await settle(page)
+  const shelved = await windows(), [shelf] = await rects(page.locator('.shelf'))
+  for (const [i, w] of shelved.entries()) {
+    assert.ok(w.y + w.height <= shelf.y)
+    for (const other of shelved.slice(i + 1)) assert.ok(!overlap(w, other))
+  }
+  // A window let go above the shelf stays there.
+  await float(page, b).locator('.float-bar').focus()
+  await page.keyboard.press('ArrowRight')
+  await settle(page)
+  assert.deepEqual(await windows(), shelved.map((w, i) => i ? w : { ...w, x: w.x + 16 }))
+  await page.keyboard.press('ArrowLeft')
+  await chip(page, e).locator('.shelf-close').click()
+  await settle(page)
+  assert.deepEqual(await windows(), before)
   assert.deepEqual(errors, [])
 })

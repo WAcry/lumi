@@ -63,6 +63,9 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     if (created && (lifted || key(panes[focused]) !== created)) setCreated(undefined)
   }, [created, panes, focused, lifted])
   const { strip, indicator, mounted, current } = useViewport(layout, scroll)
+  // The windows look at the columns once those have scrolled into place.
+  const survey = useRef<() => void>(undefined)
+  useLayoutEffect(() => survey.current?.(), [layout])
   const navigating = useRef(false)
   const beforeDrag = useRef<string>(undefined)
   useLayoutEffect(() => {
@@ -99,7 +102,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     {machines.map(index => <OpenSessions key={index.host} store={store} index={index}
       ids={sessions.flatMap(p => p.host === index.host && p.thread ? [p.thread] : []).sort().join(' ')} />)}
     <div className="strip" ref={strip} {...handlers} style={{ '--drop': tint } as CSSProperties}
-      onScroll={e => scrolled(e.currentTarget.scrollLeft)}>
+      onScroll={e => scrolled(e.currentTarget.scrollLeft)} onScrollEnd={() => survey.current?.()}>
       {panes.map((pane, i) => {
         const id = key(pane)
         const index = machines.find(m => m.host === pane.host)!
@@ -171,7 +174,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     </div>
     <div className="strip-indicator" ref={indicator} hidden />
     {children}
-    <Floats store={store} machines={machines} state={state} target={target} />
+    <Floats store={store} machines={machines} state={state} target={target} survey={survey} />
     <Shelf store={store} machines={machines} layout={layout}
       dismiss={item => setLayout(current => dismissStowed(current, item))}
       restore={item => { navigating.current = true; setLayout(current => unstow(current, item)) }}
