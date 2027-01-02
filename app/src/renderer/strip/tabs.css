@@ -20,7 +20,7 @@
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior: contain;
 }
 .tab {
-  app-region: no-drag; position: relative; flex: 0 1 190px; min-width: 76px; height: 26px; padding: 0 11px;
+  app-region: no-drag; position: relative; flex: 0 1 auto; min-width: 76px; max-width: 200px; height: 26px; padding: 0 11px;
   display: flex; align-items: center; gap: 7px; border-radius: var(--r-control); outline-offset: -2px; cursor: default;
   transition: background-color var(--t-hover), color var(--t-hover);
 }
