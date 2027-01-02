@@ -46,6 +46,8 @@ test('whoever prefers tabs keeps every conversation they open, with its draft an
   await prefer(page, '新标签页')
   await tab(page, b).waitFor()
   await row(page, a).click()
+  // Its box is there as soon as the draft has been read.
+  await page.locator('.pane[data-thread="' + a + '"] .cm-content:focus').waitFor()
   await page.keyboard.type('写给第一个的')
   await row(page, c).click()
   assert.deepEqual(await bars(page), [[b, a, c, '>', c]])
