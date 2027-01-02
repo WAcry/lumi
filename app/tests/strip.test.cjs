@@ -491,19 +491,23 @@ test('viewport resize while pinned, older record and layout survive an Electron 
   assert.deepEqual(errors, [])
 })
 
-async function remoteAlias(app, page, home, alias = 'remote') {
+async function remoteAlias(app, page, home, ...aliases) {
+  if (!aliases.length) aliases = ['remote']
   // Substitute only the SSH transport. Both protocols, indexes and status
   // replies come from independent daemons with the same instance id.
-  await app.evaluate(({ app }, { path, alias }) => {
+  await app.evaluate(({ app }, { path, aliases }) => {
     const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/dist/main/main.js')
     const transport = load('./transport')
     const dial = transport.dial
-    transport.hosts = () => ['', alias]
+    transport.hosts = () => ['', ...aliases]
+    globalThis.remotes = new Map()
     transport.dial = (host, bin) => host ? () => {
+      if (remotes.get(host) === 'away') throw Error('unreachable')
       const socket = load('node:net').createConnection(path)
+      remotes.set(host, socket)
       return { input: socket, output: socket, close: () => socket.destroy() }
     } : dial(host, bin)
-  }, { path: address(home), alias })
+  }, { path: address(home), aliases })
   await page.reload()
   await page.locator('.dot[data-state=online]').nth(1).waitFor()
 }
@@ -639,7 +643,7 @@ test('a project on another machine starts with a draft of its own', async t => {
     await page.keyboard.press(primary + '+n')
     await box.fill('给本机写的草稿')
     await start()
-    await page.locator('.pane[data-new] .composer').getByText('remote', { exact: true }).waitFor()
+    await page.locator('.pane[data-new] .composer').getByText('remote', { exact: true }).waitFor({ state: 'attached' })
     await page.waitForFunction(() => document.querySelector('.pane[data-new] .cm-content:focus')?.textContent.trim() !== '给本机写的草稿')
     await page.keyboard.type('给远程的任务')
     await page.keyboard.press('Enter')
@@ -647,6 +651,53 @@ test('a project on another machine starts with a draft of its own', async t => {
     for (let i = 0; i < 100 && !await sent(there); i++) await delay(50)
     assert.deepEqual([await sent(here), await sent(there)], [0, 1])
     assert.equal((await saved(here, value => value.parts.length, 'composer.new')).parts[0].text, '给本机写的草稿')
+    // An image on its way belongs to this machine as well.
+    await page.locator('.scope-clear').click()
+    await page.keyboard.press(primary + '+n')
+    await box.fill('')
+    await holdReply(page, 'upload')
+    await pasteImage(page, false)
+    await page.waitForFunction(() => window.release)
+    await start()
+    await page.locator('.pane[data-new] .composer').getByText('remote', { exact: true }).waitFor({ state: 'attached' })
+    await page.evaluate(() => window.release())
+    await saved(here, value => value.parts.some(p => p.kind === 'image'), 'composer.new')
+    assert.equal(await page.locator('.pane[data-new] .composer').getByRole('alert').count(), 0)
+    assert.deepEqual(errors, [])
+  } finally { await remote.stop() }
+})
+
+test('taking back works over any route to the machine', async t => {
+  let remote
+  const { app, page, dir, errors } = await fixture(t, 0, '', async (_, env) => {
+    const home = resolve(env.LUMI_HOME, 'remote')
+    mkdirSync(home)
+    writeFileSync(resolve(home, 'config.json'), JSON.stringify({ default: 'fake', instances: [{ id: 'fake', harness: 'fake' }] }))
+    remote = daemon({ ...env, LUMI_HOME: home })
+  })
+  const home = resolve(dir, 'remote')
+  await remote.start()
+  try {
+    const there = await connect(t, home)
+    const machine = (await there.command('status', {})).machine.id
+    const id = await there.command('thread.create', { harness: 'fake', cwd: home, task: '远程任务' }, undefined, { machine })
+    await remoteAlias(app, page, home, 'first', 'second')
+    // One machine is listed once, so the second route can't be seen.
+    while (await app.evaluate(() => remotes.size) < 2) await delay(50)
+    await delay(500)
+    await row(page, id).hover()
+    await row(page, id).getByRole('button', { name: '搞定' }).click()
+    await page.locator('.undo').waitFor()
+    await page.mouse.move(700, 300)
+    await row(page, id).waitFor({ state: 'detached' })
+    await app.evaluate(() => {
+      const socket = remotes.get('first')
+      remotes.set('first', 'away')
+      socket.destroy()
+    })
+    await delay(300)
+    await page.keyboard.press((process.platform === 'darwin' ? 'Meta' : 'Control') + '+z')
+    await row(page, id).waitFor()
     assert.deepEqual(errors, [])
   } finally { await remote.stop() }
 })

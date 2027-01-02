@@ -62,9 +62,9 @@ func TestThreadArchiveMany(t *testing.T) {
 		t.Fatal("archived twice")
 	}
 	// A receipt that got lost repeats the same answer.
-	var restored map[core.ThreadID]uint64
-	for range 2 {
-		must(t, other.CallID("restore", "thread.restoreTriage", args(1, 1), &restored))
+	for _, client := range []*Client{other, connect(t, s)} {
+		var restored map[core.ThreadID]uint64
+		must(t, client.CallID("restore", "thread.restoreTriage", args(1, 1), &restored))
 		if restored[a] != 2 || restored[b] != 2 {
 			t.Fatal(restored)
 		}

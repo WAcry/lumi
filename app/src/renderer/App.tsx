@@ -103,7 +103,7 @@ export function App({ store, mac }: Props) {
   const undo = useSyncExternalStore(store.subscribe, store.getUndo)
   const notice = undo?.valid() && <div className="undo" role="status">
     <span title={undo.label}>{undo.label}</span>
-    <button title={mac ? '⌘Z' : 'Ctrl+Z'} onClick={store.undo}><Undo2 size={14} />撤销</button>
+    <button title={mac ? '⌘Z' : 'Ctrl+Z'} onClick={() => store.undo(undo)}><Undo2 size={14} />撤销</button>
   </div>
   // With the sidebar out of sight, its button says who is waiting.
   const now = useReminderClock(visible ? undefined : machines)
@@ -208,7 +208,7 @@ export function App({ store, mac }: Props) {
       const { index, item } = found
       const thread = item.thread && index.threads.get(item.thread)
       if (thread && index.connection.state === 'online' && due(thread, Date.now())) {
-        store.send({ ...threadRef(index, thread), op: 'thread.snooze', until: '' })
+        store.acknowledge(threadRef(index, thread))
       }
       setLayout(current => {
         if (!item.replace) return open(current, item, item.newPane)

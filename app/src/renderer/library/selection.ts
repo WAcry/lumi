@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Entry, Row } from '../../shared/catalog'
 import { mainThread, threadRef, type ThreadRef } from '../../shared/sidebar'
-import { batches, triage, type IndexStore, type Move } from '../indexStore'
+import type { IndexStore } from '../indexStore'
 
 export const eligible = (item: Entry) => mainThread(item.thread) && !item.thread.pinned && !item.thread.snoozedUntil
 export function canFinish({ index, thread: t }: Entry) {
@@ -44,24 +44,10 @@ export type MultiSelect = ReturnType<typeof useSelection>
 
 export function useBatch(store: IndexStore) {
   const [busy, setBusy] = useState(false)
-  // One atomic receipt per machine and chunk. A failure on one of them must
-  // not conceal a success on another.
   async function finish(refs: ThreadRef[]) {
     setBusy(true)
-    const changed: Move[] = []
-    for (const batch of batches(refs, ref => ref)) {
-      const { host, machine } = batch[0]
-      if (!machine) continue
-      const items = batch.map(({ thread, expected }) => ({ thread, expected }))
-      const done = await store.bridge.command(host, 'thread.archiveMany', { items }, { machine }).then(() => true, () => false)
-      if (done) for (const target of batch) changed.push({ target, before: triage(), version: target.expected + 1 })
-    }
+    await store.finish(refs)
     setBusy(false)
-    if (changed.length) store.moved('已搞定 ' + changed.length + ' 个会话', changed)
-    const missed = refs.length - changed.length
-    if (missed) window.dispatchEvent(new CustomEvent('lumi-error', {
-      detail: missed + ' 个会话的状态已变化或机器离线，请核对后重试',
-    }))
   }
   return { busy, finish }
 }

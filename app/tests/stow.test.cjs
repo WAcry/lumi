@@ -309,18 +309,23 @@ test('a chip unfolds into its window under the pointer, folds after it, and stay
   assert.equal(await pane(page, a).locator('.cm-content').innerText(), '写到一半，接着写')
 
   // It lies over the work for a moment, which neither makes room nor moves.
-  const editor = pane(page, a).locator('.composer-card')
+  await pane(page, a).locator('.composer-card').evaluate(el => {
+    window.places = new Set()
+    void function look() {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      window.places.add([x, y, width, height].join())
+      requestAnimationFrame(look)
+    }()
+  })
   await chip(page, b).hover()
   await peek(b).waitFor()
-  await settle(page)
-  await editor.evaluate(el => {
-    window.widths = []
-    new ResizeObserver(() => window.widths.push(el.offsetWidth)).observe(el)
-  })
   await (await connect(t, dir)).command('thread.rename', { thread: a, name: '运费规则' })
   await pane(page, a).getByText('运费规则').first().waitFor()
   await settle(page)
-  assert.equal(new Set(await page.evaluate(() => window.widths)).size, 1)
+  await away()
+  await peek(b).waitFor({ state: 'detached' })
+  await settle(page)
+  assert.equal(await page.evaluate(() => window.places.size), 1)
 
   // Passing by isn't reading it.
   await away()

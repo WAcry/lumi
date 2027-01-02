@@ -67,7 +67,13 @@ func TestThreadSnooze(t *testing.T) {
 	must(t, writer.Call(op, map[string]any{"thread": id, "until": later, "expected": version}, nil))
 	expect(later)
 	stale := map[string]any{"thread": id, "until": "", "expected": snap.Threads[0].TriageVersion}
-	must(t, reconnected.CallID("stale", op, stale, nil))
+	rejected := func(err error) {
+		t.Helper()
+		if e, ok := err.(*Error); !ok || e.Message != "thread triage changed" {
+			t.Fatal("expected a version conflict", err)
+		}
+	}
+	rejected(reconnected.CallID("stale", op, stale, nil))
 	if got := s.Bus.Index().Threads[0].SnoozedUntil; got != later {
 		t.Fatal("dismissed newer reminder", got)
 	}
@@ -75,8 +81,8 @@ func TestThreadSnooze(t *testing.T) {
 	expect("")
 	must(t, writer.Call(op, args, nil))
 	expect("forever")
-	must(t, writer.CallID("stale", op, stale, nil))
-	must(t, writer.Call(op, stale, nil))
+	rejected(writer.CallID("stale", op, stale, nil))
+	rejected(writer.Call(op, stale, nil))
 	if got := s.Bus.Index().Threads[0].SnoozedUntil; got != "forever" {
 		t.Fatal("replayed stale dismissal", got)
 	}

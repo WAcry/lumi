@@ -404,7 +404,7 @@ approvals visible. Pinning clears a reminder and restores the thread.
 For `thread.archive`, `thread.pin`, `thread.snooze`, `thread.promote` and
 `thread.fork` in `edit` mode, send the summary's
 `triageVersion` (absent means zero) as `expected`. A stale write fails
-with `thread triage changed`. A stale reminder acknowledgement is a no-op.
+with `thread triage changed`.
 The returned version equals the one before if nothing was different.
 Pin, archive, reminder and pending attention changes advance the version.
 

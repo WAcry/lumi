@@ -411,7 +411,9 @@ func TestTriageEditsReturnTheVersionTheyLedTo(t *testing.T) {
 		start := r.summary(id).TriageVersion
 		edit(start + 1)(r.Snooze(id, "forever", &start, ""))
 		edit(start + 1)(r.Snooze(id, "forever", nil, "")) // the same choice again
-		edit(start + 1)(r.Snooze(id, "", &start, ""))     // a stale visit
+		if _, err := r.Snooze(id, "", &start, ""); err != errTriageChanged {
+			t.Fatal("a stale visit cleared a newer reminder", err)
+		}
 		r.wantSnooze(id, "forever")
 		edit(start + 2)(r.Pin(id, true, 3, nil, ""))
 		edit(start + 2)(r.Pin(id, true, 3, nil, ""))
@@ -426,21 +428,24 @@ func TestRestoreTriage(t *testing.T) {
 		done(s, "finished")
 		other, err := r.Fork(id, Fork{Mode: "branch"}, "")
 		check(t, err)
-		soon := time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano)
 		item := func(id ID, to Triage) TriageItem {
 			return TriageItem{Thread: id, Expected: new(r.summary(id).TriageVersion), Triage: to}
 		}
 		// Archiving and pinning both clear a reminder. It comes back as it
 		// was, even if it came due in the meantime.
-		for _, until := range []string{soon, "forever"} {
+		for _, due := range []bool{true, false} {
 			for _, edit := range []func(){
 				func() { check(t, failure(r.Archive(id, true, nil, ""))) },
 				func() { check(t, failure(r.Pin(id, true, 2, nil, ""))) },
 			} {
-				check(t, failure(r.Snooze(id, "forever", nil, "")))
+				until := "forever"
+				if due {
+					until = time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano)
+				}
+				r.snooze(id, until)
 				edit()
 				r.wantSnooze(id, "")
-				time.Sleep(time.Second)
+				time.Sleep(2 * time.Second)
 				back := item(id, Triage{SnoozedUntil: until})
 				restored, err := r.RestoreTriage([]TriageItem{back}, "")
 				check(t, err)

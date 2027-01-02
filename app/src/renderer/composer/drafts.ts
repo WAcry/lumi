@@ -48,7 +48,7 @@ interface Draft extends Destination { parts: Part[] }
 
 // An SSH alias is a route. Only an identity match carries a working
 // directory, references and permission choice to another connection.
-export function destinationIndex(machines: MachineIndex[], where: Destination) {
+export function destinationIndex(machines: MachineIndex[], where: Pick<Destination, 'host' | 'machine'>) {
   if (!where.machine) return
   const matches = machines.filter(m => m.connection.machine?.id === where.machine)
   const named = matches.find(m => m.host === where.host)

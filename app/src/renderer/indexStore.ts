@@ -1,29 +1,21 @@
-import type { AppInfo, ForkMode, PreferenceChange, Preferences, Status, Summary } from '../shared/messages'
+import type { AppInfo, ForkMode, PreferenceChange, Preferences, Status } from '../shared/messages'
 import { applyUpdate, type MachineIndex, type ThreadRef } from '../shared/sidebar'
 import type { Bridge } from './bridge'
 import type { Library } from '../shared/library'
 import type { LibraryStore } from './library/store'
-import { draftStore } from './composer/drafts'
+import { destinationIndex, draftStore } from './composer/drafts'
 import type { DraftJournal } from './composer/journal'
+import { batches, undoHistory } from './undo'
+
+const stale = 'thread triage changed'
 
 export type Action = { host: string, machine?: string } & (
   | { op: 'request.resolve', request: string, allow: boolean }
-  | { op: 'thread.snooze', thread: string, until: string, expected: number }
   | { op: 'thread.rename', thread: string, name: string }
   | { op: 'thread.stop', thread: string }
   | { op: 'thread.retry', thread: string, message: string, expected: number }
   | { op: 'thread.promote', thread: string, expected: number }
 )
-
-interface Undo { label: string, valid(): boolean, undo(): void | Promise<void>, moves?: Move[] }
-
-// A conversation that the user has put somewhere else, with the state and the
-// version it had before and the version it has now.
-export interface Move { target: ThreadRef, before: Triage, version: number }
-interface Triage { archived: boolean, pinned: boolean, order: number, snoozedUntil: string }
-export function triage(t?: Summary): Triage {
-  return { archived: !!t?.archived, pinned: !!t?.pinned, order: t?.order ?? 0, snoozedUntil: t?.snoozedUntil ?? '' }
-}
 
 export function indexStore(bridge: Bridge, preferences: Preferences, info: AppInfo, onError: (message: string) => void,
   library: LibraryStore, journal?: DraftJournal) {
@@ -32,74 +24,24 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
   const subscriptions = new Map<string, () => void>()
   const listeners = new Set<() => void>()
   const dirty = new Map<string, MachineIndex>()
-  // What the user did to the list, and how to take it back. The notice about
-  // the last one goes away by itself, but the key keeps working.
-  const undos: Undo[] = []
-  let notice: Undo | undefined
-  // Taking back waits for changes that are on their way, and for the last undo.
-  const moving = new Set<Promise<void>>()
-  let undoing = Promise.resolve()
-  let noticeTimer: number | undefined
-  function announce(next?: Undo) {
-    clearTimeout(noticeTimer)
-    notice = next
-    if (next) noticeTimer = window.setTimeout(announce, 6000)
-    listeners.forEach(notify => notify())
+  // Two aliases can lead to one machine. Take one that is connected.
+  function locate({ host, machine }: ThreadRef) {
+    return machine ? destinationIndex(snapshot, { host, machine }) : snapshot.find(m => m.host === host)
   }
-  // A small change that is plain to see only needs the key.
-  function offer(undo: Undo, quiet = false) {
-    undos.push(undo)
-    if (undos.length > 30) undos.shift()
-    announce(quiet ? undefined : undo)
-  }
-  function lookup({ host, machine, thread }: ThreadRef) {
-    const index = snapshot.find(m => m.host === host)
-    return index?.connection.machine?.id === machine ? index?.threads.get(thread) : undefined
-  }
-  // Where a conversation belongs has a version. It can be put back until
-  // someone else moves it. The index may not show this change yet.
-  function moved(label: string, moves: Move[]) {
-    offer({ label, moves, undo: () => restore(moves),
-      valid: () => moves.some(({ target, version }) => (lookup(target)?.triageVersion ?? Infinity) <= version) })
+  const command = <T>(target: ThreadRef, op: string, args: object) =>
+    bridge.command<T>(locate(target)?.host ?? target.host, op, args, target.machine ? { machine: target.machine } : undefined)
+  const find = (target: ThreadRef) => locate(target)?.threads.get(target.thread)
+  const history = undoHistory({ find, command, fail: onError, changed: () => listeners.forEach(notify => notify()) })
+  function put(target: ThreadRef, op: string, args: object) {
+    const { thread, expected } = target
+    return command<number>(target, op, { thread, expected, ...args }).catch(report)
   }
   function move(target: ThreadRef, op: string, args: object, label: string) {
-    const change = commit(target, op, args, label)
-    moving.add(change)
-    void change.finally(() => moving.delete(change))
-  }
-  async function commit(target: ThreadRef, op: string, args: object, label: string) {
-    const before = lookup(target)
-    const version = await put(target, op, args)
-    // Choosing what was already chosen leaves nothing to take back.
-    if (version !== undefined && version !== target.expected) {
-      moved(label + ' ' + (before?.name || target.thread), [{ target, before: triage(before), version }])
-    }
-  }
-  function put({ host, machine, thread, expected }: ThreadRef, op: string, args: object) {
-    return bridge.command<number>(host, op, { thread, expected, ...args }, machine ? { machine } : undefined).catch(report)
-  }
-  async function restore(moves: Move[]) {
-    let missed = 0
-    for (const list of batches(moves, move => move.target)) {
-      const { host, machine } = list[0].target
-      const items = list.map(({ target, before, version }) => ({ thread: target.thread, expected: version, ...before }))
-      const versions = await bridge.command<Record<string, number>>(host, 'thread.restoreTriage', { items },
-        machine ? { machine } : undefined).catch(() => ({}) as Record<string, number>)
-      for (const { target } of list) {
-        const now = versions[target.thread]
-        if (now === undefined) missed++
-        // The change before this one can be taken back next. It led to the
-        // state that is here again, under a new version.
-        else for (const undo of undos) for (const earlier of undo.moves ?? []) {
-          const { target: t } = earlier
-          if (t.thread === target.thread && t.machine === target.machine && earlier.version === target.expected) earlier.version = now
-        }
-      }
-    }
-    if (missed) onError(moves.length > 1 ? missed + ' 个会话未能撤销，状态已更新或机器离线' : '未能撤销，会话状态已更新或机器离线')
+    const name = find(target)?.name || target.thread
+    void history.track([target], () => label + ' ' + name, put(target, op, args).then(version => [version ?? undefined]))
   }
   function report(error: Error) {
-    onError(error.message === 'thread triage changed' ? '会话状态已更新，请重新选择' : error.message)
+    onError(error.message === stale ? '会话状态已更新，请重新选择' : error.message)
   }
   function writable(host: string) {
     if (!dirty.size) requestAnimationFrame(() => {
@@ -175,18 +117,14 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
     snooze(target: ThreadRef, until: string) {
       move(target, 'thread.snooze', { until }, until ? '稍后处理' : '已取消稍后处理')
     },
-    moved,
-    getUndo: () => notice,
-    undo() {
-      undoing = undoing.then(async () => {
-        await Promise.all(moving)
-        let last: Undo | undefined
-        do last = undos.pop()
-        while (last && !last.valid())
-        announce()
-        await last?.undo()
-      })
+    // Opening a conversation settles a reminder that has come due. Nobody
+    // chose that, so a newer choice just stands.
+    acknowledge(target: ThreadRef) {
+      const { thread, expected } = target
+      command(target, 'thread.snooze', { thread, expected, until: '' }).catch(error => { if (error.message !== stale) report(error) })
     },
+    getUndo: history.notice,
+    undo: history.undo,
     // Groups and their order live on this device and have no versions.
     organize(label: string, change: (current: Library) => Library, quiet = false) {
       const before = library.getSnapshot()
@@ -196,11 +134,11 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
       if (!changed.length) return
       const back = Object.fromEntries([...changed, 'fold' as const].map(key => [key, before[key]]))
       if (quiet) delete back.fold
-      offer({
-        label,
-        valid: () => changed.every(key => library.getSnapshot()[key] === after[key]),
-        undo: () => library.update(now => ({ ...now, ...back })),
-      }, quiet)
+      const valid = () => changed.every(key => library.getSnapshot()[key] === after[key])
+      history.offer({ label, valid, undo() {
+        if (valid()) library.update(now => ({ ...now, ...back }))
+        else onError('未能撤销，分组后来又有改动')
+      } }, quiet)
     },
     async fork({ host, machine, thread, expected }: ThreadRef, seq?: number, mode: ForkMode = 'branch') {
       try {
@@ -219,6 +157,19 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
       if (archived) move(target, 'thread.archive', { archived }, '已搞定')
       else void put(target, 'thread.archive', { archived }).then(version => { if (version !== undefined) restored?.() })
     },
+    // One atomic receipt per machine and chunk. A failure on one of them must
+    // not conceal a success on another.
+    async finish(targets: ThreadRef[]) {
+      const done = new Set<ThreadRef>()
+      const receipts = Promise.all(batches(targets, target => target).map(async batch => {
+        const items = batch.map(({ thread, expected }) => ({ thread, expected }))
+        await command(batch[0], 'thread.archiveMany', { items }).then(() => batch.forEach(target => done.add(target)), () => {})
+      }))
+      await history.track(targets, moves => '已搞定 ' + moves.length + ' 个会话',
+        receipts.then(() => targets.map(target => done.has(target) ? target.expected + 1 : undefined)))
+      const missed = targets.length - done.size
+      if (missed) onError(missed + ' 个会话的状态已变化或机器离线，请核对后重试')
+    },
     send({ host, machine, op, ...args }: Action) {
       const body = op === 'request.resolve' && 'allow' in args
         ? { request: args.request, resolution: { allow: args.allow } } : args
@@ -228,12 +179,3 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
 }
 
 export type IndexStore = ReturnType<typeof indexStore>
-
-// What one machine can answer in a single command.
-export function batches<T>(list: T[], ref: (item: T) => ThreadRef) {
-  const out: T[][] = []
-  for (const group of Map.groupBy(list, item => ref(item).host + '/' + ref(item).machine).values()) {
-    for (let i = 0; i < group.length; i += 512) out.push(group.slice(i, i + 512))
-  }
-  return out
-}
