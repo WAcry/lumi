@@ -48,6 +48,25 @@ test('a second click never reaches the next request or conversation', async t =>
   assert.deepEqual(errors, [])
 })
 
+test('the list moves on when the pointer leaves from a button that has just gone', async t => {
+  const { page, dir, ids: [a, b], errors } = await setup(t)
+  const client = await connect(t, dir)
+  for (const [to, id] of [[{ x: 700, y: 300 }, a], [{ x: -5, y: 300 }, b]]) {
+    await row(page, id).hover()
+    await row(page, id).evaluate(el => {
+      window.button = Object.assign(document.createElement('i'), { style: 'position: absolute; inset: 0' })
+      el.append(window.button)
+    })
+    await page.mouse.move(120, await place(row(page, id)) + 8)
+    await page.waitForFunction(() => window.button.matches(':hover'))
+    // The pointer is away before the next frame.
+    await Promise.all([page.evaluate(() => window.button.remove()), page.mouse.move(to.x, to.y)])
+    await client.command('thread.archive', { thread: id, archived: true })
+    await row(page, id).waitFor({ state: 'detached' })
+  }
+  assert.deepEqual(errors, [])
+})
+
 test('Ctrl+Z takes back changes to the list one by one and never touches a draft', async t => {
   const { page, ids: [a, b, c, d], find, errors } = await setup(t)
   await row(page, a).click()
