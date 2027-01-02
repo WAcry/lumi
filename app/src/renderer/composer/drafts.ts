@@ -156,6 +156,7 @@ function writer<T>(save: (value: T, id: string) => Promise<unknown>,
 export function draftStore(bridge: Bridge, onError: (message: string) => void, journal?: DraftJournal,
   onDraft?: (owner: Owner, present: boolean) => void) {
   const starters = new Map<string, Promise<DraftSession>>()
+  const started = new Map<string, DraftSession>()
   const machines = new Map<string, string>()
   const offline = new Set<string>()
   const recovery = new Map<string, PendingDraft>()
@@ -359,8 +360,14 @@ export function draftStore(bridge: Bridge, onError: (message: string) => void, j
         throw error
       })
       starters.set(id, session)
+      session.then(draft => { if (starters.get(id) === session) started.set(id, draft) }, () => {})
       if (starters.size > 12) starters.delete(starters.keys().next().value!)
       return session
+    },
+    // Whether a message to a new conversation has been started there.
+    unfinished(project?: ProjectRef) {
+      const draft = started.get(project?.id ?? '')
+      return !!draft && (!!draft.data.parts.length || !!draft.snapshot().uploads)
     },
     offline: disconnected,
     online(host: string, machine = '') {

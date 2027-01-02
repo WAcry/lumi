@@ -134,9 +134,12 @@ export function float(layout: Layout, address: Address, active = false): Layout 
     return active ? { ...next, active: anchorKey(current) } : next
   }
   const i = find(layout, address), from = layout.panes[i]
-  const mates = from && tabs(from).filter(t => t.thread && !same(t, address)).map(anchorKey)
-  const item: Float = { ...bare(address), width: from && !mates.length ? from.width : null, thread, z,
-    ...from && { gap: mates.length ? i + .5 : i }, ...mates?.length && { mates } }
+  const left = from ? tabs(from).filter(t => t.thread && !same(t, address)) : []
+  // Those that left before it find each other again in any order.
+  const gone = from ? layout.floats?.filter(p => p.mates?.includes(anchorKey(address))) ?? [] : []
+  const mates = [...left, ...gone].map(anchorKey)
+  const item: Float = { ...bare(address), width: from && !left.length ? from.width : null, thread, z,
+    ...from && { gap: left.length ? i + .5 : i }, ...mates.length && { mates } }
   const next = { ...layout, floats: [...layout.floats ?? [], item], active: active ? anchorKey(item) : layout.active }
   return rehome(dismiss(next, address), Math.ceil)
 }
@@ -280,9 +283,9 @@ export function open(layout: Layout, address: Address, newPane = false): Layout 
 }
 
 // For those who would rather have a new tab than lose the conversation in
-// view. A blank column has nothing to lose.
-export function openTab(layout: Layout, address: Address): Layout {
-  return everything(layout).some(p => same(p, address)) || !layout.panes[layout.focused].thread
+// view. A blank tab has nothing to lose, unless a message has been started.
+export function openTab(layout: Layout, address: Address, started = false): Layout {
+  return everything(layout).some(p => same(p, address)) || !layout.panes[layout.focused].thread && !started
     ? open(layout, address) : tab(layout, layout.focused, address)
 }
 
@@ -334,8 +337,12 @@ export function restore(saved: Layout, hosts: string[], online?: Map<string, str
       panes.push(column(left, Math.min(before, left.length - 1), p.width))
     } else if (i === saved.focused && p.thread) {
       // Two aliases can resolve to one thread after both handshakes.
-      const survivor = panes.findIndex(other => holds(other, { ...p, machine: p.machine ?? online?.get(p.host) }))
-      if (survivor >= 0) focused = survivor
+      const item = { ...p, machine: p.machine ?? online?.get(p.host) }, survivor = panes.findIndex(other => holds(other, item))
+      if (survivor >= 0) {
+        focused = survivor
+        const list = tabs(panes[survivor])
+        panes[survivor] = column(list, list.findIndex(t => same(t, item)), panes[survivor].width)
+      }
     }
     kept.push(panes.length)
   })

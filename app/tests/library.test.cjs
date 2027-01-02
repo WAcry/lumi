@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { setTimeout: delay } = require('node:timers/promises')
-const { fixture, screenshots, settle, snapshot, holdReply } = require('./fixture.cjs')
+const { connect, fixture, screenshots, settle, snapshot, holdReply } = require('./fixture.cjs')
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 const setup = (t, count = 18) => fixture(t, count, '', undefined, { seed: 'library' })
@@ -156,10 +156,8 @@ test('drag creates cross-project groups, fold, peek, add, rename, selection and 
   assert.deepEqual(errors, [])
 })
 
-test('a conversation is dragged out of a group or the pins the way it went in, and one undo takes it back', async t => {
-  const { app, page, errors, dir, seeded: [, , c, d, e] } = await setup(t)
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 980))
-  await page.waitForFunction(() => innerHeight > 900)
+// Move rows by the mouse, and tell under which heading they are.
+function dragging(page) {
   const parent = t => row(page, t).evaluate(el => {
     let at = el
     while (at && at.getAttribute('aria-level') !== '1') at = [...document.querySelectorAll('.row')].filter(r => r.getBoundingClientRect().bottom <= at.getBoundingClientRect().top + 1)
@@ -187,6 +185,14 @@ test('a conversation is dragged out of a group or the pins the way it went in, a
     await page.mouse.up()
     await settle(page)
   }
+  return { parent, moved, pick, targets, drop }
+}
+
+test('a conversation is dragged out of a group or the pins the way it went in, and one undo takes it back', async t => {
+  const { app, page, errors, dir, seeded: [, , c, d, e] } = await setup(t)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 980))
+  await page.waitForFunction(() => innerHeight > 900)
+  const { parent, moved, pick, targets, drop } = dragging(page)
   await row(page, c).waitFor()
   const home = await parent(c)
   const elsewhere = page.locator('.row[data-kind=project]').filter({ hasNotText: home.split(' ')[1] }).first()
@@ -231,6 +237,73 @@ test('a conversation is dragged out of a group or the pins the way it went in, a
   await pick(e)
   await drop(elsewhere)
   await moved(e, 'project ' + own)
+  assert.deepEqual(errors, [])
+})
+
+test('groups are left as they are when the answer to a drag comes late or the undo is refused', async t => {
+  const { app, page, cli, errors, dir, seeded: [, , c, d, e] } = await setup(t, 8)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 980))
+  await page.waitForFunction(() => innerHeight > 900)
+  const { parent, moved, pick, drop } = dragging(page)
+  const own = 'project ' + e.cwd.split(/[\\/]/).at(-1)
+  const pin = async () => {
+    await row(page, e).click({ button: 'right' })
+    await page.getByRole('button', { name: '置顶', exact: true }).click()
+    await moved(e, 'pinned 置顶')
+  }
+  await row(page, c).waitFor()
+  await row(page, c).dragTo(row(page, d))
+  await nameGroup(page, '上线清单')
+  // The group is gone by the time the machine has answered.
+  await pin()
+  await holdReply(page, 'thread.pin')
+  await pick(e)
+  await drop(group(page, '上线清单'))
+  await page.waitForFunction(() => !!window.release)
+  await group(page, '上线清单').click({ button: 'right' })
+  await button(popup(page), '解散任务组').click()
+  await button(popup(page), '解散').click()
+  await group(page, '上线清单').waitFor({ state: 'detached' })
+  await page.evaluate(() => { window.release(); delete window.release })
+  await moved(e, own)
+  assert.equal(await group(page, '上线清单').count(), 0)
+
+  // Another window has changed the pin since, so this one can't put it back.
+  await row(page, c).dragTo(row(page, d))
+  await nameGroup(page, '发布检查')
+  await pin()
+  await pick(e)
+  await drop(group(page, '发布检查'))
+  await moved(e, 'group 发布检查')
+  const other = await connect(t, dir)
+  for (const pinned of [true, false]) await other.command('thread.pin', { thread: e.id, pinned, order: 0 })
+  await settle(page)
+  await page.locator('.tree').focus()
+  await page.keyboard.press(mod + '+z')
+  await page.getByText(/未能撤销/).waitFor()
+  assert.equal(await parent(e), 'group 发布检查')
+
+  // Pinned and grouped, it goes all the way home below the last row.
+  await pin()
+  await pick(e)
+  const list = await page.locator('.tree').boundingBox(), last = await page.locator('.tree .row').last().boundingBox()
+  assert.ok(last.y + last.height < list.y + list.height - 20, 'there is room below')
+  await page.mouse.move(last.x + 60, last.y + last.height + 8, { steps: 6 })
+  await page.mouse.move(last.x + 64, last.y + last.height + 12)
+  await page.locator('.row[data-kind=project][data-drop=out]').waitFor()
+  await page.mouse.up()
+  await moved(e, own)
+
+  // A side chat is only in the list while it is pinned.
+  cli('send', c.id, '先回答一次')
+  await row(page, c).locator('.mark[data-icon=unread]').waitFor()
+  const id = await other.command('thread.fork', { thread: c.id, mode: 'side' })
+  await other.command('thread.pin', { thread: id, pinned: true, order: 0 })
+  const side = { id }
+  await moved(side, 'pinned 置顶')
+  await pick(side)
+  await drop(page.locator('.drop-targets > div').first())
+  await row(page, side).waitFor({ state: 'detached' })
   assert.deepEqual(errors, [])
 })
 

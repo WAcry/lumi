@@ -394,6 +394,32 @@ test('a second click on a tag never reaches the buttons that come up under it', 
   assert.deepEqual(errors, [])
 })
 
+test('a tag taken along before it has opened stays a tag, and arrives', async t => {
+  const { page, seeded, errors } = await fixture(t, 8, '', undefined, { seed: 'columns' })
+  const [a, b] = seeded.map(s => s.id)
+  await row(page, a).click()
+  await row(page, b).click({ modifiers: ['Shift'] })
+  await float(page, b).getByLabel(/^缩起/).click()
+  await tag(page, b).waitFor()
+  await page.mouse.move(700, 300)
+  await delay(400)
+  const from = await tag(page, b).boundingBox()
+  await page.mouse.move(from.x + 90, from.y + 12)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 84, from.y + 20)
+  // Longer than it takes to open.
+  await delay(300)
+  assert.equal(await float(page, b).count(), 0)
+  await page.mouse.move(from.x - 210, from.y + 212, { steps: 4 })
+  await delay(300)
+  await page.mouse.up()
+  await settle(page)
+  const at = await tag(page, b).boundingBox()
+  assert.ok(Math.abs(at.x - from.x + 300) < 2 && Math.abs(at.y - from.y - 200) < 2, JSON.stringify([from, at]))
+  assert.equal(await float(page, b).count(), 0)
+  assert.deepEqual(errors, [])
+})
+
 test('a glance reads without opening, marking or loading, by pointer and by keyboard', async t => {
   const { page, seeded, dir, cli, errors } = await fixture(t, 8, '', undefined, { seed: 'columns' })
   const [a, b, c] = seeded.map(s => s.id)

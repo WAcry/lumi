@@ -874,13 +874,18 @@ test('quick create hands text back to the existing draft if main detects a chang
   assert.deepEqual(errors, [])
 })
 
-test('a failed quick create keeps its text beside someone who has moved on', async t => {
+for (const behind of [false, true]) test('a failed quick create keeps its text beside someone who has moved on' + (behind ? ', also with a blank tab behind' : ''), async t => {
   const { page, press, ids: [a], errors } = await setup(t)
   await page.locator('[data-field=cwd]').click()
   await page.getByLabel('工作目录').fill(process.cwd())
   await press('Enter')
   await row(page, a).click()
   await focused(page, a)
+  if (behind) {
+    await press(mod + 't')
+    await page.locator('.tab[data-thread="' + a + '"]').click()
+    await focused(page, a)
+  }
   await holdReply(page, 'thread.create')
   await page.evaluate(() => {
     const post = MessagePort.prototype.postMessage

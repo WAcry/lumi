@@ -139,7 +139,10 @@ export function App({ store, mac }: Props) {
       // has a draft of its own.
       apart: at && (() => compose({ text, project: at })),
     } : undefined)
-    if (quietly) return setLayout(current => ({ ...open(current, blank, true), focused: current.focused, active: current.active }))
+    // In a column of its own, unless it is in view already. As a tab it would
+    // take the place of the conversation that someone is writing in.
+    if (quietly) return setLayout(current => current.panes.some(p => !p.thread) ? current
+      : { ...insert(current, current.focused + 1, blank), focused: current.focused, active: current.active })
     setLayout(current => split ? insert(current, current.focused + 1, blank)
       : inTab ? tab(current, current.focused, blank) : open(current, blank))
     setTarget(undefined)
@@ -212,7 +215,8 @@ export function App({ store, mac }: Props) {
         store.acknowledge(threadRef(index, thread))
       }
       setLayout(current => {
-        if (!item.replace) return !item.newPane && (item.tab || store.getPreferences().tabs) ? openTab(current, item) : open(current, item, item.newPane)
+        if (!item.replace) return !item.newPane && (item.tab || store.getPreferences().tabs)
+          ? openTab(current, item, store.drafts.unfinished(store.library.getSnapshot().project)) : open(current, item, item.newPane)
         const i = current.panes.findIndex(p => same(p, { ...item, thread: item.replace! }))
         return i < 0 ? open(current, item, true) : replace(current, i, item)
       })

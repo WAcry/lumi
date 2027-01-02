@@ -24,6 +24,7 @@ test('a tab opens next to the one in view, and going back to it finds it in its 
   assert.equal(show(openTab(back, at('b'))), show(back))
   assert.equal(openTab(back, at('b')).focused, 1)
   assert.equal(show(openTab(initial(), at('a'))), '[a]')
+  assert.equal(openTab(initial(), at('a'), true).panes[0].before.length, 1, 'a started message stays')
   assert.equal(show(open(back, at('z'))), '[z] x y | [b]')
 })
 
@@ -73,6 +74,10 @@ test('a lifted tab goes back to its tabs, wherever they are by then', () => {
   const all = ['x', 'a'].reduce((l, t) => float(l, at(t)), lifted)
   assert.equal(show(all), '[b]')
   assert.equal(show(dock(dock(dock(all, at('a')), at('x')), at('y'))), 'a x [y] | [b]')
+  // Also if nobody is left there, and whoever returns first.
+  const both = float(float(tab({ panes: [panes[1]], focused: 0 }, 0, at('y')), at('b')), at('y'))
+  assert.equal(both.panes[0].thread, null)
+  for (const back of ['by', 'yb']) assert.equal(dock(dock(both, at(back[0])), at(back[1])).panes.length, 1, back)
   const moved = insert(lifted, 2, at('a'))
   assert.equal(show(moved), '[x] | [b] | [a]')
   assert.equal(show(dock(moved, at('y'))), '[x] | [b] | a [y]')
@@ -189,7 +194,7 @@ test('merging two aliases preserves the focused conversation even when it was th
   assert.equal(show(linked), '[pair] | [a]')
   assert.equal(linked.focused, 0)
   const inTab = restore({ panes: [{ ...panes[0], after: [old] }, { ...old, host: 'beta' }], focused: 1 }, ['', 'alpha', 'beta'], identities)
-  assert.equal(show(inTab), '[a] pair')
+  assert.equal(show(inTab), 'a [pair]')
   assert.equal(inTab.focused, 0)
 })
 

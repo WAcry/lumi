@@ -88,6 +88,27 @@ test('whoever prefers tabs keeps every conversation they open, with its draft an
   assert.deepEqual(errors, [])
 })
 
+test('a started message keeps its tab when a conversation is opened, an empty one makes way', async t => {
+  const { page, seeded, errors } = await fixture(t, 8, '', undefined, { seed: 'columns' })
+  const [a, b, c] = seeded.map(s => s.id)
+  await prefer(page, '新标签页')
+  await row(page, a).click()
+  await page.keyboard.press(mod + '+t')
+  await page.locator('.pane[data-new] .cm-content:focus').waitFor()
+  await row(page, b).click()
+  await tab(page, b).waitFor()
+  assert.deepEqual(await bars(page), [[a, b, '>', b]])
+  await page.keyboard.press(mod + '+t')
+  await page.locator('.pane[data-new] .cm-content:focus').waitFor()
+  await page.keyboard.type('问到一半')
+  await row(page, c).click()
+  await tab(page, c).waitFor()
+  assert.deepEqual(await bars(page), [[a, b, null, c, '>', c]])
+  await page.keyboard.press(mod + '+PageUp')
+  await page.locator('.pane[data-new] .cm-content').getByText('问到一半').waitFor()
+  assert.deepEqual(errors, [])
+})
+
 test('tabs move between columns by dragging, and a title bar takes in what is dropped on it', async t => {
   const f = await fixture(t, 8, '', undefined, { seed: 'columns' })
   const { page, seeded, errors } = f

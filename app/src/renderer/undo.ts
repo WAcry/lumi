@@ -84,6 +84,7 @@ export function undoHistory({ find, command, fail, changed }: Host) {
     }))
     if (unsure) fail('连接中断，不确定是否已撤销，请核对列表')
     else if (missed) fail((moves.length > 1 ? missed + ' 个会话未能撤销' : '未能撤销') + '，状态已更新或机器离线')
+    return !unsure && !missed
   }
   // Each machine takes back its part of one step after the other, and doesn't
   // wait for the rest.
@@ -97,15 +98,13 @@ export function undoHistory({ find, command, fail, changed }: Host) {
       keep(added, quiet)
     },
     // A step takes its turn when the user acts, and learns from the receipts
-    // what has really changed. also takes back what went with it on this device.
+    // what has really changed. Once they are back, also takes back what went
+    // with them on this device.
     track(targets: ThreadRef[], label: (count: number) => string, receipts: Promise<Receipt[]>, also?: () => void) {
       const moves: Move[] = []
       const step: Step = {
         id: next++, label: '', targets, done: false,
-        undo: machine => {
-          also?.()
-          return restore(moves, machine)
-        },
+        undo: async machine => { if (await restore(moves, machine)) also?.() },
         // The index may not show the change yet.
         valid: () => moves.some(({ target, receipt }) => {
           const thread = find(target)

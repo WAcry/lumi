@@ -43,6 +43,11 @@ function usePeek() {
       clearTimeout(timer.current)
       if (id !== spent.current && id !== peek) timer.current = window.setTimeout(() => setPeek(id), 130)
     },
+    // A tag that is pressed may be dragged, so it must not open meanwhile.
+    hold() {
+      clearTimeout(timer.current)
+      setPeek(undefined)
+    },
     out() {
       clearTimeout(timer.current)
       spent.current = undefined
@@ -69,7 +74,7 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
   const { layout, setLayout } = state
   const { floats, panes } = layout
   const library = useSyncExternalStore(store.library.subscribe, store.library.getSnapshot)
-  const { peek, over, out, fold: unpeek } = usePeek()
+  const { peek, over, hold, out, fold: unpeek } = usePeek()
   const layer = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<Place>()
   function measure() {
@@ -176,7 +181,7 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
       const enter = () => travel(layout => raise(layout, item))
       const others = () => floats.flatMap(p => p !== item && !p.folded && rects.get(key(p)) || [])
       if (!shown(item)) return <FloatTag key={id + ' tag'} {...{ item, index, thread, now, area: place }} tag={tags.get(id)!} depth={floats.length} from={ready.current ? rect : undefined}
-        dismiss={() => setLayout(layout => dismissFloat(layout, item))} open={enter} over={() => over(id)} out={out}
+        dismiss={() => setLayout(layout => dismissFloat(layout, item))} open={enter} over={() => over(id)} {...{ hold, out }}
         pin={() => setLayout(layout => float(setBoxes(layout, settle([[id, anchor(rect, place)]])), item))}
         dock={() => travel(layout => dock(layout, item))} store={store}
         drop={tag => setLayout(layout => setBoxes(layout, new Map([[id, anchor(unfold(tag, rect, place), place)]]), new Map([[id, anchor(tag, place)]])))} />
@@ -207,11 +212,11 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
 
 interface Shown { text: string, icon: string }
 
-function FloatTag({ store, item, index, thread, now, area, tag, depth, from, open, pin, dock, dismiss, over, out, drop }: {
+function FloatTag({ store, item, index, thread, now, area, tag, depth, from, open, pin, dock, dismiss, over, hold, out, drop }: {
   store: IndexStore, item: Float, index: MachineIndex, thread: Summary, now: Shown, area: Area, tag: Rect, depth: number
   // The window that has just been folded.
   from?: Rect
-  open(): void, pin(): void, dock(): void, dismiss(): void, over(): void, out(): void, drop(tag: Rect): void
+  open(): void, pin(): void, dock(): void, dismiss(): void, over(): void, hold(): void, out(): void, drop(tag: Rect): void
 }) {
   const el = useRef<HTMLButtonElement>(null)
   const [menu, setMenu] = useState<MenuState>()
@@ -231,7 +236,7 @@ function FloatTag({ store, item, index, thread, now, area, tag, depth, from, ope
       style={{ translate: style(tag).translate, zIndex: depth, '--accent': color(thread, index.status) } as CSSProperties} aria-label={'画中画 · ' + name}
       aria-description={[now.text, '已缩起，指向或点按可展开'].filter(Boolean).join(' · ')}
       onPointerEnter={e => { if (e.pointerType === 'mouse' && !e.buttons) over() }} onPointerLeave={() => { if (!drag.moving()) out() }}
-      {...drag.on} onClick={() => { if (!drag.moved()) { out(); open() } }}
+      {...drag.on} onPointerDown={e => { hold(); drag.on.onPointerDown(e) }} onClick={() => { if (!drag.moved()) { out(); open() } }}
       onMouseDown={e => e.preventDefault()}
       onContextMenu={e => {
         e.preventDefault()
