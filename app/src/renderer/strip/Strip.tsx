@@ -9,7 +9,7 @@ import type { Destination, Prefill } from '../composer/drafts'
 import { BlockMemory } from '../pane/blockState'
 import { Header, Pane } from '../pane/Pane'
 import { source } from './drag'
-import { activeFloat, anchorKey, close, dismissStowed, everything, float, focus, key, minWidth, replace, resetWidths, resize, same, shelve, unstow, type Address, type Pair } from './layout'
+import { activeFloat, anchorKey, arrange, close, dismissStowed, everything, float, focus, key, minWidth, replace, resetWidths, resize, same, shelve, unstow, type Address, type Pair } from './layout'
 import type { useLayout } from './useLayout'
 import { useDrop } from './useDrop'
 import { ResizeHandle } from './ResizeHandle'
@@ -63,7 +63,11 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     if (created && (lifted || key(panes[focused]) !== created)) setCreated(undefined)
   }, [created, panes, focused, lifted])
   const { strip, indicator, mounted, current } = useViewport(layout, scroll)
+  // The windows look at the columns once those have scrolled into place.
+  const survey = useRef<() => void>(undefined)
+  useLayoutEffect(() => survey.current?.(), [layout])
   const navigating = useRef(false)
+  const beforePress = useRef<string>(undefined)
   const beforeDrag = useRef<string>(undefined)
   useLayoutEffect(() => {
     if (!navigating.current) return
@@ -72,6 +76,17 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     const target = pane?.querySelector<HTMLElement>('.cm-content') ?? pane
     target?.focus({ preventScroll: true })
   }, [layout])
+  useEffect(() => {
+    // The sidebar renames the row it is on. The map hides the columns.
+    function key(e: KeyboardEvent) {
+      if (e.key !== 'F2' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.defaultPrevented || e.isComposing) return
+      if ((e.target as Element).closest?.('.tree, dialog') || document.querySelector('.map') && !document.querySelector('.float[data-focused=true]')) return
+      e.preventDefault()
+      window.dispatchEvent(new Event('lumi-rename'))
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
   const { hint, handlers } = useDrop(strip, store, setLayout, stowed)
   const origin = machines.find(m => m.host === source?.host)
   const tint = source && origin ? color(origin.threads.get(source.thread), origin.status) : 'var(--accent)'
@@ -79,8 +94,9 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
   function lift(item: ThreadRef, to: 'shelf' | 'float') {
     const match = (p: Address) => same(p, item)
     // Pressing a different title temporarily focuses it. If that press
-    // turned into a drag to the shelf, keep the original keyboard target.
-    const old = source && beforeDrag.current
+    // turned into this drag, keep the original keyboard target.
+    const old = beforeDrag.current
+    beforeDrag.current = undefined
     if (match(panes[focused]) || document.activeElement?.matches('.pane-lift')) navigating.current = true
     setLayout(current => {
       const next = (to === 'float' ? float : shelve)(current, item)
@@ -98,8 +114,9 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
       }} />}
     {machines.map(index => <OpenSessions key={index.host} store={store} index={index}
       ids={sessions.flatMap(p => p.host === index.host && p.thread ? [p.thread] : []).sort().join(' ')} />)}
-    <div className="strip" ref={strip} {...handlers} style={{ '--drop': tint } as CSSProperties}
-      onScroll={e => scrolled(e.currentTarget.scrollLeft)}>
+    <div className="strip" ref={strip} {...handlers} onDragStart={() => { beforeDrag.current = beforePress.current }}
+      onDragEnd={() => { beforeDrag.current = undefined }} style={{ '--drop': tint } as CSSProperties}
+      onScroll={e => scrolled(e.currentTarget.scrollLeft)} onScrollEnd={() => survey.current?.()}>
       {panes.map((pane, i) => {
         const id = key(pane)
         const index = machines.find(m => m.host === pane.host)!
@@ -115,7 +132,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
           <section className="card pane" data-host={pane.host} data-thread={pane.thread ?? undefined}
             data-new={pane.thread === null || undefined} data-focused={active} tabIndex={-1}
             onPointerDownCapture={e => {
-              beforeDrag.current = key(panes[focused])
+              beforePress.current = key(panes[focused])
               if (!active && !(e.target as Element).closest('.pane-lift')) setLayout(focus(layout, i))
             }}
             onFocusCapture={e => { if (!active && !e.target.closest('.pane-lift')) setLayout(focus(layout, i)) }}>
@@ -171,9 +188,10 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     </div>
     <div className="strip-indicator" ref={indicator} hidden />
     {children}
-    <Floats store={store} machines={machines} state={state} target={target} />
+    <Floats store={store} machines={machines} state={state} target={target} survey={survey} />
     <Shelf store={store} machines={machines} layout={layout}
       dismiss={item => setLayout(current => dismissStowed(current, item))}
+      move={(item, at) => setLayout(current => arrange(current, item, at))}
       restore={item => { navigating.current = true; setLayout(current => unstow(current, item)) }}
       activate={({ host, machine, thread }, newPane) => {
         const owner = store.getSnapshot().find(m => m.host === host)

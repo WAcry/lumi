@@ -4,6 +4,7 @@ import { related, status, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { glance } from '../preview/hover'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
+import { clearing, type Rect } from '../strip/floating'
 import { activeFloat, type Layout } from '../strip/layout'
 import { useSplitLabel } from '../strip/useSplitLabel'
 import { useReminderClock } from '../useReminderClock'
@@ -105,22 +106,38 @@ export function ConversationMap({ store, machines, target, layout, ground, close
     const at = look(), scale = live.current
     pin.current = [...ancestors(node)].map(({ id, x, y }) => ({ id, x, y, left: x * scale + at.left, top: y * scale + at.top }))
   }
+  // Picture-in-picture windows hide a part of the map. Bring cards to the
+  // part beside them, if it's wide enough for one.
+  function windows(): Rect[] {
+    const { left, top } = viewport.current!.getBoundingClientRect()
+    return Array.from(document.querySelectorAll('.float'), el => {
+      const r = el.getBoundingClientRect()
+      return { x: r.left - left, y: r.top - top, width: r.width, height: r.height }
+    })
+  }
+  function open() {
+    const space = clearing(windows(), area!)
+    return space.right - space.left >= width * live.current + 2 * margin ? space : { left: 0, right: area!.width }
+  }
   function reveal(node: MapNode) {
     const at = look(), edge = 14, scale = live.current
     const left = node.x * scale + at.left, top = node.y * scale + at.top
-    const right = left + width * scale - area!.width, bottom = top + height * scale - area!.height
-    viewport.current!.scrollBy(left < edge ? left - edge : Math.max(0, right + edge), top < edge ? top - edge : Math.max(0, bottom + edge))
+    const right = left + width * scale, bottom = top + height * scale
+    const covered = windows().some(w => w.x < right && w.x + w.width > left && w.y < bottom && w.y + w.height > top)
+    const space = covered || left < edge || right > area!.width - edge ? open() : { left: 0, right: area!.width }
+    viewport.current!.scrollBy(left < space.left + edge ? left - space.left - edge : Math.max(0, right + edge - space.right),
+      top < edge ? top - edge : Math.max(0, bottom + edge - area!.height))
     measure()
   }
   // Put a card in the middle, without leaving one side empty while there is
   // more of the family on the other. Center a family that fits.
   function center(node: MapNode) {
-    const at = look(), scale = live.current
+    const at = look(), scale = live.current, space = open()
     const place = (middle: number, size: number, room: number) => {
       const free = room - size * scale - margin
       return free >= margin ? (free + margin) / 2 : clamp(room / 2 - middle * scale, free, margin)
     }
-    viewport.current!.scrollBy(at.left - place(node.x + width / 2, graph!.width, area!.width),
+    viewport.current!.scrollBy(at.left - space.left - place(node.x + width / 2, graph!.width, space.right - space.left),
       at.top - place(node.y + height / 2, graph!.height, area!.height))
     measure()
   }

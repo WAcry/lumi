@@ -49,7 +49,32 @@ export function margins(rects: Rect[], area: Area, columns: (number | null)[], m
   return [{ left, right }, { left: 0, right }, { left, right: 0 }].find(m => fits(m.left, m.right)) ?? { left: 0, right: 0 }
 }
 
-// The longest stretch of a column that no other window reaches into.
+// What the windows lie over: every column and input box, also those out of
+// view, and the column in use.
+export interface Desk {
+  columns: { left: number, right: number }[]
+  focused: number
+  inputs: { left: number, right: number, top: number }[]
+  // The text makes room for windows at the right edge.
+  roomy?: boolean
+  // The app window was wider or narrower when the windows took their places.
+  resized?: boolean
+}
+
+// With three columns in view there is always one that isn't in use and has no
+// part in going back and forth between two others.
+const spacious = ({ columns }: Desk, area: Area) => columns.some((c, i) => columns[i + 2]?.right - c.left <= area.width + 1)
+
+// Whether an automatic window there would be in the way.
+export function covers({ x, y, width, height }: Rect, area: Area, desk: Desk) {
+  const over = (c: { left: number, right: number }) => c.left < x + width && c.right > x
+  if (desk.roomy && x + width >= area.width - 2 * edge) return false
+  return spacious(desk, area) ? over(desk.columns[desk.focused]) : desk.inputs.some(input => over(input) && input.top < y + height)
+}
+
+interface Lane { x: number, from: number, room: number, rows: number, least: number, items: number[] }
+
+// The longest stretch of a lane that no other window reaches into.
 function free(x: number, width: number, others: Rect[], top: number, bottom: number) {
   const taken = others.filter(o => o.x < x + width && o.x + o.width > x).sort((a, b) => a.y - b.y)
   let from = top, best = { from, room: 0 }
@@ -61,32 +86,87 @@ function free(x: number, width: number, others: Rect[], top: number, bottom: num
   return best
 }
 
-// Windows nobody has moved share the right side and its height. One more or
-// one less makes the others shrink or grow, so the text beside them stays
-// clear. They start below the pane header, around the ones in fixed spots.
-export function stack(count: number, others: Rect[], area: Area): Rect[] {
+// The widest part of the area, over its full height, that no window reaches into.
+export function clearing(rects: Rect[], area: Area) {
+  const { from, room } = free(0, area.height, rects.map(r => ({ x: r.y, y: r.x, width: r.height, height: r.width })), 0, area.width)
+  return { left: from, right: from + room }
+}
+
+// Windows nobody has moved stand in lanes and share the height of theirs. One
+// more or one less makes the others in it shrink or grow. They start below the
+// pane header, around the ones in fixed spots.
+//
+// They belong at the right. Among three columns they leave the one in use
+// alone: a window stays at its last x, in before, until that is in the way, and
+// then takes the nearest lane over another column. With fewer columns each
+// change of focus would move them, so they stay and end above the input boxes.
+export function stack(before: (number | undefined)[], others: Rect[], area: Area, desk: Desk = { columns: [], focused: 0, inputs: [] }): Rect[] {
   const width = Math.min(348, area.width - 2 * edge), shortest = 180
-  const top = area.height < 300 ? edge : headroom
-  const columns = []
-  for (let x = area.width - edge - width; x >= edge; x -= width + gutter) {
-    const { from, room } = free(x, width, others, top, area.height - edge)
-    const rows = Math.floor((room + gutter) / (shortest + gutter))
-    if (rows) columns.push({ x, from, room, rows })
+  const top = area.height < 300 ? edge : headroom, bottom = area.height - edge
+  const right = area.width - edge - width, apart = spacious(desk, area)
+  const stays = (x?: number) => apart && !desk.resized && x !== undefined && !covers({ x, y: 0, width, height: area.height }, area, desk)
+  const spots: number[] = []
+  if (apart) {
+    for (const x of before) if (stays(x)) spots.push(x!)
+    for (const column of desk.columns.toReversed()) {
+      const from = Math.max(column.left, 0), to = Math.min(column.right, area.width)
+      if (column === desk.columns[desk.focused] || to - from < width + edge) continue
+      for (let x = Math.max(edge, to - edge - width); x >= from; x -= width + gutter) spots.push(x)
+    }
   }
-  if (!columns.length) columns.push({ x: area.width - edge - width, from: top, room: area.height - edge - top, rows: 1 })
-  // When they don't all fit, the ones in a column overlap evenly. Each keeps
-  // its title and as much of its text as possible in view.
-  const extra = count - columns.reduce((sum, c) => sum + c.rows, 0)
-  for (let i = 0; i < extra; i++) columns[i % columns.length].rows++
+  const above = !spots.length
+  if (above) for (let x = right; x >= edge; x -= width + gutter) spots.push(x)
+  if (desk.roomy) spots.unshift(right)
+
+  const lanes: Lane[] = []
+  let fallback: Lane | undefined
+  for (const x of spots) {
+    if (lanes.some(l => Math.abs(l.x - x) < width)) continue
+    const inputs = above && !(desk.roomy && x === right) ? desk.inputs.filter(i => i.left < x + width && i.right > x) : []
+    const limit = Math.min(...inputs.map(i => i.top - gutter), bottom)
+    // In a very short window there is no way to spare the input box.
+    const tight = limit < bottom && limit - top >= floatMin.height
+    const end = tight ? limit : bottom, least = tight ? floatMin.height : shortest
+    const { from, room } = free(x, width, others, top, end)
+    const rows = Math.floor((room + gutter) / (least + gutter))
+    fallback ??= { x, from: top, room: end - top, rows: 1, least, items: [] }
+    if (rows) lanes.push({ x, from, room, rows, least, items: [] })
+  }
+  if (!lanes.length) lanes.push(fallback!)
+
+  // Those that stay come first. The others fill up the lanes in order, or from
+  // the nearest one if they have to move.
+  const rest = before.flatMap((x, i) => {
+    const own = !desk.roomy && stays(x) ? lanes.find(l => l.x === x) : undefined
+    if (!own || own.items.length >= own.rows) return [i]
+    own.items.push(i)
+    return []
+  })
+  for (const i of rest) {
+    const x = apart && !desk.roomy ? before[i] : undefined
+    const load = (l: Lane) => l.items.length < l.rows ? 0 : l.items.length / l.rows
+    const distance = (l: Lane) => x === undefined ? 0 : Math.abs(l.x - x)
+    lanes.reduce((a, b) => (load(b) - load(a) || distance(b) - distance(a)) < 0 ? b : a).items.push(i)
+  }
   const slots: Rect[] = []
-  for (const { x, from, room, rows } of columns) {
-    const n = Math.min(rows, count - slots.length)
+  for (const { x, from, room, least, items } of lanes) {
+    // When they don't all fit, the ones in a lane overlap evenly. Each keeps
+    // its title and as much of its text as possible in view.
+    const n = items.length
     const share = Math.floor((room - (n - 1) * gutter) / n)
-    const height = share >= shortest ? Math.min(340, share) : clamp(room - 26 * (n - 1), Math.min(90, room), Math.min(shortest, room))
+    const height = share >= least ? Math.min(340, share) : clamp(room - 26 * (n - 1), Math.min(90, room), Math.min(shortest, room))
     const step = n > 1 ? Math.min(height + gutter, (room - height) / (n - 1)) : 0
-    for (let row = 0; row < n; row++) slots.push({ x, y: from + row * step, width, height })
+    items.sort((a, b) => a - b).forEach((i, row) => { slots[i] = { x, y: from + row * step, width, height } })
   }
   return slots
+}
+
+// Every place is worked out without the shelf. While there is one, all the
+// windows give up the same share of their height below the pane headers. So
+// none come to overlap, and without it they are back where they were.
+export function squeeze({ x, y, width, height }: Rect, from: number, to: number): Rect {
+  const at = (v: number) => Math.round(v <= headroom ? v : headroom + (v - headroom) * (to - edge - headroom) / (from - edge - headroom))
+  return { x, y: at(y), width, height: at(y + height) - at(y) }
 }
 
 // Pull a dragged window onto the area's edges or flush with its neighbours.

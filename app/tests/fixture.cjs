@@ -66,10 +66,13 @@ function buildApprovalFixture(dir) {
       s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
         ID:"check", Kind:core.RequestPermission, Title:"go test ./...", Detail:"运行迁移测试"}})
       return nil
-    case "questions":
+    case "questions", "questions-while-working":
       s.Emit(core.Event{Kind:core.EvRequest, Request:&core.Request{
         ID:"ask", Kind:core.RequestQuestion, Title:"发布说明", Questions:[]core.Question{
           {ID:"version", Text:"发布到哪个版本？"}, {ID:"keep", Text:"保留旧版说明吗？"}}}})
+      if in.Text == "questions-while-working" {
+        s.Emit(core.Event{Kind:core.EvMessage, ItemID:"later", Text:strings.Repeat("先检查其余文件。\\n\\n", 20)+"其余文件没有问题。"})
+      }
       return nil
     }
     ` + submit).replace(resolved, `

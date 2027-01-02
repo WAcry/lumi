@@ -10,6 +10,7 @@ import { restoreReading, useReadingAnchor, useSizes } from '../density'
 import { glance } from '../preview/hover'
 import { dragThread } from '../strip/drag'
 import { Lift, LiftButton } from '../strip/Shelf'
+import { StatusIcon } from '../StatusIcon'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { Answer, Reasoning } from './Markdown'
 import { CopyButton, measurePrompt, UserMessage } from './Content'
@@ -46,12 +47,10 @@ function fail(error: Error) {
   window.dispatchEvent(new CustomEvent('lumi-error', { detail: error.message }))
 }
 
-export function Header({ thread, usage, store, index, close }: {
-  thread: Thread, usage?: Usage, store: IndexStore, index: MachineIndex, close(): void
-}) {
+// A title bar, of a column or a window, where F2 and the command bar can
+// rename the conversation in use.
+export function useRename() {
   const [editing, setEditing] = useState(false)
-  const [menu, setMenu] = useState<MenuState>()
-  const lift = useContext(Lift)
   const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
     function rename() {
@@ -60,6 +59,34 @@ export function Header({ thread, usage, store, index, close }: {
     window.addEventListener('lumi-rename', rename)
     return () => window.removeEventListener('lumi-rename', rename)
   }, [])
+  return { bar, editing, setEditing }
+}
+
+export function NameField({ host, thread, store, close }: { host: string, thread: Summary, store: IndexStore, close(): void }) {
+  const [before] = useState(() => document.activeElement)
+  function done() {
+    close()
+    // Back to the message they were writing.
+    if (before instanceof HTMLElement && before !== document.body) before.focus({ preventScroll: true })
+  }
+  return <input autoFocus aria-label="会话名" defaultValue={thread.name} maxLength={100}
+    onFocus={e => e.target.select()} onBlur={close} onKeyDown={e => {
+      if (e.nativeEvent.isComposing) return
+      if (e.key === 'Escape') done()
+      if (e.key === 'Enter') {
+        const name = e.currentTarget.value.trim()
+        if (name) store.send({ host, op: 'thread.rename', thread: thread.id, name })
+        done()
+      }
+    }} />
+}
+
+export function Header({ thread, usage, store, index, close }: {
+  thread: Thread, usage?: Usage, store: IndexStore, index: MachineIndex, close(): void
+}) {
+  const { bar, editing, setEditing } = useRename()
+  const [menu, setMenu] = useState<MenuState>()
+  const lift = useContext(Lift)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000)
@@ -75,17 +102,8 @@ export function Header({ thread, usage, store, index, close }: {
         place: { float: () => lift(threadRef(index, thread), 'float'), stow: () => lift(threadRef(index, thread), 'shelf') } })
     }}
     onDragStart={e => dragThread(e.dataTransfer, store, host, thread.id, thread.name || thread.id, color(thread, index.status))}>
-    <span className="dot" style={{ backgroundColor: color(thread, index.status) }} />
-    {editing ? <input autoFocus aria-label="会话名" defaultValue={thread.name} maxLength={100}
-      onFocus={e => e.target.select()} onBlur={() => setEditing(false)} onKeyDown={e => {
-        if (e.nativeEvent.isComposing) return
-        if (e.key === 'Escape') setEditing(false)
-        if (e.key === 'Enter') {
-          const name = e.currentTarget.value.trim()
-          if (name) store.send({ host, op: 'thread.rename', thread: thread.id, name })
-          setEditing(false)
-        }
-      }} /> :
+    <span className="pane-mark" title={current.text}><i className="dot" /><StatusIcon icon={current.icon} /></span>
+    {editing ? <NameField host={host} thread={thread} store={store} close={() => setEditing(false)} /> :
       <strong title="双击改名" onDoubleClick={() => setEditing(true)}>{thread.name || thread.id}</strong>}
     {thread.forkedFrom && <button title={'回到分叉点 · ' + (index.threads.get(thread.forkedFrom)?.name || thread.forkedFrom)}
       aria-label="回到分叉点" onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {
@@ -390,10 +408,12 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
     }
     setReading(true)
     el.ariaBusy = 'true'
-    v.scrollToIndex(index, {
-      align: position.offset === undefined ? 'center' : 'start',
+    const go = (align: 'center' | 'start') => v.scrollToIndex(index, {
+      align,
       onSettled(reached) {
         if (last.current !== position || box.current !== el) return
+        // Centred, a request taller than the view would hide its beginning.
+        if (align === 'center' && reached && position.request && v.elementsCache.get(position.id!)!.clientHeight > el.clientHeight) return go('start')
         if (reached && position.terms) revealMatch(el)
         el.ariaBusy = 'false'
         if (!position.prompt && !historical && atEnd(el)) setReading(false)
@@ -402,6 +422,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
         if (reached || el.scrollTop !== top.current) rememberTop(el)
       },
     })
+    go(position.offset === undefined ? 'center' : 'start')
   }, [v, position, rows, historical])
   useLayoutEffect(() => {
     // TanStack refreshes options each render and rechecks the scrollToIndex
@@ -446,20 +467,43 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
     return row.kind === 'text' && row.at === ctx.thread.replyAt
   })
   useRead(ctx.store.library, ctx.index, ctx.thread, box, lastReply ? rows[lastReply.index].id : undefined)
+  // Following ends at a pending request. One taller than the view is shown
+  // from its beginning, until the reader moves on.
+  const passed = useRef<string>(undefined), held = useRef(false)
+  function beginning(el: HTMLElement) {
+    const row = history.getSnapshot().rows.at(-1)
+    if (left.current || row?.kind !== 'request' || row.id === passed.current) return
+    const card = v.elementsCache.get(row.id)
+    if (!card?.querySelector('.decision')) return
+    const y = el.scrollTop + card.getBoundingClientRect().top - el.getBoundingClientRect().top
+    return y < el.scrollHeight - el.clientHeight ? y : undefined
+  }
+  function pass(el: HTMLElement) {
+    if (beginning(el) === undefined) return false
+    passed.current = history.getSnapshot().rows.at(-1)!.id
+    return true
+  }
   function stick() {
     const el = box.current
-    if (el && !left.current && !atEnd(el)) {
-      el.scrollTop = el.scrollHeight
-      top.current = el.scrollTop
-    }
+    if (!el || left.current) return
+    const start = beginning(el), waiting = held.current
+    held.current = start !== undefined
+    if (start === undefined ? atEnd(el) : Math.abs(start - el.scrollTop) < 1) return
+    // Scrolled there by a press or the focus. The event comes a frame later.
+    if (start !== undefined && waiting && el.scrollTop !== top.current) return
+    v.cancelScroll()
+    el.scrollTop = start ?? el.scrollHeight
+    top.current = el.scrollTop
   }
   function leave(el: HTMLElement) {
     v.cancelScroll()
+    pass(el)
     if (el.scrollHeight <= el.clientHeight) return
     setReading(true)
   }
   function latest() {
     releasePrompt()
+    pass(box.current!)
     remember()
     if (historical) return history.latest()
     setReading(false)
@@ -503,11 +547,12 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
         const positioning = el.ariaBusy === 'true'
         const moved = !positioning && Math.abs(top.current - el.scrollTop) * window.devicePixelRatio > .5
         if (moved) releasePrompt()
+        const passing = moved && pass(el)
         if (!historical && !positioning && (!selected || moved) && atEnd(el)) setReading(false)
         // A zoom rescales the scroll offset to the nearest device pixel
         // before ResizeObserver can pin the new bottom. Ignore that fraction
         // while still honoring a real one-pixel scroll away from the end.
-        else if ((top.current - el.scrollTop) * window.devicePixelRatio > .5) setReading(true)
+        else if (passing || (top.current - el.scrollTop) * window.devicePixelRatio > .5) setReading(true)
         if (!positioning) rememberTop(el)
         if (el.scrollTop < 240) history.older()
         if (historical && el.scrollHeight - el.clientHeight - el.scrollTop < 240) history.newer()
@@ -518,7 +563,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
           if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)) return
         }
         releasePrompt()
-        if (e.deltaY < 0) leave(e.currentTarget)
+        if (e.deltaY < 0 || beginning(e.currentTarget) !== undefined) leave(e.currentTarget)
         else if (!historical && atEnd(e.currentTarget)) setReading(false)
       }}
       onKeyDown={e => {
@@ -532,7 +577,8 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
           e.preventDefault()
           leave(e.currentTarget)
           e.currentTarget.scrollTop = 0
-        } else if (['ArrowUp', 'PageUp'].includes(e.key)) leave(e.currentTarget)
+        } else if (['ArrowUp', 'PageUp'].includes(e.key) ||
+          ['ArrowDown', 'PageDown', ' '].includes(e.key) && beginning(e.currentTarget) !== undefined) leave(e.currentTarget)
       }}
       onClickCapture={e => {
         if ((e.target as Element).closest('button[aria-expanded=false], .output-gap')) {
@@ -552,7 +598,8 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
         v.cancelScroll()
         history.cancelUserJump()
         const el = e.currentTarget
-        if (!atEnd(el)) setReading(true)
+        // The start of a request doesn't move while it's being answered.
+        if (!atEnd(el) && beginning(el) === undefined) setReading(true)
       }}>
       <div className="timeline" style={{ height: v.getTotalSize() }}>
         {visible.map(item => {
