@@ -101,7 +101,7 @@ export function App({ store, mac }: Props) {
   const peekTimer = useRef<number>(undefined)
   const visible = !collapsed || peek
   const undo = useSyncExternalStore(store.subscribe, store.getUndo)
-  const notice = undo?.valid() && <div className="undo" role="status">
+  const notice = undo?.valid() && <div className="undo" role="status" key={undo.id}>
     <span title={undo.label}>{undo.label}</span>
     <button title={mac ? '⌘Z' : 'Ctrl+Z'} onClick={() => store.undo(undo)}><Undo2 size={14} />撤销</button>
   </div>

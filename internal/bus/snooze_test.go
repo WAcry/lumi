@@ -394,31 +394,35 @@ func TestSnoozePinAndRevision(t *testing.T) {
 	})
 }
 
-func TestTriageEditsReturnTheVersionTheyLedTo(t *testing.T) {
+func TestTriageEditsReturnWhatTakesThemBack(t *testing.T) {
 	run(t, func(r *rig) {
 		id, s, _ := r.begin(User)
 		done(s, "finished")
-		want := func(version uint64, got uint64, err error) {
-			t.Helper()
-			check(t, err)
-			if got != version || r.summary(id).TriageVersion != version {
-				t.Fatalf("version %d, index %d, want %d", got, r.summary(id).TriageVersion, version)
-			}
-		}
-		edit := func(version uint64) func(uint64, error) {
-			return func(got uint64, err error) { t.Helper(); want(version, got, err) }
+		place := func() Triage {
+			t := r.summary(id)
+			return Triage{t.Archived, t.Pinned, t.Order, t.SnoozedUntil}
 		}
 		start := r.summary(id).TriageVersion
-		edit(start + 1)(r.Snooze(id, "forever", &start, ""))
-		edit(start + 1)(r.Snooze(id, "forever", nil, "")) // the same choice again
-		if _, err := r.Snooze(id, "", &start, ""); err != errTriageChanged {
-			t.Fatal("a stale visit cleared a newer reminder", err)
+		version := start
+		for _, edit := range []func() (*TriageItem, error){
+			func() (*TriageItem, error) { return r.Snooze(id, "forever", &start, "") },
+			func() (*TriageItem, error) { return r.Pin(id, true, 3, nil, "") },
+			func() (*TriageItem, error) { return r.Archive(id, true, nil, "") },
+		} {
+			before := place()
+			undo, err := edit()
+			check(t, err)
+			version++
+			if undo == nil || undo.Thread != id || *undo.Expected != version || undo.Triage != before || r.summary(id).TriageVersion != version {
+				t.Fatal(undo, before, r.summary(id))
+			}
 		}
-		r.wantSnooze(id, "forever")
-		edit(start + 2)(r.Pin(id, true, 3, nil, ""))
-		edit(start + 2)(r.Pin(id, true, 3, nil, ""))
-		edit(start + 3)(r.Archive(id, true, nil, ""))
-		edit(start + 3)(r.Archive(id, true, nil, ""))
+		if undo, err := r.Archive(id, true, nil, ""); undo != nil || err != nil {
+			t.Fatal("nothing changed, but it can be undone", undo, err)
+		}
+		if _, err := r.Snooze(id, "", &start, ""); err != errTriageChanged {
+			t.Fatal("a stale visit was accepted", err)
+		}
 	})
 }
 
@@ -434,26 +438,26 @@ func TestRestoreTriage(t *testing.T) {
 		// Archiving and pinning both clear a reminder. It comes back as it
 		// was, even if it came due in the meantime.
 		for _, due := range []bool{true, false} {
-			for _, edit := range []func(){
-				func() { check(t, failure(r.Archive(id, true, nil, ""))) },
-				func() { check(t, failure(r.Pin(id, true, 2, nil, ""))) },
+			for _, edit := range []func() (*TriageItem, error){
+				func() (*TriageItem, error) { return r.Archive(id, true, nil, "") },
+				func() (*TriageItem, error) { return r.Pin(id, true, 2, nil, "") },
 			} {
 				until := "forever"
 				if due {
 					until = time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano)
 				}
 				r.snooze(id, until)
-				edit()
+				back, err := edit()
+				check(t, err)
 				r.wantSnooze(id, "")
 				time.Sleep(2 * time.Second)
-				back := item(id, Triage{SnoozedUntil: until})
-				restored, err := r.RestoreTriage([]TriageItem{back}, "")
+				restored, err := r.RestoreTriage([]TriageItem{*back}, "")
 				check(t, err)
 				got := r.summary(id)
 				if got.Archived || got.Pinned || got.SnoozedUntil != until || restored[id] != got.TriageVersion || got.TriageVersion != *back.Expected+1 {
 					t.Fatal(restored, got)
 				}
-				if restored, err = r.RestoreTriage([]TriageItem{back}, ""); err != nil || len(restored) != 0 {
+				if restored, err = r.RestoreTriage([]TriageItem{*back}, ""); err != nil || len(restored) != 0 {
 					t.Fatal("restored twice", restored, err)
 				}
 			}
@@ -461,7 +465,7 @@ func TestRestoreTriage(t *testing.T) {
 		// One that changed elsewhere doesn't hold back the rest, and neither
 		// does one that can't go back.
 		r.snooze(id, "")
-		check(t, r.ArchiveMany([]ArchiveItem{{id, new(r.summary(id).TriageVersion)}, {other, new(r.summary(other).TriageVersion)}}, ""))
+		check(t, failure(r.ArchiveMany([]ArchiveItem{{id, new(r.summary(id).TriageVersion)}, {other, new(r.summary(other).TriageVersion)}}, "")))
 		stale, fresh := item(id, Triage{}), item(other, Triage{Pinned: true, Order: 4})
 		check(t, failure(r.Archive(id, false, nil, "")))
 		check(t, failure(r.Archive(id, true, nil, "")))

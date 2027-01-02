@@ -20,7 +20,8 @@ func TestArchiveManyAndUndo(t *testing.T) {
 		time.Sleep(10 * 24 * time.Hour)
 		var version uint64
 		items := []ArchiveItem{{id, &version}, {fork, &version}}
-		check(r.T, r.ArchiveMany(items, ""))
+		undo, err := r.ArchiveMany(items, "")
+		check(r.T, err)
 		r.restart()
 		version++
 		r.SetViews(nil, []ID{id})
@@ -31,7 +32,7 @@ func TestArchiveManyAndUndo(t *testing.T) {
 			}
 		}
 		time.Sleep(2 * 24 * time.Hour)
-		restored, err := r.RestoreTriage([]TriageItem{{Thread: id, Expected: &version}, {Thread: fork, Expected: &version}}, "")
+		restored, err := r.RestoreTriage([]TriageItem{*undo[0], *undo[1]}, "")
 		check(r.T, err)
 		if restored[id] != version+1 || restored[fork] != version+1 {
 			r.Fatal(restored)
@@ -56,7 +57,7 @@ func TestArchiveManyGuards(t *testing.T) {
 		reject := func(id ID) {
 			r.Helper()
 			items := []ArchiveItem{{first, new(r.summary(first).TriageVersion)}, {id, new(r.summary(id).TriageVersion)}}
-			if err := r.ArchiveMany(items, ""); err != errNotIdle || r.summary(first).Archived || r.summary(id).Archived {
+			if _, err := r.ArchiveMany(items, ""); err != errNotIdle || r.summary(first).Archived || r.summary(id).Archived {
 				r.Fatalf("err=%v index=%+v", err, r.Index())
 			}
 		}
@@ -102,10 +103,10 @@ func TestArchiveManyLimit(t *testing.T) {
 			}
 			return nil
 		}))
-		if r.ArchiveMany(items, "") == nil || r.ArchiveMany(nil, "") == nil {
+		if failure(r.ArchiveMany(items, "")) == nil || failure(r.ArchiveMany(nil, "")) == nil {
 			r.Fatal("accepted an invalid batch size")
 		}
-		check(r.T, r.ArchiveMany(items[:512], ""))
+		check(r.T, failure(r.ArchiveMany(items[:512], "")))
 		for i, item := range items {
 			if r.state.Threads[item.Thread].Archived != (i < 512) {
 				r.Fatal("wrong archive state at index", i)

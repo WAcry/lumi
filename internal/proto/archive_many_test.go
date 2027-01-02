@@ -3,6 +3,7 @@ package proto
 import (
 	"testing"
 
+	"github.com/WAcry/lumi/internal/bus"
 	"github.com/WAcry/lumi/internal/core"
 	"github.com/WAcry/lumi/internal/ledger"
 )
@@ -50,10 +51,11 @@ func TestThreadArchiveMany(t *testing.T) {
 		t.Fatal("expected a version conflict", e)
 	}
 	verify(false, 0)
-	var ok bool
-	must(t, c.CallID("archive", op, args(0, 0), &ok))
-	if !ok {
-		t.Fatal("missing success result")
+	// The answer is what takes the archive back.
+	var undo []bus.TriageItem
+	must(t, c.CallID("archive", op, args(0, 0), &undo))
+	if len(undo) != 2 || undo[0].Thread != a || *undo[0].Expected != 1 || undo[0].Triage != (bus.Triage{}) {
+		t.Fatal(undo)
 	}
 	seq += 2
 	verify(true, 1)
@@ -64,7 +66,7 @@ func TestThreadArchiveMany(t *testing.T) {
 	// A receipt that got lost repeats the same answer.
 	for _, client := range []*Client{other, connect(t, s)} {
 		var restored map[core.ThreadID]uint64
-		must(t, client.CallID("restore", "thread.restoreTriage", args(1, 1), &restored))
+		must(t, client.CallID("restore", "thread.restoreTriage", map[string]any{"items": undo}, &restored))
 		if restored[a] != 2 || restored[b] != 2 {
 			t.Fatal(restored)
 		}
@@ -72,9 +74,4 @@ func TestThreadArchiveMany(t *testing.T) {
 	seq += 2
 	must(t, other.CallID("archive", op, args(0, 0), nil))
 	verify(false, 2)
-	var version uint64
-	must(t, c.Call("thread.snooze", map[string]any{"thread": a, "until": "forever", "expected": 2}, &version))
-	if version != 3 {
-		t.Fatal("version", version)
-	}
 }

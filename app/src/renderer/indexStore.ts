@@ -5,7 +5,7 @@ import type { Library } from '../shared/library'
 import type { LibraryStore } from './library/store'
 import { destinationIndex, draftStore } from './composer/drafts'
 import type { DraftJournal } from './composer/journal'
-import { batches, undoHistory } from './undo'
+import { batches, undoHistory, type Receipt } from './undo'
 
 const stale = 'thread triage changed'
 
@@ -25,20 +25,20 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
   const listeners = new Set<() => void>()
   const dirty = new Map<string, MachineIndex>()
   // Two aliases can lead to one machine. Take one that is connected.
-  function locate({ host, machine }: ThreadRef) {
-    return machine ? destinationIndex(snapshot, { host, machine }) : snapshot.find(m => m.host === host)
-  }
-  const command = <T>(target: ThreadRef, op: string, args: object) =>
-    bridge.command<T>(locate(target)?.host ?? target.host, op, args, target.machine ? { machine: target.machine } : undefined)
+  const locate = ({ host, machine }: ThreadRef) => machine ? destinationIndex(snapshot, { host, machine }) : undefined
+  // While an alias reconnects, nobody knows yet which machine it leads to.
+  const command = <T>(target: ThreadRef, op: string, args: object) => target.machine
+    ? bridge.command<T>(locate(target)?.host ?? target.host, op, args, { machine: target.machine })
+    : Promise.reject<T>(new Error('尚未连接'))
   const find = (target: ThreadRef) => locate(target)?.threads.get(target.thread)
   const history = undoHistory({ find, command, fail: onError, changed: () => listeners.forEach(notify => notify()) })
   function put(target: ThreadRef, op: string, args: object) {
     const { thread, expected } = target
-    return command<number>(target, op, { thread, expected, ...args }).catch(report)
+    return command<Receipt | null>(target, op, { thread, expected, ...args }).catch(report)
   }
   function move(target: ThreadRef, op: string, args: object, label: string) {
     const name = find(target)?.name || target.thread
-    void history.track([target], () => label + ' ' + name, put(target, op, args).then(version => [version ?? undefined]))
+    void history.track([target], () => label + ' ' + name, put(target, op, args).then(receipt => receipt ? [receipt] : []))
   }
   function report(error: Error) {
     onError(error.message === stale ? '会话状态已更新，请重新选择' : error.message)
@@ -155,19 +155,16 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
       // Only undo brings back the deadline. Restoring from the archive later
       // always returns an ordinary conversation.
       if (archived) move(target, 'thread.archive', { archived }, '已搞定')
-      else void put(target, 'thread.archive', { archived }).then(version => { if (version !== undefined) restored?.() })
+      else void put(target, 'thread.archive', { archived }).then(receipt => { if (receipt) restored?.() })
     },
     // One atomic receipt per machine and chunk. A failure on one of them must
     // not conceal a success on another.
     async finish(targets: ThreadRef[]) {
-      const done = new Set<ThreadRef>()
-      const receipts = Promise.all(batches(targets, target => target).map(async batch => {
-        const items = batch.map(({ thread, expected }) => ({ thread, expected }))
-        await command(batch[0], 'thread.archiveMany', { items }).then(() => batch.forEach(target => done.add(target)), () => {})
-      }))
-      await history.track(targets, moves => '已搞定 ' + moves.length + ' 个会话',
-        receipts.then(() => targets.map(target => done.has(target) ? target.expected + 1 : undefined)))
-      const missed = targets.length - done.size
+      const receipts = Promise.all(batches(targets, target => target).map(batch => command<Receipt[]>(batch[0], 'thread.archiveMany', {
+        items: batch.map(({ thread, expected }) => ({ thread, expected })),
+      }).catch(() => []))).then(lists => lists.flat())
+      await history.track(targets, count => '已搞定 ' + count + ' 个会话', receipts)
+      const missed = targets.length - (await receipts).length
       if (missed) onError(missed + ' 个会话的状态已变化或机器离线，请核对后重试')
     },
     send({ host, machine, op, ...args }: Action) {

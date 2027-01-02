@@ -403,7 +403,7 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		if err := json.Unmarshal(m.Args, &a); err != nil {
 			return result(nil, err)
 		}
-		return committed(true, b.ArchiveMany(a.Items, m.ID))
+		return committed(b.ArchiveMany(a.Items, m.ID))
 	case "thread.restoreTriage":
 		var a struct {
 			Items []bus.TriageItem `json:"items"`

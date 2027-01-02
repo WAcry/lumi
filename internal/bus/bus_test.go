@@ -30,8 +30,8 @@ func check(t *testing.T, err error) {
 	}
 }
 
-// Most tests don't need the version that a triage edit returns.
-func failure(_ uint64, err error) error { return err }
+// Most tests don't need to take a triage edit back.
+func failure[T any](_ T, err error) error { return err }
 
 func run(t *testing.T, f func(*rig)) {
 	home := t.TempDir()

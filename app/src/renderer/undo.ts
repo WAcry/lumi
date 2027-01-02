@@ -1,17 +1,21 @@
 import type { Summary } from '../shared/messages'
 import type { ThreadRef } from '../shared/sidebar'
 
-// Where the user has put a conversation.
-interface Triage { archived: boolean, pinned: boolean, order: number, snoozedUntil: string }
-
-// A conversation that was put somewhere else, with the place it had before
-// and the version it has now.
-interface Move { target: ThreadRef, before: Triage, version: number }
+// How the daemon answers a change, and what takes it back: the place that the
+// conversation had before, and the version it has now.
+export interface Receipt {
+  thread: string, expected: number
+  archived: boolean, pinned: boolean, order: number, snoozedUntil: string
+}
+interface Move { target: ThreadRef, receipt: Receipt }
 
 export interface Step {
+  id: number
   label: string
-  moves?: Move[]
+  // The conversations it was meant for.
+  targets: ThreadRef[]
   ready?: Promise<void>
+  done: boolean
   // Whether there is still something to take back.
   valid(): boolean
   undo(): void | Promise<void>
@@ -27,7 +31,7 @@ interface Host {
 // What one machine can answer in a single command.
 export function batches<T>(list: T[], ref: (item: T) => ThreadRef) {
   const out: T[][] = []
-  for (const group of Map.groupBy(list, item => ref(item).machine ?? '@' + ref(item).host).values()) {
+  for (const group of Map.groupBy(list, item => ref(item).machine).values()) {
     for (let i = 0; i < group.length; i += 512) out.push(group.slice(i, i + 512))
   }
   return out
@@ -36,10 +40,8 @@ export function batches<T>(list: T[], ref: (item: T) => ThreadRef) {
 // What the user did to the list, and how to take it back. The notice about
 // the last step goes away by itself, but the key keeps working.
 export function undoHistory({ find, command, fail, changed }: Host) {
+  let next = 1
   const steps: Step[] = []
-  // No longer in the list, and not back yet.
-  const leaving = new Set<Step>()
-  let undoing = Promise.resolve()
   let notice: Step | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   function announce(step?: Step) {
@@ -48,80 +50,86 @@ export function undoHistory({ find, command, fail, changed }: Host) {
     if (step) timer = setTimeout(announce, 6000)
     changed()
   }
-  function push(step: Step) {
-    steps.push(step)
+  // Only a step that holds something may push an old one out.
+  function keep(step: Step, quiet = false) {
+    step.done = true
+    if (!steps.includes(step)) return
     if (steps.length > 30) steps.shift()
+    // The notice is about the last thing the user did.
+    if (!steps.slice(steps.indexOf(step) + 1).some(later => later.done)) announce(quiet ? undefined : step)
   }
-  // A place has a version. A conversation goes back to where it was unless
-  // someone has moved it since.
+  // Going back gives a new version to a place that had one before. The step
+  // that led there finds it here, even if its own receipt comes later.
+  const again = new Map<string, number>()
+  const at = (thread: string, version: number) => thread + '/' + version
+  function latest({ thread, expected }: Receipt) {
+    for (let now; (now = again.get(at(thread, expected))) !== undefined;) expected = now
+    return expected
+  }
+  // A conversation goes back unless someone has moved it since.
   async function restore(moves: Move[]) {
-    let missed = 0
-    for (const list of batches(moves, move => move.target)) {
-      const items = list.map(({ target, before, version }) => ({ thread: target.thread, expected: version, ...before }))
-      const versions = await command<Record<string, number>>(list[0].target, 'thread.restoreTriage', { items })
-        .catch((): Record<string, number> => ({}))
-      for (const { target } of list) {
-        const now = versions[target.thread]
-        if (now === undefined) missed++
-        // The step before this one can be taken back next. It led to the
-        // place that is here again, under a new version.
-        else for (const step of [...steps, ...leaving]) for (const earlier of step.moves ?? []) {
-          const { thread, machine } = earlier.target
-          if (thread === target.thread && machine === target.machine && earlier.version === target.expected) earlier.version = now
+    let missed = 0, unsure = 0
+    await Promise.all(batches(moves, move => move.target).map(async list => {
+      const items = list.map(({ receipt }) => ({ ...receipt, expected: latest(receipt) }))
+      try {
+        const versions = await command<Record<string, number>>(list[0].target, 'thread.restoreTriage', { items })
+        for (const { target: { thread, expected } } of list) {
+          if (thread in versions) again.set(at(thread, expected), versions[thread])
+          else missed++
         }
+      } catch (error) {
+        if ((error as { uncertain?: boolean }).uncertain) unsure += list.length
+        else missed += list.length
       }
-    }
-    if (missed) fail((moves.length > 1 ? missed + ' 个会话未能撤销' : '未能撤销') + '，状态已更新或机器离线')
+    }))
+    if (unsure) fail('连接中断，不确定是否已撤销，请核对列表')
+    else if (missed) fail((moves.length > 1 ? missed + ' 个会话未能撤销' : '未能撤销') + '，状态已更新或机器离线')
   }
+  // Steps on one machine go back in turn. Others don't wait for it.
+  const turns = new Map<string | undefined, Promise<unknown>>()
   return {
     notice: () => notice,
     // A small change that is plain to see only needs the key.
-    offer(step: Step, quiet = false) {
-      push(step)
-      announce(quiet ? undefined : step)
+    offer(step: Pick<Step, 'label' | 'valid' | 'undo'>, quiet = false) {
+      const added = { ...step, id: next++, targets: [], done: false }
+      steps.push(added)
+      keep(added, quiet)
     },
-    // A step takes its turn when the user acts, and learns from the receipt
-    // what has really changed. Each target answers with its new version.
-    track(targets: ThreadRef[], label: (moves: Move[]) => string, receipt: Promise<(number | undefined)[]>) {
-      const before = targets.map((target): Triage => {
-        const { archived = false, pinned = false, order = 0, snoozedUntil = '' } = find(target) ?? {}
-        return { archived, pinned, order, snoozedUntil }
-      })
+    // A step takes its turn when the user acts, and learns from the receipts
+    // what has really changed.
+    track(targets: ThreadRef[], label: (count: number) => string, receipts: Promise<Receipt[]>) {
       const moves: Move[] = []
       const step: Step = {
-        label: '', moves,
+        id: next++, label: '', targets, done: false,
         undo: () => restore(moves),
         // The index may not show the change yet.
-        valid: () => moves.some(({ target, version }) => {
+        valid: () => moves.some(({ target, receipt }) => {
           const thread = find(target)
-          return !!thread && (thread.triageVersion ?? 0) <= version
-        }),
-        ready: receipt.then(versions => {
-          versions.forEach((version, i) => {
-            // Choosing what was already chosen leaves nothing to take back.
-            if (version !== undefined && version !== targets[i].expected) moves.push({ target: targets[i], before: before[i], version })
-          })
-          step.label = label(moves)
-          const at = steps.indexOf(step)
-          if (at < 0) return
-          if (moves.length) announce(step)
-          else steps.splice(at, 1)
+          return !!thread && (thread.triageVersion ?? 0) <= latest(receipt)
         }),
       }
-      push(step)
-      return step.ready!
+      steps.push(step)
+      return step.ready = receipts.then(list => {
+        for (const receipt of list) {
+          const target = targets.find(t => t.thread === receipt.thread)
+          if (target) moves.push({ target, receipt })
+        }
+        step.label = label(moves.length)
+        if (moves.length) keep(step)
+        else if (steps.includes(step)) steps.splice(steps.indexOf(step), 1)
+      })
     },
-    // One press, one step. They go back in turn, each after its own receipt.
+    // One press, one step.
     undo(step = steps.at(-1)) {
       if (!step || !steps.includes(step)) return
       steps.splice(steps.indexOf(step), 1)
-      leaving.add(step)
       announce()
-      undoing = undoing.then(async () => {
+      const machines = new Set(step.targets.map(target => target.machine))
+      const turn = Promise.all([...machines].map(machine => turns.get(machine))).then(async () => {
         await step.ready
         await step.undo()
-        leaving.delete(step)
       })
+      for (const machine of machines) turns.set(machine, turn)
     },
   }
 }

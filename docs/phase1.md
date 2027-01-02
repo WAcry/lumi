@@ -379,7 +379,7 @@ Codex 适配器在启动线程前就能通过 `skills/list` 查询 skill。查�
 | `thread.preview {thread}` | 读取最近提问、回复和操作，可用于地图和浮窗 |
 | `thread.archiveMany {items}` | 一次归档 1–512 个独立会话，每项带 `thread` 和 `expected` |
 | `thread.archive {thread, archived, expected?}` | 在 Lumi 中归档或恢复选中的会话，归档时记录 `archivedAt` |
-| `thread.restoreTriage {items}` | 撤销归档、置顶和稍后处理。每项写明原来的状态，各自核对版本，返回已恢复会话的新版本 |
+| `thread.restoreTriage {items}` | 撤销归档、置顶和稍后处理。传入这些修改返回的撤销项，各自核对版本，返回已恢复会话的新版本 |
 | `thread.snooze {thread, until, expected?}` | `until` 为未来时间、`forever` 或空字符串。`expected` 对应摘要的 `triageVersion` |
 | `config.get`、`config.set` | 设置页读写本机 `config.json` 里的实例和会话行为，保存后立即生效 |
 | `request.resolved` 带 `resolution` | 保存批准决定、拒绝理由和问答，历史记录里回显（8.1） |

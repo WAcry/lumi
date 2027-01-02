@@ -213,26 +213,50 @@ var (
 	errNotIdle       = errors.New("thread not idle")
 )
 
-// Triage edits return the version they led to. It is the one they started
-// from if nothing was different, and then there is nothing to undo either.
-func (b *Bus) editTriage(id ID, expected *uint64, cmd string, edit func(*Thread) error) (version uint64, err error) {
+// Where the user has put a thread.
+type Triage struct {
+	Archived     bool   `json:"archived"`
+	Pinned       bool   `json:"pinned"`
+	Order        int    `json:"order"`
+	SnoozedUntil string `json:"snoozedUntil"`
+}
+
+// TriageItem puts a thread in its place, provided it still has this version.
+type TriageItem struct {
+	Thread   ID      `json:"thread"`
+	Expected *uint64 `json:"expected"`
+	Triage
+}
+
+// The place a thread had before this change, ready for RestoreTriage.
+func (c *change) undo(before Thread) *TriageItem {
+	version := c.thread(before.ID).TriageVersion
+	return &TriageItem{before.ID, &version, Triage{before.Archived, before.Pinned, before.Order, before.SnoozedUntil}}
+}
+
+// Triage edits return what takes them back. That is nil if the thread was
+// already where it should go.
+func (b *Bus) editTriage(id ID, expected *uint64, cmd string, edit func(*Thread) error) (undo *TriageItem, err error) {
 	err = b.update(func(c *change) error {
-		if t, ok := c.lookup(id); ok && expected != nil && *expected != t.TriageVersion {
+		before, ok := c.lookup(id)
+		if ok && expected != nil && *expected != before.TriageVersion {
 			return errTriageChanged
 		}
 		if err := b.edit(c, id, edit); err != nil {
 			return err
 		}
 		c.cmd, c.report = cmd, func() any {
-			version = c.thread(id).TriageVersion
-			return version
+			if undo = c.undo(before); *undo.Expected == before.TriageVersion {
+				undo = nil
+			}
+			return undo
 		}
 		return nil
 	})
-	return version, err
+	return undo, err
 }
 
-func (b *Bus) Pin(id ID, pinned bool, order int, expected *uint64, cmd string) (uint64, error) {
+func (b *Bus) Pin(id ID, pinned bool, order int, expected *uint64, cmd string) (*TriageItem, error) {
 	return b.editTriage(id, expected, cmd, func(t *Thread) error {
 		t.Pinned, t.Order = pinned, order
 		if pinned {
@@ -247,7 +271,7 @@ func (b *Bus) Pin(id ID, pinned bool, order int, expected *uint64, cmd string) (
 // such as +24:00. Keep the wire format readable by the desktop's Date parser.
 var snoozeTime = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
 
-func (b *Bus) Snooze(id ID, until string, expected *uint64, cmd string) (uint64, error) {
+func (b *Bus) Snooze(id ID, until string, expected *uint64, cmd string) (*TriageItem, error) {
 	return b.editTriage(id, expected, cmd, func(t *Thread) error {
 		return setReminder(t, until, false)
 	})
@@ -278,7 +302,7 @@ func setReminder(t *Thread, until string, restoring bool) error {
 	return nil
 }
 
-func (b *Bus) Archive(id ID, archived bool, expected *uint64, cmd string) (uint64, error) {
+func (b *Bus) Archive(id ID, archived bool, expected *uint64, cmd string) (*TriageItem, error) {
 	return b.editTriage(id, expected, cmd, func(t *Thread) error {
 		t.Archived = archived
 		if archived {
@@ -286,20 +310,6 @@ func (b *Bus) Archive(id ID, archived bool, expected *uint64, cmd string) (uint6
 		}
 		return nil
 	})
-}
-
-// Where the user has put a thread.
-type Triage struct {
-	Archived     bool   `json:"archived"`
-	Pinned       bool   `json:"pinned"`
-	Order        int    `json:"order"`
-	SnoozedUntil string `json:"snoozedUntil"`
-}
-
-type TriageItem struct {
-	Thread   ID      `json:"thread"`
-	Expected *uint64 `json:"expected"`
-	Triage
 }
 
 // RestoreTriage takes back edits. Every thread stands on its own, so one that
@@ -355,20 +365,21 @@ var errBatch = fmt.Errorf("select 1 to %d threads", maxBatch)
 
 // ArchiveMany checks the selection under the same lock as the commit.
 // A new delivery can make an unchanged triage version unsafe to hide.
-func (b *Bus) ArchiveMany(items []ArchiveItem, cmd string) error {
+func (b *Bus) ArchiveMany(items []ArchiveItem, cmd string) (undo []*TriageItem, err error) {
 	if len(items) == 0 || len(items) > maxBatch {
-		return errBatch
+		return nil, errBatch
 	}
 	selected := make(map[ID]bool, len(items))
 	for _, item := range items {
 		if item.Expected == nil || selected[item.Thread] {
-			return errTriageChanged
+			return nil, errTriageChanged
 		}
 		selected[item.Thread] = true
 	}
-	return b.update(func(c *change) error {
+	err = b.update(func(c *change) error {
+		before := make([]Thread, len(items))
 		work := pendingWork(c.Pending, selected)
-		for _, item := range items {
+		for i, item := range items {
 			t, ok := c.lookup(item.Thread)
 			if !ok || *item.Expected != t.TriageVersion || t.Archived {
 				return errTriageChanged
@@ -380,12 +391,19 @@ func (b *Bus) ArchiveMany(items []ArchiveItem, cmd string) error {
 				t.Paused || t.Problem != "" || !canRevise(t, work[t.ID]) {
 				return errNotIdle
 			}
+			before[i] = t
 			t.Archived = true
 			c.put(t)
 		}
-		c.cmd, c.result = cmd, true
+		c.cmd, c.report = cmd, func() any {
+			for _, t := range before {
+				undo = append(undo, c.undo(t))
+			}
+			return undo
+		}
 		return nil
 	})
+	return undo, err
 }
 
 // New input or a durable event must be visible even below archived parents.

@@ -46,12 +46,12 @@ Retry mutations with the same id and arguments within 24 hours. Subscriptions, `
 | thread.compact | thread, turn | true |
 | thread.configure | thread, settings | true |
 | thread.rename | thread, name | true |
-| thread.pin | thread, pinned (boolean), order (integer), optional expected | triage version |
+| thread.pin | thread, pinned (boolean), order (integer), optional expected | undo item or null |
 | thread.preview | thread | {user?, assistant?, activity?} |
-| thread.archiveMany | items (1–512 distinct {thread, expected} entries) | true |
-| thread.archive | thread, archived (boolean), optional expected | triage version |
-| thread.snooze | thread, until (string), optional expected | triage version |
-| thread.restoreTriage | items (1–512 {thread, expected, archived, pinned, order, snoozedUntil} entries) | {thread: triage version} of those restored |
+| thread.archiveMany | items (1–512 distinct {thread, expected} entries) | an undo item for each |
+| thread.archive | thread, archived (boolean), optional expected | undo item or null |
+| thread.snooze | thread, until (string), optional expected | undo item or null |
+| thread.restoreTriage | items (1–512 undo items) | {thread: triage version} of those restored |
 | thread.page | thread, before, limit | first, seq, events |
 | thread.around | thread, one of message, request or seq, limit | first, seq, anchor, events |
 | thread.userMessage | thread, seq, mode (previous or next) | nearest user message sequence, or 0 |
@@ -382,9 +382,10 @@ error. Pinned, snoozed and busy threads are ineligible. Clients operating
 across machines or batches track successes independently and only offer
 undo for those successes.
 
-`thread.restoreTriage` takes back pins, reminders and archives. Each item
-says where its thread was and the version the edit led to. The items don't
-depend on each other. A thread that has changed since, or that would be
+Pins, reminders and archives answer with an undo item,
+`{thread, expected, archived, pinned, order, snoozedUntil}`. It says where the
+thread was and the version the edit led to. It is null if nothing changed.
+`thread.restoreTriage` takes such items back. They don't depend on each other. A thread that has changed since, or that would be
 archived while it has work to do, keeps its state and is missing from the
 result. A reminder comes back even if it has just come due.
 
@@ -405,7 +406,6 @@ For `thread.archive`, `thread.pin`, `thread.snooze`, `thread.promote` and
 `thread.fork` in `edit` mode, send the summary's
 `triageVersion` (absent means zero) as `expected`. A stale write fails
 with `thread triage changed`.
-The returned version equals the one before if nothing was different.
 Pin, archive, reminder and pending attention changes advance the version.
 
 At startup and hourly the daemon archives idle root threads with their

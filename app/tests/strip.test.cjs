@@ -501,10 +501,17 @@ async function remoteAlias(app, page, home, ...aliases) {
     const dial = transport.dial
     transport.hosts = () => ['', ...aliases]
     globalThis.remotes = new Map()
+    globalThis.routes = []
     transport.dial = (host, bin) => host ? () => {
       if (remotes.get(host) === 'away') throw Error('unreachable')
       const socket = load('node:net').createConnection(path)
       remotes.set(host, socket)
+      const write = socket.write
+      socket.write = (data, ...rest) => {
+        const op = /"thread\.(archive|restoreTriage)"/.exec(data)?.[1]
+        if (op) routes.push(host + ' ' + op)
+        return write.call(socket, data, ...rest)
+      }
       return { input: socket, output: socket, close: () => socket.destroy() }
     } : dial(host, bin)
   }, { path: address(home), aliases })
@@ -661,6 +668,8 @@ test('a project on another machine starts with a draft of its own', async t => {
     await start()
     await page.locator('.pane[data-new] .composer').getByText('remote', { exact: true }).waitFor({ state: 'attached' })
     await page.evaluate(() => window.release())
+    // The project has a draft of its own, so the list shows that project.
+    await page.locator('.scope-clear').waitFor()
     await saved(here, value => value.parts.some(p => p.kind === 'image'), 'composer.new')
     assert.equal(await page.locator('.pane[data-new] .composer').getByRole('alert').count(), 0)
     assert.deepEqual(errors, [])
@@ -698,6 +707,7 @@ test('taking back works over any route to the machine', async t => {
     await delay(300)
     await page.keyboard.press((process.platform === 'darwin' ? 'Meta' : 'Control') + '+z')
     await row(page, id).waitFor()
+    assert.deepEqual(await app.evaluate(() => routes), ['first archive', 'second restoreTriage'])
     assert.deepEqual(errors, [])
   } finally { await remote.stop() }
 })
