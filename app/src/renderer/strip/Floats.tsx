@@ -28,6 +28,7 @@ interface Props {
 }
 
 interface Place extends Desk, Area {}
+const pair = (a: string, b: string) => a < b ? a + ' ' + b : b + ' ' + a
 
 // A window that opens and closes under the pointer, without a click. It stays
 // while something in it is being pressed or a menu is open.
@@ -111,8 +112,9 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
   })
   const active = activeFloat(layout)
   const order = floats?.toSorted((a, b) => a.z - b.z)
-  // Where the windows nobody has moved were last, to keep them there.
-  const last = useRef({ place, at: new Map<string, number>(), rects: new Map<string, Rect>(), open: new Set<string>() })
+  // Where the windows nobody has moved were last, to keep them there, and
+  // which ones the user has seen lying over each other.
+  const last = useRef({ place, at: new Map<string, number>(), rects: new Map<string, Rect>(), open: new Set<string>(), over: new Set<string>() })
   const { rects, tags, at, moved } = useMemo(() => {
     const rects = new Map<string, Rect>(), tags = new Map<string, Rect>(), at = new Map<string, number>(), moved = new Map<string, Rect>()
     if (!place || !floats) return { rects, tags, at, moved }
@@ -134,14 +136,16 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
     }
     const taken = () => [...floats.flatMap(p => !p.folded && rects.get(key(p)) || []), ...tags.values()]
     // Those that stay keep their spots. Those that open again go back to
-    // theirs if none of them lies over another window by now.
+    // theirs, unless one of them would now lie over another window.
     const auto = floats.flatMap(p => !p.folded && p.box?.auto && !before.at.has(key(p)) ? [{ id: key(p), rect: resolve(p.box, place) }] : [])
     const back = before.place ? auto.filter(p => !before.open.has(p.id)) : []
-    const clash = back.some(p => [...rects].some(([id, o]) => !tags.has(id) && overlaps(o, p.rect)) || auto.some(o => o !== p && overlaps(o.rect, p.rect)))
+    const over = (a: string, b: string) => before.over.has(pair(a, b))
+    const clash = back.some(p => [...rects].some(([id, o]) => !tags.has(id) && overlaps(o, p.rect) && !over(id, p.id)) ||
+      auto.some(o => o !== p && overlaps(o.rect, p.rect) && !over(o.id, p.id)))
     for (const p of auto) if (!covers(p.rect, place, desk) && !(clash && back.includes(p))) rects.set(p.id, p.rect)
     const loose = floats.filter(p => !p.folded && !rects.has(key(p)))
     // Tags nobody has moved close ranks when they keep a window off the edge.
-    const spread = floats.filter(p => p.folded && (p.tag ?? p.box ?? { auto: true }).auto && tags.get(key(p))!.x + tagSize.width >= place.width - 20)
+    const spread = floats.filter(p => p.folded && tags.has(key(p)) && (p.tag ?? p.box ?? { auto: true }).auto && tags.get(key(p))!.x + tagSize.width >= place.width - 20)
       .sort((a, b) => tags.get(key(a))!.y - tags.get(key(b))!.y)
     if (desk.roomy && spread.length && room(taken(), place) < loose.length) {
       const others = taken().filter(rect => !spread.some(p => tags.get(key(p)) === rect))
@@ -165,7 +169,11 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
   // Let them glide to a new lane, but keep up with the edge of the app window.
   const resized = last.current.place?.width !== place?.width || last.current.place?.height !== place?.height
   useLayoutEffect(() => {
-    last.current = { place, at, rects, open: new Set(floats?.flatMap(p => p.folded ? [] : [key(p)])) }
+    const open = new Set(floats?.flatMap(p => p.folded || !rects.has(key(p)) ? [] : [key(p)])), { over } = last.current
+    for (const a of open) for (const b of open) {
+      if (a < b) overlaps(rects.get(a)!, rects.get(b)!) ? over.add(pair(a, b)) : over.delete(pair(a, b))
+    }
+    last.current = { place, at, rects, open, over }
   }, [place, at, rects])
   const auto = (rect: Rect): Box => ({ ...anchor(rect, place!), auto: true })
   // A tag stays where its window was, whatever happens to the others.
