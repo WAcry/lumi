@@ -390,10 +390,12 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
     }
     setReading(true)
     el.ariaBusy = 'true'
-    v.scrollToIndex(index, {
-      align: position.offset === undefined ? 'center' : 'start',
+    const go = (align: 'center' | 'start') => v.scrollToIndex(index, {
+      align,
       onSettled(reached) {
         if (last.current !== position || box.current !== el) return
+        // Centred, a request taller than the view would hide its beginning.
+        if (align === 'center' && reached && position.request && v.elementsCache.get(position.id!)!.clientHeight > el.clientHeight) return go('start')
         if (reached && position.terms) revealMatch(el)
         el.ariaBusy = 'false'
         if (!position.prompt && !historical && atEnd(el)) setReading(false)
@@ -402,6 +404,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
         if (reached || el.scrollTop !== top.current) rememberTop(el)
       },
     })
+    go(position.offset === undefined ? 'center' : 'start')
   }, [v, position, rows, historical])
   useLayoutEffect(() => {
     // TanStack refreshes options each render and rechecks the scrollToIndex
@@ -446,20 +449,43 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
     return row.kind === 'text' && row.at === ctx.thread.replyAt
   })
   useRead(ctx.store.library, ctx.index, ctx.thread, box, lastReply ? rows[lastReply.index].id : undefined)
+  // Following ends at a pending request. One taller than the view is shown
+  // from its beginning, until the reader moves on.
+  const passed = useRef<string>(undefined), held = useRef(false)
+  function beginning(el: HTMLElement) {
+    const row = history.getSnapshot().rows.at(-1)
+    if (left.current || row?.kind !== 'request' || row.id === passed.current) return
+    const card = v.elementsCache.get(row.id)
+    if (!card?.querySelector('.decision')) return
+    const y = el.scrollTop + card.getBoundingClientRect().top - el.getBoundingClientRect().top
+    return y < el.scrollHeight - el.clientHeight ? y : undefined
+  }
+  function pass(el: HTMLElement) {
+    if (beginning(el) === undefined) return false
+    passed.current = history.getSnapshot().rows.at(-1)!.id
+    return true
+  }
   function stick() {
     const el = box.current
-    if (el && !left.current && !atEnd(el)) {
-      el.scrollTop = el.scrollHeight
-      top.current = el.scrollTop
-    }
+    if (!el || left.current) return
+    const start = beginning(el), waiting = held.current
+    held.current = start !== undefined
+    if (start === undefined ? atEnd(el) : Math.abs(start - el.scrollTop) < 1) return
+    // Scrolled there by a press or the focus. The event comes a frame later.
+    if (start !== undefined && waiting && el.scrollTop !== top.current) return
+    v.cancelScroll()
+    el.scrollTop = start ?? el.scrollHeight
+    top.current = el.scrollTop
   }
   function leave(el: HTMLElement) {
     v.cancelScroll()
+    pass(el)
     if (el.scrollHeight <= el.clientHeight) return
     setReading(true)
   }
   function latest() {
     releasePrompt()
+    pass(box.current!)
     remember()
     if (historical) return history.latest()
     setReading(false)
@@ -503,11 +529,12 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
         const positioning = el.ariaBusy === 'true'
         const moved = !positioning && Math.abs(top.current - el.scrollTop) * window.devicePixelRatio > .5
         if (moved) releasePrompt()
+        const passing = moved && pass(el)
         if (!historical && !positioning && (!selected || moved) && atEnd(el)) setReading(false)
         // A zoom rescales the scroll offset to the nearest device pixel
         // before ResizeObserver can pin the new bottom. Ignore that fraction
         // while still honoring a real one-pixel scroll away from the end.
-        else if ((top.current - el.scrollTop) * window.devicePixelRatio > .5) setReading(true)
+        else if (passing || (top.current - el.scrollTop) * window.devicePixelRatio > .5) setReading(true)
         if (!positioning) rememberTop(el)
         if (el.scrollTop < 240) history.older()
         if (historical && el.scrollHeight - el.clientHeight - el.scrollTop < 240) history.newer()
@@ -518,7 +545,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
           if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)) return
         }
         releasePrompt()
-        if (e.deltaY < 0) leave(e.currentTarget)
+        if (e.deltaY < 0 || beginning(e.currentTarget) !== undefined) leave(e.currentTarget)
         else if (!historical && atEnd(e.currentTarget)) setReading(false)
       }}
       onKeyDown={e => {
@@ -532,7 +559,8 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
           e.preventDefault()
           leave(e.currentTarget)
           e.currentTarget.scrollTop = 0
-        } else if (['ArrowUp', 'PageUp'].includes(e.key)) leave(e.currentTarget)
+        } else if (['ArrowUp', 'PageUp'].includes(e.key) ||
+          ['ArrowDown', 'PageDown', ' '].includes(e.key) && beginning(e.currentTarget) !== undefined) leave(e.currentTarget)
       }}
       onClickCapture={e => {
         if ((e.target as Element).closest('button[aria-expanded=false], .output-gap')) {
@@ -552,7 +580,8 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
         v.cancelScroll()
         history.cancelUserJump()
         const el = e.currentTarget
-        if (!atEnd(el)) setReading(true)
+        // The start of a request doesn't move while it's being answered.
+        if (!atEnd(el) && beginning(el) === undefined) setReading(true)
       }}>
       <div className="timeline" style={{ height: v.getTotalSize() }}>
         {visible.map(item => {

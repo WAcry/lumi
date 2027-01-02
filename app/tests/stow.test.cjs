@@ -801,3 +801,78 @@ test('making a window of a sidebar row leaves the columns and the one in use alo
   assert.deepEqual(await state(), [0, a])
   assert.deepEqual(errors, [])
 })
+
+const inside = (scope, selector) => scope.locator('.transcript').evaluate((box, selector) => {
+  const view = box.getBoundingClientRect(), r = box.querySelector(selector)?.getBoundingClientRect()
+  return !!r && r.top >= view.top - 1 && r.bottom <= view.bottom + 1
+}, selector)
+
+test('a request taller than its window or column starts at its beginning and is followed once answered', async t => {
+  const f = await fixture(t, 8, '', undefined, { seed: 'columns' })
+  const { page, seeded, cli, errors } = f
+  const [a, b] = seeded.map(s => s.id)
+  await row(page, a).click()
+  await row(page, b).click({ modifiers: ['Shift'] })
+  await float(page, b).locator('.transcript').getByText(/运费计算统一使用分/).waitFor()
+  cli('send', b, 'script:ask')
+  const win = float(page, b), card = win.locator('.decision')
+  async function opened(scope) {
+    await scope.locator('.decision .confirm').waitFor()
+    await settle(page)
+    assert.equal(await inside(scope, '.decision-title'), true)
+    assert.equal(await inside(scope, '.confirm'), false, 'it is taller than the view')
+    assert.equal(await scope.locator('.latest').count(), 0)
+  }
+  await opened(win)
+  // Answering at the top moves nothing.
+  await card.getByText('预览').click()
+  await settle(page)
+  assert.equal(await inside(win, '.decision-title'), true)
+  assert.equal(await win.locator('.latest').count(), 0)
+  await win.locator('.transcript').hover()
+  await page.mouse.wheel(0, 20)
+  await page.waitForFunction(([id]) => {
+    const box = document.querySelector('.float[data-thread="' + id + '"] .transcript'), title = box.querySelector('.decision-title')
+    return title.getBoundingClientRect().top < box.getBoundingClientRect().top
+  }, [b])
+  await settle(page)
+  assert.equal(await inside(win, '.confirm'), false, 'the reader scrolls at their own pace')
+  await page.mouse.wheel(0, 2000)
+  await page.waitForFunction(() => !document.querySelector('.float .latest'))
+  await settle(page)
+  assert.equal(await inside(win, '.confirm'), true)
+  // The same in a column of a short window, and after opening it again.
+  await win.getByLabel(/^关闭画中画/).click()
+  await resize(f, 800, 400)
+  await page.locator('.row[data-kind=request][data-thread="' + b + '"]').click()
+  await opened(pane(page, b))
+  await resize(f, 800, 720)
+  await pane(page, b).locator('.decision').getByText('预览').click()
+  await pane(page, b).locator('.decision').getByText('单元测试').click()
+  await pane(page, b).locator('.confirm').click()
+  await pane(page, b).locator('.decision-result').waitFor()
+  await settle(page)
+  assert.equal(await pane(page, b).locator('.latest').count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('going back to a tall request above later messages shows its beginning too', async t => {
+  const f = await fixture(t, 8, '', undefined, { seed: 'relations' })
+  const { page, seeded, cli, errors } = f
+  const [a] = seeded.map(s => s.id), scope = pane(page, a)
+  await row(page, a).click()
+  await resize(f, 800, 400)
+  await f.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.25))
+  await page.waitForFunction(() => innerWidth === 640)
+  cli('send', a, 'questions-while-working')
+  await scope.getByText('其余文件没有问题。').waitFor()
+  await settle(page)
+  assert.equal(await inside(scope, '.decision-title'), false)
+  await page.evaluate(detail => window.dispatchEvent(new CustomEvent('lumi-open', { detail })), { host: '', thread: a, request: a + '/ask' })
+  await scope.locator('.decision .confirm:focus').waitFor()
+  await scope.locator('.transcript[aria-busy=false]').waitFor()
+  await settle(page)
+  assert.equal(await inside(scope, '.confirm'), false, 'it is taller than the view')
+  assert.equal(await inside(scope, '.decision-title'), true)
+  assert.deepEqual(errors, [])
+})
