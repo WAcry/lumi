@@ -86,7 +86,6 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     const directories = new Set<string>()
     if (!thread && machine) for (const t of byActivity(machine)) {
       if (t.cwd && !t.parent && !t.sideOf && !t.nativeAgent) directories.add(t.cwd)
-      if (directories.size >= 12) break
     }
     return [...directories]
   }, [machine, thread])
@@ -240,7 +239,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     const end = view.state.doc.length
     if (prefill.project?.id !== draft.owner.project?.id) return
     // A draft already belongs somewhere. An empty one follows the user.
-    if (prefill.from && !end && !images.length) {
+    if (prefill.from && (!end && !images.length || prefill.move && prefill.from.machine === where.machine)) {
       setWhere(inProject(where, prefill.from))
       schedule()
     }

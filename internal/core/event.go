@@ -182,6 +182,7 @@ type Request struct {
 	Agent      string     `json:"agent,omitempty"`      // native question relayed by the owning session
 	Responders []ThreadID `json:"responders,omitempty"` // threads invited by the bus
 
+	At        time.Time   `json:"at,omitzero"` // when the bus heard it
 	ID        string      `json:"id"`
 	Kind      RequestKind `json:"kind"`
 	Title     string      `json:"title"`

@@ -20,6 +20,7 @@ export interface Entry {
   // A request that waits in this conversation, when it is what matched.
   title?: string
   request?: string
+  asked?: string
 }
 
 export function machineName({ host, connection }: Origin) {
@@ -119,13 +120,15 @@ export function catalog(machines: MachineIndex[], recent: Address[], now = Date.
       const entry = entryFor(index, thread, machine, rank, groupFor(thread), project)
       threads.push(entry)
       if (connection.state === 'online') for (const item of attentionItems(thread, now)) {
-        const title = item.request?.title ?? item.title
-        inbox.push({ ...entry, title, request: item.request?.id })
+        const { request } = item
+        inbox.push({ ...entry, title: request?.title ?? item.title, request: request?.id, asked: request?.at ?? thread.activity })
       }
     }
   }
   const latest = threads.filter(e => !e.thread.archived && !snoozed(e.thread, now) && (e.rank || mainThread(e.thread) || e.thread.pinned))
     .sort((a, b) => b.rank - a.rank || b.thread.activity.localeCompare(a.thread.activity)).slice(0, 8)
+  // Whoever has waited longest comes first, as in the sidebar.
+  inbox.sort((a, b) => Date.parse(a.asked!) - Date.parse(b.asked!))
   return { threads, latest, inbox }
 }
 

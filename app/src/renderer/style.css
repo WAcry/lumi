@@ -121,6 +121,7 @@ aside {
 .frame > aside > header { flex: none; height: 32px; app-region: drag; display: flex; justify-content: flex-end; }
 .toggle { width: 28px; height: 24px; color: var(--section); app-region: no-drag; margin-right: 4px; }
 .reveal { position: absolute; left: 13px; top: 4px; }
+.reveal .badge { position: absolute; left: 17px; top: -1px; line-height: 14px; min-width: 14px; padding: 0 3px; font-size: 10px; }
 .frame[data-mac=true] .reveal { left: 84px; }
 .frame[data-collapsed=true] main { margin-left: 0; }
 .frame[data-collapsed=true][data-peek=false] aside { transform: translateX(calc(-100% - 8px)); }

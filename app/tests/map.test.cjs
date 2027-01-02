@@ -332,7 +332,7 @@ test('picture-in-picture stays above the map, and only going to a column leaves 
   await card(page, c).click({ button: 'right' })
   const menu = page.getByRole('dialog', { name: '会话操作' })
   assert.equal(await menu.getByRole('button', { name: 'Agent 地图' }).count(), 0)
-  await menu.getByRole('button', { name: '在右侧打开' }).click()
+  await menu.getByRole('button', { name: '并排打开' }).click()
   await map(page).waitFor({ state: 'hidden' })
   await pane(page, c).waitFor()
   await page.keyboard.press('Control+n')

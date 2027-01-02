@@ -1,7 +1,7 @@
 import type { Attention, Summary } from './messages'
 import { attentionItems, reminderTime, snoozed } from './reminders'
 import { projectTitles } from './projects'
-import { byActivity, mainThread, rank, type MachineIndex } from './sidebar'
+import { byActivity, mainThread, rank, visibleOwner, type MachineIndex } from './sidebar'
 import { distinctMachines, identity, placements, projectKey, working, type Group, type Library, type Origin } from './library'
 
 export interface Project {
@@ -25,7 +25,12 @@ export interface Entry {
   project: string
   family: string
   unread: boolean
+  // What its child conversations and side chats are up to.
+  children?: Children
 }
+export interface Children { running: number, waiting: number }
+
+const busy = (item: Entry) => working(item.thread) || !!item.children?.running
 
 export interface Row {
   kind: 'attention' | 'snoozed' | 'pinned' | 'project' | 'recent' | 'group' | 'thread' | 'request' | 'more'
@@ -42,6 +47,10 @@ export interface Row {
   project?: Project
   item?: Entry
   attention?: Attention
+  // The conversation that started the one asking.
+  lead?: string
+  // Handled while the pointer was over the list. What became of it.
+  gone?: string
 }
 
 export const filters = {
@@ -55,14 +64,15 @@ export type Filter = keyof typeof filters
 // These all share a virtual list. Entries retain just enough machine metadata
 // to render and act, never the Map containing a whole version of the index.
 const entries = new WeakMap<Summary, Entry>()
-function entry(index: Origin, thread: Summary, family: string, project: string, library: Library): Entry {
+function entry(index: Origin, thread: Summary, family: string, project: string, library: Library, children?: Children): Entry {
   const key = identity(index, thread.id)
   const unread = !!thread.replyAt && library.read.get(key) !== thread.replyAt
   const cached = entries.get(thread)
   if (cached && cached.index.connection === index.connection && cached.index.status === index.status &&
-      cached.index.host === index.host && cached.family === family && cached.unread === unread) return cached
+      cached.index.host === index.host && cached.family === family && cached.unread === unread &&
+      cached.children?.running === children?.running && cached.children?.waiting === children?.waiting) return cached
   const item = {
-    key, index, thread, project, family, unread,
+    key, index, thread, project, family, unread, children,
     label: thread.name || thread.id, time: rank(thread),
   }
   entries.set(thread, item)
@@ -87,23 +97,37 @@ function inheritPin(order: Map<string, number>, index: MachineIndex, { thread, k
 }
 
 // Where everything was when the pointer came over the list. Rows stay in that
-// order until it leaves, so that none trade places under it. New
-// conversations still go to the top. New requests join the end of the list,
-// in the order they arrive.
-export interface Hold { rank: ReadonlyMap<string, number>, requests: string[], before: number }
-export function holding({ items, pending }: Catalog): Hold {
+// order until it leaves, and the ones that have been dealt with keep their
+// place, so that a second click never reaches the next one.
+export interface Hold { rank: ReadonlyMap<string, number>, pinned: Map<string, boolean>, pending: Map<string, Row> }
+export function holding({ items }: Catalog): Hold {
   const order = [...items.values()].sort((a, b) => b.time - a.time)
-  return { rank: new Map(order.map((item, i) => [item.key, -i])), requests: pending.map(row => row.key), before: pending.length }
+  return { rank: new Map(order.map((item, i) => [item.key, -i])), pinned: new Map(), pending: new Map() }
 }
 // Requests shown before the list is expanded.
-const few = 2
+const few = 5
+
+// Child conversations stay out of the list. Count the ones at work or
+// waiting for the user with the conversation that stands for them.
+function delegated(index: MachineIndex, now: number) {
+  const counts = new Map<string, Children>()
+  for (const t of index.threads.values()) {
+    if (t.archived || !(t.parent || t.sideOf) || !(t.inbox?.length || working(t))) continue
+    const owner = visibleOwner(index, t.id, now)
+    if (!owner || owner === t.id) continue
+    let count = counts.get(owner)
+    if (!count) counts.set(owner, count = { running: 0, waiting: 0 })
+    count[t.inbox?.length ? 'waiting' : 'running']++
+  }
+  return counts
+}
 
 export function catalog(machines: MachineIndex[], library: Library, now: number, hold?: Hold) {
-  let fresh = 0
   const pending: Row[] = [], pinned: Entry[] = [], later: Entry[] = [], threads: Entry[] = []
   const projects = new Map<string, Project>()
   const projectPins = new Set(library.projectPins)
   const items = new Map<string, Entry>()
+  const gone = new Map<string, string>()
   const origins = distinctMachines(machines)
   const order = new Map(library.pins.map((id, i) => [id, i]))
   const time = (item: Entry) => hold?.rank.get(item.key) ?? item.time
@@ -113,6 +137,7 @@ export function catalog(machines: MachineIndex[], library: Library, now: number,
     const origin = { host, connection, status }
     const resolve = placements(index, library)
     const titles = projectTitles(index, library)
+    const children = delegated(index, now)
     const directories = new Map<string, Project>()
     function directory(cwd: string) {
       let project = directories.get(cwd)
@@ -130,19 +155,29 @@ export function catalog(machines: MachineIndex[], library: Library, now: number,
       const list = !t.archived && (t.pinned || mainThread(t))
       if (t.archived) archiveCount++
       const attention = connection.state === 'online' && (t.inbox?.length || t.snoozedUntil) ? attentionItems(t, now) : []
-      if (!list && !hidden && !attention.length) continue
+      const before = hold?.pinned.get(identity(index, t.id))
+      if (!list && !hidden && !attention.length && before === undefined) continue
       const project = directory(t.cwd ?? '')
-      const item = entry(origin, t, resolve(t), project.id, library)
+      const item = entry(origin, t, resolve(t), project.id, library, children.get(t.id))
       items.set(item.key, item)
+      const owner = attention.length && (t.parent || t.sideOf) ? index.threads.get(visibleOwner(index, t.id, now) ?? '') : undefined
       attention.forEach((a, i) => pending.push({
         kind: 'request', key: 'request:' + item.key + ':' + (a.request?.id ?? i), parent: 'attention',
-        label: item.label, item, attention: a, level: 2,
+        label: item.label, item, attention: a, level: 2, lead: owner && owner !== t ? owner.name || owner.id : undefined,
       }))
+      if (before !== undefined && (hidden || t.archived)) {
+        gone.set(item.key, hidden ? '稍后处理' : '已搞定')
+        projects.set(project.id, project)
+        project.latest = Math.max(project.latest, item.time)
+        if (before) pinned.push(item)
+        else threads.push(item)
+      }
       if (hidden) later.push(item)
       else if (list) {
         if (!project.total++) projects.set(project.id, project)
-        project.latest = Math.max(project.latest, time(item))
-        if (working(t)) project.active++
+        project.latest = Math.max(project.latest, item.time)
+        if (busy(item)) project.active++
+        hold?.pinned.set(item.key, t.pinned)
         if (t.pinned) {
           pinned.push(item)
           inheritPin(order, index, item)
@@ -158,33 +193,36 @@ export function catalog(machines: MachineIndex[], library: Library, now: number,
       }
     }
   }
-  if (hold || origins.length > 1) {
-    threads.sort((a, b) => time(b) - time(a))
-    pending.sort((a, b) => time(b.item!) - time(a.item!))
-  }
+  if (hold || origins.length > 1) threads.sort((a, b) => time(b) - time(a))
+  const waiting = pending.length
   if (hold) {
-    const { requests, before } = hold
-    requests.push(...pending.flatMap(row => requests.includes(row.key) ? [] : [row.key]).reverse())
-    pending.sort((a, b) => requests.indexOf(a.key) - requests.indexOf(b.key))
-    fresh = pending.filter(row => requests.indexOf(row.key) >= before).length
+    const now = new Set(pending.map(row => row.key))
+    for (const row of pending) hold.pending.set(row.key, row)
+    for (const [key, row] of hold.pending) if (!now.has(key)) pending.push({ ...row, gone: '已处理' })
   }
+  // Whoever has waited longest comes first, and new ones join at the end.
+  const asked = ({ attention, item }: Row) => Date.parse(attention!.request?.at ?? item!.thread.activity) || 0
+  pending.sort((a, b) => asked(a) - asked(b))
   pinned.sort((a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity) || a.thread.order - b.thread.order)
   later.sort((a, b) => reminderTime(a.thread.snoozedUntil) - reminderTime(b.thread.snoozedUntil))
-  return { items, pending, fresh, pinned, later, threads, archiveCount, projects, origins }
+  return { items, pending, waiting, gone, pinned, later, threads, archiveCount, projects, origins }
 }
 export type Catalog = ReturnType<typeof catalog>
 
+// Following every turn would reshuffle the projects all day long. The ones
+// in use today come first, by name. Older ones follow by day.
 export function orderedProjects(projects: Map<string, Project>, library: Library) {
   const pinned = new Map(library.projectPins.map((id, i) => [id, i]))
-  return [...projects.values()].sort((a, b) =>
-    (pinned.get(a.id) ?? Infinity) - (pinned.get(b.id) ?? Infinity) || b.latest - a.latest)
+  const day = new Map([...projects.values()].map(p => [p, new Date(p.latest).setHours(0, 0, 0, 0) || 0]))
+  return [...projects.values()].sort((a, b) => (pinned.get(a.id) ?? 1e9) - (pinned.get(b.id) ?? 1e9) ||
+    day.get(b)! - day.get(a)! || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) || (a.id < b.id ? -1 : 1))
 }
 
 export function matches(item: Entry, library: Library, filter: Filter) {
   if (library.project && item.project !== library.project.id) return false
   switch (filter) {
     case 'all': return true
-    case 'working': return working(item.thread)
+    case 'working': return busy(item)
     case 'unread': return item.unread
     case 'drafts': return library.threadDrafts.has(item.key)
   }
@@ -223,7 +261,7 @@ function appendFamilies(rows: Row[], items: Entry[], parent: string, library: Li
   let hidden = 0
   let last: Entry | undefined
   for (const [id, family] of families) {
-    if (compact && rows.length - start >= 5 && !family.some(t => t.key === current || working(t.thread))) {
+    if (compact && rows.length - start >= 5 && !family.some(t => t.key === current || busy(t))) {
       hidden += family.length
       last = family[0]
       continue
@@ -239,7 +277,7 @@ function appendFamilies(rows: Row[], items: Entry[], parent: string, library: Li
     if (folded) continue
     for (const child of family) {
       if (child === head) continue
-      if (expanded || child.key === current || working(child.thread)) rows.push(row(child, head.key, 3))
+      if (expanded || child.key === current || busy(child)) rows.push(row(child, head.key, 3))
     }
   }
   if (hidden === 1) rows.push(row(last!, parent))
@@ -249,15 +287,14 @@ function appendFamilies(rows: Row[], items: Entry[], parent: string, library: Li
 export function sidebarRows(data: Catalog, library: Library, filter: Filter = 'all', current?: string) {
   const rows: Row[] = []
   const { fold, project } = library
-  const { pending, fresh, pinned, later, threads, projects } = data
+  const { pending, waiting, gone, pinned, later, threads, projects } = data
   const match = (item: Entry) => matches(item, library, filter)
   const open = (key: string) => !fold.get(key)
   if (pending.length) {
-    rows.push({ key: 'attention', kind: 'attention', label: '等你处理', count: pending.length, expanded: open('attention'), level: 1 })
+    rows.push({ key: 'attention', kind: 'attention', label: '等你处理', count: waiting, expanded: open('attention'), level: 1 })
     if (open('attention')) {
-      // New ones show right away, past the ones that are not listed yet.
-      const hidden = fold.has('attention') ? 0 : Math.max(0, pending.length - fresh - few)
-      rows.push(...pending.slice(0, pending.length - fresh - hidden), ...pending.slice(pending.length - fresh))
+      const hidden = fold.has('attention') || pending.length <= few + 1 ? 0 : pending.length - few
+      rows.push(...pending.slice(0, pending.length - hidden))
       if (hidden) rows.push(more('attention', hidden))
     }
   }
@@ -285,12 +322,13 @@ export function sidebarRows(data: Catalog, library: Library, filter: Filter = 'a
     const folded = fold.get(key)
     // Automatic previews keep live work visible. An explicit fold always
     // means one row, with a summary of anything that still needs attention.
+    const count = list.filter(item => !gone.has(item.key)).length
     if (folded) {
-      rows.push({ ...heading, expanded: false, count: list.length,
-        latest: list[0], working: list.filter(item => working(item.thread)).length, unread: list.some(item => item.unread) })
+      rows.push({ ...heading, expanded: false, count,
+        latest: list[0], working: list.filter(busy).length, unread: list.some(item => item.unread) })
       return
     }
-    rows.push({ ...heading, expanded: true, count: list.length })
+    rows.push({ ...heading, expanded: true, count })
     if (heading.kind === 'group') {
       for (const item of list) rows.push(row(item, key))
       return
@@ -305,8 +343,7 @@ export function sidebarRows(data: Catalog, library: Library, filter: Filter = 'a
       section({ key: group.id, kind: 'group', label: group.name, group, level: 1 }, list ?? [])
     }
   }
-  // Pin a project independently of its threads. A filtered view still follows
-  // the latest matching activity, even when other projects are busier.
+  // Pin a project independently of its threads.
   if (perProject) for (const key of library.projectPins) {
     const list = other.get(key), project = projects.get(key)
     if (!project) continue
@@ -316,11 +353,14 @@ export function sidebarRows(data: Catalog, library: Library, filter: Filter = 'a
       other.delete(key)
     } else if (filter === 'all') rows.push({ ...heading, count: 0 })
   }
-  for (const [key, list] of other) {
-    const p = projects.get(key)
-    section(p
-      ? { key, kind: 'project', label: p.name, project: p, level: 1 }
-      : { key, kind: 'recent', label: '最近', level: 1 }, list)
+  if (!perProject) {
+    const list = other.get('recent')
+    if (list) section({ key: 'recent', kind: 'recent', label: '最近', level: 1 }, list)
+  } else for (const p of orderedProjects(projects, library)) {
+    const list = other.get(p.id)
+    if (list) section({ key: p.id, kind: 'project', label: p.name, project: p, level: 1 }, list)
   }
-  return rows
+  // A conversation can be in its old place and under 稍后处理 at once.
+  return gone.size ? rows.map(row => gone.has(row.key) && row.parent !== 'snoozed'
+    ? { ...row, key: 'gone:' + row.key, gone: gone.get(row.key) } : row) : rows
 }

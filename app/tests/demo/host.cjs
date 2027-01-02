@@ -31,6 +31,7 @@ async function main() {
   const send = (key, text) => execFileSync(bin, ['send', ids[key], text], { env, timeout: 10000 })
   for (const key of ['pip-snap', 'search', 'checkout']) send(key, 'script:work')
   send('migrate', 'script:approve')
+  send('map-layout', 'script:approve')
   send('coupon', 'script:ask')
   const electron = spawn(require('electron'), ['--remote-debugging-port=' + port, '--force-device-scale-factor=1',
     '--user-data-dir=' + join(dir, 'profile'), '.'], { env, stdio: 'inherit' })

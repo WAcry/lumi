@@ -66,7 +66,7 @@ module.exports = [
     ['u', '列一下发布 0.2 之前必须做完的事。'],
     ['a', '1. 三个平台的安装包签名。\n2. 首次启动引导。\n3. 崩溃后恢复布局。\n4. 更新 README 里的截图。'],
   ] },
-  { Key: 'flaky', Name: '偶发失败的桌面测试', Cwd: lumi, ...codex, Ago: '28h', State: 'failed', Talk: [
+  { Key: 'flaky', Name: '偶发失败的桌面测试', Cwd: lumi, ...codex, Ago: '28h', State: 'failed', Problem: 'API error 529: overloaded', Talk: [
     ['u', '项目选择器的测试在 CI 上偶尔超时，找出原因。'],
     ['sh', 'npm test -- library --repeat 20', '19 passed, 1 timed out'],
     ['a', '弹层动画还没结束时，点击落在了旧位置。等动画完成再点即可。'],

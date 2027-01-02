@@ -1,13 +1,14 @@
 import { flushSync } from 'react-dom'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
-import { Archive, ArrowLeft, ArrowRight, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquarePlus, PanelBottomClose, PanelLeft, Pencil, PictureInPicture2, Pin,
+import { Archive, ArrowLeft, ArrowRight, Bell, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquarePlus, PanelBottomClose, PanelLeft, Pencil, PictureInPicture2, Pin,
   Shield, TextCursorInput,
   PinOff, Plus, Search, Settings, Square, Workflow, X, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, harnessName, status, threadRef, type MachineIndex } from '../../shared/sidebar'
-import { identity, type ProjectRef } from '../../shared/library'
+import { distinctMachines, identity, projectKey, projectRef, working } from '../../shared/library'
+import { projectTitles } from '../../shared/projects'
 import type { IndexStore } from '../indexStore'
-import { destinationIndex, type Destination } from '../composer/drafts'
+import { destinationIndex, type Destination, type Start } from '../composer/drafts'
 import { activeFloat, close, dismissFloat, dock, everything, findFloat, float, focus, open, same, selected as select, step, toggleFloats, type Layout } from '../strip/layout'
 import { score } from '../fuzzy'
 import { useRecent } from './recent'
@@ -34,7 +35,7 @@ interface Props {
   toggle(): void
   // Takes away the map while it covers the columns.
   uncover?(): void
-  compose(text?: string, split?: boolean, scope?: ProjectRef | null, quietly?: boolean): void
+  compose(start?: Start): void
   destination?: Destination
 }
 interface Action {
@@ -76,6 +77,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const [query, setQuery] = useState('')
   const [preedit, setPreedit] = useState(false)
   const composing = useRef(false)
+  const passed = useRef<string>(undefined)
   const moveFocus = useRef<'read' | 'edit'>(undefined)
   function focusPane(intent: 'read' | 'edit' = 'edit') { moveFocus.current = intent }
   useLayoutEffect(() => {
@@ -132,8 +134,21 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     // Stay here to open the next one and compare.
     if (how === 'float') return window.dispatchEvent(new CustomEvent('lumi-float', { detail }))
     dismiss()
-    window.dispatchEvent(new CustomEvent('lumi-open', { detail: { ...detail, newPane: split || how === 'beside' } }))
-    if (!request) focusPane(mode === 'recent' ? 'edit' : 'read')
+    window.dispatchEvent(new CustomEvent('lumi-open', { detail: { ...detail, newPane: split || how === 'beside', type: !hit } }))
+    if (hit) focusPane('read')
+  }
+  // Go through what waits for the user, from the oldest. What they answer
+  // leaves the list, what they pass over comes round again.
+  function next() {
+    const { inbox } = catalog(machines, [], now, library)
+    const id = (e: Entry) => identity(e.index, e.thread.id) + (e.request ?? '')
+    const i = inbox.findIndex(e => id(e) === passed.current)
+    const entry = inbox[(i + 1) % inbox.length]
+    if (!entry) return fail(new Error('没有等你处理的会话'))
+    passed.current = id(entry)
+    const { index, thread, request } = entry
+    const item = { host: index.host, machine: index.connection.machine?.id, thread: thread.id }
+    window.dispatchEvent(new CustomEvent(findFloat(layout, item) ? 'lumi-float' : 'lumi-open', { detail: { ...item, request, type: true } }))
   }
   function intent(e: { shiftKey: boolean, metaKey: boolean, ctrlKey: boolean }): Opening {
     return e.shiftKey ? 'float' : (mac ? e.metaKey : e.ctrlKey) ? 'beside' : 'here'
@@ -142,13 +157,14 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     window.dispatchEvent(new CustomEvent('lumi-setting', { detail: field }))
   const actions: Action[] = [
     { name: '新建会话', icon: Plus, apart: true, run: () => compose() },
+    { name: '下一个等你处理', icon: Bell, apart: true, run: next },
   ]
   if (panes.length > 1 || selected.thread) actions.push({
     name: '关闭窗格', icon: X, deliberate: true,
     run() { setLayout(current => activeFloat(current) ? dismissFloat(current, selected) : close(current, current.focused)); focusPane() },
   })
   actions.push(
-    { name: '在右边分屏', icon: Columns2, apart: true, run: () => show('split') },
+    { name: '并排打开', alias: '分屏', icon: Columns2, apart: true, run: () => show('split') },
     { name: '切换侧边栏', icon: PanelLeft, apart: true, run: toggle },
     { name: '查看已搞定', alias: '查看归档', icon: Archive, apart: true, run: () => show('archive') },
     { name: '设置', icon: Settings, apart: true, run: settings },
@@ -188,7 +204,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       name: '打断当前回合', icon: Square, deliberate: true,
       run: () => store.bridge.command(host, 'thread.interrupt', { thread, turn: t.turn }).catch(fail),
     })
-    if (online && !t.nativeAgent && t.state !== 'stopped') actions.push({
+    if (online && !t.nativeAgent && working(t)) actions.push({
       name: '停止会话', icon: Square, deliberate: true, run: () => store.send({ host, thread, op: 'thread.stop' }),
     })
     if (online) actions.push(
@@ -260,7 +276,15 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     if (!value) continue
     const list = action.name.toLowerCase() === q ? exact : !q || value > 1 ? offered : unlikely
     list.push({ ...action, key: action.name, heading: q || list.length ? undefined : '命令', shortcut: actionKey(action.name, mac),
-      run: split ? () => compose(undefined, true) : () => perform(action) })
+      run: split ? () => compose({ split: true }) : () => perform(action) })
+  }
+  // The name of a project also means starting something in it.
+  if (q && finding && !split) for (const index of distinctMachines(machines)) {
+    for (const [cwd, { name, short }] of projectTitles(index, library)) {
+      if (Math.max(score(name, q), score(short, q)) < 2) continue
+      const at = projectRef({ id: projectKey(index, cwd), name, cwd, index })
+      offered.push({ key: at.id, name: '在 ' + short + ' 新建会话', icon: Plus, run: () => compose({ at }) })
+    }
   }
   const messages = useMemo(() => [...below].filter(([key]) => !named.has(key)).map(([key, hit]) => ({ key, ...hit })).sort(compare)
     .map(({ key, entry, found }): Result => ({ key, name: entry.name, entry, found })), [below, named])
@@ -280,12 +304,14 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     cwd || '选择目录'].join(' · ') : '选择目标机器'
   function draft(right = false) {
     dismiss()
-    compose(query, split || right)
+    compose({ text: query, split: split || right })
   }
   async function create(right: boolean) {
     if (!cwd || !instance || !destination?.machine || dest?.connection.state !== 'online') return
     dismiss()
-    const from = document.activeElement
+    let busy = false
+    const moved = () => { busy = true }
+    for (const type of ['keydown', 'pointerdown']) window.addEventListener(type, moved, true)
     try {
       const thread = await store.bridge.command<string>(dest.host, 'thread.create', {
         harness: instance.id, cwd, ...destination.settings, parts: [{ kind: 'text', text: query }],
@@ -294,7 +320,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       setLayout(current => {
         // The sidebar can list it first. Leave it where the user has put it.
         if (everything(current).some(p => same(p, item))) return current
-        if (document.activeElement === from) {
+        if (!busy) {
           focusPane()
           return open(current, item, split || right)
         }
@@ -304,8 +330,10 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       })
     } catch (e) {
       // An unconfirmed command may already have created a remote thread.
-      if (!(e as { uncertain?: boolean }).uncertain) compose(query, split || right, library.project ?? null, document.activeElement !== from)
+      if (!(e as { uncertain?: boolean }).uncertain) compose({ text: query, split: split || right, project: library.project ?? null, quietly: busy })
       fail(e as Error)
+    } finally {
+      for (const type of ['keydown', 'pointerdown']) window.removeEventListener(type, moved, true)
     }
   }
   const selection = useResultSelection({
@@ -411,7 +439,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       </div>
     </>
   }
-  const label = archive ? '已搞定' : mode === 'recent' ? '最近会话' : split ? '在右边分屏' : '搜索或新建…'
+  const label = archive ? '已搞定' : mode === 'recent' ? '最近会话' : split ? '并排打开' : '搜索或新建…'
   return <dialog className="command-bar" ref={dialog} data-mode={mode} aria-label={label}
     onCancel={e => { e.preventDefault(); if (!composing.current) dismiss() }}
     onPointerDown={e => { if (e.target === dialog.current) dismiss() }}>

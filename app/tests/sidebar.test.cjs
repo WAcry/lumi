@@ -168,32 +168,84 @@ test('projects and conversations of the same age keep their places while the lis
   assert.notDeepEqual(list(), before)
 })
 
-test('requests and conversations keep their places while the list is held', () => {
-  const inbox = [{ title: '执行命令', request: { id: 'p', kind: 'permission' } }]
-  const a = summary('a', { inbox, turnAt: '2026-12-20T02:00:00Z' }), b = summary('b', { inbox, turnAt: '2026-12-20T01:00:00Z' })
+test('requests wait in the order they were made, and everything keeps its place while the list is held', () => {
+  const request = hour => [{ title: '执行命令', request: { id: 'p', kind: 'permission', at: '2026-12-20T' + hour + ':00:00Z' } }]
+  const a = summary('a', { inbox: request('01'), turnAt: '2026-12-20T02:00:00Z' }), b = summary('b', { inbox: request('02'), turnAt: '2026-12-20T01:00:00Z' })
   const local = index('')
   applyUpdate(local, snapshot([a, b]))
   const library = emptyLibrary(), now = Date.parse('2026-12-21T00:00:00Z')
   const hold = holding(catalog([local], library, now))
   applyUpdate(local, { t: 'ev', topic: 'index', ev: { ...b, turnAt: '2026-12-20T03:00:00Z' } })
-  const names = data => [data.pending, data.threads].map(rows => rows.map(r => r.label))
-  assert.deepEqual(names(catalog([local], library, now, hold)), [['a', 'b'], ['a', 'b']])
-  assert.deepEqual(names(catalog([local], library, now)), [['b', 'a'], ['b', 'a']])
-  // New requests show right away, below the ones someone may be pressing
-  // and in the order they arrive, whichever turn is the latest.
-  const ask = (id, hour) => applyUpdate(local, { t: 'ev', topic: 'index', ev: summary(id, { inbox, turnAt: '2026-12-20T' + hour + ':00:00Z' }) })
-  const shown = hold => sidebarRows(catalog([local], library, now, hold), library).filter(r => r.parent === 'attention').map(r => r.label)
-  ask('c', '05')
-  assert.deepEqual(shown(hold), ['a', 'b', 'c'])
-  ask('d', '04')
-  assert.deepEqual(shown(hold), ['a', 'b', 'c', 'd'])
-  assert.deepEqual(shown(), ['c', 'd', '再显示 2 个'])
-  // The same with more waiting out of sight, and with all of them listed.
-  const again = holding(catalog([local], library, now))
-  ask('e', '03')
-  assert.deepEqual(shown(again), ['c', 'd', 'e', '再显示 2 个'])
+  const names = hold => catalog([local], library, now, hold).threads.map(r => r.label)
+  assert.deepEqual(names(hold), ['a', 'b'])
+  assert.deepEqual(names(), ['b', 'a'])
+  const change = (id, change) => applyUpdate(local, { t: 'ev', topic: 'index', ev: { ...local.threads.get(id) ?? summary(id), ...change } })
+  const shown = hold => sidebarRows(catalog([local], library, now, hold), library)
+    .filter(r => r.parent === 'attention').map(r => (r.gone ? '✓' : '') + r.label)
+  change('c', { inbox: request('04'), turnAt: '2026-12-20T05:00:00Z' })
+  change('d', { inbox: request('03'), turnAt: '2026-12-20T04:00:00Z' })
+  assert.deepEqual(shown(), ['a', 'b', 'd', 'c'])
+  // What has been answered stays until the pointer leaves, even if it only
+  // arrived while the pointer was there. The next one can't slide under it.
+  assert.deepEqual(shown(hold), ['a', 'b', 'd', 'c'])
+  for (const id of ['a', 'd']) change(id, { inbox: [] })
+  assert.deepEqual(shown(hold), ['✓a', 'b', '✓d', 'c'])
+  assert.equal(sidebarRows(catalog([local], library, now, hold), library)[0].count, 2)
+  assert.deepEqual(shown(), ['b', 'c'])
+  // A long list folds its newest, but never to hide a single row.
+  for (const [id, hour] of [['e', '05'], ['f', '06'], ['g', '07'], ['h', '08']]) change(id, { inbox: request(hour) })
+  assert.deepEqual(shown(), ['b', 'c', 'e', 'f', 'g', 'h'])
+  change('i', { inbox: request('09') })
+  assert.deepEqual(shown(), ['b', 'c', 'e', 'f', 'g', '再显示 2 个'])
   library.fold.set('attention', false)
-  assert.deepEqual(shown(again), ['c', 'd', 'b', 'a', 'e'])
+  assert.equal(shown().length, 7)
+})
+
+test('a conversation that is done or put aside keeps its place while the list is held', () => {
+  const local = index(''), library = emptyLibrary(), now = Date.parse('2026-12-21T00:00:00Z')
+  applyUpdate(local, snapshot(['a', 'b', 'c'].map((id, i) => summary(id, { cwd: '/one', turnAt: '2026-12-20T0' + (9 - i) + ':00:00Z' }))))
+  applyUpdate(local, { t: 'ev', topic: 'index', ev: summary('z', { cwd: '/two', turnAt: '2026-12-20T01:00:00Z' }) })
+  const rows = hold => sidebarRows(catalog([local], library, now, hold), library)
+  const list = hold => rows(hold).map(r => (r.gone ? '✓' : '') + r.label)
+  const before = list(), hold = holding(catalog([local], library, now))
+  assert.deepEqual(list(hold), before)
+  const change = (id, change) => applyUpdate(local, { t: 'ev', topic: 'index', ev: { ...local.threads.get(id), ...change } })
+  change('a', { archived: true })
+  change('b', { snoozedUntil: 'forever' })
+  change('z', { archived: true })
+  assert.deepEqual(list(hold).filter(name => name !== '稍后处理'), before.map(name => ['a', 'b', 'z'].includes(name) ? '✓' + name : name))
+  assert.deepEqual(rows(hold).filter(r => r.kind === 'project').map(r => r.count), [1, 0])
+  assert.equal(new Set(rows(hold).map(r => r.key)).size, rows(hold).length)
+  change('a', { archived: false })
+  assert.ok(list(hold).includes('a'))
+  assert.deepEqual(list().filter(name => ['b', 'z', 'two'].includes(name)), [])
+})
+
+test('a lead shows what its children are doing, and their requests name it', () => {
+  const local = index(''), library = emptyLibrary(), now = Date.parse('2026-12-21T00:00:00Z')
+  const inbox = [{ title: '执行命令', request: { id: 'p', kind: 'permission' } }]
+  applyUpdate(local, snapshot([summary('lead'), summary('child', { parent: 'lead', state: 'running' }), summary('deep', { parent: 'child', inbox }),
+    summary('side', { sideOf: 'lead', state: 'running' }), summary('old', { parent: 'lead' }), summary('alone')]))
+  const data = catalog([local], library, now)
+  const lead = data.threads.find(t => t.label === 'lead')
+  assert.deepEqual(lead.children, { running: 2, waiting: 1 })
+  assert.equal(data.threads.find(t => t.label === 'alone').children, undefined)
+  assert.deepEqual(data.pending.map(r => [r.label, r.lead]), [['deep', 'lead']])
+  assert.deepEqual(sidebarRows(data, library, 'working').filter(r => r.parent !== 'attention' && r.item).map(r => r.label), ['lead'])
+})
+
+test('projects in use today keep their order, and older ones follow by day', () => {
+  const local = index(''), library = emptyLibrary()
+  const day = (n, hour) => new Date(2026, 11, n, hour).toISOString()
+  const use = (dir, turnAt) => applyUpdate(local, { t: 'ev', topic: 'index', ev: summary(dir, { cwd: '/' + dir, turnAt }) })
+  applyUpdate(local, snapshot([]))
+  use('beta', day(20, 9)); use('alpha', day(20, 8)); use('old', day(18, 8)); use('gamma', day(20, 7))
+  const names = () => sidebarRows(catalog([local], library, Date.parse(day(20, 12))), library).filter(r => r.kind === 'project').map(r => r.label)
+  assert.deepEqual(names(), ['alpha', 'beta', 'gamma', 'old'])
+  use('gamma', day(20, 10))
+  assert.deepEqual(names(), ['alpha', 'beta', 'gamma', 'old'])
+  use('old', day(20, 11))
+  assert.deepEqual(names(), ['alpha', 'beta', 'gamma', 'old'])
 })
 
 test('calendar reminders cross midnight, weekends, year boundaries and DST in local time', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Entry, Row } from '../../shared/catalog'
 import { mainThread, threadRef, type ThreadRef } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
@@ -71,22 +71,15 @@ async function write(store: IndexStore, refs: ThreadRef[], archived: boolean) {
 
 export function useBatch(store: IndexStore) {
   const [busy, setBusy] = useState(false)
-  const [receipt, setReceipt] = useState<ThreadRef[]>()
-  useEffect(() => {
-    if (!receipt) return
-    const timer = setTimeout(() => setReceipt(undefined), 6500)
-    return () => clearTimeout(timer)
-  }, [receipt])
   async function apply(refs: ThreadRef[], archived: boolean) {
     setBusy(true)
-    setReceipt(undefined)
     const changed = await write(store, refs, archived)
     setBusy(false)
-    if (archived && changed.length) setReceipt(changed)
+    if (archived && changed.length) store.offer('已搞定 ' + changed.length + ' 个会话', () => true, () => void apply(changed, false))
     const missed = refs.length - changed.length
     if (missed) window.dispatchEvent(new CustomEvent('lumi-error', {
       detail: missed + ' 个会话的状态已变化或机器离线，请核对后重试',
     }))
   }
-  return { busy, receipt, apply }
+  return { busy, apply }
 }

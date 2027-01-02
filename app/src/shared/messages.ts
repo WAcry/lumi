@@ -14,6 +14,7 @@ export interface Attention {
   request?: {
     id: string
     kind: 'permission' | 'question'
+    at?: string
     title: string
     detail?: string
     questions?: { id: string, text: string }[]

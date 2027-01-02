@@ -92,6 +92,7 @@ func (b *Bus) event(id ID, l *live, e core.Event) {
 					break
 				}
 				q := c.ask(t, *e.Request)
+				q.At = c.now
 				e.Request = &q
 				t.Requests = append(slices.Clone(t.Requests), q)
 			}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
-import { Check, CheckSquare, ChevronDown, ChevronRight, Clock3, Columns2, Ellipsis, Folder, FolderOpen,
+import { Bell, Check, CheckSquare, ChevronDown, ChevronRight, Clock3, Columns2, Ellipsis, Folder, FolderOpen,
   GitFork, History, Inbox, Layers2, PictureInPicture2, Pin, Plus, Square } from 'lucide-react'
 import { useReadingAnchor, useSizes } from '../density'
 import { canSnooze, reminderLabel } from '../../shared/reminders'
@@ -24,7 +24,9 @@ interface Props {
   filter: Filter
   clearFilter(): void
   // The pointer is over the list. Rows must not trade places under it.
+  held: boolean
   still(on: boolean): void
+  start(row: Row): void
   opened: Set<string>
   view: string
   now: number
@@ -37,7 +39,7 @@ interface Props {
 const rowId = (key: string) => 'row-' + encodeURIComponent(key)
 const idOf = (entry: Entry) => threadRef(entry.index, entry.thread)
 const icons = { pinned: Pin, snoozed: Clock3, attention: Inbox, recent: History, group: Layers2 }
-function Heading({ row, menu }: { row: Row, menu(point: Point): void }) {
+function Heading({ row, menu, start }: { row: Row, menu(point: Point): void, start(): void }) {
   const Icon = row.kind === 'project' ? row.expanded ? FolderOpen : Folder : icons[row.kind as keyof typeof icons]
   const project = row.project
   const shortcut = project && !row.count
@@ -51,7 +53,7 @@ function Heading({ row, menu }: { row: Row, menu(point: Point): void }) {
     <span className="name" title={title}>{row.label}</span>
     {project?.detail && <small className="remote-label" title={project.cwd}>{project.detail}</small>}
     {project?.index.host && <small className="remote-label">{project.index.host}</small>}
-    {project?.pinned && <Pin size={11} className="project-pin" aria-label="已固定" />}
+    {project?.pinned && <Pin size={11} className="project-pin" aria-label="已置顶" />}
     {!shortcut && <span className={row.kind === 'attention' ? 'badge' : 'section-count'}>{row.count ?? ''}</span>}
     {row.latest && <span className="folded-detail" data-unread={row.unread || undefined}
       title={title}>{row.working ? row.working + ' 进行中' : row.latest.label}</span>}
@@ -59,6 +61,10 @@ function Heading({ row, menu }: { row: Row, menu(point: Point): void }) {
       title={project ? '项目操作' : '任务组操作'} aria-label={row.label + (project ? ' 项目操作' : ' 任务组操作')}
       onClick={e => { e.stopPropagation(); menu(at(e.currentTarget)) }}>
       <Ellipsis size={15} />
+    </button>}
+    {project && !shortcut && <button className="section-add" tabIndex={-1} title="在此项目新建" aria-label={'在 ' + row.label + ' 新建会话'}
+      onClick={e => { e.stopPropagation(); start() }}>
+      <Plus size={15} />
     </button>}
     {shortcut ? <Plus size={14} className="disclosure" aria-label="在此项目新建" /> :
       <ChevronRight size={12} className="disclosure" />}
@@ -70,7 +76,7 @@ function float(item: Entry) {
   window.dispatchEvent(new CustomEvent('lumi-float', { detail: idOf(item) }))
 }
 
-export function SidebarList({ store, mac, rows, current, opened, view, now, toggle, show, multi, drag, projects, filter, clearFilter, still }: Props) {
+export function SidebarList({ store, mac, rows, current, opened, view, now, toggle, show, multi, drag, projects, filter, clearFilter, held, still, start: startIn }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const [cursor, setCursor] = useState<{ key: string, parent?: string }>()
   const [menu, setMenu] = useState<MenuState>()
@@ -99,6 +105,49 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
     if (box.current) box.current.scrollTop = 0
   }, [view])
 
+  // Something new above the row under the pointer must not push it away.
+  // Scroll along with it, and back once the pointer leaves.
+  const under = useRef<{ key: string, parent?: string, start: number }>(undefined)
+  const pushed = useRef(0), silent = useRef(false)
+  useLayoutEffect(() => {
+    const el = box.current!, row = under.current
+    if (!held || !row) return
+    const i = rows.findIndex(r => r.key === row.key || r.key === 'gone:' + row.key)
+    const start = list.measurementsCache[i]?.start
+    if (start === undefined) return
+    const by = start - row.start
+    row.start = start
+    if (!by || rows[i].parent !== row.parent) return
+    pushed.current += by
+    silent.current = true
+    const space = el.querySelector<HTMLElement>('.rows')!
+    space.style.minHeight = el.scrollTop + by + el.clientHeight + 'px'
+    el.scrollTop += by
+  }, [rows, held])
+  useEffect(() => {
+    if (held) return
+    const el = box.current!, by = pushed.current
+    under.current = undefined
+    pushed.current = 0
+    const settle = () => { el.querySelector<HTMLElement>('.rows')!.style.minHeight = '' }
+    if (!by || el.scrollTop <= 0) return settle()
+    el.scrollTo({ top: el.scrollTop - by, behavior: 'smooth' })
+    el.addEventListener('scrollend', settle, { once: true })
+    return () => el.removeEventListener('scrollend', settle)
+  }, [held])
+  useEffect(() => {
+    // No pointer events arrive during a drag, not even the last one.
+    const release = () => still(false)
+    document.addEventListener('dragend', release)
+    document.addEventListener('drop', release)
+    return () => {
+      document.removeEventListener('dragend', release)
+      document.removeEventListener('drop', release)
+    }
+  }, [])
+  const waiting = rows[0]?.kind === 'attention' ? rows[0].count! : 0
+  const above = waiting > 0 && (list.range?.startIndex ?? 0) > rows.findLastIndex(r => r.parent === 'attention')
+
   // Space shows the current row, and the arrows carry the card along.
   function look(row: Row) {
     const el = row.item && document.getElementById(rowId(row.key))
@@ -114,30 +163,32 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
     list.scrollToIndex(i, { align: 'auto' })
   }
   function archive(row: Row) {
-    if (!row.item || multi.selected) return
+    if (!row.item || row.gone || multi.selected) return
     const { thread: t, index } = row.item
     if (t.archived || index.connection.state !== 'online' || t.snoozedUntil || !t.canRevise || t.inbox?.length) return
     store.archive(idOf(row.item), true)
   }
   function open(row: Row, newPane: boolean, shift = false) {
+    if (row.gone) return
     if (shift && row.latest) return float(row.latest)
     if (!row.item) return toggle(row)
     if (multi.selected && row.kind === 'thread') return multi.toggle(row.item, rows, shift)
     if (shift) return float(row.item)
     window.dispatchEvent(new CustomEvent('lumi-open', {
-      detail: { ...idOf(row.item), request: row.attention?.request?.id, newPane },
+      detail: { ...idOf(row.item), request: row.attention?.request?.id, newPane, type: true },
     }))
   }
   function beside(row: Row) {
     return row.item && !opened.has(row.item.key) && !multi.selected ? () => open(row, true) : undefined
   }
-  function context(row: Row, point: Point, snooze = false) {
+  function context(row: Row, point: Point, page?: MenuState['page']) {
     const item = row.item
+    if (row.gone) return
     if (row.group) return show({ page: 'group', group: row.group, point })
     if (row.project) return show({ page: 'project', project: row.project, point })
     if (!item) return
     const selectable = row.kind === 'thread' && eligible(item)
-    setMenu({ thread: item.thread, index: item.index, ...point, rowKey: row.key, snooze, beside: beside(row),
+    setMenu({ thread: item.thread, index: item.index, ...point, rowKey: row.key, page, beside: beside(row),
       organize: selectable ? () => show({ page: 'move', point, entries: [item] }) : undefined,
       select: selectable ? () => multi.include([item]) : undefined,
     })
@@ -185,6 +236,15 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
         // Holding Delete must never archive that parent or the next row.
         if (!e.repeat && active.key === (cursor?.key ?? current)) archive(active)
         break
+      case 'F2': {
+        const rect = document.getElementById(rowId(active.key))?.getBoundingClientRect()
+        const point = rect && { x: rect.left + 36, y: rect.bottom }
+        if (!point) break
+        if (active.group) show({ page: 'rename', group: active.group, point })
+        else if (active.project) show({ page: 'nameProject', project: active.project, point })
+        else context(active, point, 'rename')
+        break
+      }
       case 'ContextMenu':
       case 'F10': {
         if (e.key === 'F10' && !e.shiftKey) return
@@ -203,9 +263,16 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
 
   return <>
     <div ref={box} className="tree" role="tree" tabIndex={0} aria-label="会话" aria-multiselectable={!!multi.selected}
-      onPointerEnter={() => still(true)} onPointerLeave={() => still(false)}
-      onScroll={() => { if (!glance.getSnapshot()?.pinned) glance.hide() }} onBlur={e => { if (e.relatedTarget && !e.relatedTarget.closest('.glance')) glance.hide() }}
+      onPointerEnter={() => still(true)} onPointerLeave={() => { if (!drag.drag) still(false) }} onDragEnter={() => still(true)}
+      onWheel={() => { pushed.current = 0 }}
+      onScroll={() => {
+        if (silent.current) silent.current = false
+        else if (!glance.getSnapshot()?.pinned) glance.hide()
+      }} onBlur={e => { if (e.relatedTarget && !e.relatedTarget.closest('.glance')) glance.hide() }}
       aria-activedescendant={active && visible.some(item => item.index === position) ? rowId(active.key) : undefined}>
+      {above && <div className="waiting-above"><button tabIndex={-1} onClick={() => box.current!.scrollTo({ top: 0, behavior: 'smooth' })}>
+        <Bell size={12} />{waiting} 个等你处理
+      </button></div>}
       <div className="rows" style={{ height: list.getTotalSize() }}>
         {visible.map(({ index: i, start }) => {
           const row = rows[i]
@@ -215,23 +282,25 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
             ? projects.get(item.project) : undefined
           const connection = item?.index.connection
           const split = !row.attention && beside(row)
-          const later = t && connection?.state === 'online' && canSnooze(t)
+          const online = connection?.state === 'online'
+          const later = t && online && canSnooze(t)
           const scheduled = row.parent === 'snoozed' && t?.snoozedUntil
-          const done = later && !row.attention && !t.snoozedUntil && !t.inbox?.length && t.canRevise
+          const done = later && !t.inbox?.length && t.canRevise
           const selectable = multi.selected && item && row.kind === 'thread' && eligible(item)
           const checked = multi.selected?.has(row.key)
           return <div key={row.key} id={rowId(row.key)} role="treeitem"
             className={item ? 'row thread' : row.kind === 'more' ? 'row show-more' : 'row heading'}
-            data-menu={menu?.rowKey === row.key || undefined} data-later={!!scheduled || undefined}
+            data-gone={row.gone && true} data-menu={menu?.rowKey === row.key || undefined} data-later={!!scheduled || undefined}
             data-kind={row.kind} data-active={i === position} data-thread={t?.id}
             data-dim={connection?.state === 'reconnecting'} data-current={row.key === current}
             data-selecting={multi.selected && row.kind === 'thread' ? selectable ? 'enabled' : 'disabled' : undefined}
-            aria-expanded={row.expanded} aria-level={row.level}
+            aria-expanded={row.expanded} aria-level={row.level} aria-description={item?.unread ? '未读' : undefined}
             aria-selected={row.kind === 'thread' ? checked ?? row.key === current : undefined}
             style={{ height: row.kind === 'request' ? 56 : size, transform: 'translateY(' + (start + gap(row, i)) + 'px)' }}
-            draggable={!multi.selected && (!!t || !!row.group)}
+            draggable={!row.gone && !multi.selected && (!!t || !!row.group)}
+            onPointerEnter={() => { under.current = { key: row.key, parent: row.parent, start } }}
             {...drag.handlers(row)}
-            {...item && !multi.selected && glance.on(idOf(item))}
+            {...item && !row.gone && !multi.selected && glance.on(idOf(item))}
             onContextMenu={e => {
               e.preventDefault()
               activate(i)
@@ -257,30 +326,31 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
               <ThreadRow row={row} store={store} now={now} project={project} />
             </> : row.kind === 'more'
               ? <><ChevronDown size={13} />{row.label}</>
-              : <Heading row={row} menu={point => context(row, point)} />}
-            {!multi.selected && item && (row.kind === 'thread' || later) && <div className="row-actions" onClick={e => e.stopPropagation()}>
+              : <Heading row={row} menu={point => context(row, point)} start={() => startIn(row)} />}
+            {!multi.selected && item && !row.gone && (row.kind === 'thread' || later) && <div className="row-actions" onClick={e => e.stopPropagation()}>
               <button type="button" tabIndex={-1} className="row-float" title="画中画 · Shift + 点击" aria-label={'画中画 ' + row.label}
                 onClick={() => { activate(i, true); float(item!) }}>
                 <PictureInPicture2 size={14} />
               </button>
               {split && <button type="button" tabIndex={-1} className="row-beside"
-                title={'在右侧打开 · ' + (mac ? '⌘Enter' : 'Ctrl+Enter')} aria-label={'在右侧打开 ' + row.label}
+                title={'并排打开 · ' + (mac ? '⌘Enter' : 'Ctrl+Enter')} aria-label={'并排打开 ' + row.label}
                 onClick={() => { activate(i); split() }}>
                 <Columns2 size={14} />
               </button>}
-              {(later || scheduled) && <button type="button" tabIndex={-1} aria-haspopup="dialog" disabled={!later}
+              {/* The last two stay put from row to row, even when they don't apply. */}
+              <button type="button" tabIndex={-1} aria-haspopup="dialog" disabled={!later}
                 data-icon={scheduled ? 'clock' : undefined} aria-label="稍后处理"
-                title={!scheduled ? '稍后处理' : scheduled === 'forever' ? '调整提醒 · 无限期' : '调整提醒 · ' + new Date(scheduled).toLocaleString()}
+                title={!scheduled ? later || !online ? '稍后处理' : '请先处理审批' : scheduled === 'forever' ? '调整提醒 · 无限期' : '调整提醒 · ' + new Date(scheduled).toLocaleString()}
                 onClick={e => {
                   const rect = e.currentTarget.getBoundingClientRect()
                   activate(i)
-                  context(row, { x: rect.right - 188, y: rect.bottom + 4 }, true)
+                  context(row, { x: rect.right - 188, y: rect.bottom + 4 }, 'snooze')
                 }}>
                 <Clock3 size={14} />
                 {scheduled && <span>{reminderLabel(scheduled, now)}</span>}
-              </button>}
-              {done && <button type="button" className="row-done" tabIndex={-1} aria-label="搞定" title="搞定 · Delete"
-                onClick={() => { activate(i); archive(row) }}>
+              </button>
+              {!scheduled && !row.attention && <button type="button" className="row-done" tabIndex={-1} aria-label="搞定" disabled={!done}
+                title={done ? '搞定 · Delete' : online ? '还没结束，暂时不能搞定' : '搞定'} onClick={() => { activate(i); archive(row) }}>
                 <Check size={14} />
               </button>}
             </div>}

@@ -12,14 +12,26 @@ export interface Destination {
   instance: string
   settings: Settings
 }
-type Place = Pick<Destination, 'host' | 'machine' | 'cwd'>
+export type Place = Pick<Destination, 'host' | 'machine' | 'cwd'>
 export interface Prefill {
   text?: string
   // Where the user was when they asked for a new conversation.
   from?: Place
+  // They named the place themselves, so the draft moves there as well.
+  move?: boolean
   project?: ProjectRef
   quietly?: boolean // leave the keyboard where it is
   done(): void
+}
+
+export interface Start {
+  text?: string
+  split?: boolean
+  // Undefined means the one the sidebar shows.
+  project?: ProjectRef | null
+  // A directory to start in without leaving the list of all projects.
+  at?: ProjectRef
+  quietly?: boolean
 }
 
 // A project only supplies a destination for new work. Never transport

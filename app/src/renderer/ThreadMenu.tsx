@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, Clock3, Columns2, Copy, FolderInput, GitFork, ListChecks, MailCheck, MailOpen, Maximize2, MessageSquare, MessageSquarePlus,
   PanelBottomClose, Pencil, PictureInPicture2, Pin, PinOff, Square, Undo2, Workflow } from 'lucide-react'
-import { identity } from '../shared/library'
+import { identity, working } from '../shared/library'
 import { threadRef, type MachineIndex } from '../shared/sidebar'
 import type { Summary } from '../shared/messages'
 import { canSnooze, localDateTime, reminderOptions, snoozed } from '../shared/reminders'
@@ -12,7 +12,7 @@ export interface MenuState {
   thread: Summary
   x: number
   y: number
-  snooze?: boolean
+  page?: 'rename' | 'snooze'
   rowKey?: string
   beside?(): void
   // Where else this conversation can go from its current place.
@@ -52,7 +52,7 @@ function CustomTime({ until, save }: { until?: string, save(until: string): void
 }
 
 export function ThreadMenu({ menu, store, dismiss }: Props) {
-  const [page, setPage] = useState<'menu' | 'rename' | 'snooze' | 'custom'>(menu.snooze ? 'snooze' : 'menu')
+  const [page, setPage] = useState<'menu' | 'rename' | 'snooze' | 'custom'>(menu.page ?? 'menu')
   const dialog = useRef<HTMLDialogElement>(null)
   const t = menu.thread
   const { host, connection } = menu.index
@@ -79,7 +79,7 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
   }, [menu, page])
 
   function choose(until: string) {
-    store.send({ ...target, op: 'thread.snooze', until })
+    store.snooze(target, until)
     dialog.current?.close()
   }
 
@@ -114,7 +114,7 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
     {page === 'menu' && <div onClick={e => {
       if ((e.target as Element).closest('button:not([aria-haspopup])')) dialog.current?.close()
     }}>
-      {menu.beside && <button onClick={menu.beside}>在右侧打开<Columns2 size={14} /></button>}
+      {menu.beside && <button onClick={menu.beside}>并排打开<Columns2 size={14} /></button>}
       {menu.place?.dock
         ? <button onClick={menu.place.dock}>放回窗格<Maximize2 size={14} /></button>
         : <button onClick={menu.place?.float ?? (() => window.dispatchEvent(new CustomEvent('lumi-float', { detail: target })))}>
@@ -142,8 +142,8 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
         onClick={() => store.send({ ...target, op: 'thread.promote' })}>转为独立会话<MessageSquare size={14} /></button>}
       <button disabled={offline || !t.canFork}
         onClick={() => void store.fork(target)}>从上个完整回合分叉<GitFork size={14} /></button>
-      <button disabled={offline || t.nativeAgent || t.state === 'stopped'}
-        onClick={() => store.send({ host, machine: target.machine, thread, op: 'thread.stop' })}>停止<Square size={13} /></button>
+      {working(t) && !t.nativeAgent && <button disabled={offline}
+        onClick={() => store.send({ host, machine: target.machine, thread, op: 'thread.stop' })}>停止<Square size={13} /></button>}
       <hr />
       {!t.archived && <button disabled={offline || !canSnooze(t)} aria-haspopup="dialog"
         title={!canSnooze(t) ? '请先处理审批' : undefined} onClick={() => setPage('snooze')}>

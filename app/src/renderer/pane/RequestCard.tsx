@@ -136,7 +136,12 @@ export function RequestCard({ prompt, responders, resolve }: Props & { prompt: P
       setPending(false)
     }
   }
-  return <section className="decision">
+  return <section className="decision" onKeyDown={e => {
+    if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.repeat || e.nativeEvent.isComposing) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.currentTarget.querySelector<HTMLButtonElement>('.confirm')!.click()
+  }}>
     <div className="decision-title">
       {question ? <MessageCircleQuestion /> : <ShieldQuestion />}
       {!question ? '等你批准' : responders ? '已转给 ' + responders : prompt.async ? '可以稍后回答' : '等你回答'}
@@ -156,7 +161,7 @@ export function RequestCard({ prompt, responders, resolve }: Props & { prompt: P
           onChange={e => setMessage(e.target.value)} />
         <button disabled={pending} onClick={() => send(false)}>拒绝</button>
       </>}
-      <button className="confirm" disabled={pending} aria-disabled={missing >= 0 || undefined}
+      <button className="confirm" title="Ctrl / ⌘ + Enter" disabled={pending} aria-disabled={missing >= 0 || undefined}
         onClick={e => {
           // Keep the command bar's focus target keyboard reachable.
           if (missing < 0) return void send(true)

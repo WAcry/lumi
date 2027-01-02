@@ -4,6 +4,8 @@ import { arrange, dissolve, projectRef, type Group, type Library } from '../../s
 import type { MachineIndex, ThreadRef } from '../../shared/sidebar'
 import { filters, matches, orderedProjects, type Catalog, type Entry, type Filter, type Project } from '../../shared/catalog'
 import { machineName } from '../commands/search'
+import type { Start } from '../composer/drafts'
+import type { IndexStore } from '../indexStore'
 import type { LibraryStore } from './store'
 import { Popup, type Point } from './Popup'
 import { Picker, type Choice } from './Picker'
@@ -26,26 +28,28 @@ interface Props {
   panel: Panel
   library: Library
   storage: LibraryStore
+  organize: IndexStore['organize']
   data: Catalog
   machines: MachineIndex[]
   filter: Filter
   filterBy(filter: Filter): void
   show(panel: Panel): void
-  compose(): void
+  compose(start?: Start): void
   start(items: Entry[]): void
   finish(items: ThreadRef[]): void
   close(): void
   updated(): void
 }
 
-export function Organization({ panel, library, storage, data, machines, filter, filterBy, show, compose, start, finish, close, updated }: Props) {
+export function Organization({ panel, library, storage, organize, data, machines, filter, filterBy, show, compose, start, finish, close, updated }: Props) {
   const { point, page } = panel
   const title = titles[page]
   const [error, setError] = useState('')
   const unread = [...data.items.values()].filter(t => t.unread && (!library.project || t.project === library.project.id))
   function assign(entries: Entry[], group?: Group) {
     const keys = new Set(entries.map(t => t.key))
-    storage.update(prev => arrange(entries.length ? prev : { ...prev, project: undefined }, machines, keys, group))
+    organize(group ? entries.length ? '已移到 ' + group.name : '已新建 ' + group.name : '已移出分组',
+      prev => arrange(entries.length ? prev : { ...prev, project: undefined }, machines, keys, group))
     if (!entries.length) filterBy('all')
     updated()
   }
@@ -89,7 +93,7 @@ export function Organization({ panel, library, storage, data, machines, filter, 
         return <>
           <strong>{project.name}</strong>
           <p className="project-path">{[machineName(project.index), project.cwd].filter(Boolean).join(' · ')}</p>
-          <button onClick={() => { focus(project); compose() }}><SquarePen size={15} />在此项目新建</button>
+          <button onClick={() => { close(); compose({ at: projectRef(project) }) }}><SquarePen size={15} />在此项目新建</button>
           <button onClick={() => focus(project)}><Folder size={15} />只看此项目</button>
           <button disabled={!members.length} onClick={() => { start(members); close() }}><ListChecks size={16} />选择项目会话</button>
           <hr />
@@ -97,7 +101,7 @@ export function Organization({ panel, library, storage, data, machines, filter, 
             storage.update(prev => ({ ...prev, projectPins: pinned
               ? prev.projectPins.filter(item => item !== id) : [id, ...prev.projectPins] }))
             close()
-          }}>{pinned ? <PinOff size={14} /> : <Pin size={14} />}{pinned ? '取消固定项目' : '固定项目'}</button>
+          }}>{pinned ? <PinOff size={14} /> : <Pin size={14} />}{pinned ? '取消置顶' : '置顶'}</button>
           <button onClick={() => show({ page: 'nameProject', point, project })}><Pencil size={14} />更改显示名称</button>
         </>
       }
@@ -188,7 +192,7 @@ export function Organization({ panel, library, storage, data, machines, filter, 
         <p>所有会话都会保留，按原项目和分叉关系显示。</p>
         <div className="library-confirm">
           <button onClick={close}>取消</button>
-          <button onClick={() => { storage.update(prev => dissolve(prev, panel.group.id, machines)); close() }}>解散</button>
+          <button onClick={() => { organize('已解散 ' + panel.group.name, prev => dissolve(prev, panel.group.id, machines)); close() }}>解散</button>
         </div>
       </>
       case 'create':

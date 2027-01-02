@@ -4,12 +4,13 @@ import { arrange, before, identity, type Group, type Library } from '../../share
 import { color, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { dragThread, dropped, source, threadMime } from '../strip/drag'
-import { eligible } from './selection'
+import { canFinish, eligible } from './selection'
 import type { Panel } from './Organization'
 
 const groupMime = 'application/x-lumi-group'
-type Drop = 'pin' | 'before' | 'after' | 'join' | 'create' | 'detach'
+type Drop = 'archive' | 'pin' | 'before' | 'after' | 'join' | 'create' | 'detach'
 const pinTarget: Row = { key: 'pin', label: '置顶', kind: 'pinned', level: 1 }
+const doneTarget: Row = { key: 'done', label: '已搞定', kind: 'more', level: 1 }
 
 export function useOrganizeDrag(store: IndexStore, library: Library, machines: MachineIndex[], data: Catalog,
   show: (panel: Panel) => void) {
@@ -17,11 +18,13 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
   const [hint, setHint] = useState<{ key: string, drop: Drop }>()
   useEffect(() => {
     function clear() { setDrag(''); setHint(undefined) }
+    // The target can be there for this drag alone. Let it take the drop.
+    const drop = () => void setTimeout(clear)
     document.addEventListener('dragend', clear, true)
-    document.addEventListener('drop', clear, true)
+    document.addEventListener('drop', drop, true)
     return () => {
       document.removeEventListener('dragend', clear, true)
-      document.removeEventListener('drop', clear, true)
+      document.removeEventListener('drop', drop, true)
     }
   }, [])
   function accept(row: Row, event: DragEvent): Drop | undefined {
@@ -34,6 +37,7 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
     if (!types.includes(threadMime)) return
     if (row.kind === 'pinned') return 'pin'
     const from = source && data.items.get(source.machine + '/' + source.thread)
+    if (row === doneTarget) return from && canFinish(from) ? 'archive' : undefined
     if (row.parent === 'pinned') return from?.thread.pinned ? side() : 'pin'
     if (from && (!eligible(from) || row.key === from.key)) return
     if (row.group) return row.group.id === from?.family ? undefined : 'join'
@@ -65,6 +69,7 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: '会话状态已更新，请重新选择' }))
       return
     }
+    if (action === 'archive') return store.archive(ref, true)
     if (action === 'before' || action === 'after') {
       if (!item.thread.pinned || row.item?.key === item.key) return
       const order = data.pinned.map(t => t.key).filter(k => k !== item.key)
@@ -77,7 +82,7 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
       return show({ page: 'create', entries: [row.item, item], point: { x: event.clientX, y: event.clientY } })
     }
     const group = row.group ?? library.groups.find(g => g.id === row.parent)
-    store.library.update(prev => arrange(prev, machines, new Set([item.key]), group))
+    store.organize(group ? '已移到 ' + group.name : '已移出分组', prev => arrange(prev, machines, new Set([item.key]), group))
   }
   function handlers(row: Row) {
     return {
@@ -104,5 +109,6 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
       onDrop(e: DragEvent) { onDrop(row, e) },
     }
   }
-  return { drag, handlers, pin: handlers(pinTarget) }
+  const dragged = drag && data.items.get(drag)
+  return { drag, handlers, pin: handlers(pinTarget), archive: handlers(doneTarget), done: !!dragged && canFinish(dragged) }
 }

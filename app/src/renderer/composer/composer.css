@@ -216,7 +216,9 @@
 .directory-picker button[aria-pressed=true], .directory-picker [aria-selected=true] { background: var(--tint); }
 .directory-list { overflow: auto; overscroll-behavior: contain; padding: 4px 0; min-height: 45px; }
 .directory-list button { width: 100%; justify-content: flex-start; padding: 0 9px; gap: 9px; }
-.directory-list[data-recent] button span { direction: rtl; text-align: left; }
+.directory-list [data-project] span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.directory-list small { direction: rtl; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 11.5px; }
+.directory-list hr { border: 0; border-top: 1px solid var(--edge); margin: 4px 9px; }
 .directory-list button svg:last-child { margin-left: auto; opacity: .55; width: 12px; }
 .directory-list .more-dirs { color: var(--muted); justify-content: center; }
 .directory-footer { gap: 8px; padding: 5px 2px 1px; border-top: 1px solid var(--edge); white-space: nowrap; flex-shrink: 0; }

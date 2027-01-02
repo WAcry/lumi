@@ -26,29 +26,40 @@
   margin: 0 -6px 0 auto; padding-left: 2px; font-size: 12px;
 }
 .row-actions button { height: 24px; width: 24px; }
-.row-actions button:hover { color: var(--ink); }
+.row-actions button:not(:disabled):hover { color: var(--ink); }
+.row-actions button:disabled { opacity: .3; }
 .thread[data-later] .row-actions { display: flex; }
 .thread[data-later] .row-actions [data-icon=clock] { gap: 4px; padding: 0 6px; width: auto; font-variant-numeric: tabular-nums; }
 .thread[data-later]:not(:hover, [data-menu]) :is(.row-float, .row-beside) { display: none; }
 .row[data-kind=request] .row-actions { grid-column: 3; grid-row: 1; margin-right: 0; }
 :is(.thread:hover, .thread[data-menu], .tree:focus-visible .thread[data-active=true]) .row-actions { display: flex; }
-:is(.thread:hover, .thread[data-menu], .tree:focus-visible .thread[data-active=true]):has(.row-actions) :is(.status, .age) { display: none; }
+:is(.thread:hover, .thread[data-menu], .tree:focus-visible .thread[data-active=true]):has(.row-actions) :is(.status, .age, .children) { display: none; }
 .archive-link {
   flex: none; margin: 4px 8px 0; height: var(--row); padding: 0 8px 0 12px;
   font-size: 13px; color: var(--section); gap: 6px; border-radius: var(--r-row);
 }
 .archive-link span { margin-left: auto; font-variant-numeric: tabular-nums; }
 .archive-link:hover { color: var(--ink); }
-.frame > .archive-undo {
+.archive-link[data-drop] { background: var(--selected); box-shadow: 0 0 0 1.5px var(--frame-focus), var(--row-shadow); color: var(--ink); }
+/* What has been dealt with stays until the pointer leaves. */
+.row[data-gone] { opacity: .5; pointer-events: none; }
+.row[data-kind=request][data-gone] { background: color-mix(in srgb, var(--amber-bg) 60%, transparent); }
+.waiting-above { position: sticky; top: 4px; z-index: 1; height: 0; display: flex; justify-content: center; }
+.waiting-above button {
+  flex: none; height: 26px; padding: 0 11px; gap: 5px; border-radius: 999px; font-size: 12px; font-weight: 500;
+  color: var(--on-amber); background: var(--amber); box-shadow: 0 2px 8px rgb(40 26 58 / 22%);
+}
+.waiting-above button:hover { background: color-mix(in srgb, var(--amber), white 12%); }
+.frame > .undo {
   position: absolute; left: 16px; bottom: 16px; z-index: 3;
   max-width: min(320px, 100% - 48px); background: var(--paper); box-shadow: var(--modal-shadow);
 }
-.archive-undo {
+.undo {
   display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; margin: 4px 8px 0;
   background: var(--selected); box-shadow: var(--row-shadow); border-radius: var(--r-card); font-size: 12px;
 }
-.archive-undo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.archive-undo button { flex: none; margin-left: auto; padding: 4px 6px; gap: 4px; }
+.undo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo button { flex: none; margin-left: auto; padding: 4px 6px; gap: 4px; }
 .heading[data-kind=attention], .status[data-icon=attention] { color: var(--amber-text); }
 /* The second line starts under the name. The 6px button inset keeps
    the 12px outer and 6px inner corners concentric. */
@@ -66,12 +77,16 @@
 .row[data-kind=request] .what {
   grid-column: 2 / span 2;
   grid-row: 2;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
   padding-right: 4px;
   font-size: 12px;
   color: var(--amber-text);
 }
+.what > span, .what small span { overflow: hidden; text-overflow: ellipsis; }
+.what > span { flex: 0 1 auto; min-width: 40%; }
+.what small { display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; margin-left: auto; font-size: 11px; color: var(--section); }
 .badge { font-size: 10.5px; line-height: 16px; min-width: 16px; text-align: center; padding: 0 4px; color: var(--on-amber); background: var(--amber); border-radius: 999px; }
 .row .name, .status span { overflow: hidden; text-overflow: ellipsis; }
 .thread > .dot { width: 5px; height: 5px; opacity: .78; }
@@ -91,7 +106,10 @@
 .status:is([data-icon=running], [data-icon=starting], [data-icon=unread]) { color: var(--muted); }
 .status[data-icon=error] { color: var(--danger); }
 .status[data-icon=running] svg { animation: rotate 1.4s linear infinite; }
-.status[data-icon=unread] svg { color: light-dark(#4c75ca, #92b9ff); fill: currentColor; }
+.children { display: flex; flex: none; gap: 7px; margin-left: auto; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.children > span { display: flex; align-items: center; gap: 3px; }
+.children [data-icon=attention] { color: var(--amber-text); }
+.children + .status { margin-left: 0; }
 .thread:has(> .status[data-icon=unread]) .name { font-weight: 600; }
 .actions { grid-column: 3; grid-row: 1; display: flex; gap: 4px; }
 .actions button { height: 22px; padding: 0 8px; font-size: 12px; font-weight: 500; background: var(--paper); box-shadow: 0 0 0 .5px rgb(0 0 0 / 10%), 0 1px 1px rgb(0 0 0 / 4%); transition: background-color var(--t-hover), box-shadow var(--t-hover); }

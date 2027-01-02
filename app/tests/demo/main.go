@@ -19,7 +19,7 @@ type thread struct {
 	Key, Name, Cwd, Instance, Model, Effort, Ago string
 	Parent, Fork, Mode, Side                     string
 	Native, Pinned, Archived                     bool
-	State                                        string
+	State, Problem                               string
 	Tokens                                       int64
 	// Each step is a role and its text. u and a are the user and the agent,
 	// r is a thought, sh is a command, w a changed file, and from:KEY a
@@ -67,7 +67,7 @@ func main() {
 			State: ledger.Idle, Cwd: d.Cwd, Activity: at, Created: at.Add(-time.Hour), Pinned: d.Pinned, Archived: d.Archived,
 			NativeAgent: d.Native, Settings: settings, Effective: settings}
 		if d.State != "" {
-			t.State = d.State
+			t.State, t.Problem = d.State, d.Problem
 		}
 		if d.Archived {
 			t.ArchiveChangedAt = at

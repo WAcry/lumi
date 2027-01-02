@@ -46,6 +46,10 @@ test('every listed binding has a command or a matching contextual key handler', 
           assert.ok(zoom.includes(key === 'Mod+滚轮' ? "'wheel'" : "'" + key.at(-1) + "'"), key)
           continue
         }
+        if (name === '撤销整理') {
+          assert.ok(read('App.tsx').includes("k === 'z'"))
+          continue
+        }
         const k = key.split('+').at(-1)
         const source = group === '输入框' ? editor : group === '对话' ? pane + bar : group === '会话列表' ? list : group === '地图' ? map : bar
         if (k === '1–8' || k === '9') assert.ok(bar.includes('[1-9]') && bar.includes("k === '9'"))

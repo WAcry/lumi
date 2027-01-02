@@ -187,7 +187,7 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
       case 'instance':
         return options(field, instances.map(i => i.id), instance, instances.map(i => i.name || harnessName(i.id)))
       case 'cwd':
-        return <DirectoryPicker target={target} recent={recent} choose={value => choose(field, value)} />
+        return <DirectoryPicker target={target} projects={recent.map(path => ({ path, name: title(path) }))} choose={value => choose(field, value)} />
       case 'model':
       case 'effort': {
         const values = field === 'model' ? models.map(modelId) : efforts

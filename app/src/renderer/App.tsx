@@ -1,5 +1,5 @@
-import { due } from '../shared/reminders'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { attentionItems, due } from '../shared/reminders'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { PanelLeftOpen, Undo2 } from 'lucide-react'
 import { color, threadRef } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
@@ -18,8 +18,8 @@ import { useLayout, fitSidebar, sidebarWidth } from './strip/useLayout'
 import { ResizeHandle } from './strip/ResizeHandle'
 import type { Target } from './threadStore'
 import { CommandBar } from './commands/CommandBar'
-import type { ProjectRef } from '../shared/library'
-import { inProject, type Destination, type Prefill } from './composer/drafts'
+import { distinctMachines } from '../shared/library'
+import { inProject, type Destination, type Place, type Prefill, type Start } from './composer/drafts'
 
 // At higher zoom levels the sidebar floats over the conversation. Keep
 // the saved width and pinned state for when there is space again.
@@ -30,7 +30,9 @@ function subscribeWidth(update: () => void) {
 
 const viewportWidth = () => window.innerWidth
 
-type Navigation = Target & Address & { newPane?: boolean, replace?: string }
+type Navigation = Target & Address & { newPane?: boolean, replace?: string, type?: boolean }
+
+const editable = (node: EventTarget | null) => node instanceof Element && !!node.closest('input, textarea, select, [contenteditable=true]')
 
 interface Props {
   store: IndexStore
@@ -64,6 +66,17 @@ export function App({ store, mac }: Props) {
   }, [count, canFit, state.loading])
   const collapsed = narrow || state.collapsed || (canFit && fitted)
   const [settings, setSettings] = useState(false)
+  // Opening a conversation is the start of writing to it. A pane that isn't
+  // ready yet passes the focus on to its input box.
+  const [opened, setOpened] = useState(0)
+  const openedAt = useRef(0)
+  const write = () => setOpened(n => n + 1)
+  useLayoutEffect(() => {
+    if (!opened) return
+    const pane = document.querySelector<HTMLElement>('.pane[data-focused=true]')
+    const target = pane?.querySelector<HTMLElement>('.cm-content') ?? pane
+    target?.focus({ preventScroll: true })
+  }, [opened])
   const showSettings = () => { setPeek(false); setSettings(true) }
   const [target, setTarget] = useState<Navigation>()
   const [prefill, setPrefill] = useState<Prefill>()
@@ -86,14 +99,16 @@ export function App({ store, mac }: Props) {
   const [error, setError] = useState('')
   const peekTimer = useRef<number>(undefined)
   const visible = !collapsed || peek
-  const archive = useSyncExternalStore(store.subscribe, store.getLastArchive)
-  const owner = archive && machines.find(m => m.host === archive.host && m.connection.machine?.id === archive.machine)
-  const done = archive && owner?.threads.get(archive.thread)
-  const notice = archive && done?.archived && done.triageVersion === archive.expected &&
-    <div className="archive-undo" role="status">
-      <span title={done.name}>已搞定 {done.name}</span>
-      <button onClick={() => store.archive(archive, false)}><Undo2 size={14} />撤销</button>
-    </div>
+  const undo = useSyncExternalStore(store.subscribe, store.getUndo)
+  const notice = undo?.valid() && <div className="undo" role="status">
+    <span title={undo.label}>{undo.label}</span>
+    <button title={mac ? '⌘Z' : 'Ctrl+Z'} onClick={store.undo}><Undo2 size={14} />撤销</button>
+  </div>
+  // With the sidebar out of sight, its button says who is waiting.
+  const waiting = useMemo(() => visible ? 0 : distinctMachines(machines).reduce((sum, m) => {
+    if (m.connection.state === 'online') for (const t of m.threads.values()) sum += attentionItems(t, Date.now()).length
+    return sum
+  }, 0), [machines, visible])
 
   const online = machines[0].connection.state === 'online'
   useEffect(() => {
@@ -106,23 +121,25 @@ export function App({ store, mac }: Props) {
     return () => { active = false }
   }, [store, online, destination, project])
 
-  function compose(text?: string, split = false, scope?: ProjectRef | null, quietly = false) {
+  function compose({ text, split, at, quietly, project: scope }: Start = {}) {
+    const shown = store.library.getSnapshot()
     // Someone who is busy elsewhere keeps the keyboard, the columns and the
     // project they are in.
     if (quietly) scope = undefined
-    const project = scope === undefined ? store.library.getSnapshot().project : scope ?? undefined
+    // A project with an unfinished draft opens it.
+    else if (at && (shown.project || shown.drafts.has(at.id))) scope = at
+    const project = scope === undefined ? shown.project : scope ?? undefined
     // An unsuccessful remote command may come back after a project switch.
-    if (scope !== undefined && project?.id !== store.library.getSnapshot().project?.id) {
-      store.library.update(prev => ({ ...prev, project }))
-    }
-    const place = project ? undefined : from
-    setPrefill(text || place ? { text, from: place, project, quietly, done: () => setPrefill(undefined) } : undefined)
+    if (project?.id !== shown.project?.id) store.library.update(prev => ({ ...prev, project }))
+    const place: Place | undefined = project ? undefined : at ?? from
+    setPrefill(text || place ? { text, from: place, move: !!at, project, quietly, done: () => setPrefill(undefined) } : undefined)
     if (quietly) return setLayout(current => ({ ...open(current, blank, true), focused: current.focused, active: current.active }))
     setLayout(current => split ? insert(current, current.focused + 1, blank) : open(current, blank))
     setTarget(undefined)
     setPeek(false)
     map.close()
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane[data-new] .cm-content')?.focus({ preventScroll: true }))
+    openedAt.current = performance.now()
+    write()
   }
 
   function toggle() {
@@ -134,8 +151,30 @@ export function App({ store, mac }: Props) {
   }
 
   useEffect(() => {
+    let entered = 0
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape' && !e.isComposing) setPeek(false)
+      // Opening with Enter can put the caret in a box with a draft in it. A
+      // second Enter right after still meant the list, so it must not send.
+      if (e.key !== 'Enter') entered = 0
+      else if (!(e.target as Element).closest('.cm-content')) entered = e.timeStamp
+      else if (entered && openedAt.current >= entered && e.timeStamp - entered < 400) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+      }
+      // Outside of an input box, Chromium would undo the last edit in any of
+      // them. Here it means the last change to the list.
+      const k = e.key.toLowerCase()
+      if ((mac ? e.metaKey : e.ctrlKey) && !e.altKey && (k === 'z' || k === 'y') && !editable(e.target)) {
+        e.preventDefault()
+        if (k === 'z' && !e.shiftKey && !e.repeat && !document.querySelector('dialog[open]')) store.undo()
+      }
+    }
+    // Typing goes to the conversation in use, wherever the focus is.
+    function type(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1 || e.key === ' ' ||
+        editable(e.target) || document.querySelector('dialog[open], .map')) return
+      document.querySelector<HTMLElement>('.pane[data-focused=true] .cm-content')?.focus({ preventScroll: true })
     }
     let timer: number
     function notify(event: Event) {
@@ -153,8 +192,9 @@ export function App({ store, mac }: Props) {
     function lift(event: Event) {
       const item = locate(event)?.item
       if (!item) return
-      setLayout(current => float(current, item))
-      if (item.seq !== undefined) setTarget(item)
+      openedAt.current = performance.now()
+      setLayout(current => float(current, item, item.type))
+      if (item.seq !== undefined || item.request) setTarget(item)
     }
     function navigate(event: Event) {
       const found = locate(event)
@@ -172,15 +212,19 @@ export function App({ store, mac }: Props) {
       setTarget(item.message || item.seq !== undefined || item.request ? item : undefined)
       setPeek(false)
       map.close()
+      openedAt.current = performance.now()
+      if (item.type && !item.request) write()
     }
     window.addEventListener('lumi-open', navigate)
     window.addEventListener('lumi-float', lift)
     window.addEventListener('keydown', key, true)
+    window.addEventListener('keydown', type)
     window.addEventListener('lumi-error', notify)
     return () => {
       window.removeEventListener('lumi-open', navigate)
       window.removeEventListener('lumi-float', lift)
       window.removeEventListener('keydown', key, true)
+      window.removeEventListener('keydown', type)
       window.removeEventListener('lumi-error', notify)
       clearTimeout(timer)
       clearTimeout(peekTimer.current)
@@ -199,13 +243,16 @@ export function App({ store, mac }: Props) {
       <div className="edge" onPointerEnter={() => {
         peekTimer.current = window.setTimeout(() => setPeek(true), 160)
       }} onPointerLeave={() => clearTimeout(peekTimer.current)} />
-      <button className="toggle reveal" aria-label="展开侧边栏" onClick={toggle}><PanelLeftOpen /></button>
+      <button className="toggle reveal" aria-label={'展开侧边栏' + (waiting ? '，' + waiting + ' 个等你处理' : '')}
+        title={(mac ? '⌘B' : 'Ctrl+B') + (waiting ? ' · ' + waiting + ' 个等你处理' : '')} onClick={toggle}>
+        <PanelLeftOpen />{waiting > 0 && <span className="badge">{waiting}</span>}
+      </button>
     </>}
     <aside aria-label="侧边栏" inert={!visible} onPointerLeave={e => {
       if (!resizing && !e.currentTarget.querySelector('dialog[open]')) setPeek(false)
     }}>
       <Sidebar store={store} machines={machines} layout={layout} mac={mac} collapsed={collapsed && !narrow}
-        toggle={toggle} settings={showSettings} map={!!map.target} compose={() => compose()} notice={visible && notice} />
+        toggle={toggle} settings={showSettings} map={!!map.target} compose={compose} notice={visible && notice} />
       {!collapsed && <ResizeHandle className="resize" label="调整侧边栏宽度" min={sidebarWidth.min} max={limit}
         width={width} onDragging={setResizing} measure={() => delta => setWidth(Math.min(limit, fitSidebar(width + delta)))}
         reset={() => setWidth(sidebarWidth.initial)} />}

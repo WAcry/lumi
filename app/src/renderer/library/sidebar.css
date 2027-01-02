@@ -85,7 +85,7 @@
 }
 .folded-detail[data-unread]::before {
   content: ''; display: inline-block; vertical-align: 2px; width: 6px; height: 6px;
-  margin-right: 4px; background: light-dark(#4c75ca, #92b9ff); border-radius: 50%;
+  margin-right: 4px; background: var(--ink); border-radius: 50%;
 }
 .status:has(.project-label) { max-width: 38%; font-size: 11.5px; }
 .library-empty > button {
@@ -94,10 +94,12 @@
 .section-count { font-variant-numeric: tabular-nums; font-size: 11.5px; font-weight: 450; color: var(--muted); }
 .disclosure { margin-left: auto; opacity: .52; transition: transform var(--t-hover); }
 .row[aria-expanded=true] :is(.disclosure,.family-toggle svg) { transform: rotate(90deg); }
-.section-menu { display: none; margin-left: auto; width: 24px; height: 22px; color: var(--section); }
-.heading:hover .section-menu, .tree:focus-visible .heading[data-active=true] .section-menu { display: flex; }
-.heading .section-menu + .disclosure { margin-left: auto; }
-.heading:hover .section-menu + .disclosure, .tree:focus-visible .heading[data-active=true] .section-menu + .disclosure { margin-left: 0; }
+:is(.section-menu, .section-add) { display: none; width: 24px; height: 22px; color: var(--section); }
+.section-menu { margin-left: auto; }
+.section-add { margin: 0 -3px 0 -5px; }
+:is(.heading:hover, .tree:focus-visible .heading[data-active=true]) :is(.section-menu, .section-add) { display: flex; }
+:is(.section-menu, .section-add):hover { color: var(--ink); }
+:is(.heading:hover, .tree:focus-visible .heading[data-active=true]) .section-menu ~ .disclosure { margin-left: 0; }
 .thread[data-kind=thread] { padding-left: 21px; }
 .thread[data-kind=thread][aria-expanded] { padding-left: 14px; }
 .thread[data-kind=thread][aria-expanded] .dot { display: none; }
@@ -119,7 +121,6 @@
   font-size: 11px; flex: none; color: var(--section); white-space: nowrap;
   max-width: 30%; overflow: hidden; text-overflow: ellipsis;
 }
-.what .remote-label { display: inline-block; vertical-align: bottom; margin-right: 6px; }
 .show-more { font-size: 12px; color: var(--section); padding-left: 29px; gap: 4px; }
 aside footer { display: flex; flex: none; gap: 2px; padding: 6px 4px 2px; color: var(--section); }
 aside footer button { min-width: 27px; height: 27px; }

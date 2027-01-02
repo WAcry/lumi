@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   Archive, Check, ChevronDown, ChevronRight, Ellipsis, Folder, FolderInput, FolderPlus, Layers3, ListChecks, ListFilter,
-  PanelLeftClose, PanelLeftOpen, Pin, Search, Settings, SquarePen, Undo2, Workflow, X,
+  PanelLeftClose, PanelLeftOpen, Pin, Search, Settings, SquarePen, Workflow, X,
 } from 'lucide-react'
 import { catalog, filters, holding, sidebarRows, type Entry, type Filter, type Hold, type Row } from '../../shared/catalog'
 import { identity, projectRef } from '../../shared/library'
 import { visibleOwner, type MachineIndex } from '../../shared/sidebar'
+import type { Start } from '../composer/drafts'
 import type { IndexStore } from '../indexStore'
 import { selected as select, type Layout } from '../strip/layout'
 import { useReminderClock } from '../useReminderClock'
@@ -25,7 +26,7 @@ interface Props {
   toggle(): void
   settings(): void
   map: boolean
-  compose(): void
+  compose(start?: Start): void
   notice: ReactNode
 }
 
@@ -87,15 +88,9 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
     return () => window.removeEventListener('keydown', cancel)
   }, [selected])
 
+  const start = (row: Row) => compose({ at: projectRef(row.project!) })
   function toggleSection(row: Row) {
-    if (row.project && !row.count) {
-      const project = projectRef(row.project)
-      setFilter('all')
-      setReview(false)
-      store.library.update(prev => ({ ...prev, project }))
-      compose()
-      return
-    }
+    if (row.project && !row.count) return start(row)
     const key = row.kind === 'thread' ? 'family:' + row.item!.family : row.kind === 'more' ? row.parent! : row.key
     store.library.update(prev => ({ ...prev, fold: new Map(prev.fold).set(key, row.expanded ?? false) }))
   }
@@ -126,7 +121,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
       </button>
       <button aria-label="侧栏显示" title="筛选和排列" data-on={filter !== 'all'}
         onClick={e => show({ page: 'view', point: at(e.currentTarget) })}><ListFilter size={16} /></button>
-      <button aria-label="新建会话" title={'新建会话（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={compose}>
+      <button aria-label="新建会话" title={'新建会话（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={() => compose()}>
         <SquarePen size={16} />
       </button>
       <div className="pin-target" {...drag.pin}><Pin size={14} />拖到这里置顶</div>
@@ -168,18 +163,14 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
       <button aria-label="结束多选" title="结束多选 · Esc" onClick={multi.end}><X size={15} /></button>
     </div>}
     <SidebarList store={store} mac={mac} rows={visible} current={focused} opened={opened} now={now}
-      still={on => setHold(on ? holding(data) : undefined)}
+      held={!!hold} still={on => setHold(prev => on ? prev ?? holding(data) : undefined)} start={start}
       projects={!library.project || reviewing ? data.projects : undefined} filter={filter} clearFilter={() => setFilter('all')}
       view={JSON.stringify([library.view, library.project, filter, reviewing])} toggle={toggleSection} show={show} drag={drag} multi={multi} />
-    {!!data.archiveCount && <button className="archive-link" data-kind="archive" title="查看在 Lumi 中归档的会话"
+    {(!!data.archiveCount || drag.done) && <button className="archive-link" data-kind="archive" title="查看已搞定的会话" {...drag.archive}
       onClick={() => window.dispatchEvent(new CustomEvent('lumi-search', { detail: 'archive' }))}>
       <Archive size={14} />已搞定<span>{data.archiveCount}</span><ChevronRight size={13} />
     </button>}
     {notice}
-    {batch.receipt && <div className="archive-undo" role="status">
-      <span>已搞定 {batch.receipt.length} 个会话</span>
-      <button onClick={() => void batch.apply(batch.receipt!, false)}><Undo2 size={14} />撤销</button>
-    </div>}
     <footer>
       <button className="machine-status" onClick={settings} aria-label="机器与连接" title={data.origins.map(m =>
         (m.host || '本机') + ' · ' + (m.connection.error || (m.connection.state === 'online' ? '在线' : '连接中'))).join('\n')}>
@@ -199,7 +190,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
       </button>
       <button aria-label="设置" title={mac ? '⌘,' : 'Ctrl+,'} onClick={settings}><Settings size={16} /></button>
     </footer>
-    {panel && <Organization panel={panel} key={panel.page} show={show} library={library} storage={store.library}
+    {panel && <Organization panel={panel} key={panel.page} show={show} library={library} storage={store.library} organize={store.organize}
       data={data} machines={machines} filter={filter} filterBy={next => { setReview(false); setFilter(next) }} start={multi.include} compose={compose}
       finish={items => void batch.apply(items, true)} close={() => show(undefined)}
       updated={() => { show(undefined); multi.end() }} />}

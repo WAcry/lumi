@@ -341,3 +341,20 @@ func TestOpenAsyncQuestionExcludesIdleCycle(t *testing.T) {
 		}
 	})
 }
+
+// Whoever has waited longest is shown first, also after a restart.
+func TestRequestKeepsTheTimeItWasAsked(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		time.Sleep(time.Minute)
+		asked := time.Now()
+		s.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{Kind: core.RequestPermission, ID: "approve"}})
+		time.Sleep(time.Minute)
+		s.Emit(core.Event{Kind: core.EvMessage, Text: "still here"})
+		synctest.Wait()
+		inbox := r.summary(id).Inbox
+		if len(inbox) != 1 || inbox[0].Request == nil || !inbox[0].Request.At.Equal(asked) {
+			r.Fatal(inbox)
+		}
+	})
+}
