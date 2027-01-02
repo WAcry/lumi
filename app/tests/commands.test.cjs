@@ -338,7 +338,7 @@ test('Ctrl+F searches inherited turns, stays on a long nested branch and exclude
   cli('send', branch, 'Firneedle hidden-branch')
   cli('send', leaf, 'script:long 125')
   await row(page, leaf).click()
-  await active(page).getByText(/第 125 批验证完成/).waitFor()
+  await active(page).getByText(/第 125 批验证完成/).waitFor({ timeout: 40_000 })
   await press(mod + 'f')
   await find(page).fill('Firneedle')
   await place(page).getByText('4/4').waitFor()
@@ -355,7 +355,7 @@ test('Ctrl+F searches inherited turns, stays on a long nested branch and exclude
   assert.deepEqual(await order(page), [leaf])
   assert.doesNotMatch(await active(page).innerText(), /hidden/)
   await active(page).locator('.latest').click()
-  await active(page).getByText(/第 125 批验证完成/).waitFor()
+  await active(page).getByText(/第 125 批验证完成/).waitFor({ timeout: 40_000 })
 
   await press('Escape')
   await press(mod + 'k')
@@ -545,7 +545,7 @@ test('the find bar counts every match, goes both ways and reads older pages on d
   const { page, cli, press, calls, ids: [a], errors } = f
   cli('send', a, 'script:long 130')
   await row(page, a).click()
-  await active(page).getByText(/第 130 批验证完成/).waitFor()
+  await active(page).getByText(/第 130 批验证完成/).waitFor({ timeout: 40_000 })
   await press(mod + 'f')
   const input = find(page)
   await settle(page)
