@@ -237,10 +237,11 @@ test('keys and menus work in a window on the desktop, and mean its conversation'
   await small.keyboard.type('typed')
   assert.equal(await small.locator('.cm-content').innerText(), 'typed')
   await small.keyboard.press(mod + '+z')
+  await small.waitForFunction(() => !document.querySelector('.cm-content').innerText.includes('typed'))
   await small.keyboard.press(mod + '+f')
   await small.locator('.find input:focus').waitFor()
   await small.keyboard.type('cents')
-  await small.waitForFunction(() => CSS.highlights.get('lumi-search')?.size > 0 || document.querySelector('.find').innerText.includes('/'))
+  await small.waitForFunction(() => document.querySelector('.find').innerText.includes('/') && CSS.highlights.get('lumi-search')?.size > 0)
   await small.keyboard.press('Escape')
   await small.keyboard.press('F2')
   await small.locator('.float-bar input').fill('换个名字')
@@ -271,7 +272,11 @@ test('keys and menus work in a window on the desktop, and mean its conversation'
 
   // The key that clears the view means this window in here.
   await small.keyboard.press(mod + '+Shift+h')
-  await tag(small).waitFor()
+  await tag(small).and(small.locator(':focus')).waitFor()
+  await small.keyboard.press(mod + '+Shift+h')
+  await small.locator('.cm-content:focus').waitFor()
+  await small.keyboard.press(mod + '+Shift+h')
+  await tag(small).and(small.locator(':focus')).waitFor()
   await small.keyboard.press('Enter')
   await small.locator('.cm-content:focus').waitFor()
   await small.getByLabel(/^固定/).click()
@@ -309,4 +314,86 @@ test('keys and menus work in a window on the desktop, and mean its conversation'
   await page.reload()
   await tag(await opened).waitFor()
   assert.deepEqual(errors, [])
+})
+
+test('commands from a window on the desktop never reach a column behind it', async t => {
+  const { app, page, seeded, errors } = await fixture(t, 8, '', undefined, { seed: 'columns' })
+  const [a, b, c] = seeded.map(s => s.id)
+  const out = async id => {
+    const opened = app.waitForEvent('window')
+    await row(page, id).click({ button: 'right' })
+    await page.getByRole('button', { name: '移到桌面' }).click()
+    const small = await opened
+    await small.locator('.cm-content').waitFor()
+    await settle(page)
+    return small
+  }
+  await row(page, a).click()
+  let small = await out(b)
+
+  // The list of commands is in Lumi, which takes the focus. It is still about
+  // the conversation it was called up from.
+  await small.locator('.cm-content').click()
+  await small.keyboard.press(mod + '+k')
+  await page.locator('.command-bar[open]').waitFor()
+  await use(app, small, page, 'Lumi')
+  await page.keyboard.type('改名')
+  await page.keyboard.press('Enter')
+  await small.locator('.float-bar input:focus').fill('桌面上的这个')
+  await small.keyboard.press('Enter')
+  await row(page, b).getByText('桌面上的这个').waitFor()
+  await small.keyboard.press(mod + '+k')
+  await page.locator('.command-bar[open]').waitFor()
+  await use(app, small, page, 'Lumi')
+  await page.keyboard.type('关闭窗格')
+  let closed = small.waitForEvent('close')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Enter')
+  await closed
+  assert.equal(await pane(page, a).count(), 1)
+
+  // Folded too.
+  small = await out(b)
+  await small.getByLabel(/^缩起/).click()
+  await tag(small).focus()
+  closed = small.waitForEvent('close')
+  await small.keyboard.press(mod + '+w').catch(() => {})
+  await closed
+  assert.equal(await pane(page, a).count(), 1)
+
+  // A step to a column brings back the window that it is in.
+  small = await out(b)
+  await small.locator('.cm-content').click()
+  await system(app, 'Lumi', w => w.minimize())
+  await small.keyboard.press(mod + '+Alt+ArrowLeft')
+  await pane(page, a).and(page.locator('[data-focused=true]')).waitFor()
+  await delay(200)
+  assert.equal(await system(app, 'Lumi', w => w.isMinimized()), false)
+
+  // Closed by a key while it is being dragged out, it leaves nothing behind.
+  await row(page, c).click({ modifiers: ['Shift'] })
+  await float(page, c).locator('.cm-content').click()
+  const bar = await float(page, c).locator('.float-bar').boundingBox()
+  await page.mouse.move(bar.x + 60, bar.y + 14)
+  await page.mouse.down()
+  const opened = app.waitForEvent('window')
+  await page.mouse.move(1260, 300, { steps: 3 })
+  const preview = await opened
+  await preview.locator('.float').waitFor()
+  closed = preview.waitForEvent('close')
+  await page.keyboard.press(mod + '+w')
+  await closed
+  await page.mouse.up()
+  assert.equal(await float(page, c).count(), 0)
+  assert.deepEqual(errors, [])
+
+  // They can't outlive the page that draws them.
+  assert.equal(app.windows().length, 2)
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const all = BrowserWindow.getAllWindows(), lumi = all.find(w => w.getTitle() === 'Lumi')
+    const gone = Promise.all(all.filter(w => w !== lumi).map(w => new Promise(done => w.once('closed', done))))
+    lumi.webContents.forcefullyCrashRenderer()
+    await gone
+  })
 })

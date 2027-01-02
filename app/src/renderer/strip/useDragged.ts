@@ -1,4 +1,4 @@
-import { useRef, type PointerEvent, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type PointerEvent, type RefObject } from 'react'
 import { snap, stretch, type Area, type Rect } from './floating'
 
 // Write the geometry straight to the element while it moves. Committing
@@ -8,7 +8,7 @@ export const style = ({ x, y, width, height }: Rect) => ({ translate: x + 'px ' 
 // Takes over what is dragged out of Lumi. grip is where it is held.
 export interface Beyond {
   over(e: PointerEvent, el: HTMLElement, grip: { x: number, y: number }): void
-  back(el: HTMLElement): void
+  back(el?: HTMLElement): void
   drop(): void
 }
 
@@ -29,6 +29,11 @@ const outside = ({ clientX: x, clientY: y }: PointerEvent, by = 10) => x < -by |
 export function useDragged(box: RefObject<HTMLElement | null>, rect: Rect, area: Area, { drop, others = () => [], beyond, draw, zoom }: Options) {
   const gesture = useRef<{ x: number, y: number, from: Rect, grip: { x: number, y: number }, handle?: string, next?: Rect, loose?: Rect, out?: Beyond }>(undefined)
   const moved = useRef(false)
+  // Closed or docked by a key while it was being dragged.
+  useLayoutEffect(() => () => {
+    gesture.current?.out?.back()
+    gesture.current = undefined
+  }, [])
   draw ??= next => Object.assign(box.current!.style, next.width === rect.width && next.height === rect.height ? { translate: style(next).translate } : style(next))
   const point = (e: PointerEvent) => zoom ? { x: e.screenX / zoom, y: e.screenY / zoom } : { x: e.clientX, y: e.clientY }
   function start(e: PointerEvent, handle?: string) {

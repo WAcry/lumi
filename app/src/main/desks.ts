@@ -3,6 +3,7 @@ import type { Bounds, DeskChange, MainMessage } from '../shared/messages'
 
 const paper = () => nativeTheme.shouldUseDarkColors ? '#1f1d21' : '#ffffff'
 const sides = ['x', 'y', 'width', 'height'] as const
+const pixels = (n: unknown) => Number.isInteger(n) && Math.abs(n as number) < 100_000
 
 // Small windows on the desktop, over those of other apps. Lumi's page opens
 // them and draws in them. They only live as long as that page does.
@@ -56,6 +57,7 @@ export function desks(win: BrowserWindow, quitting: () => boolean) {
     child.on('move', moved)
     child.on('resize', moved)
   })
+  win.webContents.on('render-process-gone', clear)
   win.webContents.on('did-start-navigation', details => { if (details.isMainFrame && !details.isSameDocument) clear() })
 
   return {
@@ -72,7 +74,7 @@ export function desks(win: BrowserWindow, quitting: () => boolean) {
       if (!desk) return
       const { child } = desk
       if (close) return child.destroy()
-      if (bounds && sides.every(side => Number.isSafeInteger(bounds[side])) && bounds.width > 0 && bounds.height > 0) {
+      if (bounds && sides.every(side => pixels(bounds[side])) && bounds.width > 0 && bounds.height > 0) {
         // A screen can be gone since the last time.
         const { workArea: area } = screen.getDisplayMatching(bounds)
         const width = Math.min(bounds.width, area.width), height = Math.min(bounds.height, area.height)
@@ -85,7 +87,7 @@ export function desks(win: BrowserWindow, quitting: () => boolean) {
         // Windows makes none as low as a tag.
         const real = child.getBounds()
         if (real.height > height) child.setBounds({ ...place, ...fit(bounds, width, real.height) })
-        if (least) child.setMinimumSize(Math.round(least.width) || 0, Math.round(least.height) || 0)
+        if (least && pixels(least.width) && pixels(least.height)) child.setMinimumSize(least.width, least.height)
         desk.asked = child.getBounds()
         if (sides.some(side => Math.abs(place[side] - bounds[side]) > 3)) send?.({ t: 'desk', name, bounds: place, area })
       }

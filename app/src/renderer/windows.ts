@@ -63,7 +63,7 @@ export function placeSmall(id: string, { x, y, width, height }: Rect, least?: Si
   const bounds = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }, { at } = small
   if (at && !small.least === !least && Math.max(...(['x', 'y', 'width', 'height'] as const).map(side => Math.abs(at[side] - bounds[side]))) <= 1) return
   Object.assign(small, { at: bounds, least })
-  port!.desk({ name: small.name, bounds, least })
+  port!.desk({ name: small.name, bounds, least: least && { width: Math.round(least.width), height: Math.round(least.height) } })
   if (!at) void small.styled.then(() => port!.desk({ name: small.name, show: true }))
 }
 

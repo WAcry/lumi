@@ -1,8 +1,9 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { PictureInPicture2 } from 'lucide-react'
 import { identity, isUnread } from '../../shared/library'
 import type { Bounds } from '../../shared/messages'
+import { commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, status, type MachineIndex } from '../../shared/sidebar'
 import { frameStyle } from '../appearance'
 import { Reading } from '../density'
@@ -46,7 +47,7 @@ export function beyond(id: string, zoom: number, commit: (at: Rect, desk: Bounds
       if (!view) return
       view = undefined
       closeSmall(id)
-      delete el.dataset.out
+      delete el?.dataset.out
     },
     drop() {
       if (!view) return
@@ -105,13 +106,17 @@ export function Desks({ store, machines, state, target, zoom, travel }: {
 }
 
 // Keys that Lumi has a use for work in here too, as long as they aren't about
-// the text being written. Whatever else is typed is part of the message.
-function pass(e: KeyboardEvent) {
+// the text being written. They mean this conversation, also while it is folded.
+// Whatever else is typed is part of the message.
+function pass(e: KeyboardEvent, take: () => void) {
   const el = e.target as Element, page = el.ownerDocument, writing = !!el.closest('input, textarea, [contenteditable=true]')
   if (e.isComposing || page.querySelector('dialog[open], :popover-open')) return
   const { key, code, ctrlKey, metaKey, altKey, shiftKey, repeat } = e
   if (ctrlKey || metaKey || key === 'F2') {
     if (writing && /^[zy]$/i.test(key)) return
+    const command = commandKey(e, metaKey), folded = page.querySelector('.desk-tag')
+    if (command || key === 'F2' || /^k$/i.test(key)) flushSync(take)
+    if (folded && command === commandKeys.缩起或张开画中画) return e.preventDefault()
     const copy = new KeyboardEvent('keydown', { key, code, ctrlKey, metaKey, altKey, shiftKey, repeat, bubbles: true, cancelable: true })
     if (document.body.dispatchEvent(copy)) return
     e.preventDefault()
@@ -163,7 +168,7 @@ function DeskWindow({ store, state, item, index, now, zoom, focused, target, tra
       else setLayout(layout => raise(layout, item))
     }, { signal })
     view.addEventListener('blur', () => setLayout(layout => activeFloat(layout) && same(activeFloat(layout)!, item) ? focus(layout, layout.focused) : layout), { signal })
-    view.addEventListener('keydown', pass, { signal, capture: true })
+    view.addEventListener('keydown', e => pass(e, () => setLayout(layout => raise(layout, item))), { signal, capture: true })
     return () => events.abort()
   }, [view, id, setLayout])
   useLayoutEffect(() => {

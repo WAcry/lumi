@@ -9,7 +9,7 @@ import { distinctMachines, identity, isUnread, projectKey, projectRef, working }
 import { projectTitles } from '../../shared/projects'
 import type { IndexStore } from '../indexStore'
 import { destinationIndex, type Destination, type Start } from '../composer/drafts'
-import { activeFloat, close, dismissFloat, dock, everything, findFloat, float, focus, open, same, raise, selected as select, step, tabs, toApp, toggleFloats, turn, type Layout } from '../strip/layout'
+import { activeFloat, close, dismissFloat, dock, everything, findFloat, float as lift, focus, open, same, raise, selected as select, step, tabs, toApp, toggleFloats, turn, type Float, type Layout } from '../strip/layout'
 import { score } from '../fuzzy'
 import { useRecent } from './recent'
 import { archiveCatalog, catalog, compare, match, ranker, ranks, type Entry, type Ranked } from './search'
@@ -63,12 +63,15 @@ interface Result {
 const second = 20, heading = 28
 
 export function CommandBar({ store, machines, mac, layout, setLayout, compose, toggle, uncover, settings, destination }: Props) {
-  const { panes } = layout, floating = !!activeFloat(layout)
-  const selected = select(layout), { host } = selected
+  const [panel, setPanel] = useState<{ mode: Mode, from?: Float }>()
+  // Called up in a window on the desktop, which loses the focus to this one,
+  // it is still about that conversation.
+  const { panes } = layout, from = panel?.from && findFloat(layout, panel.from)
+  const selected = from ?? select(layout), { host } = selected
+  const float = findFloat(layout, selected), floating = !!float
   const machine = machines.find(m => m.host === host)!
   const t = selected.thread && machine.threads.get(selected.thread)
   const recent = useRecent(store, machines[0].connection.state === 'online', selected)
-  const [panel, setPanel] = useState<{ mode: Mode }>()
   const mode = panel?.mode, split = mode === 'split'
   const archive = mode === 'archive'
   const now = useReminderClock(panel && machines)
@@ -110,7 +113,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     setQuery('')
     setPreedit(false)
     selection.reset(initial)
-    setPanel({ mode })
+    const active = activeFloat(layout)
+    setPanel({ mode, from: active?.desk ? active : undefined })
   }
   function dismiss() {
     dialog.current?.close()
@@ -124,6 +128,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       flushSync(uncover)
       if (action.deliberate) return
     }
+    if (from && !action.apart) flushSync(() => setLayout(current => raise(current, from)))
     action.run()
   }
   function go(i: number) {
@@ -166,7 +171,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   ]
   if (panes.length > 1 || selected.thread || tabs(panes[0]).length > 1) actions.push({
     name: '关闭窗格', icon: X, deliberate: true,
-    run() { setLayout(current => activeFloat(current) ? dismissFloat(current, selected) : close(current, current.focused)); focusPane() },
+    run() { setLayout(current => floating ? dismissFloat(current, selected) : close(current, current.focused)); focusPane() },
   })
   actions.push(
     { name: '并排打开', alias: '分屏', icon: Columns2, apart: true, run: () => show('split') },
@@ -178,10 +183,10 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     window.dispatchEvent(new CustomEvent('lumi-map', { detail: threadRef(machine, t) })) })
   if (t) actions.push({ name: '切换画中画', alias: floating ? '放回窗格' : '小窗 PiP', icon: PictureInPicture2, run() {
     surface()
-    setLayout(current => floating ? dock(current, selected) : float(current, selected, true))
+    setLayout(current => floating ? dock(current, selected) : lift(current, selected, true))
     focusPane()
   } })
-  if (t) actions.push(activeFloat(layout)?.desk ? { name: '收回 Lumi', alias: '独立小窗口', icon: PictureInPicture2, run() {
+  if (t) actions.push(float?.desk ? { name: '收回 Lumi', alias: '独立小窗口', icon: PictureInPicture2, run() {
     surface()
     setLayout(current => toApp(current, selected))
     focusPane()
@@ -189,8 +194,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     window.dispatchEvent(new CustomEvent('lumi-desk', { detail: threadRef(machine, t) }))
     setLayout(current => raise(current, selected))
   } })
-  if (activeFloat(layout)?.desk || layout.floats?.some(p => !p.desk)) actions.push({
-    name: '缩起或张开画中画', alias: '隐藏画中画', icon: Minimize2, apart: true, run() { setLayout(toggleFloats); focusPane() },
+  if (float?.desk || layout.floats?.some(p => !p.desk)) actions.push({
+    name: '缩起或张开画中画', alias: '隐藏画中画', icon: Minimize2, apart: !float?.desk, run() { setLayout(toggleFloats); focusPane() },
   })
   if (!t || !t.nativeAgent && t.state !== 'stopped') {
     actions.push(
@@ -206,7 +211,12 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     actions.push({ name, icon, run() { setLayout(current => turn(current, direction)); focusPane() } })
   }
   for (const [name, icon, direction] of [['聚焦左窗格', ArrowLeft, -1], ['聚焦右窗格', ArrowRight, 1]] as const) {
-    if (step(layout, direction)) actions.push({ name, icon, run() { setLayout(current => step(current, direction) ?? current); focusPane() } })
+    const next = step(layout, direction)
+    if (next) actions.push({ name, icon, run() {
+      if (!activeFloat(next)?.desk) surface()
+      setLayout(current => step(current, direction) ?? current)
+      focusPane()
+    } })
   }
   if (t) {
     const thread = t.id, online = machine.connection.state === 'online'
