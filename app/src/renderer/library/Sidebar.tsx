@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
-  Archive, Check, ChevronDown, ChevronRight, Ellipsis, Folder, FolderInput, FolderPlus, Layers3, ListChecks, ListFilter,
-  PanelLeftClose, PanelLeftOpen, Pin, Search, Settings, SquarePen, Map as MapIcon, X,
+  Archive, Check, ChevronDown, ChevronRight, Ellipsis, Folder, FolderInput, FolderPlus, Layers3, ListChecks, ListFilter, LogOut,
+  PanelLeftClose, PanelLeftOpen, Pin, PinOff, Search, Settings, SquarePen, Map as MapIcon, X,
 } from 'lucide-react'
 import { catalog, filters, holding, sidebarRows, type Entry, type Filter, type Hold, type Row } from '../../shared/catalog'
 import { identity, projectRef } from '../../shared/library'
@@ -124,7 +124,10 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
       <button aria-label="新建会话" title={'新建会话（' + (mac ? '⌘N' : 'Ctrl N') + '）'} onClick={() => compose()}>
         <SquarePen size={16} />
       </button>
-      <div className="pin-target" {...drag.pin}><Pin size={14} />拖到这里置顶</div>
+      <div className="drop-targets">
+        {!drag.pinned && <div {...drag.pin}><Pin size={14} />{drag.leave ? '置顶' : '拖到这里置顶'}</div>}
+        {drag.leave && <div {...drag.out}>{drag.pinned ? <PinOff size={14} /> : <LogOut size={14} />}<span>{drag.leave}</span></div>}
+      </div>
     </div>
     {(library.project || filter !== 'all') && <div className="library-scope">
       <button className="scope-clear" title={filter !== 'all' ? '清除筛选' : '显示全部项目'} onClick={clearScope}>
@@ -164,7 +167,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
     </div>}
     <SidebarList store={store} mac={mac} rows={visible} current={focused} opened={opened} now={now}
       held={!!hold} still={on => setHold(prev => on ? prev ?? holding(data) : undefined)} start={start}
-      projects={!library.project || reviewing ? data.projects : undefined} filter={filter} clearFilter={() => setFilter('all')}
+      filter={filter} clearFilter={() => setFilter('all')}
       view={JSON.stringify([library.view, library.project, filter, reviewing])} toggle={toggleSection} show={show} drag={drag} multi={multi} />
     {(!!data.archiveCount || drag.done) && <button className="archive-link" data-kind="archive" title="查看已搞定的会话" {...drag.archive}
       onClick={() => window.dispatchEvent(new CustomEvent('lumi-search', { detail: 'archive' }))}>

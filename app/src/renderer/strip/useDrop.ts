@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent, type RefObject } from 'react'
 import type { IndexStore } from '../indexStore'
 import { dropped, source, threadMime } from './drag'
-import { place, same, type Layout, type Side } from './layout'
+import { place, type Layout, type Side } from './layout'
 
-interface Hint { card: number, side: Side, swap: boolean }
+// at is the place among the tabs, if there are any.
+interface Hint { card: number, side: Side, swap: boolean, at?: number }
 
 function destination(box: HTMLElement, node: Element | null, x: number): Hint | undefined {
   if (!node || !box.contains(node) || node.closest('.composer')) return
@@ -11,11 +12,23 @@ function destination(box: HTMLElement, node: Element | null, x: number): Hint | 
   const tile = node.closest<HTMLElement>('.tile')
   let card: number
   let side: Side
+  // Between two tabs, by the middle of each one.
+  const titles = tile && node.closest('.tab-bar') ? Array.from(tile.querySelectorAll<HTMLElement>('.tab')) : undefined
+  if (titles) {
+    const next = titles.findIndex(tab => {
+      const { left, width } = tab.getBoundingClientRect()
+      return x < left + width / 2
+    })
+    const at = next < 0 ? titles.length : next
+    const own = source ? titles.findIndex(({ dataset }) => dataset.host === source!.host && dataset.thread === source!.thread) : -1
+    return own >= 0 && (at === own || at === own + 1) ? undefined : { card: Number(tile!.dataset.index), side: 'tab', swap: false, at }
+  }
   if (tile) {
     const { left, width } = tile.getBoundingClientRect()
     const position = (x - left) / width
     card = Number(tile.dataset.index)
     side = position < .3 ? 'before' : position > .7 ? 'after' : 'center'
+    if (side === 'center' && node.closest('.pane-header')) side = 'tab'
     if (node.closest('.gap')) {
       card++
       side = 'before'
@@ -24,16 +37,19 @@ function destination(box: HTMLElement, node: Element | null, x: number): Hint | 
     side = x <= tiles[0].getBoundingClientRect().left ? 'before' : 'after'
     card = side === 'before' ? 0 : tiles.length - 1
   }
-  const from = source ? Array.from(tiles).findIndex(tile => {
-    const { host, thread } = (tile.firstElementChild as HTMLElement).dataset
+  const from = source ? Array.from(tiles).findIndex(tile => [tile.firstElementChild!, ...tile.querySelectorAll('.tab')].some(el => {
+    const { host, thread } = (el as HTMLElement).dataset
     return host === source!.host && thread === source!.thread
-  }) : -1
-  if (from === card || side === 'before' && from >= 0 && from + 1 === card || side === 'after' && from === card + 1) return
+  })) : -1
+  // One of several tabs can also get a column next to its own.
+  const alone = from >= 0 && tiles[from].querySelectorAll('.tab').length < 2
+  if (from === card && (alone || side === 'center' || side === 'tab')) return
+  if (alone && (side === 'before' && from + 1 === card || side === 'after' && from === card + 1)) return
   return { card, side, swap: side === 'center' && from >= 0 }
 }
 
 export function useDrop(strip: RefObject<HTMLDivElement | null>, store: IndexStore,
-  update: (change: (layout: Layout) => Layout) => void, stowed: Layout['stowed']) {
+  update: (change: (layout: Layout) => Layout) => void) {
   const [hint, setHint] = useState<ReturnType<typeof destination>>()
   const frame = useRef(0)
 
@@ -61,10 +77,7 @@ export function useDrop(strip: RefObject<HTMLDivElement | null>, store: IndexSto
       : (Math.min(0, x - left - 48) + Math.max(0, x - right + 48)) / 3
     const show = (node: Element | null) => {
       const next = thread ? destination(box, node, x) : undefined
-      if (next?.side === 'center' && source && stowed?.some(p => same(p, source!))) {
-        next.swap = !!box.children[next.card].querySelector('.pane[data-thread]')
-      }
-      setHint(old => old?.card === next?.card && old?.side === next?.side && old?.swap === next?.swap ? old : next)
+      setHint(old => old?.card === next?.card && old?.side === next?.side && old?.swap === next?.swap && old?.at === next?.at ? old : next)
     }
     show(e.target as Element)
     cancelAnimationFrame(frame.current)
@@ -83,7 +96,7 @@ export function useDrop(strip: RefObject<HTMLDivElement | null>, store: IndexSto
     const target = destination(strip.current!, e.target as Element, e.clientX)
     if (!item || !target) return
     e.preventDefault()
-    update(layout => place(layout, target.card, target.side, item))
+    update(layout => place(layout, target.card, target.side, item, target.at))
   }
   function leave(e: DragEvent) {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) clear()

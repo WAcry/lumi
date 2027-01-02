@@ -97,12 +97,15 @@ export function undoHistory({ find, command, fail, changed }: Host) {
       keep(added, quiet)
     },
     // A step takes its turn when the user acts, and learns from the receipts
-    // what has really changed.
-    track(targets: ThreadRef[], label: (count: number) => string, receipts: Promise<Receipt[]>) {
+    // what has really changed. also takes back what went with it on this device.
+    track(targets: ThreadRef[], label: (count: number) => string, receipts: Promise<Receipt[]>, also?: () => void) {
       const moves: Move[] = []
       const step: Step = {
         id: next++, label: '', targets, done: false,
-        undo: machine => restore(moves, machine),
+        undo: machine => {
+          also?.()
+          return restore(moves, machine)
+        },
         // The index may not show the change yet.
         valid: () => moves.some(({ target, receipt }) => {
           const thread = find(target)

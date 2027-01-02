@@ -3,15 +3,16 @@ export const commandKeys = {
   新建会话: 'N', 切换侧边栏: 'B', 设置: ',', 关闭窗格: 'W', 并排打开: '\\', 下一个等你处理: 'J',
   聚焦左窗格: 'Alt+←', 聚焦右窗格: 'Alt+→', 在当前会话中搜索: 'F', 打断当前回合: '.',
   聚焦输入框: 'L', 切换模型: 'Shift+M', 切换推理强度: 'Shift+E', 切换权限: 'Shift+P',
-  新建侧聊: 'Shift+L', 选择工作目录: 'Shift+D', 切换画中画: 'Shift+O', 收起或展开画中画: 'Shift+H',
+  新建侧聊: 'Shift+L', 选择工作目录: 'Shift+D', 切换画中画: 'Shift+O', 缩起或张开画中画: 'Shift+H',
+  新标签页: 'T', 上一个标签页: 'PageUp', 下一个标签页: 'PageDown',
 }
 
 export function commandKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>, mac: boolean) {
   const { key, ctrlKey, metaKey, altKey, shiftKey } = event
   if (!(mac ? metaKey && !ctrlKey : ctrlKey && !metaKey)) return
-  const base = key === 'ArrowLeft' ? '←' : key === 'ArrowRight' ? '→' : key.toUpperCase()
+  const base = key === 'ArrowLeft' ? '←' : key === 'ArrowRight' ? '→' : key
   const k = (altKey ? 'Alt+' : '') + (shiftKey ? 'Shift+' : '') + base
-  if (Object.values(commandKeys).includes(k)) return k
+  return Object.values(commandKeys).find(key => key.toLowerCase() === k.toLowerCase())
 }
 
 export const shortcuts = {
@@ -35,7 +36,8 @@ export const shortcuts = {
   ],
   工作区: [
     ['并排打开'], ['关闭窗格'], ['聚焦左窗格'], ['聚焦右窗格'],
-    ['聚焦第 1–8 个窗格', 'Mod+1–8'], ['聚焦最后一个窗格', 'Mod+9'], ['切换画中画'], ['收起或展开画中画'], ['切换侧边栏'], ['设置'],
+    ['聚焦第 1–8 个窗格', 'Mod+1–8'], ['聚焦最后一个窗格', 'Mod+9'], ['切换画中画'], ['缩起或张开画中画'],
+    ['新标签页'], ['上一个标签页'], ['下一个标签页'], ['切换侧边栏'], ['设置'],
   ],
 }
 

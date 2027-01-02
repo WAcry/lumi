@@ -1,7 +1,7 @@
 import type { Box } from './layout'
 
 // Where picture-in-picture windows go. Pure geometry, in the coordinates of
-// the area above the shelf.
+// the workspace.
 export interface Area { width: number, height: number }
 export interface Rect { x: number, y: number, width: number, height: number }
 
@@ -73,11 +73,17 @@ export function covers({ x, y, width, height }: Rect, area: Area, desk: Desk) {
   return spacious(desk, area) ? over(desk.columns[desk.focused]) : desk.inputs.some(input => over(input) && input.top < y + height)
 }
 
-// A window off the shelf stands on its tag for as long as the pointer is there.
-export function unfold(left: number, size: { width: number, height: number } | undefined, area: Area): Rect {
-  const width = Math.min(size?.width ?? 348, area.width - 2 * edge)
-  const height = Math.min(size?.height ?? 420, area.height - 2 * edge)
-  return { x: clamp(left, edge, area.width - edge - width), y: area.height - height - edge, width, height }
+// A folded window leaves a tag at its top corner, the one nearer to the side.
+// This is how much room it takes at most.
+export const tagSize = { width: 148, height: 28 }
+export function tagged({ x, y, width }: Rect, area: Area): Rect {
+  return { x: x + width / 2 > area.width / 2 ? x + width - tagSize.width : x, y, ...tagSize }
+}
+
+// Where a window opens from a tag that the user has put somewhere.
+export function unfold(tag: Rect, { width, height }: { width: number, height: number }, area: Area): Rect {
+  const x = tag.x + tag.width / 2 > area.width / 2 ? tag.x + tag.width - width : tag.x
+  return { x: clamp(x, edge, area.width - edge - width), y: clamp(tag.y, edge, area.height - edge - height), width, height }
 }
 
 interface Lane { x: number, from: number, room: number, rows: number, least: number, items: number[] }
@@ -167,14 +173,6 @@ export function stack(before: (number | undefined)[], others: Rect[], area: Area
     items.sort((a, b) => a - b).forEach((i, row) => { slots[i] = { x, y: from + row * step, width, height } })
   }
   return slots
-}
-
-// Every place is worked out without the shelf. While there is one, all the
-// windows give up the same share of their height below the pane headers. So
-// none come to overlap, and without it they are back where they were.
-export function squeeze({ x, y, width, height }: Rect, from: number, to: number): Rect {
-  const at = (v: number) => Math.round(v <= headroom ? v : headroom + (v - headroom) * (to - edge - headroom) / (from - edge - headroom))
-  return { x, y: at(y), width, height: at(y + height) - at(y) }
 }
 
 // Pull a dragged window onto the area's edges or flush with its neighbours.

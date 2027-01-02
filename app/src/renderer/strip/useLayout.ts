@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import type { IndexStore } from '../indexStore'
 import type { Anchor } from '../threadStore'
-import { anchorKey, bindLayout, editLayout, everything, initial, key, type Float, type Layout, type Pane, type Stowed } from './layout'
+import { anchorKey, bindLayout, editLayout, everything, initial, key, type Layout } from './layout'
 
 export const sidebarWidth = { min: 200, initial: 260, max: 400 }
 export function fitSidebar(width: number) {
@@ -9,9 +9,7 @@ export function fitSidebar(width: number) {
 }
 
 interface Saved extends Layout {
-  panes: (Pane & { anchor?: Anchor })[]
-  stowed?: (Stowed & { anchor?: Anchor })[]
-  floats?: (Float & { anchor?: Anchor })[]
+  anchors: [string, Anchor][]
   scroll: number
   sidebar: { width: number, collapsed: boolean }
 }
@@ -62,17 +60,13 @@ export function useLayout(store: IndexStore, online: boolean) {
       const actions = early.current ?? []
       early.current = undefined
       if (value?.panes?.length) {
-        for (const pane of everything(value) as (Pane & { anchor?: Anchor })[]) {
-          if (pane?.anchor) anchors.current.set(anchorKey(pane), pane.anchor)
-        }
-        const activePane = value.panes[value.focused]
-        if (activePane?.anchor) anchors.current.set(anchorKey(activePane), activePane.anchor)
+        anchors.current = new Map(value.anchors)
         scroll.current = actions.length ? null : value.scroll
         if (value.sidebar) {
           setWidth(prev => prev === sidebarWidth.initial ? fitSidebar(value.sidebar.width) : prev)
           setCollapsed(prev => prev || value.sidebar.collapsed)
         }
-        next = { panes: value.panes, focused: value.focused, stowed: value.stowed, floats: value.floats, active: value.active }
+        next = { panes: value.panes, focused: value.focused, floats: value.floats, active: value.active }
       }
       const bindings = routes(store)
       for (const action of actions) next = editLayout(next, bindings, action)
@@ -91,10 +85,8 @@ export function useLayout(store: IndexStore, online: boolean) {
     if (pending.current === undefined || !online || loading) return
     clearTimeout(pending.current)
     pending.current = undefined
-    const { panes, focused, stowed, floats, active } = current.current
-    const withAnchor = <P extends Pane>(p: P) => ({ ...p, anchor: anchors.current.get(anchorKey(p)) })
     const value: Saved = {
-      panes: panes.map(withAnchor), stowed: stowed?.map(withAnchor), floats: floats?.map(withAnchor), focused, active, scroll: scroll.current ?? 0, sidebar: sidebar.current,
+      ...current.current, anchors: [...anchors.current], scroll: scroll.current ?? 0, sidebar: sidebar.current,
     }
     store.bridge.command('', 'prefs.put', { key: 'layout', value }).catch(() => {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: '保存布局失败' }))

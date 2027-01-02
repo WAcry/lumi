@@ -12,7 +12,7 @@ const popup = page => page.locator('.library-popup[open]')
 const project = (page, value) => page.locator('.row[data-kind=project]').filter({ hasText: value })
 const group = (page, value) => page.locator('.row[data-kind=group]').filter({ hasText: value })
 const picker = page => page.locator('.library-find input')
-const status = (page, t, icon) => row(page, t).locator('.status[data-icon="' + icon + '"]')
+const status = (page, t, icon) => row(page, t).locator('.mark[data-icon="' + icon + '"]')
 const nameGroup = async (page, name) => {
   const field = popup(page).getByLabel('任务组名称')
   await field.fill(name)
@@ -156,6 +156,84 @@ test('drag creates cross-project groups, fold, peek, add, rename, selection and 
   assert.deepEqual(errors, [])
 })
 
+test('a conversation is dragged out of a group or the pins the way it went in, and one undo takes it back', async t => {
+  const { app, page, errors, dir, seeded: [, , c, d, e] } = await setup(t)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 980))
+  await page.waitForFunction(() => innerHeight > 900)
+  const parent = t => row(page, t).evaluate(el => {
+    let at = el
+    while (at && at.getAttribute('aria-level') !== '1') at = [...document.querySelectorAll('.row')].filter(r => r.getBoundingClientRect().bottom <= at.getBoundingClientRect().top + 1)
+      .sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0]
+    return at.dataset.kind + ' ' + at.querySelector('.name').textContent
+  })
+  const moved = async (t, place) => {
+    for (let n = 0; n < 40 && await parent(t) !== place; n++) await delay(50)
+    assert.equal(await parent(t), place)
+    await settle(page)
+  }
+  const pick = async t => {
+    const box = await row(page, t).boundingBox()
+    await page.mouse.move(box.x + 60, box.y + 14)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 72, box.y + 18, { steps: 3 })
+    await page.locator('.drop-targets').waitFor()
+  }
+  const targets = () => page.locator('.drop-targets > div').allTextContents()
+  const drop = async to => {
+    const box = await to.boundingBox()
+    await page.mouse.move(box.x + 60, box.y + box.height / 2, { steps: 6 })
+    await page.mouse.move(box.x + 64, box.y + box.height / 2)
+    await to.and(page.locator('[data-drop]')).or(page.locator('.drop-targets [data-drop]')).first().waitFor()
+    await page.mouse.up()
+    await settle(page)
+  }
+  await row(page, c).waitFor()
+  const home = await parent(c)
+  const elsewhere = page.locator('.row[data-kind=project]').filter({ hasNotText: home.split(' ')[1] }).first()
+  await row(page, c).dragTo(row(page, d))
+  await nameGroup(page, '上线清单')
+  assert.equal(await parent(c), 'group 上线清单')
+
+  // Anywhere among the projects is out. It goes back to its own one.
+  await pick(c)
+  assert.deepEqual(await targets(), ['置顶', '移出 上线清单'])
+  await drop(elsewhere)
+  assert.equal(await parent(c), home)
+  assert.equal(await parent(d), 'group 上线清单')
+  await page.keyboard.press(mod + '+z')
+  await settle(page)
+  assert.equal(await parent(c), 'group 上线清单')
+  await pick(c)
+  await drop(page.locator('.drop-targets > div').nth(1))
+  assert.equal(await parent(c), home)
+
+  // A pin is only a shortcut: without it a conversation is back in its group.
+  await pick(d)
+  await drop(page.locator('.drop-targets > div').first())
+  await moved(d, 'pinned 置顶')
+  await pick(d)
+  assert.deepEqual(await targets(), ['取消置顶'])
+  await drop(page.locator('.drop-targets > div').first())
+  await moved(d, 'group 上线清单')
+
+  // From the pins straight into a group is one step, here and back.
+  await row(page, e).click({ button: 'right' })
+  await page.getByRole('button', { name: '置顶', exact: true }).click()
+  await moved(e, 'pinned 置顶')
+  await pick(e)
+  await drop(group(page, '上线清单'))
+  await moved(e, 'group 上线清单')
+  await page.keyboard.press(mod + '+z')
+  await moved(e, 'pinned 置顶')
+  assert.ok((await snapshot(dir, 'index')).threads.find(t => t.id === e.id).pinned)
+  // And out of the pins among the projects.
+  const own = e.cwd.split(/[\\/]/).at(-1)
+  await pick(e)
+  await drop(elsewhere)
+  await moved(e, 'project ' + own)
+  assert.deepEqual(errors, [])
+})
+
 test('selection persists between projects, exposes hidden targets and supports one-click batch undo', async t => {
   const f = await setup(t)
   const { page, errors, seeded: [a, b, c, d] } = f
@@ -291,18 +369,18 @@ test('draft chips, delivered references and relation rows open beside the work, 
   await row(page, d).click()
   await pane(page, d).locator('.cm-content').fill('正在写的方案')
   await button(pane(page, d), '画中画').click({ modifiers: ['Shift'] })
-  const shelf = page.locator('.shelf')
-  await shelf.getByLabel('有未发送的草稿').waitFor()
+  const tag = page.locator('.float-tag[data-thread="' + d.id + '"]')
+  await tag.waitFor()
   await row(page, d).getByLabel('有未发送的草稿').waitFor()
-  // The card only mentions the draft. The shelf unfolds the conversation itself, draft included.
+  // The card only mentions the draft. The tag opens the conversation itself, draft included.
   await row(page, d).hover()
   const glance = page.locator('.glance')
   await glance.getByText('有未发送的草稿').waitFor()
   assert.doesNotMatch(await glance.textContent(), /正在写的方案/)
-  await shelf.locator('.shelf-item').hover()
-  await page.locator('.float[data-peek=true] .cm-content').getByText('正在写的方案').waitFor()
+  await tag.locator('span').first().hover()
+  await page.locator('.float[data-folded] .cm-content').getByText('正在写的方案').waitFor()
   assert.equal(await glance.count(), 0)
-  await button(shelf, '还原 ' + d.name).click()
+  await button(page.locator('.float[data-folded]'), '放回窗格 ' + d.name).click()
   await pane(page, d).locator('.cm-content').getByText('正在写的方案').waitFor()
   assert.deepEqual(errors, [])
 })

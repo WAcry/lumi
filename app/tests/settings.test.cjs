@@ -107,7 +107,7 @@ test('settings gear, keyboard, theme, native overlay, persistence, command and a
   await button(d, '宽松').click()
   await page.locator('html[data-density=comfortable]').waitFor()
   assert.deepEqual(prefs(dir), {
-    theme: 'light', density: 'comfortable', zoom: 100, frame: 'rose',
+    theme: 'light', density: 'comfortable', tabs: false, zoom: 100, frame: 'rose',
     typography: require('../dist/shared/appearance').defaultType, machines: [],
   })
   const again = await f.launch()
@@ -164,8 +164,7 @@ test('live instance editor, thread options, failed change rollback and screensho
   await instances.filter({ hasText: '助理' }).waitFor()
   await d.getByRole('radio', { name: '青', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('.frame').style.getPropertyValue('--accent') === '#2fa39a')
-  assert.equal(await row.locator('.dot').first().getAttribute('title'), '助理')
-  assert.equal(await row.locator('.dot').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(47, 163, 154)')
+  assert.equal(await row.locator('.mark').first().evaluate(el => el.style.getPropertyValue('--accent')), '#2fa39a')
   assert.equal(await button(d, '删除实例').count(), 0)
   const defaults = d.getByLabel('新会话默认使用')
   await defaults.selectOption('busy')

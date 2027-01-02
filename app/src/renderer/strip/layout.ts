@@ -1,20 +1,26 @@
 export interface Address { host: string, thread: string | null, machine?: string }
-export interface Pane extends Address { width: number | null }
-// A conversation off the strip keeps its place between the columns. They sit
-// at 0, 1, 2…, so a gap of 0.5 is between the first two. Gaps are distinct:
-// neighbours come back in order, whichever returns first.
-// One that was a picture-in-picture window comes back as one. hidden is its
-// position among the windows that were put away together.
-export interface Stowed extends Pane { thread: string, gap: number, float?: boolean, box?: Box, hidden?: { at: number, z: number } }
-// A picture-in-picture window. It has no gap if it was never a column. Once
-// moved it has a box, measured from the nearest edges so it stays in its
-// corner when the window is resized. An auto box only kept a window in its
-// spot while the user moved another one. It still makes way.
+// A column shows one conversation. Others can wait in it, as tabs on either
+// side of that one.
+export interface Pane extends Address { width: number | null, before?: Address[], after?: Address[] }
+// A picture-in-picture window. Once moved it has a box, measured from the
+// nearest edges so it stays in its corner when the app window is resized. An
+// auto box only kept a window in its spot while the user moved another one. It
+// still makes way.
 export interface Box { x: number, y: number, width: number, height: number, right?: boolean, bottom?: boolean, auto?: boolean }
-export interface Float extends Pane { thread: string, gap?: number, box?: Box, z: number }
+// It keeps its place between the columns, unless it never was in one. They
+// sit at 0, 1, 2…, so a gap of 0.5 is between the first two. Gaps are
+// distinct: neighbours come back in order, whichever returns first. One that
+// was a tab goes back to the mates it had.
+// A folded one is a small tag in its spot. It opens under the pointer or with
+// the keyboard in it. 'all' means that it was folded along with the rest.
+export interface Float extends Address {
+  thread: string, width: number | null, gap?: number, mates?: string[], box?: Box, z: number, folded?: true | 'all'
+  // Where the user has put the tag, if it isn't at the corner of the window.
+  tag?: Box
+}
 // A conversation has exactly one place. Focus is on a column, unless active
 // names the float that has it. That need not be the topmost one.
-export interface Layout { panes: Pane[], focused: number, stowed?: Stowed[], floats?: Float[], active?: string }
+export interface Layout { panes: Pane[], focused: number, floats?: Float[], active?: string }
 
 export const minWidth = 360
 // Around and between the columns. The styles call it --gap.
@@ -26,11 +32,19 @@ export const key = ({ host, thread }: Address) => thread === null ? 'new' : host
 export const anchorKey = (p: Address) => p.machine ? '@' + p.machine + '/' + p.thread : key(p)
 export const same = (a: Address, b: Address) => a.machine && b.machine
   ? a.machine === b.machine && a.thread === b.thread : key(a) === key(b)
-const pane = ({ host, thread, machine }: Address, width: number | null = null): Pane => ({ host, thread, machine, width })
+const bare = ({ host, thread, machine }: Address): Address => ({ host, thread, machine })
+const pane = (address: Address, width: number | null = null): Pane => ({ ...bare(address), width })
 export const initial = (): Layout => ({ panes: [pane(blank)], focused: 0 })
 
-export function everything(layout: Layout): Pane[] {
-  return [...layout.panes, ...layout.stowed ?? [], ...layout.floats ?? []]
+// Every conversation in a column, in order.
+export const tabs = (p: Pane): Address[] => [...p.before ?? [], bare(p), ...p.after ?? []]
+function column(list: Address[], at: number, width: number | null): Pane {
+  return { ...pane(list[at], width), ...at > 0 && { before: list.slice(0, at) }, ...at < list.length - 1 && { after: list.slice(at + 1) } }
+}
+const holds = (p: Pane, address: Address) => tabs(p).some(t => same(t, address))
+
+export function everything(layout: Layout): Address[] {
+  return [...layout.panes.flatMap(tabs), ...layout.floats ?? []]
 }
 
 export function frontmost(layout: Layout) {
@@ -42,7 +56,7 @@ export function activeFloat(layout: Layout) {
 }
 
 // The conversation that shortcuts and commands act on.
-export function selected(layout: Layout): Pane {
+export function selected(layout: Layout): Address {
   return activeFloat(layout) ?? layout.panes[layout.focused]
 }
 
@@ -59,56 +73,42 @@ export function step(layout: Layout, direction: 1 | -1): Layout | undefined {
   const current = activeFloat(layout)
   const at = (current ? panes.length + floats.indexOf(current) : focused) + direction
   if (at < 0 || at >= panes.length + floats.length) return
-  return at < panes.length ? focus(layout, at) : float(layout, floats[at - panes.length], true)
+  return at < panes.length ? focus(layout, at) : raise(layout, floats[at - panes.length])
 }
 
 // Renumber the gaps after the columns change. slot maps a gap to the column
 // that now follows it, and must keep the order.
 function rehome(layout: Layout, slot: (gap: number) => number): Layout {
-  const away = [...layout.stowed ?? [], ...layout.floats ?? []].filter(p => p.gap !== undefined).sort((a, b) => a.gap! - b.gap!)
+  const away = (layout.floats ?? []).filter(p => p.gap !== undefined).sort((a, b) => a.gap! - b.gap!)
   const slots = away.map(p => slot(p.gap!))
-  const gaps = new Map<Pane, number>(away.map((p, i) => {
+  const gaps = new Map(away.map((p, i) => {
     const first = slots.indexOf(slots[i]), count = slots.lastIndexOf(slots[i]) - first + 1
     return [p, slots[i] - 1 + (i - first + 1) / (count + 1)]
   }))
-  const next = { ...layout }
-  if (layout.stowed) next.stowed = layout.stowed.map(p => ({ ...p, gap: gaps.get(p) ?? p.gap }))
-  if (layout.floats) next.floats = layout.floats.map(p => ({ ...p, gap: gaps.get(p) }))
-  return next
+  return away.length ? { ...layout, floats: layout.floats!.map(p => gaps.has(p) ? { ...p, gap: gaps.get(p) } : p) } : layout
 }
 // Column i goes, or a column arrives at a gap.
 const without = (i: number) => (gap: number) => Math.ceil(gap) - Number(gap > i)
 const arriving = (at: number) => (gap: number) => Math.ceil(gap) + Number(gap > at)
 
-export function close(layout: Layout, i: number): Layout {
+function remove(layout: Layout, i: number): Layout {
   const panes = layout.panes.filter((_, j) => i !== j)
   const focused = layout.focused - (i <= layout.focused ? 1 : 0)
   return { ...rehome(layout, without(i)), ...(panes.length ? { panes, focused: Math.max(0, focused) } : initial()) }
 }
 
-// Items come in like their columns, from left to right. The user can move them.
-function add(items: Stowed[] = [], item: Stowed) {
-  const at = items.findIndex(p => p.gap > item.gap)
-  return items.toSpliced(at < 0 ? items.length : at, 0, item)
+// Take a conversation out of the strip. The next tab takes its place, and a
+// column that is left empty goes away.
+export function dismiss(layout: Layout, address: Address): Layout {
+  const i = find(layout, address)
+  if (i < 0) return layout
+  const list = tabs(layout.panes[i]), shown = layout.panes[i].before?.length ?? 0
+  if (list.length === 1) return remove(layout, i)
+  const at = list.findIndex(t => same(t, address))
+  list.splice(at, 1)
+  return { ...layout, panes: layout.panes.with(i, column(list, Math.min(at < shown ? shown - 1 : shown, list.length - 1), layout.panes[i].width)) }
 }
-
-export function stow(layout: Layout, i: number): Layout {
-  const item = layout.panes[i]
-  if (!item?.thread) return layout
-  return close({ ...layout, stowed: add(layout.stowed, { ...item, thread: item.thread, gap: i }) }, i)
-}
-
-export function dismissStowed(layout: Layout, item: Address): Layout {
-  return { ...layout, stowed: layout.stowed?.filter(p => !same(p, item)) }
-}
-
-// Move an item on the shelf. at is numbered before removal. Where it returns
-// to in the strip stays the same.
-export function arrange(layout: Layout, item: Address, at: number): Layout {
-  const items = layout.stowed ?? [], from = items.findIndex(p => same(p, item))
-  if (from < 0 || at === from || at === from + 1) return layout
-  return { ...layout, stowed: items.toSpliced(from, 1).toSpliced(at > from ? at - 1 : at, 0, items[from]) }
-}
+export const close = (layout: Layout, i: number) => dismiss(layout, layout.panes[i])
 
 export function dismissFloat(layout: Layout, item: Address): Layout {
   const floats = layout.floats?.filter(p => !same(p, item))
@@ -119,67 +119,61 @@ export function findFloat(layout: Layout, address: Address) {
   return layout.floats?.find(p => same(p, address))
 }
 
-// Lift a conversation out of its column or off the shelf, or open one that
-// has no place yet. A second request for the same one brings it forward.
-// Unless it is made active, the keyboard stays where it is.
+const update = (layout: Layout, item: Float, change: Partial<Float>): Layout =>
+  ({ ...layout, floats: layout.floats!.map(p => p === item ? { ...p, ...change } : p) })
+
+// Lift a conversation out of its column, or open one that has no place yet. A
+// second request for the same one brings it forward. Unless it is made
+// active, the keyboard stays where it is.
 export function float(layout: Layout, address: Address, active = false): Layout {
   const { thread } = address
   if (!thread) return layout
-  const z = (frontmost(layout)?.z ?? 0) + 1
-  const current = findFloat(layout, address)
+  const current = findFloat(layout, address), z = (frontmost(layout)?.z ?? 0) + 1
   if (current) {
-    return { ...layout, active: active ? anchorKey(current) : layout.active, floats: current.z === z - 1 ? layout.floats
-      : layout.floats!.map(p => p === current ? { ...p, z } : p) }
+    const next = current.z === z - 1 && !current.folded ? layout : update(layout, current, { z, folded: undefined })
+    return active ? { ...next, active: anchorKey(current) } : next
   }
-  const i = find(layout, address)
-  const hidden = layout.stowed?.find(p => same(p, address))
-  const item: Float = { ...pane(address, (i >= 0 ? layout.panes[i] : hidden)?.width), thread, z,
-    gap: i >= 0 ? i : hidden?.gap, box: hidden?.box }
+  const i = find(layout, address), from = layout.panes[i]
+  const mates = from && tabs(from).filter(t => t.thread && !same(t, address)).map(anchorKey)
+  const item: Float = { ...bare(address), width: from && !mates.length ? from.width : null, thread, z,
+    ...from && { gap: mates.length ? i + .5 : i }, ...mates?.length && { mates } }
   const next = { ...layout, floats: [...layout.floats ?? [], item], active: active ? anchorKey(item) : layout.active }
-  return i >= 0 ? close(next, i) : hidden ? dismissStowed(next, hidden) : next
+  return rehome(dismiss(next, address), Math.ceil)
 }
 
-export function setBoxes(layout: Layout, boxes: ReadonlyMap<string, Box>): Layout {
-  return { ...layout, floats: layout.floats?.map(p => boxes.has(key(p)) ? { ...p, box: boxes.get(key(p)) } : p) }
+// Bring a window to the front, with the keyboard in it. A folded one opens
+// for as long as that lasts.
+export function raise(layout: Layout, address: Address): Layout {
+  const item = findFloat(layout, address), top = frontmost(layout)
+  if (!item || item === top && layout.active === anchorKey(item)) return layout
+  return { ...item === top ? layout : update(layout, item, { z: top!.z + 1 }), active: anchorKey(item) }
 }
 
-// Put a conversation on the shelf from wherever it is now.
-export function shelve(layout: Layout, address: Address, hidden?: Stowed['hidden']): Layout {
-  const i = find(layout, address)
-  const { thread } = address
-  if (i >= 0) return stow(layout, i)
-  if (!thread || layout.stowed?.some(p => same(p, address))) return layout
+export function fold(layout: Layout, address: Address): Layout {
   const item = findFloat(layout, address)
-  const { gap = layout.panes.length, box } = item ?? {}
-  const shape = item && { float: true, ...box && { box }, ...hidden && { hidden } }
-  const stowed = add(layout.stowed, { ...pane(address, item?.width), thread, gap, ...shape })
-  return rehome({ ...item ? dismissFloat(layout, item) : layout, stowed }, Math.ceil)
+  if (!item) return layout
+  const next = item.folded ? layout : update(layout, item, { folded: true })
+  return layout.active === anchorKey(item) ? grounded(next) : next
 }
 
-// Like minimizing a window. It comes back in the shape it had.
-export function unstow(layout: Layout, item: Stowed): Layout {
-  return item.float ? float(layout, item, true) : open(layout, item)
+export function setBoxes(layout: Layout, boxes: ReadonlyMap<string, Box>, tags: ReadonlyMap<string, Box | undefined> = new Map()): Layout {
+  return { ...layout, floats: layout.floats?.map(p => boxes.has(key(p))
+    ? { ...p, box: boxes.get(key(p)), ...tags.has(key(p)) && { tag: tags.get(key(p)) } } : p) }
 }
 
-// Clear the view in one go, and bring the same windows back. Ones put on the
-// shelf by hand stay there, unless there are no others to bring back.
+// Clear the view in one go, and open the same windows again. Ones folded by
+// hand stay that way, unless there are no others to open.
 export function toggleFloats(layout: Layout): Layout {
-  if (layout.floats?.length) {
-    // Windows put away earlier and not brought back yet come before these.
-    const earlier = layout.stowed?.flatMap(p => p.hidden ?? []) ?? []
-    const at = Math.max(0, ...earlier.map(h => h.at + 1)), z = Math.max(0, ...earlier.map(h => h.z))
-    return layout.floats.reduce((all, p, i) => shelve(all, p, { at: at + i, z: z + p.z }), layout)
-  }
-  const windows = layout.stowed?.filter(p => p.float) ?? []
-  const together = windows.filter(p => p.hidden).sort((a, b) => a.hidden!.at - b.hidden!.at)
-  if (!together.length) return windows.reduce((all, p) => float(all, p), layout)
-  const next = together.reduce((all, p) => float(all, p), layout)
-  return { ...next, floats: next.floats!.map((p, i) => ({ ...p, z: together[i].hidden!.z })) }
+  const { floats } = layout
+  if (!floats?.length) return layout
+  if (floats.some(p => !p.folded)) return { ...grounded(layout), floats: floats.map(p => p.folded ? p : { ...p, folded: 'all' }) }
+  const together = floats.some(p => p.folded === 'all')
+  return { ...layout, floats: floats.map(p => together && p.folded !== 'all' ? p : { ...p, folded: undefined }) }
 }
 
 // The last pane leaves a new-thread landing page, which makes way for the
 // next conversation.
-const landing = ({ panes }: Layout) => panes.length === 1 && !panes[0].thread
+const landing = ({ panes }: Layout) => panes.length === 1 && !panes[0].thread && tabs(panes[0]).length === 1
 
 // Put a float back in the strip. Without a column to return to, it goes
 // beside the focused one.
@@ -199,69 +193,97 @@ export function move(layout: Layout, from: number, to: number): Layout {
 }
 
 function find(layout: Layout, address: Address) {
-  return layout.panes.findIndex(p => same(p, address))
+  return layout.panes.findIndex(p => holds(p, address))
 }
 
+// By the route it already has here, which may not be the one in the request.
+const known = (layout: Layout, address: Address) => bare(everything(layout).find(p => same(p, address)) ?? address)
+
+// Wherever it is now, it leaves there.
+function take(layout: Layout, address: Address) {
+  return findFloat(layout, address) ? dismissFloat(layout, address) : dismiss(layout, address)
+}
+
+// A column of its own.
 export function insert(layout: Layout, to: number, address: Address, width: number | null = null): Layout {
   const from = find(layout, address)
-  if (from >= 0) return move(layout, from, to)
-  const hidden = layout.stowed?.find(p => same(p, address))
-  const item = hidden ?? findFloat(layout, address)
-  const rest = hidden ? dismissStowed(layout, hidden) : item ? dismissFloat(layout, item) : layout
+  if (from >= 0 && tabs(layout.panes[from]).length === 1) return move(layout, from, to)
+  const item = findFloat(layout, address)
   // Back between the same columns, it also keeps its place among the
   // others that left from there.
   const gap = item?.gap !== undefined && Math.ceil(item.gap) === to ? item.gap : to
-  const panes = layout.panes.toSpliced(to, 0, item ? pane(item, item.width) : pane(address, width))
+  const rest = take(layout, address)
+  const panes = rest.panes.toSpliced(to, 0, item ? pane(item, item.width) : pane(address, width))
   return { ...rehome(grounded(rest), arriving(gap)), panes, focused: to }
 }
 
 export function replace(layout: Layout, i: number, address: Address): Layout {
-  const from = find(layout, address)
-  if (from === i) return focus(layout, i)
-  const panes = layout.panes.slice()
-  panes[i] = pane(address, panes[i].width)
-  if (from >= 0) return close({ ...grounded(layout), panes, focused: i }, from)
-  const hidden = layout.stowed?.some(p => same(p, address))
-  const next = hidden ? dismissStowed(layout, address) : findFloat(layout, address) ? dismissFloat(layout, address) : layout
-  return { ...grounded(next), panes, focused: i }
+  const target = layout.panes[i]
+  if (same(target, address)) return focus(layout, i)
+  const rest = take(layout, address), at = find(rest, target)
+  return { ...grounded(rest), panes: rest.panes.with(at, { ...rest.panes[at], ...known(layout, address) }), focused: at }
 }
 
-// The sides insert or move. Centre drops never discard another open
-// pane when the dragged thread already has a place on the strip.
-export type Side = 'before' | 'after' | 'center'
-export function place(layout: Layout, index: number, side: Side, address: Address): Layout {
-  if (side !== 'center') return insert(layout, side === 'after' ? index + 1 : index, address)
-  const hidden = layout.stowed?.find(p => same(p, address))
-  if (hidden) {
-    // Treat the shelf as another open slot. Swapping with it never closes
-    // the displaced conversation, and a blank pane has nothing to stow.
-    const target = layout.panes[index]
-    const panes = layout.panes.slice()
-    panes[index] = pane(hidden, hidden.width)
-    const stowed = layout.stowed!.flatMap(p => p !== hidden ? [p] : target.thread
-      ? [{ ...target, thread: target.thread, gap: hidden.gap }] : [])
-    return { ...grounded(layout), panes, stowed, focused: index }
+// Put a conversation in a column with others, by default next to the one in
+// view. at is numbered before removal.
+export function tab(layout: Layout, i: number, address: Address, at?: number): Layout {
+  const target = layout.panes[i], list = tabs(target), from = list.findIndex(t => same(t, address))
+  at ??= (target.before?.length ?? 0) + 1
+  if (from >= 0) {
+    if (at > from) at--
+    return { ...grounded(layout), panes: layout.panes.with(i, column(list.toSpliced(from, 1).toSpliced(at, 0, list[from]), at, target.width)), focused: i }
   }
-  const from = find(layout, address)
+  const rest = take(layout, address), focused = find(rest, target)
+  return { ...grounded(rest), panes: rest.panes.with(focused, column(list.toSpliced(at, 0, known(layout, address)), at, target.width)), focused }
+}
+
+// The neighbour of the tab in view, around the ends.
+export function turn(layout: Layout, direction: 1 | -1): Layout {
+  const shown = layout.panes[layout.focused], list = tabs(shown)
+  const at = ((shown.before?.length ?? 0) + direction + list.length) % list.length
+  return layout.active || list.length === 1 ? layout : open(layout, list[at])
+}
+
+// The sides insert or move, and the title bar adds a tab. Centre drops never
+// discard another open conversation when the dragged one already has a place
+// on the strip.
+export type Side = 'before' | 'after' | 'center' | 'tab'
+export function place(layout: Layout, index: number, side: Side, address: Address, at?: number): Layout {
+  if (side === 'tab') return tab(layout, index, address, at)
+  if (side !== 'center') return insert(layout, side === 'after' ? index + 1 : index, address)
+  const from = find(layout, address), target = layout.panes[index]
   if (from < 0) return replace(layout, index, address)
-  const panes = layout.panes.slice()
-  panes[from] = layout.panes[index]
-  panes[index] = layout.panes[from]
-  return { ...grounded(layout), panes, focused: index }
+  if (from === index) return open(layout, address)
+  const swap = (t: Address) => same(t, address) ? bare(target) : same(t, target) ? known(layout, address) : t
+  return { ...grounded(layout), focused: index,
+    panes: layout.panes.map(p => column(tabs(p).map(swap), p.before?.length ?? 0, p.width)) }
 }
 
 export function open(layout: Layout, address: Address, newPane = false): Layout {
   const i = find(layout, address)
-  if (i >= 0) return focus(layout, i)
-  // Wherever it is waiting, it returns to the column it came from.
-  const gap = (layout.stowed?.find(p => same(p, address)) ?? findFloat(layout, address))?.gap
+  if (i >= 0) {
+    const pane = layout.panes[i], list = tabs(pane)
+    return focus(same(pane, address) ? layout
+      : { ...layout, panes: layout.panes.with(i, column(list, list.findIndex(t => same(t, address)), pane.width)) }, i)
+  }
+  // A window returns to where it came from.
+  const { gap, mates } = findFloat(layout, address) ?? {}
+  const old = mates?.map(id => layout.panes.findIndex(p => tabs(p).some(t => anchorKey(t) === id))).find(at => at >= 0)
+  if (old !== undefined) return tab(layout, old, address)
   if (gap !== undefined) {
     const next = insert(layout, Math.ceil(gap) + 0, address)
-    return !newPane && landing(layout) ? close(next, 1 - next.focused) : next
+    return !newPane && landing(layout) ? remove(next, 1 - next.focused) : next
   }
   return newPane || address.thread === null
     ? insert(layout, layout.focused + 1, address)
     : replace(layout, layout.focused, address)
+}
+
+// For those who would rather have a new tab than lose the conversation in
+// view. A blank column has nothing to lose.
+export function openTab(layout: Layout, address: Address): Layout {
+  return everything(layout).some(p => same(p, address)) || !layout.panes[layout.focused].thread
+    ? open(layout, address) : tab(layout, layout.focused, address)
 }
 
 export interface Pair { left: number, right: number, viewport: number }
@@ -291,27 +313,28 @@ export function restore(saved: Layout, hosts: string[], online?: Map<string, str
   const seen = new Set<string>()
   // How many of the first n columns are left.
   const kept = [0]
-  function keep(p: Pane) {
+  function keep(p: Address) {
     const machine = p.thread ? p.machine ?? online?.get(p.host) : undefined
     // Only a welcome carrying the original ID can vouch for a renamed
     // alias. Never infer a new route from the thread ID or display name.
     const host = machine && online && online.get(p.host) !== machine
       ? [...online].find(([, id]) => id === machine)?.[0] ?? p.host : p.host
     if (!hosts.includes(host) || machine && online?.has(host) && online.get(host) !== machine) return
-    const item = pane({ host, thread: p.thread, machine }, p.width)
+    const item = { host, thread: p.thread, machine }
     if (seen.has(anchorKey(item))) return
     seen.add(anchorKey(item))
     return item
   }
   let focused = 0
   saved.panes.forEach((p, i) => {
-    const item = keep(p)
-    if (item) {
+    const all = tabs(p).map(keep), left = all.filter(t => t !== undefined)
+    if (left.length) {
       if (i <= saved.focused) focused = panes.length
-      panes.push(item)
+      const before = all.slice(0, p.before?.length ?? 0).filter(t => t).length
+      panes.push(column(left, Math.min(before, left.length - 1), p.width))
     } else if (i === saved.focused && p.thread) {
       // Two aliases can resolve to one thread after both handshakes.
-      const survivor = panes.findIndex(other => same(other, { ...p, machine: p.machine ?? online?.get(p.host) }))
+      const survivor = panes.findIndex(other => holds(other, { ...p, machine: p.machine ?? online?.get(p.host) }))
       if (survivor >= 0) focused = survivor
     }
     kept.push(panes.length)
@@ -320,14 +343,9 @@ export function restore(saved: Layout, hosts: string[], online?: Map<string, str
   const floats = list(saved.floats).flatMap(p => {
     const item = p?.thread && keep(p)
     if (item && saved.active === anchorKey(p)) next.active = anchorKey(item)
-    return item ? [{ ...item, thread: p.thread, box: p.box, z: p.z, gap: p.gap }] : []
+    return item ? [{ ...p, ...item, thread: p.thread }] : []
   })
   if (floats.length) next.floats = floats
-  const stowed = list(saved.stowed).flatMap(p => {
-    const item = p?.thread && keep(p)
-    return item ? [{ ...item, thread: p.thread, gap: p.gap, ...p.float && { float: true }, ...p.box && { box: p.box }, ...p.hidden && { hidden: p.hidden } }] : []
-  })
-  if (list(saved.stowed).length) next.stowed = stowed
   return rehome(next, gap => kept[Math.ceil(gap)] ?? panes.length)
 }
 
@@ -338,7 +356,7 @@ export interface Routes { hosts: string[], identities: Map<string, string>, conn
 // unknown. The UI only sees panes whose hosts actually exist.
 export function bindLayout(saved: Layout, { hosts, identities, connecting }: Routes) {
   const known = new Set(identities.values())
-  const changed = (p: Pane) => !hosts.includes(p.host) || !!p.thread && (
+  const changed = (p: Address) => !hosts.includes(p.host) || !!p.thread && (
     identities.has(p.host) ? identities.get(p.host) !== p.machine : !!p.machine && known.has(p.machine))
   const all = everything(saved)
   if (!all.some(changed)) {
@@ -351,21 +369,21 @@ export function bindLayout(saved: Layout, { hosts, identities, connecting }: Rou
 }
 
 // If the user has rearranged visible panes during connection, bring the
-// late arrivals back on the shelf instead of displacing the new work.
-// Floats displace nothing, so they keep their place.
+// late arrivals back as folded windows instead of displacing the new work.
 export function editLayout(saved: Layout, routes: Routes, change: Layout | ((layout: Layout) => Layout)) {
   const { visible, retained, missing } = bindLayout(saved, routes)
   const next = typeof change === 'function' ? change(visible) : change
   if (next === visible) return retained
   if (!missing.length) return next
-  const stowed = [...next.stowed ?? []], floats = [...next.floats ?? []]
+  const floats = [...next.floats ?? []]
   const open = everything(next)
   for (const p of missing) {
-    if (!p.thread || open.some(t => same(t, p))) continue
-    const lifted = findFloat(saved, p)
-    if (lifted) floats.push(lifted)
-    else stowed.push({ ...p, thread: p.thread, gap: next.panes.length })
+    const { thread } = p
+    if (!thread || open.some(t => same(t, p))) continue
+    const column = saved.panes.find(t => holds(t, p))
+    floats.push(findFloat(saved, p) ?? { ...bare(p), thread, width: null, z: 0, folded: true, gap: next.panes.length,
+      mates: column && tabs(column).filter(t => t.thread && !same(t, p)).map(anchorKey) })
   }
   // Their gaps are from before the columns were rearranged.
-  return rehome({ ...next, stowed, floats }, gap => Math.min(Math.ceil(gap), next.panes.length))
+  return rehome({ ...next, floats }, gap => Math.min(Math.ceil(gap), next.panes.length))
 }

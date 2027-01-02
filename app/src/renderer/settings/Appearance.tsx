@@ -42,7 +42,7 @@ function FontSize({ label, field, value, auto, change }: {
 
 export function Appearance({ store, mac }: { store: IndexStore, mac: boolean }) {
   const { errors, run } = useActions()
-  const { theme, frame, density, zoom, typography: type } = store.getPreferences()
+  const { theme, frame, density, tabs, zoom, typography: type } = store.getPreferences()
   const auto = densities[density]
   const adjust = (zoomBy: ZoomStep) => run('zoom', () => store.change({ zoomBy }))
   function set(typography: Partial<Typography>) {
@@ -68,6 +68,10 @@ export function Appearance({ store, mac }: { store: IndexStore, mac: boolean }) 
       <Row label="密度" error={errors.density}>
         <Segments label="密度" options={{ compact: '紧凑', default: '标准', comfortable: '宽松' }} value={density}
           change={density => run('density', () => store.change({ density }))} />
+      </Row>
+      <Row label="打开会话" description="点击侧栏里的会话时" error={errors.tabs}>
+        <Segments label="打开会话" options={{ replace: '替换当前会话', tab: '新标签页' }} value={tabs ? 'tab' : 'replace'}
+          change={value => run('tabs', () => store.change({ tabs: value === 'tab' }))} />
       </Row>
     </div>
     <h3>字体与排版

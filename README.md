@@ -27,9 +27,10 @@ Long or multiline opening messages can trigger a separate title request on the s
 ## Organize a busy workspace
 
 - Open **全部项目** to find a project by name, directory or machine. Lumi groups threads by machine and working directory. Pin frequently used projects and threads. An empty pinned project still opens a new conversation in its directory. Filter for active or unread conversations, or find drafts on this device.
-- Forks stay with their source. Create a **任务组** to bring related conversations across directories together. Drag a row into the group, or use **多选整理** to move several at once.
+- Forks stay with their source. Create a **任务组** to bring related conversations across directories together. Drag a row into the group, and back out onto the projects. Use **多选整理** to move several at once.
 - Rest the pointer on a conversation to read its latest exchange, or press Space in the list and browse with the arrow keys. Nothing opens and unread marks stay.
-- Shift-click a conversation to watch it in a picture-in-picture window. Open as many as you like. Each one is live: reply, approve, drag it anywhere, resize it. The text beside it moves over. The button in a pane header lifts that pane into a window. Shift-click it to stow the pane at the bottom instead. Ctrl+Shift+H clears all windows and brings them back.
+- Shift-click a conversation to watch it in a picture-in-picture window. Open as many as you like. Each one is live: reply, approve, drag it anywhere, resize it. The text beside it moves over. The button in a pane header lifts that pane into a window. Fold a window and it shrinks to a see-through tag in the same spot. It opens under the pointer and folds again when you leave, or stays once pinned. Ctrl+Shift+H folds all windows and opens them again.
+- A column can hold several conversations as tabs in the title bar. Drag a conversation onto a pane header, or press Ctrl+T. If you prefer tabs altogether, set **打开会话** to **新标签页** in the appearance settings.
 - Open **Agent 地图** to follow forks, side chats and delegated tasks.
 - Use **搞定** to archive one or more conversations in Lumi. Open **已搞定** to read them or restore them. The native sessions stay intact. The clock puts a thread aside until the chosen time or indefinitely.
 

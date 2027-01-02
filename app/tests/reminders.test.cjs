@@ -371,10 +371,10 @@ test('a stale drag cannot clear a newer reminder by pinning it', async t => {
     window.dragged = new DataTransfer()
     el.dispatchEvent(new DragEvent('dragstart', { dataTransfer: window.dragged, bubbles: true }))
   })
-  await page.locator('.pin-target').waitFor()
+  await page.locator('.drop-targets > div').first().waitFor()
   await client.command('thread.snooze', { thread: id, until: 'forever' })
   await source.waitFor({ state: 'detached' })
-  await page.locator('.pin-target').evaluate(el => {
+  await page.locator('.drop-targets > div').first().evaluate(el => {
     el.dispatchEvent(new DragEvent('drop', { dataTransfer: window.dragged, bubbles: true }))
     document.dispatchEvent(new DragEvent('dragend', { bubbles: true }))
   })

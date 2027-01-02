@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowLeftRight, Columns2, Replace, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type ReactNode } from 'react'
+import { AppWindow, ArrowLeftRight, Columns2, PictureInPicture2, Replace, X } from 'lucide-react'
 import { color, type MachineIndex, type ThreadRef } from '../../shared/sidebar'
 import type { ProjectRef } from '../../shared/library'
 import type { IndexStore } from '../indexStore'
@@ -8,14 +8,15 @@ import { Composer } from '../composer/Composer'
 import type { Destination, Prefill } from '../composer/drafts'
 import { BlockMemory } from '../pane/blockState'
 import { Header, Pane } from '../pane/Pane'
-import { source } from './drag'
-import { activeFloat, anchorKey, arrange, close, dismissStowed, everything, float, focus, key, minWidth, replace, resetWidths, resize, same, shelve, unstow, type Address, type Pair } from './layout'
+import { dropped, source } from './drag'
+import { activeFloat, anchorKey, blank, close, dismiss, everything, float, focus, fold, key, minWidth, open, replace, resetWidths, resize, same, tab, tabs, type Address, type Layout, type Pair } from './layout'
 import type { useLayout } from './useLayout'
 import { useDrop } from './useDrop'
 import { ResizeHandle } from './ResizeHandle'
 import { StripNavigation } from './StripNavigation'
 import { Floats } from './Floats'
-import { Lift, Shelf } from './Shelf'
+import { Lift } from './lift'
+import { Tabs } from './Tabs'
 import { useViewport } from './useViewport'
 import './strip.css'
 
@@ -34,7 +35,7 @@ interface Props {
 }
 
 // Subscriptions and editor mounts follow the viewport. Native sessions
-// follow open panes, including the ones offscreen or stowed. Each welcome
+// follow open panes, including tabs in the background. Each welcome
 // supplies a new connection object, replaying this set after reconnect.
 function OpenSessions({ store, index: { host, connection }, ids }: { store: IndexStore, index: MachineIndex, ids: string }) {
   useEffect(() => {
@@ -56,8 +57,10 @@ function measure(gap: HTMLElement): Pair {
 
 export function Strip({ store, machines, state, target, newColor, onNewColor, onDestination, project, prefill, children }: Props) {
   const { layout, setLayout, scroll, scrolled, anchors, remember } = state
-  const { panes, focused, stowed } = layout
+  const { panes, focused } = layout
+  const several = useSyncExternalStore(store.subscribe, () => store.getPreferences().tabs)
   const [created, setCreated] = useState<string>()
+  const [over, setOver] = useState(false)
   const lifted = activeFloat(layout)
   useEffect(() => {
     if (created && (lifted || key(panes[focused]) !== created)) setCreated(undefined)
@@ -87,11 +90,15 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
-  const { hint, handlers } = useDrop(strip, store, setLayout, stowed)
+  const { hint, handlers } = useDrop(strip, store, setLayout)
   const origin = machines.find(m => m.host === source?.host)
   const tint = source && origin ? color(origin.threads.get(source.thread), origin.status) : 'var(--accent)'
 
-  function lift(item: ThreadRef, to: 'shelf' | 'float') {
+  function travel(change: (layout: Layout) => Layout) {
+    navigating.current = true
+    setLayout(change)
+  }
+  function lift(item: ThreadRef, folded = false) {
     const match = (p: Address) => same(p, item)
     // Pressing a different title temporarily focuses it. If that press
     // turned into this drag, keep the original keyboard target.
@@ -99,19 +106,21 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     beforeDrag.current = undefined
     if (match(panes[focused]) || document.activeElement?.matches('.pane-lift')) navigating.current = true
     setLayout(current => {
-      const next = (to === 'float' ? float : shelve)(current, item)
+      const next = folded ? fold(float(current, item), item) : float(current, item)
       const prior = old ? next.panes.findIndex(p => key(p) === old) : -1
       return prior < 0 ? next : focus(next, prior)
     })
   }
 
+  function aim(e: DragEvent) {
+    e.preventDefault()
+    setOver(true)
+  }
+
   const sessions = everything(layout)
-  return <Lift value={lift}><div className="strip-wrap" data-shelf={!!stowed?.length || undefined}>
+  return <Lift value={lift}><div className="strip-wrap">
     {current !== undefined && current < panes.length && <StripNavigation layout={layout}
-      current={current} machines={machines} choose={i => {
-        navigating.current = true
-        setLayout(state => focus(state, i))
-      }} />}
+      current={current} machines={machines} choose={i => travel(state => focus(state, i))} />}
     {machines.map(index => <OpenSessions key={index.host} store={store} index={index}
       ids={sessions.flatMap(p => p.host === index.host && p.thread ? [p.thread] : []).sort().join(' ')} />)}
     <div className="strip" ref={strip} {...handlers} onDragStart={() => { beforeDrag.current = beforePress.current }}
@@ -123,9 +132,9 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
         const thread = pane.thread ? index.threads.get(pane.thread) : undefined
         const active = focused === i && !lifted
         const live = mounted.has(id) || active || thread?.state === 'running' || thread?.inbox?.some(a => a.request)
-        const dismiss = () => setLayout(close(layout, i))
+        const leave = () => setLayout(close(layout, i))
         const accent = pane.thread ? color(thread, index.status) : newColor
-        const drop = hint?.card === i ? hint.side === 'center' ? hint.swap ? 'swap' : 'replace' : hint.side : undefined
+        const drop = hint?.at !== undefined ? undefined : hint?.card === i ? hint.side === 'center' ? hint.swap ? 'swap' : 'replace' : hint.side : undefined
         return <div className="tile" key={id} data-index={i} data-auto={pane.width === null || undefined}
           style={{ '--tile-width': pane.width === null ? undefined : pane.width + 'px', '--accent': accent } as CSSProperties}
           data-drop={drop}>
@@ -139,7 +148,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
             <BlockMemory>{pane.thread === null ? <>
               <div className="pane-header">
                 <strong>新建会话</strong>
-                {panes.length > 1 && <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>}
+                {panes.length > 1 && <button title="关闭" aria-label="关闭窗格" onClick={leave}><X size={15} /></button>}
               </div>
               {live && <Composer store={store} host="" autoFocus={active} onColor={onNewColor}
                 onDestination={onDestination} project={project} prefill={prefill}
@@ -159,15 +168,18 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
                 }} />}
             </> : !thread ? <div className="pane-header">
               <strong>等待会话信息…</strong>
-              <button title="关闭" aria-label="关闭窗格" onClick={dismiss}><X size={15} /></button>
-            </div> : live ? <Pane focused={active} host={pane.host} threadId={pane.thread} store={store} close={dismiss}
+              <button title="关闭" aria-label="关闭窗格" onClick={leave}><X size={15} /></button>
+            </div> : live ? <Pane focused={active} host={pane.host} threadId={pane.thread} store={store} close={leave}
               autoFocus={active && (created === id || !!thread.forkMode && thread.turn === 0)}
               target={target && same(target, pane) ? target : undefined}
               anchor={anchors.get(anchorKey(pane)) ?? anchors.get(id)} remember={value => remember(anchorKey(pane), value)} />
-              : <Header thread={thread} index={index} store={store} close={dismiss} />}</BlockMemory>
+              : <Header thread={thread} index={index} store={store} close={leave} />}</BlockMemory>
           </section>
+          {(several || tabs(pane).length > 1) && <Tabs store={store} machines={machines} column={pane}
+            slot={hint?.card === i && hint.side === 'tab' ? hint.at : undefined} show={item => travel(current => open(current, item))}
+            close={items => travel(current => items.reduce(dismiss, current))} add={() => travel(current => tab(current, i, blank))} />}
           {drop && <div className="drop-preview" aria-hidden="true"><span>
-            {drop === 'replace' ? <><Replace size={14} />替换</> : drop === 'swap' ? <><ArrowLeftRight size={14} />交换</>
+            {drop === 'tab' ? <><AppWindow size={14} />加为标签页</> : drop === 'replace' ? <><Replace size={14} />替换</> : drop === 'swap' ? <><ArrowLeftRight size={14} />交换</>
               : <><Columns2 size={14} />并排</>}
           </span></div>}
           {i < panes.length - 1 && <ResizeHandle className="gap" label="调整窗格宽度"
@@ -188,17 +200,12 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     </div>
     <div className="strip-indicator" ref={indicator} hidden />
     {children}
-    <Floats store={store} machines={machines} state={state} target={target} survey={survey} />
-    <Shelf store={store} machines={machines} layout={layout}
-      dismiss={item => setLayout(current => dismissStowed(current, item))}
-      move={(item, at) => setLayout(current => arrange(current, item, at))}
-      restore={item => { navigating.current = true; setLayout(current => unstow(current, item)) }}
-      activate={({ host, machine, thread }, newPane) => {
-        const owner = store.getSnapshot().find(m => m.host === host)
-        if (!owner || machine && owner.connection.machine && owner.connection.machine.id !== machine) return
-        navigating.current = true
-        setCreated(key({ host, thread }))
-        window.dispatchEvent(new CustomEvent('lumi-open', { detail: { host, machine, thread, newPane } }))
-      }} />
+    <Floats store={store} machines={machines} state={state} target={target} survey={survey} travel={travel} />
+    <div className="lift-target" aria-hidden="true" data-over={over || undefined} onDragEnter={aim} onDragOver={aim} onDragLeave={() => setOver(false)} onDrop={e => {
+      e.preventDefault()
+      setOver(false)
+      const item = dropped(e.dataTransfer, store)
+      if (item) lift(item)
+    }}><PictureInPicture2 size={15} />画中画</div>
   </div></Lift>
 }

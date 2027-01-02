@@ -1,4 +1,5 @@
-.floats { position: absolute; inset: 0 0 var(--shelf, 0px); pointer-events: none; z-index: 2; isolation: isolate; }
+.floats > dialog { pointer-events: auto; }
+.floats { position: absolute; inset: 0; pointer-events: none; z-index: 2; isolation: isolate; }
 .card.pane.float {
   position: absolute; inset: 0 auto auto 0; pointer-events: auto; flex: none;
   --body-text: 13px; --leading: 1.55; --code-text: 11.5px; --group-space: 8px; --card-space: 5px 10px;
@@ -11,11 +12,46 @@
 /* Under the pointer and at the edge of a resized app window they keep up. */
 .card.pane.float[data-moving], .floats[data-resized] .card.pane.float { transition: none; }
 @keyframes lift { from { opacity: 0; scale: .94; } }
-.pane.float[data-peek=true] { transform-origin: 40px 100%; }
+/* A folded one rolls out of its tag, and lies over the others until the
+   pointer leaves. The text inside is laid out once. */
+.card.pane.float[data-folded] { animation: unfold 170ms var(--ease); }
+.pane.float[data-folded] { --corner: calc(100% - 148px) calc(100% - 28px) 0; }
+.pane.float[data-folded][data-right] { --corner: 0 calc(100% - 28px) calc(100% - 148px); }
+@keyframes unfold { from { clip-path: inset(0 var(--corner) round 8px); opacity: .6; } to { clip-path: inset(-40px round 12px); } }
+/* Where it has folded in, the paper shrinks to the tag. */
+.float-ghost {
+  position: absolute; inset: 0 auto auto 0; pointer-events: none; opacity: 0; transform-origin: 0 0;
+  background: var(--paper); border-radius: var(--r-surface); box-shadow: 0 0 0 1px var(--pane-edge); animation: fold 170ms var(--ease);
+}
+@keyframes fold { from { opacity: .9; } to { opacity: .2; translate: var(--to); scale: var(--size); } }
+.float-tag {
+  position: absolute; inset: 0 auto auto 0; width: 148px; height: 28px; padding: 0; display: flex; justify-content: start;
+  background: none; touch-action: none; cursor: default; outline: none; transition: translate 220ms var(--ease);
+}
+.float-tag:hover { background: none; }
+.float-tag[data-right] { justify-content: end; }
+.floats[data-resized] .float-tag, .float-tag[data-moving] { transition: none; }
+/* Light enough to read past, until it has something to say. */
+.float-tag > span {
+  pointer-events: auto; max-width: 100%; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 11px 0 9px;
+  border-radius: var(--r-control); font-size: 12px; color: color-mix(in srgb, var(--ink) 78%, transparent);
+  background: color-mix(in srgb, var(--paper) 72%, transparent); backdrop-filter: blur(6px);
+  box-shadow: 0 0 0 .5px color-mix(in srgb, var(--ink) 16%, transparent), 0 1px 4px rgb(25 21 35 / 7%);
+  opacity: .72; transition: opacity 140ms, background-color 140ms;
+}
+.float-tag bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.float-tag svg { flex: none; }
+.float-tag > span > svg:not(.status-icon) { color: var(--muted); }
+.float-tag:is(:hover, :focus-visible, [data-moving], [data-icon=unread], [data-icon=attention], [data-icon=error]) > span {
+  opacity: 1; color: var(--ink); background: var(--paper);
+}
+.float-tag[data-icon=attention] > span { background: color-mix(in srgb, var(--amber) 14%, var(--paper)); }
+.float-tag:focus-visible > span { outline: 2px solid var(--frame-focus); outline-offset: 1px; }
+.float-tag[data-moving] > span { box-shadow: 0 0 0 1px var(--pane-edge), 0 6px 16px rgb(25 21 35 / 18%); }
+[data-dragging-thread] .float-tag > span { pointer-events: none; opacity: .35; }
 .pane.float[data-focused=true] { box-shadow: 0 0 0 1px var(--frame-focus), 0 2px 6px rgb(25 21 35 / 9%), 0 14px 36px -10px rgb(25 21 35 / 30%); }
 .pane.float[data-moving] { box-shadow: 0 0 0 1px var(--pane-edge), 0 6px 14px rgb(25 21 35 / 12%), 0 26px 52px -10px rgb(25 21 35 / 36%); }
 .float[data-moving] .conversation { pointer-events: none; }
-[data-over-shelf] .float[data-moving] { opacity: .6; }
 /* Let a conversation dragged from the sidebar reach the columns below. */
 [data-dragging-thread] .pane.float { pointer-events: none; opacity: .35; transition: opacity 140ms; }
 
@@ -26,17 +62,14 @@
 .float-bar:active { cursor: grabbing; }
 .float-bar bdi { font-weight: 600; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .float-bar > input { flex: 1; min-width: 0; height: 24px; padding: 0 7px; margin-left: -4px; border-radius: var(--r-control); background: var(--wash-ink); font-weight: 600; cursor: text; }
-.float-bar .dot { background: var(--accent); }
 .float-bar .pane-status { flex: 0 1 auto; font-size: 11.5px; }
 .float-actions { display: flex; margin-left: auto; cursor: default; }
 .float-actions button { width: 24px; height: 24px; color: var(--muted); }
 .float-actions button:hover { color: var(--ink); }
-.status-icon { flex: none; color: var(--muted); }
-.status-icon[data-icon=running], .status-icon[data-icon=starting] { color: var(--accent); }
-.status-icon[data-icon=running] { animation: rotate 1.4s linear infinite; }
-.status-icon[data-icon=attention] { color: var(--amber-text); }
-.status-icon[data-icon=error] { color: var(--danger); }
-
+/* One that opens under the pointer must not put a button there just as the
+   user clicks. */
+.float[data-folded] .float-actions { animation: late 420ms step-end; }
+@keyframes late { from { visibility: hidden; } }
 .float :is(.timeline, .child-approvals) { width: calc(100% - 28px); }
 .float .transcript { scroll-padding-bottom: 8px; }
 .float .record, .float .record[data-record=user] { padding-block: 4px; }

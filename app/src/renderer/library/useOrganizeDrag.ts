@@ -1,28 +1,36 @@
 import { useEffect, useState, type DragEvent } from 'react'
-import type { Catalog, Row } from '../../shared/catalog'
+import type { Catalog, Entry, Row } from '../../shared/catalog'
 import { arrange, before, identity, type Group, type Library } from '../../shared/library'
-import { color, type MachineIndex } from '../../shared/sidebar'
+import { color, mainThread, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { dragThread, dropped, source, threadMime } from '../strip/drag'
 import { canFinish, eligible } from './selection'
 import type { Panel } from './Organization'
 
 const groupMime = 'application/x-lumi-group'
-type Drop = 'archive' | 'pin' | 'before' | 'after' | 'join' | 'create' | 'detach'
+type Drop = 'archive' | 'pin' | 'before' | 'after' | 'join' | 'create' | 'out'
+const outTarget: Row = { key: 'out', label: '移出', kind: 'more', level: 1 }
 const pinTarget: Row = { key: 'pin', label: '置顶', kind: 'pinned', level: 1 }
 const doneTarget: Row = { key: 'done', label: '已搞定', kind: 'more', level: 1 }
+const movable = ({ thread }: Entry) => mainThread(thread) && !thread.snoozedUntil
 
 export function useOrganizeDrag(store: IndexStore, library: Library, machines: MachineIndex[], data: Catalog,
   show: (panel: Panel) => void) {
   const [drag, setDrag] = useState('')
   const [hint, setHint] = useState<{ key: string, drop: Drop }>()
+  const entry = (key: string) => data.items.get(key)
+  const groupOf = (item?: Entry) => item && library.groups.find(g => g.id === item.family)
   useEffect(() => {
     function clear() { setDrag(''); setHint(undefined) }
     // The target can be there for this drag alone. Let it take the drop.
     const drop = () => void setTimeout(clear)
+    // A conversation can come from anywhere in the window.
+    const start = () => { if (source) setDrag(source.machine + '/' + source.thread) }
+    document.addEventListener('dragstart', start)
     document.addEventListener('dragend', clear, true)
     document.addEventListener('drop', drop, true)
     return () => {
+      document.removeEventListener('dragstart', start)
       document.removeEventListener('dragend', clear, true)
       document.removeEventListener('drop', drop, true)
     }
@@ -36,14 +44,18 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
     if (types.includes(groupMime)) return row.group && row.group.id !== drag ? side() : undefined
     if (!types.includes(threadMime)) return
     if (row.kind === 'pinned') return 'pin'
-    const from = source && data.items.get(source.machine + '/' + source.thread)
+    const from = source && entry(source.machine + '/' + source.thread)
     if (row === doneTarget) return from && canFinish(from) ? 'archive' : undefined
     if (row.parent === 'pinned') return from?.thread.pinned ? side() : 'pin'
-    if (from && (!eligible(from) || row.key === from.key)) return
-    if (row.group) return row.group.id === from?.family ? undefined : 'join'
-    if (row.kind === 'recent' || row.kind === 'project' && from?.project === row.project?.id) return 'detach'
-    if (row.kind !== 'thread' || !row.item || !eligible(row.item)) return
-    return row.parent?.startsWith('group:') ? 'join' : 'create'
+    if (!from || !movable(from) || row.key === from.key) return
+    const placed = from.thread.pinned || !!groupOf(from)
+    if (row === outTarget) return placed ? 'out' : undefined
+    const group = row.group ?? library.groups.find(g => g.id === row.parent)
+    if (group) return from.thread.pinned || group.id !== from.family ? 'join' : undefined
+    // Anywhere among the projects takes it out of the pins and its group. It
+    // can only go back to its own project.
+    if (placed) return row.kind === 'project' || row.kind === 'recent' || row.kind === 'thread' && row.parent !== 'snoozed' ? 'out' : undefined
+    return row.kind === 'thread' && row.item && eligible(row.item) ? 'create' : undefined
   }
   function reorder(groupId: string, target: Group, after: boolean) {
     store.organize('已调整分组顺序', prev => {
@@ -64,7 +76,7 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
     if (!ref) return
     if (action === 'pin') return store.pin(ref)
     const index = machines.find(m => m.host === ref.host && m.connection.machine?.id === ref.machine)
-    const item = index && data.items.get(identity(index, ref.thread))
+    const item = index && entry(identity(index, ref.thread))
     if (!item || (item.thread.triageVersion ?? 0) !== ref.expected) {
       window.dispatchEvent(new CustomEvent('lumi-error', { detail: '会话状态已更新，请重新选择' }))
       return
@@ -77,27 +89,36 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
       store.organize('已调整置顶顺序', prev => ({ ...prev, pins: before(order, item.key, order[at]) }), true)
       return
     }
-    if (!eligible(item) || item.key === row.item?.key) return
     if (action === 'create' && row.item) {
       return show({ page: 'create', entries: [row.item, item], point: { x: event.clientX, y: event.clientY } })
     }
-    const group = row.group ?? library.groups.find(g => g.id === row.parent)
-    store.organize(group ? '已移到 ' + group.name : '已移出分组', prev => arrange(prev, machines, new Set([item.key]), group))
+    const now = groupOf(item)
+    // The target above the list takes one step at a time: a pinned one goes
+    // back to its group.
+    const group = action === 'join' ? row.group ?? library.groups.find(g => g.id === row.parent)
+      : row === outTarget && item.thread.pinned ? now : undefined
+    if (group === now) return store.pin(ref, false)
+    const label = group ? '已移到 ' + group.name : '已移出 ' + now!.name
+    const change = (prev: Library) => arrange(prev, machines, new Set([item.key]), group)
+    if (item.thread.pinned) store.regroup(ref, label, change)
+    else store.organize(label, change)
   }
+  // Show where it goes back to, wherever the pointer is.
+  const home = (row: Row) => row === outTarget || row.kind === 'recent' || row.kind === 'project' && row.key === entry(drag)?.project
   function handlers(row: Row) {
     return {
-      'data-drop': hint?.key === row.key ? hint.drop : undefined,
+      'data-drop': (hint?.drop === 'out' ? home(row) : hint?.key === row.key) ? hint!.drop : undefined,
       onDragStart(e: DragEvent) {
         if (row.group) e.dataTransfer.setData(groupMime, row.group.id)
         else if (row.item) {
           const { thread, index } = row.item
-          dragThread(e.dataTransfer, store, index.host, thread.id, thread.name, color(thread, index.status))
+          return dragThread(e.dataTransfer, store, index.host, thread.id, thread.name, color(thread, index.status))
         } else return
         setDrag(row.key)
       },
       onDragOver(e: DragEvent) {
         const drop = accept(row, e)
-        if (!drop) return
+        if (!drop) return setHint(undefined)
         e.preventDefault()
         if (hint?.key !== row.key || hint.drop !== drop) setHint({ key: row.key, drop })
       },
@@ -109,6 +130,12 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
       onDrop(e: DragEvent) { onDrop(row, e) },
     }
   }
-  const dragged = drag && data.items.get(drag)
-  return { drag, handlers, pin: handlers(pinTarget), archive: handlers(doneTarget), done: !!dragged && canFinish(dragged) }
+  // Below the last row there is room to let go as well.
+  const { onDragOver, onDragLeave, onDrop: release } = handlers(outTarget)
+  const empty = (run: (e: DragEvent) => void) => (e: DragEvent) => { if (!(e.target as Element).closest('.row')) run(e) }
+  const space = { onDragOver: empty(onDragOver), onDragLeave: empty(onDragLeave), onDrop: empty(release) }
+  const dragged = entry(drag), group = groupOf(dragged)
+  return { drag, handlers, pin: handlers(pinTarget), archive: handlers(doneTarget), done: !!dragged && canFinish(dragged),
+    pinned: !!dragged?.thread.pinned, out: handlers(outTarget), space,
+    leave: dragged && movable(dragged) ? dragged.thread.pinned ? '取消置顶' : group && '移出 ' + group.name : undefined }
 }

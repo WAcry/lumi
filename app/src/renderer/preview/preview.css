@@ -20,7 +20,6 @@
 .digest-step span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .digest-step[data-tone=attention] { color: var(--amber-text); }
 .digest-empty { color: var(--muted); min-height: 1lh; }
-.spin { animation: rotate 1.4s linear infinite; }
 
 .glance {
   position: fixed; z-index: 4; width: 336px; max-width: calc(100vw - 16px); max-height: min(420px, 60vh);
@@ -30,7 +29,6 @@
 }
 @keyframes glance { from { opacity: 0; translate: -4px 0; } }
 .glance-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 0; }
-.glance-head .dot { background: var(--accent); }
 .glance-head strong { font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .glance-detail { padding: 2px 16px 12px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .glance-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 16px 16px; user-select: text; }

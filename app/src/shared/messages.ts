@@ -123,12 +123,14 @@ export interface Status { version: string, instances: Instance[], default: strin
 export interface Preferences {
   theme: 'system' | 'light' | 'dark'
   density: keyof typeof densities
+  // Whether a click on a conversation keeps the one in view, as another tab.
+  tabs: boolean
   frame: Frame
   zoom: number
   typography: Typography
   machines: string[]
 }
-export type PreferenceChange = { theme: Preferences['theme'] } | { density: Preferences['density'] }
+export type PreferenceChange = { theme: Preferences['theme'] } | { density: Preferences['density'] } | { tabs: boolean }
   | { frame: Frame } | { zoomBy: ZoomStep } | { typography: Partial<Typography> }
   | { add: string } | { remove: string }
 export interface AppInfo { version: string, home: string, log: string }

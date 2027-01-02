@@ -52,8 +52,8 @@
 .command-results .restore { width: 26px; height: 26px; flex: none; }
 .command-results .restore:is(:hover, :focus-visible) { background: var(--line); }
 .command-results .restore:is(:hover, :focus-visible) svg { color: var(--ink); }
-.command-results .dot { margin-inline: 5px; }
-.command-results :is(svg,small,kbd) { color: var(--muted); }
+.command-results .new { margin-inline: 3.5px; }
+.command-results :is(svg:not(.status-icon), small, kbd) { color: var(--muted); }
 .command-results :is(.command-name,.command-request,small) { text-overflow: ellipsis; overflow: hidden; }
 .command-name { flex: 0 1 auto; min-width: 0; }
 .command-results small { flex: none; margin-left: auto; max-width: 54%; font-size: 12px; }

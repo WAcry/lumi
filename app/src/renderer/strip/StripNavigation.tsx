@@ -70,7 +70,6 @@ export function StripNavigation({ layout, current, machines, choose }: Props) {
             choose(i)
           }}>
           <span>{i + 1}</span>
-          <i className="dot" style={{ backgroundColor: color(thread, machine.status) }} />
           <bdi>{name}</bdi>
           {pane.host && <small>{pane.host}</small>}
           {i === current && <Check size={14} />}

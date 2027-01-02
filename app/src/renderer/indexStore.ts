@@ -40,6 +40,21 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
     const name = find(target)?.name || target.thread
     void history.track([target], () => label + ' ' + name, put(target, op, args).then(receipt => receipt ? [receipt] : []))
   }
+  // Groups and their order live on this device and have no versions.
+  function arranged(change: (current: Library) => Library, quiet = false) {
+    const before = library.getSnapshot()
+    library.update(change)
+    const after = library.getSnapshot()
+    const changed = (['groups', 'placements', 'pins'] as const).filter(key => after[key] !== before[key])
+    if (!changed.length) return
+    const back = Object.fromEntries([...changed, 'fold' as const].map(key => [key, before[key]]))
+    if (quiet) delete back.fold
+    const valid = () => changed.every(key => library.getSnapshot()[key] === after[key])
+    return { valid, undo() {
+      if (valid()) library.update(now => ({ ...now, ...back }))
+      else onError('未能撤销，分组后来又有改动')
+    } }
+  }
   function report(error: Error) {
     onError(error.message === stale ? '会话状态已更新，请重新选择' : error.message)
   }
@@ -125,20 +140,18 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
     },
     getUndo: history.notice,
     undo: history.undo,
-    // Groups and their order live on this device and have no versions.
     organize(label: string, change: (current: Library) => Library, quiet = false) {
-      const before = library.getSnapshot()
-      library.update(change)
-      const after = library.getSnapshot()
-      const changed = (['groups', 'placements', 'pins'] as const).filter(key => after[key] !== before[key])
-      if (!changed.length) return
-      const back = Object.fromEntries([...changed, 'fold' as const].map(key => [key, before[key]]))
-      if (quiet) delete back.fold
-      const valid = () => changed.every(key => library.getSnapshot()[key] === after[key])
-      history.offer({ label, valid, undo() {
-        if (valid()) library.update(now => ({ ...now, ...back }))
-        else onError('未能撤销，分组后来又有改动')
-      } }, quiet)
+      const step = arranged(change, quiet)
+      if (step) history.offer({ label, ...step }, quiet)
+    },
+    // From the pins straight into a group. That is one step to take back.
+    regroup(target: ThreadRef, label: string, change: (current: Library) => Library) {
+      let step: ReturnType<typeof arranged>
+      void history.track([target], () => label, put(target, 'thread.pin', { pinned: false, order: 0 }).then(receipt => {
+        if (!receipt) return []
+        step = arranged(change)
+        return [receipt]
+      }), () => step?.undo())
     },
     async fork({ host, machine, thread, expected }: ThreadRef, seq?: number, mode: ForkMode = 'branch') {
       try {

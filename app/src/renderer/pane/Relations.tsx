@@ -1,9 +1,10 @@
 import { useId, useRef, useState } from 'react'
-import { ChevronDown, Columns2, GitFork, Map, MessageSquarePlus, PanelLeftOpen, PictureInPicture2, Search, Workflow } from 'lucide-react'
+import { ChevronDown, Columns2, GitFork, Map, MessageSquare, MessageSquarePlus, PanelLeftOpen, PictureInPicture2, Search, Workflow } from 'lucide-react'
 import type { Summary } from '../../shared/messages'
 import { color, harnessName, related, status, threadRef, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { threadModelLabel } from '../models'
+import { StatusIcon } from '../StatusIcon'
 import { dragThread } from '../strip/drag'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import './relations.css'
@@ -73,7 +74,7 @@ function Connections({ thread, index, menu, close, store }: Props & {
         onDragEnd={close}
         onClick={e => e.shiftKey ? preview() : navigate(e.ctrlKey || e.metaKey)}
         onAuxClick={e => { if (e.button === 1) navigate(true) }}>
-        <span className="dot" style={{ backgroundColor: accent }} />
+        <span className="mark"><StatusIcon icon={current.icon} rest={<MessageSquare size={13} />} /></span>
         <span className="relation-name">{label}<small>{detail}</small></span>
         <small data-icon={current.icon}>{t.archived ? '已搞定' : current.text}</small>
       </button>

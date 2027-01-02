@@ -28,13 +28,14 @@ export function readPreferences(dir: string): Preferences {
     return {
       theme: themes.includes(p.theme) ? p.theme : 'system',
       density: Object.hasOwn(densities, p.density) ? p.density : 'default',
+      tabs: p.tabs === true,
       zoom: zoomLevels.includes(p.zoom) ? p.zoom : 100,
       frame: Object.hasOwn(frames, p.frame) ? p.frame : 'rose',
       typography: typography(p.typography ?? {}),
       machines: Array.isArray(p.machines) ? hosts(p.machines).slice(1) : [],
     }
   } catch {
-    return { theme: 'system', density: 'default', zoom: 100, frame: 'rose', typography: typography(), machines: [] }
+    return { theme: 'system', density: 'default', tabs: false, zoom: 100, frame: 'rose', typography: typography(), machines: [] }
   }
 }
 
@@ -42,6 +43,7 @@ export function savePreferences(dir: string, previous: Preferences, change: Pref
   const p = { ...previous }
   if ('theme' in change && themes.includes(change.theme)) p.theme = change.theme
   else if ('density' in change && Object.hasOwn(densities, change.density)) p.density = change.density
+  else if ('tabs' in change) p.tabs = change.tabs === true
   else if ('zoomBy' in change && [-1, 0, 1].includes(change.zoomBy)) {
     p.zoom = nextZoom(previous.zoom, change.zoomBy)
     if (p.zoom === previous.zoom) return previous

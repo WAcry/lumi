@@ -14,7 +14,7 @@ import { useMap } from './map/useMap'
 import { Glance } from './preview/Glance'
 import { glance } from './preview/hover'
 import { Strip } from './strip/Strip'
-import { blank, float, focus, insert, open, replace, same, selected, splitWidth, columnGap, minWidth, type Address } from './strip/layout'
+import { blank, float, focus, insert, open, openTab, replace, tab, same, selected, splitWidth, columnGap, minWidth, type Address } from './strip/layout'
 import { useLayout, fitSidebar, sidebarWidth } from './strip/useLayout'
 import { ResizeHandle } from './strip/ResizeHandle'
 import type { Target } from './threadStore'
@@ -31,7 +31,7 @@ function subscribeWidth(update: () => void) {
 
 const viewportWidth = () => window.innerWidth
 
-type Navigation = Target & Address & { newPane?: boolean, replace?: string, type?: boolean }
+type Navigation = Target & Address & { newPane?: boolean, tab?: boolean, replace?: string, type?: boolean }
 
 const editable = (node: EventTarget | null) => node instanceof Element && !!node.closest('input, textarea, select, [contenteditable=true]')
 
@@ -123,7 +123,7 @@ export function App({ store, mac }: Props) {
     return () => { active = false }
   }, [store, online, destination, project])
 
-  function compose({ text, split, at, quietly, project: scope }: Start = {}) {
+  function compose({ text, split, tab: inTab = store.getPreferences().tabs, at, quietly, project: scope }: Start = {}) {
     const shown = store.library.getSnapshot()
     // Someone who is busy elsewhere keeps the keyboard, the columns and the
     // project they are in.
@@ -140,7 +140,8 @@ export function App({ store, mac }: Props) {
       apart: at && (() => compose({ text, project: at })),
     } : undefined)
     if (quietly) return setLayout(current => ({ ...open(current, blank, true), focused: current.focused, active: current.active }))
-    setLayout(current => split ? insert(current, current.focused + 1, blank) : open(current, blank))
+    setLayout(current => split ? insert(current, current.focused + 1, blank)
+      : inTab ? tab(current, current.focused, blank) : open(current, blank))
     setTarget(undefined)
     setPeek(false)
     map.close()
@@ -211,7 +212,7 @@ export function App({ store, mac }: Props) {
         store.acknowledge(threadRef(index, thread))
       }
       setLayout(current => {
-        if (!item.replace) return open(current, item, item.newPane)
+        if (!item.replace) return !item.newPane && (item.tab || store.getPreferences().tabs) ? openTab(current, item) : open(current, item, item.newPane)
         const i = current.panes.findIndex(p => same(p, { ...item, thread: item.replace! }))
         return i < 0 ? open(current, item, true) : replace(current, i, item)
       })

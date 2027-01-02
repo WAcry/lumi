@@ -46,6 +46,9 @@ export function distinctMachines(machines: MachineIndex[]) {
   return [...chosen.values()]
 }
 
+// A reply that hasn't been on screen yet.
+export const isUnread = (library: Library, key: string, { replyAt }: Summary) => !!replyAt && library.read.get(key) !== replyAt
+
 export function working(t: Summary) {
   return t.state === 'running' || t.state === 'starting' || t.state === 'queued' ||
     t.status.startsWith('waiting for ') || t.status.startsWith('owes a reply to ')

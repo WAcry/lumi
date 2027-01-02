@@ -1,5 +1,5 @@
 import { useMemo, useState, type MouseEvent } from 'react'
-import { ArchiveRestore } from 'lucide-react'
+import { Archive, ArchiveRestore } from 'lucide-react'
 import { age, color, folderName, threadRef, type MachineIndex, type ThreadRef } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { WindowedOptions } from './WindowedOptions'
@@ -41,7 +41,7 @@ export function ArchiveResults({ entries, machines, store, now, query, active, m
           return <div role="option" className="archive-entry" id={'command-' + i} data-thread={thread.id}
             aria-selected={active === i} onPointerMove={e => { if (e.movementX || e.movementY) move(i) }}
             onMouseDown={e => e.preventDefault()} onClick={e => open(entry, intent(e))}>
-            <span className="dot" style={{ background: color(thread, index.status) }} />
+            <Archive size={15} />
             <div title={title}><bdi>{name}</bdi><small>{detail}</small></div>
             <small title={machine + ' · ' + new Date(when).toLocaleString()}>{machine} · {age({ activity: when }, now)}</small>
             <button className="restore" tabIndex={active === i ? 0 : -1} title="恢复" aria-label={'恢复 ' + name}

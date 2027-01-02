@@ -1,15 +1,15 @@
 import { flushSync } from 'react-dom'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
-import { Archive, ArrowLeft, ArrowRight, Bell, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquarePlus, PanelBottomClose, PanelLeft, Pencil, PictureInPicture2, Pin,
+import { Archive, ArrowLeft, ArrowRight, Bell, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquare, MessageSquarePlus, Minimize2, PanelLeft, Pencil, PictureInPicture2, Pin,
   Shield, TextCursorInput,
-  PinOff, Plus, Search, Settings, Square, Map as MapIcon, X, type LucideIcon } from 'lucide-react'
+  PinOff, Plus, Search, Settings, Square, Map as MapIcon, X, AppWindow, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, harnessName, status, threadRef, type MachineIndex } from '../../shared/sidebar'
-import { distinctMachines, identity, projectKey, projectRef, working } from '../../shared/library'
+import { distinctMachines, identity, isUnread, projectKey, projectRef, working } from '../../shared/library'
 import { projectTitles } from '../../shared/projects'
 import type { IndexStore } from '../indexStore'
 import { destinationIndex, type Destination, type Start } from '../composer/drafts'
-import { activeFloat, close, dismissFloat, dock, everything, findFloat, float, focus, open, same, selected as select, step, toggleFloats, type Layout } from '../strip/layout'
+import { activeFloat, close, dismissFloat, dock, everything, findFloat, float, focus, open, same, selected as select, step, tabs, toggleFloats, turn, type Layout } from '../strip/layout'
 import { score } from '../fuzzy'
 import { useRecent } from './recent'
 import { archiveCatalog, catalog, compare, match, ranker, ranks, type Entry, type Ranked } from './search'
@@ -20,6 +20,7 @@ import { useReminderClock } from '../useReminderClock'
 import { WindowedOptions } from './WindowedOptions'
 import { ArchiveResults } from './ArchiveResults'
 import { Marked, Snippet } from './Marks'
+import { StatusIcon } from '../StatusIcon'
 import { Preview, usePreviewSpace } from './Preview'
 import { useResultSelection, type Opening } from './listbox'
 import './commands.css'
@@ -157,6 +158,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     window.dispatchEvent(new CustomEvent('lumi-setting', { detail: field }))
   const actions: Action[] = [
     { name: '新建会话', icon: Plus, apart: true, run: () => compose() },
+    { name: '新标签页', icon: AppWindow, apart: true, run: () => compose({ tab: true }) },
     { name: '下一个等你处理', icon: Bell, apart: true, run: next },
   ]
   if (panes.length > 1 || selected.thread) actions.push({
@@ -175,8 +177,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     setLayout(current => floating ? dock(current, selected) : float(current, selected, true))
     focusPane()
   } })
-  if (layout.floats?.length || layout.stowed?.some(p => p.float)) actions.push({
-    name: '收起或展开画中画', alias: '隐藏画中画', icon: PanelBottomClose, apart: true, run() { setLayout(toggleFloats); focusPane() },
+  if (layout.floats?.length) actions.push({
+    name: '缩起或张开画中画', alias: '隐藏画中画', icon: Minimize2, apart: true, run() { setLayout(toggleFloats); focusPane() },
   })
   if (!t || !t.nativeAgent && t.state !== 'stopped') {
     actions.push(
@@ -187,6 +189,9 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       { name: '切换权限', icon: Shield, run: picker('permission') }],
     )
     if (!t) actions.push({ name: '选择工作目录', icon: Folder, run: picker('cwd') })
+  }
+  if (!floating && tabs(panes[layout.focused]).length > 1) for (const [name, icon, direction] of [['上一个标签页', ArrowLeft, -1], ['下一个标签页', ArrowRight, 1]] as const) {
+    actions.push({ name, icon, run() { setLayout(current => turn(current, direction)); focusPane() } })
   }
   for (const [name, icon, direction] of [['聚焦左窗格', ArrowLeft, -1], ['聚焦右窗格', ArrowRight, 1]] as const) {
     if (step(layout, direction)) actions.push({ name, icon, run() { setLayout(current => step(current, direction) ?? current); focusPane() } })
@@ -418,7 +423,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   function option(i: number) {
     const { name, entry, found, shortcut, icon: Icon, key, heading } = results[i]
     const thread = entry?.thread
-    const state = entry && status(entry.thread, now)
+    const state = entry && status(entry.thread, now, isUnread(library, identity(entry.index, entry.thread.id), entry.thread))
     const text = !entry ? '' : entry.index.connection.state !== 'online' ? '离线' : entry.thread.archived ? '已搞定'
       : snoozed(entry.thread, now) ? '稍后 · ' + reminderLabel(entry.thread.snoozedUntil!, now) : state!.text
     const snippet = named.has(key) ? undefined : found
@@ -428,7 +433,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       <div role="option" aria-selected={active === i} id={'command-' + i} data-thread={thread?.id} data-seq={snippet?.hit.seq}
         onPointerMove={e => { if (e.movementX || e.movementY) selection.reset(i) }}
         onMouseDown={e => e.preventDefault()} onClick={e => execute(i, intent(e))}>
-        {Icon ? <Icon /> : <span className="dot" style={{ background: color(thread, entry?.index.status) }} />}
+        {Icon ? <Icon /> : <StatusIcon icon={state!.icon} size={15} rest={<MessageSquare />} />}
         <span className="command-name">{q && entry ? <Marked text={name} terms={terms} /> : name}</span>
         {entry && findFloat(layout, { host: entry.index.host, machine: entry.index.connection.machine?.id, thread: entry.thread.id }) &&
           <PictureInPicture2 size={13} aria-label="已在画中画" />}

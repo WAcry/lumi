@@ -28,6 +28,7 @@ export interface Prefill {
 export interface Start {
   text?: string
   split?: boolean
+  tab?: boolean
   // Undefined means the one the sidebar shows.
   project?: ProjectRef | null
   // A directory to start in without leaving the list of all projects.

@@ -22,8 +22,8 @@ export function useViewport(layout: Layout, scroll: number | null) {
       if (scroll === null) tiles[focused].scrollIntoView({ inline: 'nearest', block: 'nearest' })
       else box.scrollLeft = scroll
     }
-    // Resizing and dismissing a shelf item leave the reading pane alone.
-    else if (prev.panes === panes && prev.stowed === layout.stowed && prev.floats === layout.floats && !activeFloat(layout) || prev.focused !== focused || prev.panes.length !== panes.length
+    // Resizing leaves the reading pane alone.
+    else if (prev.panes === panes && prev.floats === layout.floats && !activeFloat(layout) || prev.focused !== focused || prev.panes.length !== panes.length
       || key(prev.panes[prev.focused]) !== key(panes[focused])) {
       tiles[focused].scrollIntoView({ inline: 'nearest', block: 'nearest' })
     }
@@ -52,6 +52,11 @@ export function useViewport(layout: Layout, scroll: number | null) {
       bar.hidden = scrollWidth <= clientWidth || view.columns.at(-1)!.right <= width + .5
       bar.style.width = clientWidth / scrollWidth * 100 + '%'
       bar.style.left = scrollLeft / scrollWidth * 100 + '%'
+      // Tabs in the title bar have to know how far they are from its ends.
+      for (const [i, { left, right }] of view.columns.entries()) {
+        tiles[i].style.setProperty('--from-left', left - scrollLeft + 'px')
+        tiles[i].style.setProperty('--from-right', width + scrollLeft - right + 'px')
+      }
       // Follow the reader without moving keyboard focus during a swipe.
       const active = view.columns[focused]
       setCurrent(bar.hidden ? undefined : readingPane(view, focused, (active.right - active.left) / 2))

@@ -41,15 +41,14 @@
 .pane-header > button:not(:disabled):hover, .code-bar button:not(:disabled):hover { color: var(--ink); }
 .pane-header > button.pane-restore { width: auto; padding: 0 6px; gap: 4px; font-size: 12px; }
 .pane-status { color: var(--muted); font-size: 12px; }
-.pane-header .pane-status { flex: none; max-width: 45%; }
-.pane-mark { flex: none; display: flex; }
-.pane-mark .dot { background: var(--accent); }
-.pane-mark > :last-child { display: none; }
-/* No room for the state in words. A symbol takes the place of the dot. */
+.pane-header .pane-status { flex: none; max-width: 45%; display: flex; align-items: center; gap: 6px; }
+.pane-header .pane-status > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+/* No room for the state in words. */
 @container (width < 440px) {
-  .pane-restore span, .pane-header .pane-status, .pane-mark > :first-child { display: none; }
-  .pane-mark > :last-child { display: block; }
+  .pane-restore span, .pane-header .pane-status > span:last-child { display: none; }
 }
+.pane-header > button.pane-lift { margin-left: auto; cursor: default; }
+.pane-header > .pane-lift ~ button.usage { margin-left: 0; }
 .pane-status[data-icon=attention] { color: var(--amber-text); }
 .pane-status[data-icon=error], .tools b { color: var(--danger); }
 .pane-header > button.usage { margin-left: auto; }

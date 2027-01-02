@@ -27,6 +27,7 @@
   --request: rgb(255 255 255 / 48%);
   --bubble: 5%;
   --danger: #ac302e;
+  --new: #2b7cf0;
   --mix: multiply;
   --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='120' height='120' filter='url(%23n)' opacity='.6'/></svg>");
   --shadow: 0 0 0 .5px rgb(0 0 0 / 6%), 0 1px 2px rgb(0 0 0 / 6%), 0 8px 28px -6px rgb(0 0 0 / 10%);
@@ -124,7 +125,7 @@ aside {
 }
 .frame > aside > header { flex: none; height: 32px; app-region: drag; display: flex; justify-content: flex-end; }
 .toggle { width: 28px; height: 26px; color: var(--section); app-region: no-drag; margin-right: 8px; }
-.reveal { position: absolute; left: 13px; top: 3px; }
+.reveal { position: absolute; left: 13px; top: 3px; z-index: 1; }
 .reveal .badge { position: absolute; left: 17px; top: -1px; line-height: 14px; min-width: 14px; padding: 0 3px; font-size: 10px; }
 .frame[data-mac=true] .reveal { left: 84px; }
 .frame[data-collapsed=true] main { margin-left: 0; }
@@ -142,6 +143,12 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--dim); }
 .rows { position: relative; }
 .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #a59da1; }
 .dot[data-state=online] { background: #3aa76d; }
+.status-icon { flex: none; color: var(--muted); }
+.status-icon:is([data-icon=running], [data-icon=starting]) { color: var(--accent); }
+.status-icon[data-icon=running], .spin { animation: rotate 1.4s linear infinite; }
+.status-icon[data-icon=attention] { color: var(--amber-text); }
+.status-icon[data-icon=error] { color: var(--danger); }
+.status-icon.new { width: 8px; height: 8px; margin: 2.5px; border-radius: 50%; background: var(--new); }
 @keyframes rotate { to { transform: rotate(360deg); } }
 .menu, .error { border: none; border-radius: var(--r-surface); background: var(--paper); box-shadow: 0 0 0 .5px rgb(0 0 0 / 8%), 0 12px 40px -8px rgb(0 0 0 / 22%), 0 2px 6px rgb(0 0 0 / 6%); }
 .settings[open], .command-bar[open], .menu[open], .composer-pop, .pane .latest { animation: pop 140ms var(--ease); }
@@ -182,6 +189,7 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--dim); }
     --request: rgb(255 255 255 / 5%);
     --bubble: 9%;
     --danger: #ff9f99;
+    --new: #62a5ff;
     --mix: screen;
     --shadow: 0 0 0 .5px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 30%), 0 10px 32px -8px rgb(0 0 0 / 50%);
   }

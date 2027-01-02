@@ -23,7 +23,7 @@ test('private lumid, renderer isolation, reconnect and resume', async t => {
   const id = cli('new', '-H', 'fake', 'before')
   const row = page.locator('[data-thread="' + id + '"]')
   await row.waitFor()
-  await page.locator('.thread[data-dim=false] .status[data-icon=unread]').waitFor({ state: 'attached' })
+  await page.locator('.thread[data-dim=false] .mark[data-icon=unread]').waitFor({ state: 'attached' })
   await page.evaluate(() => {
     const tree = document.querySelector('aside')
     new MutationObserver(() => {
@@ -50,7 +50,7 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   const keys = async (...list) => { for (const key of list) await page.keyboard.press(key) }
   const active = () => tree.evaluate(el => document.getElementById(el.getAttribute('aria-activedescendant'))?.textContent)
   await page.locator('[data-kind=attention] .badge').getByText('2').waitFor()
-  await page.locator('[data-kind=thread]').filter({ hasText: 'reviewer' }).locator('.status[data-icon=running]').waitFor()
+  await page.locator('[data-kind=thread]').filter({ hasText: 'reviewer' }).locator('.mark[data-icon=running]').waitFor()
   assert.equal(await page.locator('[data-kind=thread]').count(), 30)
   // No input was sent to this seeded idle thread, so its session is unloaded.
   assert.equal(await page.locator('.thread').filter({ hasText: 'refactor auth' }).getAttribute('data-dim'), 'false')
@@ -132,7 +132,7 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
 
   await request.hover()
   await request.getByText('允许').click()
-  await request.getByLabel('已处理').waitFor()
+  await request.getByText('已处理').waitFor()
   await page.mouse.move(700, 400)
   await request.waitFor({ state: 'detached' })
   assert.equal(await page.locator('[data-kind=attention] .badge').textContent(), '1')
@@ -141,7 +141,7 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   const deny = page.locator('[data-kind=request]').filter({ hasText: 'tests' })
   await deny.hover()
   await deny.getByText('拒绝').click()
-  await deny.getByLabel('已处理').waitFor()
+  await deny.getByText('已处理').waitFor()
   await page.mouse.move(700, 400)
   await deny.waitFor({ state: 'detached' })
   assert.match(cli('log', seeded[2].id), /denied/)

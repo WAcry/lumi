@@ -2,7 +2,7 @@ import type { Attention, Summary } from './messages'
 import { attentionItems, reminderTime, snoozed } from './reminders'
 import { projectTitles } from './projects'
 import { byActivity, mainThread, rank, visibleOwner, type MachineIndex } from './sidebar'
-import { distinctMachines, identity, placements, projectKey, working, type Group, type Library, type Origin } from './library'
+import { distinctMachines, identity, isUnread, placements, projectKey, working, type Group, type Library, type Origin } from './library'
 
 export interface Project {
   id: string
@@ -66,7 +66,7 @@ export type Filter = keyof typeof filters
 const entries = new WeakMap<Summary, Entry>()
 function entry(index: Origin, thread: Summary, family: string, project: string, library: Library, children?: Children): Entry {
   const key = identity(index, thread.id)
-  const unread = !!thread.replyAt && library.read.get(key) !== thread.replyAt
+  const unread = isUnread(library, key, thread)
   const cached = entries.get(thread)
   if (cached && cached.index.connection === index.connection && cached.index.status === index.status &&
       cached.index.host === index.host && cached.family === family && cached.unread === unread &&
@@ -273,12 +273,9 @@ function appendFamilies(rows: Row[], items: Entry[], parent: string, library: Li
     const head = family.find(t => t.key === id) ?? family[0]
     const folded = library.fold.get('family:' + id)
     const expanded = !(folded ?? family.length > 3)
-    rows.push({ ...row(head, parent), expanded, count: family.length - 1 })
-    if (folded) continue
-    for (const child of family) {
-      if (child === head) continue
-      if (expanded || child.key === current || busy(child)) rows.push(row(child, head.key, 3))
-    }
+    const shown = (t: Entry) => t === head || expanded || !folded && (t.key === current || busy(t))
+    rows.push({ ...row(head, parent), expanded, count: family.length - 1, unread: family.some(t => t.unread && !shown(t)) })
+    for (const child of family) if (child !== head && shown(child)) rows.push(row(child, head.key, 3))
   }
   if (hidden === 1) rows.push(row(last!, parent))
   else if (hidden) rows.push(more(parent, hidden))

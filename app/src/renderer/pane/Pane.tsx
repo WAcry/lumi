@@ -9,7 +9,7 @@ import { useRead } from '../library/useRead'
 import { restoreReading, useReadingAnchor, useSizes } from '../density'
 import { glance } from '../preview/hover'
 import { dragThread } from '../strip/drag'
-import { Lift, LiftButton } from '../strip/Shelf'
+import { Lift, LiftButton } from '../strip/lift'
 import { StatusIcon } from '../StatusIcon'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { Answer, Reasoning } from './Markdown'
@@ -99,10 +99,9 @@ export function Header({ thread, usage, store, index, close }: {
       if (editing || (e.target as Element).closest('button:not(.pane-lift)')) return
       e.preventDefault()
       setMenu({ index, thread, x: e.clientX, y: e.clientY,
-        place: { float: () => lift(threadRef(index, thread), 'float'), stow: () => lift(threadRef(index, thread), 'shelf') } })
+        place: { float: () => lift(threadRef(index, thread)) } })
     }}
     onDragStart={e => dragThread(e.dataTransfer, store, host, thread.id, thread.name || thread.id, color(thread, index.status))}>
-    <span className="pane-mark" title={current.text}><i className="dot" /><StatusIcon icon={current.icon} /></span>
     {editing ? <NameField host={host} thread={thread} store={store} close={() => setEditing(false)} /> :
       <strong title="双击改名" onDoubleClick={() => setEditing(true)}>{thread.name || thread.id}</strong>}
     {thread.forkedFrom && <button title={'回到分叉点 · ' + (index.threads.get(thread.forkedFrom)?.name || thread.forkedFrom)}
@@ -112,7 +111,7 @@ export function Header({ thread, usage, store, index, close }: {
     {thread.archived ? <button className="pane-restore" aria-label="恢复" title="恢复到会话列表"
       disabled={connection.state !== 'online'} onClick={() => store.archive(threadRef(index, thread), false)}>
       <ArchiveRestore size={14} /><span>已搞定</span>
-    </button> : <span className="pane-status" data-icon={current.icon}>{current.text}</span>}
+    </button> : <span className="pane-status" data-icon={current.icon} title={current.text}><StatusIcon icon={current.icon} /><span>{current.text}</span></span>}
     <LiftButton item={threadRef(index, thread)} />
     <ContextUsage thread={thread} usage={usage} store={store} index={index} />
     <Relations index={index} thread={thread} store={store} />

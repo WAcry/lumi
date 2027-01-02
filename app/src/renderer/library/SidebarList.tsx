@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { Bell, Check, CheckSquare, ChevronDown, ChevronRight, Clock3, Columns2, Ellipsis, Folder, FolderOpen,
-  GitFork, History, Inbox, Layers2, PictureInPicture2, Pin, Plus, Square } from 'lucide-react'
+  History, Inbox, Layers2, PictureInPicture2, Pin, Plus, Square } from 'lucide-react'
 import { useReadingAnchor, useSizes } from '../density'
 import { canSnooze, reminderLabel } from '../../shared/reminders'
 import { threadRef } from '../../shared/sidebar'
-import { filters, type Row, type Entry, type Catalog, type Filter } from '../../shared/catalog'
+import { filters, type Row, type Entry, type Filter } from '../../shared/catalog'
 import type { IndexStore } from '../indexStore'
 import { glance } from '../preview/hover'
+import { StatusIcon } from '../StatusIcon'
 import { ThreadRow } from './ThreadRow'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { at, type Point } from './Popup'
@@ -20,7 +21,6 @@ interface Props {
   mac: boolean
   rows: Row[]
   current?: string
-  projects?: Catalog['projects']
   filter: Filter
   clearFilter(): void
   // The pointer is over the list. Rows must not trade places under it.
@@ -55,8 +55,7 @@ function Heading({ row, menu, start }: { row: Row, menu(point: Point): void, sta
     {project?.index.host && <small className="remote-label">{project.index.host}</small>}
     {project?.pinned && <Pin size={11} className="project-pin" aria-label="已置顶" />}
     {!shortcut && <span className={row.kind === 'attention' ? 'badge' : 'section-count'}>{row.count ?? ''}</span>}
-    {row.latest && <span className="folded-detail" data-unread={row.unread || undefined}
-      title={title}>{row.working ? row.working + ' 进行中' : row.latest.label}</span>}
+    {row.latest && <span className="folded-detail" title={title}>{row.unread && <StatusIcon icon="unread" />}{row.working ? row.working + ' 进行中' : row.latest.label}</span>}
     {(project || row.group) && <button className="section-menu" tabIndex={-1}
       title={project ? '项目操作' : '任务组操作'} aria-label={row.label + (project ? ' 项目操作' : ' 任务组操作')}
       onClick={e => { e.stopPropagation(); menu(at(e.currentTarget)) }}>
@@ -76,7 +75,7 @@ function float(item: Entry) {
   window.dispatchEvent(new CustomEvent('lumi-float', { detail: idOf(item) }))
 }
 
-export function SidebarList({ store, mac, rows, current, opened, view, now, toggle, show, multi, drag, projects, filter, clearFilter, held, still, start: startIn }: Props) {
+export function SidebarList({ store, mac, rows, current, opened, view, now, toggle, show, multi, drag, filter, clearFilter, held, still, start: startIn }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const [cursor, setCursor] = useState<{ key: string, parent?: string }>()
   const [menu, setMenu] = useState<MenuState>()
@@ -189,6 +188,8 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
     if (!item) return
     const selectable = row.kind === 'thread' && eligible(item)
     setMenu({ thread: item.thread, index: item.index, ...point, rowKey: row.key, page, beside: beside(row),
+      tab: opened.has(item.key) || store.getPreferences().tabs ? undefined
+        : () => window.dispatchEvent(new CustomEvent('lumi-open', { detail: { ...idOf(item), tab: true, type: true } })),
       organize: selectable ? () => show({ page: 'move', point, entries: [item] }) : undefined,
       select: selectable ? () => multi.include([item]) : undefined,
     })
@@ -264,6 +265,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
   return <>
     <div ref={box} className="tree" role="tree" tabIndex={0} aria-label="会话" aria-multiselectable={!!multi.selected}
       onPointerEnter={() => still(true)} onPointerLeave={() => { if (!drag.drag) still(false) }} onDragEnter={() => still(true)}
+      {...drag.space}
       onWheel={() => { pushed.current = 0 }}
       onScroll={() => {
         if (silent.current) silent.current = false
@@ -278,8 +280,6 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
           const row = rows[i]
           const { item } = row
           const t = item?.thread
-          const project = item && projects && projects.size > 1 && (row.parent === 'recent' || row.parent === 'pinned' || row.parent?.startsWith('group:'))
-            ? projects.get(item.project) : undefined
           const connection = item?.index.connection
           const split = !row.attention && beside(row)
           const online = connection?.state === 'online'
@@ -290,7 +290,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
           const checked = multi.selected?.has(row.key)
           return <div key={row.key} id={rowId(row.key)} role="treeitem"
             className={item ? 'row thread' : row.kind === 'more' ? 'row show-more' : 'row heading'}
-            data-gone={row.gone && true} data-unread={item?.unread || undefined}
+            data-gone={row.gone && true} data-unread={item?.unread || row.unread || undefined}
             data-first={row.attention && !rows[i - 1]?.attention || undefined} data-last={row.attention && !rows[i + 1]?.attention || undefined} data-menu={menu?.rowKey === row.key || undefined} data-later={!!scheduled || undefined}
             data-kind={row.kind} data-active={i === position} data-thread={t?.id}
             data-dim={connection?.state === 'reconnecting'} data-current={row.key === current}
@@ -317,14 +317,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
             onAuxClick={e => { if (e.button === 1 && t) open(row, true) }}>
             {selectable && (checked ? <CheckSquare className="row-check" size={16} /> : <Square className="row-check" size={16} />)}
             {item ? <>
-              {row.expanded !== undefined && <button className="family-toggle" tabIndex={-1}
-                aria-label={(row.expanded ? '折叠' : '展开') + '分叉'} onClick={e => {
-                  e.stopPropagation()
-                  activate(i)
-                  toggle(row)
-                }}><ChevronRight size={13} /></button>}
-              {row.level === 3 && <GitFork className="fork-mark" size={12} />}
-              <ThreadRow row={row} store={store} now={now} project={project} />
+              <ThreadRow row={row} store={store} now={now} family={() => { activate(i); toggle(row) }} />
             </> : row.kind === 'more'
               ? <><ChevronDown size={13} />{row.label}</>
               : <Heading row={row} menu={point => context(row, point)} start={() => startIn(row)} />}

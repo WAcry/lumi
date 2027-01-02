@@ -12,6 +12,9 @@ const order = page => page.locator('.pane').evaluateAll(cards => cards.map(card 
 const focused = page => page.locator('.pane[data-focused=true]').getAttribute('data-thread')
 const widths = page => page.locator('.pane').evaluateAll(cards => cards.map(card => card.getBoundingClientRect().width))
 
+// Where a conversation was left, in a saved layout.
+const spot = (layout, id) => layout.anchors.find(([key]) => key.endsWith('/' + id))?.[1]
+
 async function saved(client, predicate, key = 'layout') {
   for (let i = 0; i < 60; i++) {
     const value = await client.command('prefs.get', { key })
@@ -300,7 +303,7 @@ test('header moves, centre replaces, file drop on transcript, chip pins, edge sc
   const chip = pane(page, c).locator('.chip[data-kind=thread]')
   await chip.waitFor()
   await drag(page, chip, 120, 108)
-  const pin = await page.locator('.pin-target').boundingBox()
+  const pin = await page.locator('.drop-targets > div').first().boundingBox()
   await page.mouse.move(pin.x + 15, pin.y + 10)
   await page.mouse.up()
   await page.locator('.row[data-kind=pinned]').waitFor()
@@ -379,8 +382,8 @@ test('a single scroll to a history window end loads forward without following th
     const thread = seeded[0].id
     await history(cli, thread, 160)
     const client = await connect(t, env.LUMI_HOME)
-    const pane = { host: '', thread, anchor: { id: '165', seq: 165, offset: 0 } }
-    await client.command('prefs.put', { key: 'layout', value: { panes: [pane], focused: 0, scroll: 0 } })
+    const anchors = [['/' + thread, { id: '165', seq: 165, offset: 0 }]]
+    await client.command('prefs.put', { key: 'layout', value: { panes: [{ host: '', thread, width: null }], focused: 0, anchors, scroll: 0 } })
   })
   const box = page.locator('.transcript[data-first="65"]')
   await box.locator('[data-id="165"]').waitFor()
@@ -421,8 +424,8 @@ test('density shrink keeps the top record live and when restoring a saved layout
   })
   await settle(page)
   assert.deepEqual(await anchor(box), position)
-  const comfortable = await saved(client, value => value.panes[0].anchor?.id === position.id &&
-    value.panes[0].anchor.offset === position.offset)
+  const comfortable = await saved(client, value => spot(value, thread)?.id === position.id &&
+    spot(value, thread).offset === position.offset)
 
   await page.getByRole('button', { name: '紧凑' }).click()
   await page.locator('html[data-density=compact]').waitFor()
@@ -439,9 +442,9 @@ test('density shrink keeps the top record live and when restoring a saved layout
   await restarted.locator('html[data-density=compact]').waitFor()
   const restored = pane(restarted, thread).locator('.transcript')
   await restored.locator('[data-id="' + position.id + '"]').waitFor()
-  const stored = await saved(client, value => value.panes[0].anchor?.offset !== position.offset)
+  const stored = await saved(client, value => spot(value, thread)?.offset !== position.offset)
   assert.deepEqual(await anchor(restored), expected)
-  assert.deepEqual(stored.panes[0].anchor, { ...comfortable.panes[0].anchor, offset: expected.offset })
+  assert.deepEqual(spot(stored, thread), { ...spot(comfortable, thread), offset: expected.offset })
   assert.deepEqual(errors, [])
 })
 
@@ -473,9 +476,9 @@ test('viewport resize while pinned, older record and layout survive an Electron 
   const position = await anchor(box)
   assert.ok(+position.id < 301)
   await row(page, c).click({ modifiers: ['Control'] })
-  const stored = await saved(client, value => value.panes.length === 3 && value.scroll > 0 && value.panes[0].anchor)
-  assert.equal(stored.panes[0].anchor.id, position.id)
-  assert.equal(stored.panes[0].anchor.offset, position.offset)
+  const stored = await saved(client, value => value.panes.length === 3 && value.scroll > 0 && spot(value, a))
+  assert.equal(spot(stored, a).id, position.id)
+  assert.equal(spot(stored, a).offset, position.offset)
   assert.deepEqual(stored.panes.map(p => p.width), [514, 394, null])
   const restarted = await launch()
   await pane(restarted, c).locator('.cm-content').waitFor()
@@ -735,10 +738,10 @@ test('remote status, cross-host drag, merged search, offline startup and reconne
     await row(page, id).click({ modifiers: ['Control'] })
     await pane(page, id).locator('.cm-content').waitFor()
     await settle(page)
-    const dot = el => el.locator('.dot').first().evaluate(el => getComputedStyle(el).backgroundColor)
-    assert.equal(await dot(row(page, id)), 'rgb(74, 127, 217)')
-    assert.equal(await dot(pane(page, id)), 'rgb(74, 127, 217)')
-    assert.equal(await dot(pane(page, local)), 'rgb(217, 122, 74)')
+    const tint = el => el.evaluate(el => getComputedStyle(el).getPropertyValue('--accent').trim())
+    assert.equal(await tint(row(page, id).locator('.mark')), '#4a7fd9')
+    assert.equal(await tint(pane(page, id)), '#4a7fd9')
+    assert.equal(await tint(pane(page, local)), '#d97a4a')
     assert.equal(await page.locator('.frame').evaluate(el => el.style.getPropertyValue('--accent')), '#4a7fd9')
     await row(page, id).dragTo(pane(page, local).locator('.cm-content'))
     await pane(page, local).getByText('只能引用同一台机器上的会话').waitFor()
@@ -790,7 +793,7 @@ test('remote status, cross-host drag, merged search, offline startup and reconne
     await pane(page, id).getByText('等待会话信息…').waitFor()
     await remote.start()
     await pane(page, id).locator('.cm-content').waitFor()
-    assert.equal(await dot(pane(page, id)), 'rgb(74, 127, 217)')
+    assert.equal(await tint(pane(page, id)), '#4a7fd9')
     assert.deepEqual(errors, [])
   } finally { await remote.stop() }
 })

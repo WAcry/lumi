@@ -1,7 +1,7 @@
 /* The map takes the place of the columns. They keep their size and scroll
    position underneath. */
 .strip-wrap:has(> .map) > :is(.strip, .strip-nav, .strip-indicator) { visibility: hidden; }
-.map { position: absolute; inset: 0 0 var(--shelf, 0px); animation: map 140ms var(--ease); }
+.map { position: absolute; inset: 0; animation: map 140ms var(--ease); }
 @keyframes map { from { opacity: 0; } }
 .map > .strip-nav { gap: 4px; color: var(--muted); }
 .map > .strip-nav span { color: var(--ink); font-weight: 600; margin: 0 4px 0 2px; }
@@ -48,7 +48,6 @@
 .map-card[data-archived] > :is(.map-title, .map-body) { opacity: .55; }
 .map-title { flex: none; display: flex; align-items: center; gap: 7px; line-height: 20px; }
 .map-title bdi { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.map-title .dot { background: var(--accent); }
 .map-title small { flex: none; margin-left: auto; font-size: 12px; color: var(--muted); }
 .map-mark { color: var(--muted); }
 .map-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -120,8 +119,8 @@
   font-size: calc(clamp(10px, 8px + 9px * var(--scale), 13px) / var(--scale)); line-height: 1.3;
 }
 [data-compact] .map-title bdi { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-[data-compact] .map-title :is(.dot, .status-icon) { align-self: start; margin-top: .35em; width: .5em; height: .5em; }
 [data-compact] .map-title .status-icon { width: 1em; height: 1em; margin-top: .15em; }
+[data-compact] .map-title .status-icon.new { width: .66em; height: .66em; margin: .32em .17em 0; }
 [data-compact] .map-title .map-mark { width: .95em; height: .95em; margin-top: .18em; }
 [data-compact] .map-title small { grid-column: 2 / -1; margin: 0; align-self: end; font-size: .88em; }
 [data-compact] .map-card[data-waiting] { --card: color-mix(in srgb, var(--amber) 30%, var(--paper)); }

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, Clock3, Columns2, Copy, FolderInput, GitFork, ListChecks, MailCheck, MailOpen, Maximize2, MessageSquare, MessageSquarePlus,
-  PanelBottomClose, Pencil, PictureInPicture2, Pin, PinOff, Square, Undo2, Map as MapIcon } from 'lucide-react'
-import { identity, working } from '../shared/library'
+  Minimize2, Pencil, PictureInPicture2, Pin, PinOff, Square, Undo2, Map as MapIcon, X, AppWindow } from 'lucide-react'
+import { identity, isUnread, working } from '../shared/library'
 import { threadRef, type MachineIndex } from '../shared/sidebar'
 import type { Summary } from '../shared/messages'
 import { canSnooze, localDateTime, reminderOptions, snoozed } from '../shared/reminders'
@@ -15,8 +15,9 @@ export interface MenuState {
   page?: 'rename' | 'snooze'
   rowKey?: string
   beside?(): void
+  tab?(): void
   // Where else this conversation can go from its current place.
-  place?: { float?(): void, dock?(): void, stow(): void }
+  place?: { float?(): void, dock?(): void, pin?(): void, fold?(): void, close?(): void, others?(): void }
   // Opened on the map itself.
   map?: boolean
   organize?(): void
@@ -61,7 +62,7 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
   const target = threadRef(menu.index, t)
   const later = snoozed(t, Date.now())
   const key = identity(menu.index, thread)
-  const unread = !!t.replyAt && store.library.getSnapshot().read.get(key) !== t.replyAt
+  const unread = isUnread(store.library.getSnapshot(), key, t)
   useLayoutEffect(() => {
     const panel = dialog.current!
     if (!panel.open) panel.showModal()
@@ -115,12 +116,16 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
       if ((e.target as Element).closest('button:not([aria-haspopup])')) dialog.current?.close()
     }}>
       {menu.beside && <button onClick={menu.beside}>并排打开<Columns2 size={14} /></button>}
+      {menu.tab && <button onClick={menu.tab}>在新标签页打开<AppWindow size={14} /></button>}
       {menu.place?.dock
         ? <button onClick={menu.place.dock}>放回窗格<Maximize2 size={14} /></button>
         : <button onClick={menu.place?.float ?? (() => window.dispatchEvent(new CustomEvent('lumi-float', { detail: target })))}>
           画中画<PictureInPicture2 size={14} />
         </button>}
-      {menu.place && <button onClick={menu.place.stow}>收纳到底部<PanelBottomClose size={14} /></button>}
+      {menu.place?.pin && <button onClick={menu.place.pin}>固定张开<Pin size={14} /></button>}
+      {menu.place?.fold && <button onClick={menu.place.fold}>缩在原地<Minimize2 size={14} /></button>}
+      {menu.place?.others && <button onClick={menu.place.others}>关闭其他标签页<X size={14} /></button>}
+      {menu.place?.close && <button onClick={menu.place.close}>关闭画中画<X size={14} /></button>}
       {!menu.map && <button onClick={() => window.dispatchEvent(new CustomEvent('lumi-map', { detail: target }))}>
         Agent 地图<MapIcon size={14} />
       </button>}
