@@ -95,6 +95,8 @@ sets `resolution.by` to the answering thread id for delegated decisions and
 ignores any client-supplied `by`. Permissions and secret fields stay with the
 user. Secret answers are redacted in history.
 
+`request.at` is when the bus received the request. Clients list the oldest first.
+
 `request.async` denotes a nonblocking question. It survives session unload and
 daemon restart. Its answer is queued durably and delivered as a new input.
 Render the decision once using the receipt. Skip the corresponding user input

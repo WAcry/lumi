@@ -340,7 +340,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
               {/* The last two stay put from row to row, even when they don't apply. */}
               <button type="button" tabIndex={-1} aria-haspopup="dialog" disabled={!later}
                 data-icon={scheduled ? 'clock' : undefined} aria-label="稍后处理"
-                title={!scheduled ? later || !online ? '稍后处理' : '请先处理审批' : scheduled === 'forever' ? '调整提醒 · 无限期' : '调整提醒 · ' + new Date(scheduled).toLocaleString()}
+                title={!scheduled ? later ? '稍后处理' : online ? '请先处理审批' : '机器离线' : scheduled === 'forever' ? '调整提醒 · 无限期' : '调整提醒 · ' + new Date(scheduled).toLocaleString()}
                 onClick={e => {
                   const rect = e.currentTarget.getBoundingClientRect()
                   activate(i)
@@ -350,7 +350,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
                 {scheduled && <span>{reminderLabel(scheduled, now)}</span>}
               </button>
               {!scheduled && !row.attention && <button type="button" className="row-done" tabIndex={-1} aria-label="搞定" disabled={!done}
-                title={done ? '搞定 · Delete' : online ? '还没结束，暂时不能搞定' : '搞定'} onClick={() => { activate(i); archive(row) }}>
+                title={done ? '搞定 · Delete' : !online ? '机器离线' : t?.inbox?.length ? '请先处理审批' : '还在进行，结束后才能搞定'} onClick={() => { activate(i); archive(row) }}>
                 <Check size={14} />
               </button>}
             </div>}

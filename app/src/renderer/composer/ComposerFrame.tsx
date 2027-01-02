@@ -151,7 +151,7 @@ export function ComposerFrame({ target, wrongMachine, recent, settings, change, 
   function pill(field: Field, title: string, icon: ReactNode, text: string,
     { readonly, deferred, tooltip }: { readonly?: boolean, deferred?: boolean, tooltip?: string } = {}) {
     const display = field === 'model' ? text.replace(/^GPT-(?=\d+\.\d+ \w)/, '') : text
-    const description = title + ' · ' + (tooltip || text) + (deferred ? ' · 下一回合生效' : '')
+    const description = title + (tooltip || text !== title ? ' · ' + (tooltip || text) : '') + (deferred ? ' · 下一回合生效' : '')
     return <button type="button" className="composer-pill" data-field={field} key={field} disabled={readonly}
       data-permission={field === 'permission' ? permission : undefined}
       title={description} aria-description={description}
