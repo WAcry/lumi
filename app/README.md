@@ -104,7 +104,8 @@ npm test
 - 悬停用户消息可以看发送时间、复制或重新编辑。插入当前回合的消息上方有“引导”标记。移到回答下方左侧可复制、分叉或开侧聊。悬停时间可看精确时间和回合用时。
 - 对话历史显示已保存的审批决定、拒绝理由及每道问题的回答。没有记录具体决定时显示“已处理”。
 - Ctrl+Tab 按最近使用顺序切换，Shift+Tab 反向，松开 Ctrl 提交。本机按设备在 `recent` 偏好中最多保存 50 条记录，Ctrl+Tab 最多轮换最近访问的 8 个会话。Ctrl+1…8 聚焦指定窗格，Ctrl+9 聚焦最后一个，Ctrl+W 关闭，Ctrl+B 切换侧栏，Ctrl+. 按摘要回合号打断。Ctrl+\\ 进入分屏选择，确认前不改变布局。
-- macOS 上除 Ctrl+Tab 和 Ctrl+Shift+Tab 外，其他快捷键用 ⌘ 替代 Ctrl。输入法组合期间禁用应用快捷键。
+- macOS 上除 Ctrl+Tab 和 Ctrl+Shift+Tab 外，带 Ctrl 的快捷键改用 ⌘。输入法组合期间禁用应用快捷键。
+- F2 给正在使用的会话改名，窗格和画中画都可以。
 - Ctrl+L 聚焦输入框。Ctrl+Shift+M、Ctrl+Shift+E、Ctrl+Shift+P 分别选择模型、推理强度和权限。Ctrl+Shift+D 选择工作目录，Ctrl+Shift+L 新建侧聊。
 - 构建后执行 `node --test tests/commands.test.cjs` 可单独检查命令栏、消息搜索和 2,000 个会话下的响应耗时。设置 `LUMI_SCREENSHOTS=1` 生成命令栏、搜索、画中画对照、查找条、新建会话和最近会话的截图。
 

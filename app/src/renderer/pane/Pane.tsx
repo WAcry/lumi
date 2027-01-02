@@ -10,6 +10,7 @@ import { restoreReading, useReadingAnchor, useSizes } from '../density'
 import { glance } from '../preview/hover'
 import { dragThread } from '../strip/drag'
 import { Lift, LiftButton } from '../strip/Shelf'
+import { StatusIcon } from '../StatusIcon'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
 import { Answer, Reasoning } from './Markdown'
 import { CopyButton, measurePrompt, UserMessage } from './Content'
@@ -46,12 +47,10 @@ function fail(error: Error) {
   window.dispatchEvent(new CustomEvent('lumi-error', { detail: error.message }))
 }
 
-export function Header({ thread, usage, store, index, close }: {
-  thread: Thread, usage?: Usage, store: IndexStore, index: MachineIndex, close(): void
-}) {
+// A title bar, of a column or a window, where F2 and the command bar can
+// rename the conversation in use.
+export function useRename() {
   const [editing, setEditing] = useState(false)
-  const [menu, setMenu] = useState<MenuState>()
-  const lift = useContext(Lift)
   const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
     function rename() {
@@ -60,6 +59,34 @@ export function Header({ thread, usage, store, index, close }: {
     window.addEventListener('lumi-rename', rename)
     return () => window.removeEventListener('lumi-rename', rename)
   }, [])
+  return { bar, editing, setEditing }
+}
+
+export function NameField({ host, thread, store, close }: { host: string, thread: Summary, store: IndexStore, close(): void }) {
+  const [before] = useState(() => document.activeElement)
+  function done() {
+    close()
+    // Back to the message they were writing.
+    if (before instanceof HTMLElement && before !== document.body) before.focus({ preventScroll: true })
+  }
+  return <input autoFocus aria-label="会话名" defaultValue={thread.name} maxLength={100}
+    onFocus={e => e.target.select()} onBlur={close} onKeyDown={e => {
+      if (e.nativeEvent.isComposing) return
+      if (e.key === 'Escape') done()
+      if (e.key === 'Enter') {
+        const name = e.currentTarget.value.trim()
+        if (name) store.send({ host, op: 'thread.rename', thread: thread.id, name })
+        done()
+      }
+    }} />
+}
+
+export function Header({ thread, usage, store, index, close }: {
+  thread: Thread, usage?: Usage, store: IndexStore, index: MachineIndex, close(): void
+}) {
+  const { bar, editing, setEditing } = useRename()
+  const [menu, setMenu] = useState<MenuState>()
+  const lift = useContext(Lift)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000)
@@ -75,17 +102,8 @@ export function Header({ thread, usage, store, index, close }: {
         place: { float: () => lift(threadRef(index, thread), 'float'), stow: () => lift(threadRef(index, thread), 'shelf') } })
     }}
     onDragStart={e => dragThread(e.dataTransfer, store, host, thread.id, thread.name || thread.id, color(thread, index.status))}>
-    <span className="dot" style={{ backgroundColor: color(thread, index.status) }} />
-    {editing ? <input autoFocus aria-label="会话名" defaultValue={thread.name} maxLength={100}
-      onFocus={e => e.target.select()} onBlur={() => setEditing(false)} onKeyDown={e => {
-        if (e.nativeEvent.isComposing) return
-        if (e.key === 'Escape') setEditing(false)
-        if (e.key === 'Enter') {
-          const name = e.currentTarget.value.trim()
-          if (name) store.send({ host, op: 'thread.rename', thread: thread.id, name })
-          setEditing(false)
-        }
-      }} /> :
+    <span className="pane-mark" title={current.text}><i className="dot" /><StatusIcon icon={current.icon} /></span>
+    {editing ? <NameField host={host} thread={thread} store={store} close={() => setEditing(false)} /> :
       <strong title="双击改名" onDoubleClick={() => setEditing(true)}>{thread.name || thread.id}</strong>}
     {thread.forkedFrom && <button title={'回到分叉点 · ' + (index.threads.get(thread.forkedFrom)?.name || thread.forkedFrom)}
       aria-label="回到分叉点" onClick={() => window.dispatchEvent(new CustomEvent('lumi-open', {

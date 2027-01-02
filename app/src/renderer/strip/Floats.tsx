@@ -3,7 +3,7 @@ import { Maximize2, PanelBottomClose, X } from 'lucide-react'
 import { color, status, threadRef, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { BlockMemory } from '../pane/blockState'
-import { Pane } from '../pane/Pane'
+import { NameField, Pane, useRename } from '../pane/Pane'
 import type { Target } from '../threadStore'
 import { StatusIcon } from '../StatusIcon'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
@@ -139,6 +139,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, drop, dept
   const box = useRef<HTMLElement>(null)
   const gesture = useRef<{ x: number, y: number, from: Rect, handle?: string, next?: Rect, stow?: boolean }>(undefined)
   const [menu, setMenu] = useState<MenuState>()
+  const { bar, editing, setEditing } = useRename()
   const thread = index.threads.get(item.thread)!
   const name = thread.name || thread.id
   const online = index.connection.state === 'online'
@@ -159,7 +160,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, drop, dept
   const style = ({ x, y, width, height }: Rect) => ({ translate: x + 'px ' + y + 'px', width: width + 'px', height: height + 'px' })
   const draw = (rect: Rect) => Object.assign(box.current!.style, style(rect))
   function start(e: PointerEvent, handle?: string) {
-    if (e.button || !e.isPrimary || (e.target as Element).closest('button')) return
+    if (e.button || !e.isPrimary || (e.target as Element).closest('button, input')) return
     gesture.current = { x: e.clientX, y: e.clientY, from: rect, handle }
     e.currentTarget.setPointerCapture(e.pointerId)
   }
@@ -198,11 +199,12 @@ function FloatWindow({ store, state, item, index, rect, area, others, drop, dept
     onFocusCapture={e => { if (!e.target.closest('.float-actions')) raise() }}>
     <BlockMemory><Pane compact host={item.host} threadId={item.thread} store={store} focused={focused} target={target} close={close}
       anchor={state.anchors.get(anchorKey(item))} remember={value => state.remember(anchorKey(item), value)}
-      bar={<div className="float-bar" tabIndex={0} role="group" aria-label={'移动画中画 ' + name}
+      bar={<div className="float-bar" ref={bar} tabIndex={0} role="group" aria-label={'移动画中画 ' + name}
         title={[name, current.text, '拖动可移动，双击放回窗格'].filter(Boolean).join('\n')}
         onPointerDown={start} onPointerMove={move} onPointerUp={() => end()} onLostPointerCapture={() => end(true)}
-        onDoubleClick={e => { if (!(e.target as Element).closest('button')) expand() }}
+        onDoubleClick={e => { if (!(e.target as Element).closest('button, input')) expand() }}
         onContextMenu={e => {
+          if (editing) return
           e.preventDefault()
           setMenu({ index, thread, x: e.clientX, y: e.clientY, place: { dock: expand, stow: () => setLayout(layout => shelve(layout, item)) } })
         }}
@@ -215,7 +217,7 @@ function FloatWindow({ store, state, item, index, rect, area, others, drop, dept
           drop({ ...rect, x: rect.x + dx, y: rect.y + dy })
         }}>
         <StatusIcon icon={current.icon} />
-        <bdi>{name}</bdi>
+        {editing ? <NameField host={item.host} thread={thread} store={store} close={() => setEditing(false)} /> : <bdi>{name}</bdi>}
         {(item.host || !online) && <span className="pane-status">{[item.host, !online && '离线'].filter(Boolean).join(' · ')}</span>}
         <div className="float-actions">
           <button title="收纳到底部" aria-label={'收纳 ' + name} onClick={() => setLayout(layout => shelve(layout, item))}>

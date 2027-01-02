@@ -40,8 +40,16 @@
 .pane-header > button, .code-bar button { width: 26px; height: 26px; flex: none; color: var(--muted); transition: background-color var(--t-hover), color var(--t-hover); }
 .pane-header > button:not(:disabled):hover, .code-bar button:not(:disabled):hover { color: var(--ink); }
 .pane-header > button.pane-restore { width: auto; padding: 0 6px; gap: 4px; font-size: 12px; }
-@container (width < 440px) { .pane-restore span { display: none; } }
 .pane-status { color: var(--muted); font-size: 12px; }
+.pane-header .pane-status { flex: none; max-width: 45%; }
+.pane-mark { flex: none; display: flex; }
+.pane-mark .dot { background: var(--accent); }
+.pane-mark > :last-child { display: none; }
+/* No room for the state in words. A symbol takes the place of the dot. */
+@container (width < 440px) {
+  .pane-restore span, .pane-header .pane-status, .pane-mark > :first-child { display: none; }
+  .pane-mark > :last-child { display: block; }
+}
 .pane-status[data-icon=attention] { color: var(--amber-text); }
 .pane-status[data-icon=error], .tools b { color: var(--danger); }
 .pane-header > button.usage { width: 50px; height: 26px; margin-left: auto; padding: 0 6px; }

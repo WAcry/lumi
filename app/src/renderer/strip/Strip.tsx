@@ -76,6 +76,17 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
     const target = pane?.querySelector<HTMLElement>('.cm-content') ?? pane
     target?.focus({ preventScroll: true })
   }, [layout])
+  useEffect(() => {
+    // The sidebar renames the row it is on. The map hides the columns.
+    function key(e: KeyboardEvent) {
+      if (e.key !== 'F2' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.defaultPrevented || e.isComposing) return
+      if ((e.target as Element).closest?.('.tree, dialog') || document.querySelector('.map') && !document.querySelector('.float[data-focused=true]')) return
+      e.preventDefault()
+      window.dispatchEvent(new Event('lumi-rename'))
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
   const { hint, handlers } = useDrop(strip, store, setLayout, stowed)
   const origin = machines.find(m => m.host === source?.host)
   const tint = source && origin ? color(origin.threads.get(source.thread), origin.status) : 'var(--accent)'
