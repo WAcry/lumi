@@ -337,6 +337,9 @@ test('zoom and fonts preserve the passage and highlighted code line inside one l
   await page.keyboard.press('Enter')
   const view = page.locator('.transcript')
   await view.locator('.shiki').waitFor()
+  // Until then the transcript follows the end, also after a scripted scroll.
+  await view.locator('.record[data-record=turn]').nth(1).waitFor()
+  await settle(page)
   for (const [selector, index, field, size, reset] of [
     ['.markdown p', 44, '正文字号', '18', '0'], ['.shiki .line', 34, '代码字号', '16', '12.5'],
   ]) {
