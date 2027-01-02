@@ -217,7 +217,7 @@ test('nothing moves under the pointer when a request arrives, and the list goes 
   await page.waitForFunction(top => Math.abs(document.querySelector('.tree').scrollTop - top) < 1, scrolled)
   // Far down the list, and with the sidebar away, they are still announced.
   await tree.evaluate(el => { el.scrollTop = el.scrollHeight })
-  await tree.getByText('2 个等你处理').click()
+  await page.locator('aside').getByText('2 个等你处理').click()
   await page.waitForFunction(() => document.querySelector('.tree').scrollTop === 0)
   await page.keyboard.press(mod + '+b')
   assert.equal(await page.locator('.reveal .badge').innerText(), '2')

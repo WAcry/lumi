@@ -287,7 +287,8 @@ export function open(layout: Layout, address: Address, newPane = false): Layout 
 // For those who would rather have a new tab than lose the conversation in
 // view. A blank tab has nothing to lose, unless a message has been started.
 export function openTab(layout: Layout, address: Address, started = false): Layout {
-  return everything(layout).some(p => same(p, address)) || !layout.panes[layout.focused].thread && !started
+  const back = findFloat(layout, address)?.gap !== undefined && !landing(layout)
+  return back || find(layout, address) >= 0 || !layout.panes[layout.focused].thread && !started
     ? open(layout, address) : tab(layout, layout.focused, address)
 }
 
@@ -337,17 +338,18 @@ export function restore(saved: Layout, hosts: string[], online?: Map<string, str
       if (i <= saved.focused) focused = panes.length
       const before = all.slice(0, p.before?.length ?? 0).filter(t => t).length
       panes.push(column(left, Math.min(before, left.length - 1), p.width))
-    } else if (i === saved.focused && p.thread) {
-      // Two aliases can resolve to one thread after both handshakes.
-      const item = { ...p, machine: p.machine ?? online?.get(p.host) }, survivor = panes.findIndex(other => holds(other, item))
-      if (survivor >= 0) {
-        focused = survivor
-        const list = tabs(panes[survivor])
-        panes[survivor] = column(list, list.findIndex(t => same(t, item)), panes[survivor].width)
-      }
     }
     kept.push(panes.length)
   })
+  // Two aliases can resolve to one thread after both handshakes. The one in
+  // use stays in view wherever its only place is now.
+  const shown = saved.panes[saved.focused], item = { ...shown, machine: shown?.machine ?? online?.get(shown?.host) }
+  const survivor = shown?.thread ? panes.findIndex(p => holds(p, item)) : -1
+  if (survivor >= 0) {
+    focused = survivor
+    const list = tabs(panes[survivor])
+    panes[survivor] = column(list, list.findIndex(t => same(t, item)), panes[survivor].width)
+  }
   const next: Layout = panes.length ? { panes, focused } : initial()
   const floats = list(saved.floats).flatMap(p => {
     const item = p?.thread && keep(p)

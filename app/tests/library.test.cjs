@@ -241,7 +241,7 @@ test('a conversation is dragged out of a group or the pins the way it went in, a
 })
 
 test('groups are left as they are when the answer to a drag comes late or the undo is refused', async t => {
-  const { app, page, cli, errors, dir, seeded: [, , c, d, e] } = await setup(t, 8)
+  const { app, page, cli, errors, dir, seeded } = await setup(t, 8), [, , c, d, e] = seeded
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1200, 980))
   await page.waitForFunction(() => innerHeight > 900)
   const { parent, moved, pick, drop } = dragging(page)
@@ -283,8 +283,21 @@ test('groups are left as they are when the answer to a drag comes late or the un
   await page.getByText(/未能撤销/).waitFor()
   assert.equal(await parent(e), 'group 发布检查')
 
-  // Pinned and grouped, it goes all the way home below the last row.
+  // Taking back a move leaves alone what was folded meanwhile.
   await pin()
+  await row(page, seeded[0]).dragTo(row(page, seeded[1]))
+  await nameGroup(page, '文档')
+  await pick(e)
+  await drop(group(page, '发布检查'))
+  await moved(e, 'group 发布检查')
+  await group(page, '文档').click()
+  await row(page, seeded[0]).waitFor({ state: 'detached' })
+  await page.locator('.tree').focus()
+  await page.keyboard.press(mod + '+z')
+  await moved(e, 'pinned 置顶')
+  assert.equal(await group(page, '文档').getAttribute('aria-expanded'), 'false')
+
+  // Pinned and grouped, it goes all the way home below the last row.
   await pick(e)
   const list = await page.locator('.tree').boundingBox(), last = await page.locator('.tree .row').last().boundingBox()
   assert.ok(last.y + last.height < list.y + list.height - 20, 'there is room below')

@@ -54,8 +54,8 @@ function usePeek() {
       spent.current = undefined
       if (!peek) return
       timer.current = window.setTimeout(function settle() {
-        if (document.querySelector('.float[data-folded]:is(:hover, :active)')) return
-        if (document.querySelector('dialog[open], :popover-open')) timer.current = window.setTimeout(settle, 200)
+        // What is pressed counts as under the pointer until after it is let go.
+        if (document.querySelector('.float[data-folded]:is(:hover, :active), dialog[open], :popover-open')) timer.current = window.setTimeout(settle, 200)
         else setPeek(undefined)
       }, 220)
     },
@@ -116,11 +116,22 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
   // which ones the user has seen lying over each other.
   const last = useRef({ place, at: new Map<string, number>(), rects: new Map<string, Rect>(), open: new Set<string>(), over: new Set<string>() })
   const { rects, tags, at, moved } = useMemo(() => {
-    const rects = new Map<string, Rect>(), tags = new Map<string, Rect>(), at = new Map<string, number>(), moved = new Map<string, Rect>()
+    const rects = new Map<string, Rect>(), tags = new Map<string, Rect>(), at = new Map<string, number>()
+    // What the layout doesn't know yet: new places, and tags that have moved.
+    const moved = new Map<string, Rect | undefined>()
     if (!place || !floats) return { rects, tags, at, moved }
     const { columns, focused, inputs } = place, before = last.current
     const box = (p: Float) => p.box && resolve(p.box, place)
-    const fixed = floats.flatMap(p => !p.folded && p.box && !p.box.auto ? [resolve(p.box, place)] : [])
+    const over = (a: string, b: string) => before.over.has(pair(a, b))
+    // Where the user has put them. Of two that open again on top of each other
+    // and never were like that, the last one used keeps its place.
+    const own = new Map(floats.toSorted((a, b) => a.z - b.z).flatMap(p => !p.folded && p.box && !p.box.auto ? [[key(p), resolve(p.box, place)]] : []))
+    if (before.place) for (const [id, rect] of own) {
+      if (before.open.has(id) || ![...own].some(([other, o]) => other !== id && overlaps(o, rect) && !over(id, other))) continue
+      own.delete(id)
+      moved.set(id, undefined)
+    }
+    const fixed = [...own.values()]
     const beside = stack([undefined], [], place)
     const scale = place.width / (before.place?.width ?? place.width)
     const desk = { columns, focused, inputs, resized: scale !== 1,
@@ -129,17 +140,17 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
       rects.set(key(p), rect)
       tags.set(key(p), p.tag ? resolve(p.tag, place) : tagged(rect, place))
     }
-    for (const p of floats) {
-      const rect = box(p) ?? (p.folded ? before.rects.get(key(p)) : undefined)
-      if (rect && p.folded) tag(p, rect)
-      else if (rect && !p.box!.auto) rects.set(key(p), rect)
+    for (const [id, rect] of own) rects.set(id, rect)
+    for (const p of floats) if (p.folded) {
+      const id = key(p), rect = before.at.has(id) || !p.box ? before.rects.get(id) : box(p)
+      if (rect) tag(p, rect)
+      if (!p.box || before.at.has(id)) moved.set(id, undefined)
     }
     const taken = () => [...floats.flatMap(p => !p.folded && rects.get(key(p)) || []), ...tags.values()]
     // Those that stay keep their spots. Those that open again go back to
     // theirs, unless one of them would now lie over another window.
     const auto = floats.flatMap(p => !p.folded && p.box?.auto && !before.at.has(key(p)) ? [{ id: key(p), rect: resolve(p.box, place) }] : [])
     const back = before.place ? auto.filter(p => !before.open.has(p.id)) : []
-    const over = (a: string, b: string) => before.over.has(pair(a, b))
     const clash = back.some(p => [...rects].some(([id, o]) => !tags.has(id) && overlaps(o, p.rect) && !over(id, p.id)) ||
       auto.some(o => o !== p && overlaps(o.rect, p.rect) && !over(o.id, p.id)))
     for (const p of auto) if (!covers(p.rect, place, desk) && !(clash && back.includes(p))) rects.set(p.id, p.rect)
@@ -178,10 +189,9 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
   const auto = (rect: Rect): Box => ({ ...anchor(rect, place!), auto: true })
   // A tag stays where its window was, whatever happens to the others.
   useLayoutEffect(() => {
-    const homeless = place && floats?.filter(p => p.folded && !p.box && rects.has(key(p)))
-    if (homeless?.length || moved.size) setLayout(layout => setBoxes(layout,
-      new Map([...homeless!.map(key), ...moved.keys()].map(id => [id, auto(rects.get(id)!)])), new Map([...moved].map(([id, tag]) => [id, auto(tag)]))))
-  }, [floats, rects, moved])
+    if (moved.size) setLayout(layout => setBoxes(layout, new Map([...moved.keys()].map(id => [id, auto(rects.get(id)!)])),
+      new Map([...moved].flatMap(([id, tag]) => tag ? [[id, auto(tag)]] : []))))
+  }, [moved])
   const ready = useRef(false)
   useEffect(() => { if (place) ready.current = true }, [place])
   const shown = (p: Float) => !p.folded || p === active || peek === key(p)
@@ -228,8 +238,10 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
       // Moving one that is only open for now moves its tag, which can go where
       // the window has no room.
       function drop(next: Rect, loose = next) {
-        if (item.folded && next.width === rect.width && next.height === rect.height)
-          return carry(resolve(snap(tagged(loose, place!), [], place!), place!))
+        if (item.folded && next.width === rect.width && next.height === rect.height) {
+          const to = beside ? { ...tag!, x: tag!.x + loose.x - rect.x, y: tag!.y + loose.y - rect.y } : tagged(loose, place!)
+          return carry(resolve(snap(to, [], place!), place!))
+        }
         const own = anchor(resolve(anchor(next, place!), place!), place!), settled = resolve(own, place!)
         if (item.box && next.width === rect.width) own.width = item.box.width
         if (item.box && next.height === rect.height) own.height = item.box.height
@@ -275,7 +287,7 @@ function FloatTag({ store, item, index, thread, now, area, tag, opened, depth, f
   // Whoever is scrolling means the text below.
   function scroll(e: Wheel) {
     hold()
-    const below = document.elementsFromPoint(e.clientX, e.clientY).find(el => !el.closest('.floats'))
+    const below = document.elementsFromPoint(e.clientX, e.clientY).find(el => !el.closest('.float-tag'))
     if (below?.dispatchEvent(new WheelEvent('wheel', e.nativeEvent))) below.closest('.transcript')?.scrollBy(0, e.deltaY)
   }
   return <>

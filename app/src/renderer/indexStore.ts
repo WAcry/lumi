@@ -41,17 +41,26 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
     void history.track([target], () => label + ' ' + name, put(target, op, args).then(receipt => receipt ? [receipt] : []))
   }
   // Groups and their order live on this device and have no versions.
-  function arranged(change: (current: Library) => Library, quiet = false) {
+  function arranged(change: (current: Library) => Library) {
     const before = library.getSnapshot()
     library.update(change)
     const after = library.getSnapshot()
     const changed = (['groups', 'placements', 'pins'] as const).filter(key => after[key] !== before[key])
     if (!changed.length) return
-    const back = Object.fromEntries([...changed, 'fold' as const].map(key => [key, before[key]]))
-    if (quiet) delete back.fold
+    const back = Object.fromEntries(changed.map(key => [key, before[key]]))
+    // Other groups may have been folded or opened since.
+    const turned = [...new Set([...before.fold.keys(), ...after.fold.keys()])].filter(id => before.fold.get(id) !== after.fold.get(id))
+    function folds(now: Library) {
+      const fold = new Map(now.fold)
+      for (const id of turned) if (fold.get(id) === after.fold.get(id)) {
+        if (before.fold.has(id)) fold.set(id, before.fold.get(id)!)
+        else fold.delete(id)
+      }
+      return fold
+    }
     const valid = () => changed.every(key => library.getSnapshot()[key] === after[key])
     return { valid, undo() {
-      if (valid()) library.update(now => ({ ...now, ...back }))
+      if (valid()) library.update(now => ({ ...now, ...back, fold: folds(now) }))
       else onError('未能撤销，分组后来又有改动')
     } }
   }
@@ -141,7 +150,7 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
     getUndo: history.notice,
     undo: history.undo,
     organize(label: string, change: (current: Library) => Library, quiet = false) {
-      const step = arranged(change, quiet)
+      const step = arranged(change)
       if (step) history.offer({ label, ...step }, quiet)
     },
     // From the pins straight into a group. That is one step to take back.

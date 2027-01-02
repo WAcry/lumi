@@ -336,6 +336,18 @@ test('a tag opens under the pointer, closes after it, and stays open with the ke
   await settle(page)
   assert.equal(await page.evaluate(() => window.places.size), 1)
 
+  // A press that is taken back outside closes it just the same.
+  cli('send', b, 'script:approve')
+  await point(b)
+  const allow = await float(page, b).getByRole('button', { name: '允许' }).boundingBox()
+  await page.mouse.move(allow.x + 8, allow.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(360, 120, { steps: 3 })
+  await delay(400)
+  assert.equal(await float(page, b).count(), 1)
+  await page.mouse.up()
+  await float(page, b).waitFor({ state: 'detached' })
+
   // Passing by isn't reading it.
   cli('send', c, '新的结果')
   const news = page.locator('.float-tag[data-icon=unread][data-thread="' + c + '"]')
@@ -372,6 +384,10 @@ test('a tag opens under the pointer, closes after it, and stays open with the ke
   await delay(400)
   assert.deepEqual(await float(page, c).boundingBox(), before, 'pinned right where it was')
   assert.equal(await pane(page, a).locator('.cm-content:focus').count(), 1)
+  // From now on it counts as read once the pointer is on it.
+  assert.equal(await row(page, c).locator('.mark[data-icon=unread]').count(), 1)
+  await float(page, c).locator('.transcript').hover()
+  await row(page, c).locator('.mark[data-icon=unread]').waitFor({ state: 'detached' })
   assert.deepEqual(errors, [])
 })
 
@@ -489,6 +505,42 @@ test('tags close together open one after the other, pass the wheel on, and go wh
   await float(page, e).waitFor({ state: 'detached' })
   await settle(page)
   assert.ok((await tag(page, e).boundingBox()).y > old.y + 250, 'as low as it was let go')
+
+  // Next to its tag, it takes it along just as far.
+  const near = await tag(page, c).boundingBox()
+  await rest(c)
+  await float(page, c).waitFor()
+  await delay(300)
+  const title = await float(page, c).locator('.float-bar').boundingBox()
+  assert.ok(title.x + title.width < near.x)
+  await page.mouse.move(title.x + 60, title.y + 14)
+  await page.mouse.down()
+  await page.mouse.move(title.x + 60, title.y + 134, { steps: 5 })
+  await page.mouse.up()
+  await page.mouse.move(500, 120, { steps: 3 })
+  await float(page, c).waitFor({ state: 'detached' })
+  await settle(page)
+  const lower = await tag(page, c).boundingBox()
+  assert.deepEqual([lower.x, lower.y], [near.x, near.y + 120])
+
+  // The text below can also be that of a window.
+  await row(page, a).click({ modifiers: ['Shift'] })
+  await float(page, a).waitFor()
+  await settle(page)
+  const head = await float(page, a).locator('.float-bar').boundingBox()
+  await page.mouse.move(head.x + 60, head.y + 14)
+  await page.mouse.down()
+  await page.mouse.move(360, 200, { steps: 5 })
+  await page.mouse.up()
+  await settle(page)
+  const long = float(page, a).locator('.transcript'), view = await long.boundingBox(), grip = await box(c)
+  await page.mouse.move(grip.x + 20, grip.y + 14)
+  await page.mouse.down()
+  await page.mouse.move(view.x + 60, view.y + 60, { steps: 5 })
+  await page.mouse.up()
+  const end = await long.evaluate(el => el.scrollTop)
+  await page.mouse.wheel(0, -240)
+  await page.waitForFunction(({ id, top }) => document.querySelector('.float[data-thread="' + id + '"] .transcript').scrollTop < top - 100, { id: a, top: end })
   assert.deepEqual(errors, [])
 })
 
@@ -510,6 +562,51 @@ test('windows that open again never lie over each other', async t => {
   await settle(page)
   const rects = await Promise.all([b, c, d, e].map(id => float(page, id).boundingBox()))
   for (const [i, p] of rects.entries()) for (const q of rects.slice(i + 1)) assert.ok(!overlap(p, q), 'windows overlap')
+
+  // Nor do those the user has moved to where another one was.
+  const move = async (id, x, y) => {
+    const { x: left, y: top } = await float(page, id).locator('.float-bar').boundingBox()
+    await page.mouse.move(left + 60, top + 14)
+    await page.mouse.down()
+    await page.mouse.move(x + 60, y + 14, { steps: 5 })
+    await page.mouse.up()
+    await settle(page)
+  }
+  for (const id of [c, d, e]) await float(page, id).getByLabel(/^关闭画中画/).click()
+  const place = id => float(page, id).evaluate(async el => {
+    await Promise.all(el.getAnimations().map(a => a.finished))
+    return el.getBoundingClientRect().toJSON()
+  })
+  await move(b, 340, 120)
+  const first = await place(b)
+  await page.keyboard.press(mod + '+Shift+h')
+  await tag(page, b).waitFor()
+  await row(page, c).click({ modifiers: ['Shift'] })
+  await float(page, c).waitFor()
+  await settle(page)
+  await move(c, first.x + 30, first.y + 40)
+  const second = await place(c)
+  assert.ok(overlap(first, second))
+  for (const count of [0, 2]) {
+    await page.keyboard.press(mod + '+Shift+h')
+    await page.waitForFunction(count => document.querySelectorAll('.float').length === count, count)
+  }
+  await settle(page)
+  assert.deepEqual(await place(c), second)
+  assert.ok(!overlap(await place(b), second), 'windows overlap')
+  // One that is put there on purpose stays there.
+  await move(c, first.x + 30, first.y + 40)
+  const aim = await place(b)
+  await move(c, aim.x - 30, aim.y + 40)
+  const both = () => Promise.all([b, c].map(place))
+  const arranged = await both()
+  assert.ok(overlap(...arranged))
+  for (const count of [0, 2]) {
+    await page.keyboard.press(mod + '+Shift+h')
+    await page.waitForFunction(count => document.querySelectorAll('.float').length === count, count)
+  }
+  await settle(page)
+  assert.deepEqual(await both(), arranged)
   assert.deepEqual(errors, [])
 })
 

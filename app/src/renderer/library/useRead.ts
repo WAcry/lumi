@@ -16,7 +16,7 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     if (!el || !at || !record || library.getSnapshot().read.get(key) === at) return
     const reply = el.querySelector<HTMLElement>('.record[data-id="' + CSS.escape(record) + '"]')
     if (!reply) return
-    const pane = el.closest<HTMLElement>('.pane:not([data-folded])')
+    const pane = el.closest<HTMLElement>('.pane')
     let timer: number | undefined
     let paneVisible = false, replyVisible = false
     // React may unmount a modal without a native close event. Only watch
@@ -25,7 +25,7 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     function schedule() {
       clearTimeout(timer)
       blocker.disconnect()
-      if (!paneVisible || !replyVisible || !document.hasFocus() || document.hidden || !active && !pane?.matches(':hover')) return
+      if (!paneVisible || !replyVisible || !document.hasFocus() || document.hidden || !active && !pane?.matches(':hover:not([data-folded])')) return
       const dialog = document.querySelector('dialog[open]')
       if (dialog) {
         blocker.observe(dialog, { attributes: true, attributeFilter: ['open'] })
@@ -50,7 +50,8 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     // to be at least half visible. The actual reply must be on screen.
     observer.observe(el)
     observer.observe(reply)
-    for (const type of ['pointerenter', 'pointerleave']) pane?.addEventListener(type, schedule)
+    // Also while it moves about: a folded window may have been pinned open.
+    for (const type of ['pointerover', 'pointerleave']) pane?.addEventListener(type, schedule)
     window.addEventListener('focus', schedule)
     window.addEventListener('blur', schedule)
     document.addEventListener('visibilitychange', schedule)
@@ -58,7 +59,7 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
       observer.disconnect()
       blocker.disconnect()
       clearTimeout(timer)
-      for (const type of ['pointerenter', 'pointerleave']) pane?.removeEventListener(type, schedule)
+      for (const type of ['pointerover', 'pointerleave']) pane?.removeEventListener(type, schedule)
       window.removeEventListener('focus', schedule)
       window.removeEventListener('blur', schedule)
       document.removeEventListener('visibilitychange', schedule)

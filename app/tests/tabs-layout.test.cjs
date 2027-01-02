@@ -28,6 +28,9 @@ test('a tab opens next to the one in view, and going back to it finds it in its 
   assert.equal(show(open(back, at('b'), true)), show(back))
   assert.equal(show(openTab(initial(), at('a'))), '[a]')
   assert.equal(openTab(initial(), at('a'), true).panes[0].before.length, 1, 'a started message stays')
+  assert.equal(openTab(float(initial(), at('a')), at('a'), true).panes[0].before.length, 1, 'also when a window comes back')
+  assert.equal(show(openTab(float(back, at('z')), at('z'))), 'a [z] x y | [b]')
+  assert.equal(show(openTab(float(back, at('b')), at('b'), true)), show(back))
   assert.equal(show(open(back, at('z'))), '[z] x y | [b]')
 })
 
@@ -202,6 +205,9 @@ test('merging two aliases preserves the focused conversation even when it was th
   const inTab = restore({ panes: [{ ...panes[0], after: [old] }, { ...old, host: 'beta' }], focused: 1 }, ['', 'alpha', 'beta'], identities)
   assert.equal(show(inTab), 'a [pair]')
   assert.equal(inTab.focused, 0)
+  const shared = restore({ panes: [{ ...panes[0], after: [old] }, { ...old, host: 'beta', after: [at('z')] }], focused: 1 }, ['', 'alpha', 'beta'], identities)
+  assert.equal(show(shared), 'a [pair] | [z]')
+  assert.equal(shared.focused, 0)
 })
 
 test('the known alias can change machines while another route to the original is still reconnecting', () => {
