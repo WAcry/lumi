@@ -52,7 +52,9 @@
 /* What has been dealt with stays until the pointer leaves. */
 .row[data-gone] { pointer-events: none; }
 .row[data-gone] > * { opacity: .45; }
-.waiting-above { position: sticky; top: 4px; z-index: 1; height: 0; display: flex; justify-content: center; }
+/* The rows end below it. */
+.waiting-above { position: relative; z-index: 1; height: 0; display: flex; justify-content: center; }
+.tree[data-above] { mask: linear-gradient(transparent 26px, #000 44px); }
 .waiting-above button {
   flex: none; height: 26px; padding: 0 11px; gap: 5px; border-radius: 999px; font-size: 12px; font-weight: 500;
   color: var(--on-amber); background: var(--amber); box-shadow: 0 2px 8px rgb(40 26 58 / 22%);

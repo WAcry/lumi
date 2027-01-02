@@ -42,10 +42,12 @@
 .float-tag bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .float-tag svg { flex: none; }
 .float-tag > span > svg:not(.status-icon) { color: var(--muted); }
-.float-tag:is(:hover, :focus-visible, [data-moving], [data-icon=unread], [data-icon=attention], [data-icon=error]) > span {
+.float-tag:is(:hover, :focus-visible, [data-moving], [aria-expanded=true], [data-icon=unread], [data-icon=attention], [data-icon=error]) > span {
   opacity: 1; color: var(--ink); background: var(--paper);
 }
 .float-tag[data-icon=attention] > span { background: color-mix(in srgb, var(--amber) 14%, var(--paper)); }
+/* The way from the tag to its window is clear. */
+.float-tag[aria-expanded=true] { pointer-events: auto; }
 .float-tag:focus-visible > span { outline: 2px solid var(--frame-focus); outline-offset: 1px; }
 .float-tag[data-moving] > span { box-shadow: 0 0 0 1px var(--pane-edge), 0 6px 16px rgb(25 21 35 / 18%); }
 [data-dragging-thread] .float-tag > span { pointer-events: none; opacity: .35; }

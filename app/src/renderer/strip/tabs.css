@@ -20,11 +20,12 @@
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior: contain;
 }
 .tab {
-  app-region: no-drag; position: relative; flex: 0 1 auto; min-width: 76px; max-width: 200px; height: 26px; padding: 0 11px;
+  app-region: no-drag; position: relative; flex: 0 1 auto; min-width: 88px; max-width: 200px; height: 26px; padding: 0 1px 0 11px;
   display: flex; align-items: center; gap: 7px; border-radius: var(--r-control); outline-offset: -2px; cursor: default;
   transition: background-color var(--t-hover), color var(--t-hover);
 }
-.tab bdi { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A name that doesn't fit fades out, which leaves more of it than dots do. */
+.tab bdi { min-width: 0; padding-right: 10px; overflow: hidden; white-space: nowrap; mask: linear-gradient(to left, transparent 1px, #000 12px); }
 .tab:hover { background: var(--hover); color: var(--ink); }
 .tab[aria-selected=true] { background: var(--selected); box-shadow: var(--row-shadow); color: var(--ink); }
 .tile:not(:only-child) .pane[data-focused=false] ~ .tab-bar .tab[aria-selected=true]:not(:hover) { background: color-mix(in srgb, var(--selected) 62%, transparent); box-shadow: none; }
@@ -33,7 +34,7 @@
   position: absolute; right: 3px; width: 20px; height: 20px; border-radius: var(--r-mark); color: var(--muted); visibility: hidden;
 }
 .tab:is(:hover, :focus-visible) > .tab-close { visibility: visible; }
-.tab:is(:hover, :focus-visible) > bdi { mask: linear-gradient(to left, transparent 14px, #000 34px); }
+.tab:is(:hover, :focus-visible) > bdi { mask: linear-gradient(to left, transparent 22px, #000 42px); }
 .tab-close:hover { color: var(--ink); }
 .tab[data-drop]::before {
   content: ''; position: absolute; inset: 4px auto 4px -2px; width: 2px; border-radius: 2px; background: var(--frame-focus);

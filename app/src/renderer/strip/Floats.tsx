@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent, type RefObject, type WheelEvent as Wheel } from 'react'
 import { Maximize2, Minimize2, PictureInPicture2, Pin, X } from 'lucide-react'
 import { identity, isUnread } from '../../shared/library'
 import type { Summary } from '../../shared/messages'
@@ -9,7 +9,7 @@ import { NameField, Pane, useRename } from '../pane/Pane'
 import type { Target } from '../threadStore'
 import { StatusIcon } from '../StatusIcon'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
-import { anchor, covers, margins, resolve, snap, stack, stretch, tagged, tagSize, unfold, type Area, type Desk, type Rect } from './floating'
+import { anchor, aside, covers, gather, margins, overlaps, resolve, room, snap, stack, stretch, tagged, tagSize, unfold, type Area, type Desk, type Rect } from './floating'
 import { activeFloat, anchorKey, dismissFloat, dock, float, focus, fold, key, minWidth, raise, same, setBoxes, type Address, type Box, type Float, type Layout } from './layout'
 import type { useLayout } from './useLayout'
 import './floats.css'
@@ -112,10 +112,10 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
   const active = activeFloat(layout)
   const order = floats?.toSorted((a, b) => a.z - b.z)
   // Where the windows nobody has moved were last, to keep them there.
-  const last = useRef({ place, at: new Map<string, number>(), rects: new Map<string, Rect>() })
-  const { rects, tags, at } = useMemo(() => {
-    const rects = new Map<string, Rect>(), tags = new Map<string, Rect>(), at = new Map<string, number>()
-    if (!place || !floats) return { rects, tags, at }
+  const last = useRef({ place, at: new Map<string, number>(), rects: new Map<string, Rect>(), open: new Set<string>() })
+  const { rects, tags, at, moved } = useMemo(() => {
+    const rects = new Map<string, Rect>(), tags = new Map<string, Rect>(), at = new Map<string, number>(), moved = new Map<string, Rect>()
+    if (!place || !floats) return { rects, tags, at, moved }
     const { columns, focused, inputs } = place, before = last.current
     const box = (p: Float) => p.box && resolve(p.box, place)
     const fixed = floats.flatMap(p => !p.folded && p.box && !p.box.auto ? [resolve(p.box, place)] : [])
@@ -129,12 +129,29 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
     }
     for (const p of floats) {
       const rect = box(p) ?? (p.folded ? before.rects.get(key(p)) : undefined)
-      if (!rect) continue
-      if (p.folded) tag(p, rect)
-      else if (!p.box!.auto || !before.at.has(key(p)) && !covers(rect, place, desk)) rects.set(key(p), rect)
+      if (rect && p.folded) tag(p, rect)
+      else if (rect && !p.box!.auto) rects.set(key(p), rect)
     }
-    const loose = floats.filter(p => !p.folded && !rects.has(key(p)))
     const taken = () => [...floats.flatMap(p => !p.folded && rects.get(key(p)) || []), ...tags.values()]
+    // Those that stay keep their spots. Those that open again go back to
+    // theirs if none of them lies over another window by now.
+    const auto = floats.flatMap(p => !p.folded && p.box?.auto && !before.at.has(key(p)) ? [{ id: key(p), rect: resolve(p.box, place) }] : [])
+    const back = before.place ? auto.filter(p => !before.open.has(p.id)) : []
+    const clash = back.some(p => [...rects].some(([id, o]) => !tags.has(id) && overlaps(o, p.rect)) || auto.some(o => o !== p && overlaps(o.rect, p.rect)))
+    for (const p of auto) if (!covers(p.rect, place, desk) && !(clash && back.includes(p))) rects.set(p.id, p.rect)
+    const loose = floats.filter(p => !p.folded && !rects.has(key(p)))
+    // Tags nobody has moved close ranks when they keep a window off the edge.
+    const spread = floats.filter(p => p.folded && (p.tag ?? p.box ?? { auto: true }).auto && tags.get(key(p))!.x + tagSize.width >= place.width - 20)
+      .sort((a, b) => tags.get(key(a))!.y - tags.get(key(b))!.y)
+    if (desk.roomy && spread.length && room(taken(), place) < loose.length) {
+      const others = taken().filter(rect => !spread.some(p => tags.get(key(p)) === rect))
+      const next = gather(spread.map(p => tags.get(key(p))!), others, place)
+      if (room([...others, ...next], place) > room(taken(), place)) spread.forEach((p, i) => {
+        moved.set(key(p), next[i])
+        tags.set(key(p), next[i])
+        rects.set(key(p), unfold(next[i], rects.get(key(p))!, place))
+      })
+    }
     const x = (p: Float) => before.at.has(key(p)) ? before.at.get(key(p))! * scale : box(p)?.x
     stack(loose.map(x), taken(), place, desk).forEach((rect, i) => {
       rects.set(key(loose[i]), rect)
@@ -143,17 +160,20 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
     // Folded before it ever was a window.
     const fresh = floats.filter(p => !rects.has(key(p)))
     stack(fresh.map(() => undefined), taken(), place, desk).forEach((rect, i) => tag(fresh[i], rect))
-    return { rects, tags, at }
+    return { rects, tags, at, moved }
   }, [place, floats, panes])
   // Let them glide to a new lane, but keep up with the edge of the app window.
   const resized = last.current.place?.width !== place?.width || last.current.place?.height !== place?.height
-  useLayoutEffect(() => { last.current = { place, at, rects } }, [place, at, rects])
+  useLayoutEffect(() => {
+    last.current = { place, at, rects, open: new Set(floats?.flatMap(p => p.folded ? [] : [key(p)])) }
+  }, [place, at, rects])
   const auto = (rect: Rect): Box => ({ ...anchor(rect, place!), auto: true })
   // A tag stays where its window was, whatever happens to the others.
   useLayoutEffect(() => {
     const homeless = place && floats?.filter(p => p.folded && !p.box && rects.has(key(p)))
-    if (homeless?.length) setLayout(layout => setBoxes(layout, new Map(homeless.map(p => [key(p), auto(rects.get(key(p))!)]))))
-  }, [floats, rects])
+    if (homeless?.length || moved.size) setLayout(layout => setBoxes(layout,
+      new Map([...homeless!.map(key), ...moved.keys()].map(id => [id, auto(rects.get(id)!)])), new Map([...moved].map(([id, tag]) => [id, auto(tag)]))))
+  }, [floats, rects, moved])
   const ready = useRef(false)
   useEffect(() => { if (place) ready.current = true }, [place])
   const shown = (p: Float) => !p.folded || p === active || peek === key(p)
@@ -172,48 +192,63 @@ export function Floats({ store, machines, state, target, survey, travel }: Props
     return new Map([...loose, ...boxes])
   }
   return <div className="floats" ref={layer} data-resized={resized || undefined}>
-    {place && floats?.map(item => {
-      const id = key(item), rect = rects.get(id)
+    {place && floats?.flatMap(item => {
+      const id = key(item), home = rects.get(id), tag = tags.get(id)
       const index = machines.find(m => m.host === item.host), thread = index?.threads.get(item.thread)
-      if (!index || !thread || !rect) return null
+      if (!index || !thread || !home) return []
+      // Where it opens from its tag, and whether the tag stays in view.
+      const nearby = floats.flatMap(p => p !== item && p.folded && tags.get(key(p)) || [])
+      const spot = (rect: Rect, tag?: Rect) => tag ? aside(rect, tag, nearby, place) : rect
+      const rect = spot(home, tag), opened = shown(item), beside = rect !== home
       const online = index.connection.state === 'online'
       const now = online ? status(thread, Date.now(), !!item.folded && isUnread(library, identity(index, thread.id), thread)) : { icon: '', text: '离线' }
       const enter = () => travel(layout => raise(layout, item))
       const others = () => floats.flatMap(p => p !== item && !p.folded && rects.get(key(p)) || [])
-      if (!shown(item)) return <FloatTag key={id + ' tag'} {...{ item, index, thread, now, area: place }} tag={tags.get(id)!} depth={floats.length} from={ready.current ? rect : undefined}
+      const label = (!opened || beside) && tag && <FloatTag key={id + ' tag'} {...{ item, index, thread, now, tag, opened, area: place }}
+        depth={opened ? 2 * floats.length : floats.length} from={ready.current ? home : undefined}
         dismiss={() => setLayout(layout => dismissFloat(layout, item))} open={enter} over={() => over(id)} {...{ hold, out }}
-        pin={() => setLayout(layout => float(setBoxes(layout, settle([[id, anchor(rect, place)]])), item))}
-        dock={() => travel(layout => dock(layout, item))} store={store}
-        drop={tag => setLayout(layout => setBoxes(layout, new Map([[id, anchor(unfold(tag, rect, place), place)]]), new Map([[id, anchor(tag, place)]])))} />
+        pin={() => setLayout(layout => float(setBoxes(layout, settle([[id, anchor(home, place)]])), item))}
+        dock={() => travel(layout => dock(layout, item))} store={store} drop={carry} />
+      if (!opened) return [label]
+      // Take a tag along, and the window that opens from it.
+      function carry(tag: Rect) {
+        const next = unfold(tag, home!, place!)
+        setLayout(layout => setBoxes(layout, new Map([[id, anchor(next, place!)]]), new Map([[id, anchor(tag, place!)]])))
+        return spot(next, tag)
+      }
       // The moved one keeps the size it was given, even while it doesn't fit.
-      function drop(next: Rect) {
+      // Moving one that is only open for now moves its tag, which can go where
+      // the window has no room.
+      function drop(next: Rect, loose = next) {
+        if (item.folded && next.width === rect.width && next.height === rect.height)
+          return carry(resolve(snap(tagged(loose, place!), [], place!), place!))
         const own = anchor(resolve(anchor(next, place!), place!), place!), settled = resolve(own, place!)
-        if (item.box && next.width === rect!.width) own.width = item.box.width
-        if (item.box && next.height === rect!.height) own.height = item.box.height
+        if (item.box && next.width === rect.width) own.width = item.box.width
+        if (item.box && next.height === rect.height) own.height = item.box.height
         setLayout(layout => setBoxes(layout, settle([[id, own]]), new Map([[id, undefined]])))
         return settled
       }
       // Open for now, or for good.
       function pin(on: boolean) {
         if (!on) unpeek(id)
-        const change = (layout: Layout) => on ? float(setBoxes(layout, settle([[id, anchor(rect!, place!)]])), item) : fold(setBoxes(layout, settle()), item)
+        const change = (layout: Layout) => on ? float(setBoxes(layout, settle([[id, anchor(rect, place!)]])), item) : fold(setBoxes(layout, settle()), item)
         // The keyboard goes back to the column if it was in here.
         if (!on && item === active) travel(change)
         else setLayout(change)
       }
-      return <FloatWindow key={id} {...{ store, state, item, index, rect, area: place, others, drop, pin, enter, now }}
+      return [label, <FloatWindow key={id} {...{ store, state, item, index, rect, area: place, others, drop, pin, enter, now }}
         target={target && same(target, item) ? target : undefined}
         leave={() => { unpeek(id); travel(layout => focus(layout, layout.focused)) }}
         depth={item.folded ? 2 * floats.length : order!.indexOf(item)} focused={item === active}
-        {...item.folded && { over: () => over(id), out }} />
+        {...item.folded && { over: () => over(id), out }} />]
     })}
   </div>
 }
 
 interface Shown { text: string, icon: string }
 
-function FloatTag({ store, item, index, thread, now, area, tag, depth, from, open, pin, dock, dismiss, over, hold, out, drop }: {
-  store: IndexStore, item: Float, index: MachineIndex, thread: Summary, now: Shown, area: Area, tag: Rect, depth: number
+function FloatTag({ store, item, index, thread, now, area, tag, opened, depth, from, open, pin, dock, dismiss, over, hold, out, drop }: {
+  store: IndexStore, item: Float, index: MachineIndex, thread: Summary, now: Shown, area: Area, tag: Rect, opened: boolean, depth: number
   // The window that has just been folded.
   from?: Rect
   open(): void, pin(): void, dock(): void, dismiss(): void, over(): void, hold(): void, out(): void, drop(tag: Rect): void
@@ -229,11 +264,17 @@ function FloatTag({ store, item, index, thread, now, area, tag, depth, from, ope
   const [ghost] = useState(from)
   const name = thread.name || thread.id
   const right = tag.x + tag.width / 2 > area.width / 2
+  // Whoever is scrolling means the text below.
+  function scroll(e: Wheel) {
+    hold()
+    const below = document.elementsFromPoint(e.clientX, e.clientY).find(el => !el.closest('.floats'))
+    if (below?.dispatchEvent(new WheelEvent('wheel', e.nativeEvent))) below.closest('.transcript')?.scrollBy(0, e.deltaY)
+  }
   return <>
     {ghost && <i className="float-ghost" style={{ ...style(ghost), zIndex: depth,
       '--to': tag.x + 'px ' + tag.y + 'px', '--size': tagSize.width / ghost.width + ' ' + tagSize.height / ghost.height } as CSSProperties} />}
     <button className="float-tag" ref={el} data-host={item.host} data-thread={item.thread} data-icon={now.icon || undefined} data-right={right || undefined}
-      style={{ translate: style(tag).translate, zIndex: depth, '--accent': color(thread, index.status) } as CSSProperties} aria-label={'画中画 · ' + name}
+      aria-expanded={opened} onWheel={scroll} style={{ translate: style(tag).translate, zIndex: depth, '--accent': color(thread, index.status) } as CSSProperties} aria-label={'画中画 · ' + name}
       aria-description={[now.text, '已缩起，指向或点按可展开'].filter(Boolean).join(' · ')}
       onPointerEnter={e => { if (e.pointerType === 'mouse' && !e.buttons) over() }} onPointerLeave={() => { if (!drag.moving()) out() }}
       {...drag.on} onPointerDown={e => { hold(); drag.on.onPointerDown(e) }} onClick={() => { if (!drag.moved()) { out(); open() } }}
@@ -254,8 +295,9 @@ function FloatTag({ store, item, index, thread, now, area, tag, depth, from, ope
 const style = ({ x, y, width, height }: Rect) => ({ translate: x + 'px ' + y + 'px', width: width + 'px', height: height + 'px' })
 
 // Move an element by the pointer, or by one of its edges.
-function useDragged(box: RefObject<HTMLElement | null>, rect: Rect, area: Area, others: () => Rect[], drop: (next: Rect) => Rect) {
-  const gesture = useRef<{ x: number, y: number, from: Rect, handle?: string, next?: Rect }>(undefined)
+// loose is where the pointer has taken it, without regard to the edges.
+function useDragged(box: RefObject<HTMLElement | null>, rect: Rect, area: Area, others: () => Rect[], drop: (next: Rect, loose?: Rect) => Rect) {
+  const gesture = useRef<{ x: number, y: number, from: Rect, handle?: string, next?: Rect, loose?: Rect }>(undefined)
   const moved = useRef(false)
   const draw = (next: Rect) => Object.assign(box.current!.style, next.width === rect.width && next.height === rect.height ? { translate: style(next).translate } : style(next))
   function start(e: PointerEvent, handle?: string) {
@@ -271,8 +313,8 @@ function useDragged(box: RefObject<HTMLElement | null>, rect: Rect, area: Area, 
     if (!g.next && Math.hypot(dx, dy) < 4) return
     moved.current = true
     box.current!.dataset.moving = ''
-    g.next = g.handle ? stretch(g.from, g.handle, dx, dy, area)
-      : snap({ ...g.from, x: g.from.x + dx, y: g.from.y + dy }, others(), area)
+    g.loose = g.handle ? undefined : { ...g.from, x: g.from.x + dx, y: g.from.y + dy }
+    g.next = g.loose ? snap(g.loose, others(), area) : stretch(g.from, g.handle!, dx, dy, area)
     draw(g.next)
   }
   function end(cancelled = false) {
@@ -280,7 +322,7 @@ function useDragged(box: RefObject<HTMLElement | null>, rect: Rect, area: Area, 
     gesture.current = undefined
     if (!g) return
     delete box.current!.dataset.moving
-    if (g.next) draw(cancelled ? g.from : drop(g.next))
+    if (g.next) draw(cancelled ? g.from : drop(g.next, g.loose))
   }
   const on = (handle?: string) => ({
     onPointerDown: (e: PointerEvent) => start(e, handle), onPointerMove: move,
@@ -291,7 +333,7 @@ function useDragged(box: RefObject<HTMLElement | null>, rect: Rect, area: Area, 
 
 function FloatWindow({ store, state, item, index, rect, area, now, others, drop, pin, enter, leave, over, out, depth, focused, target }: {
   store: IndexStore, state: ReturnType<typeof useLayout>, item: Float, index: MachineIndex, rect: Rect, area: Area, now: Shown
-  others(): Rect[], drop(rect: Rect): Rect, pin(on: boolean): void, enter(): void, leave(): void, over?(): void, out?(): void
+  others(): Rect[], drop(rect: Rect, loose?: Rect): Rect, pin(on: boolean): void, enter(): void, leave(): void, over?(): void, out?(): void
   depth: number, focused: boolean, target?: Target
 }) {
   const { setLayout } = state

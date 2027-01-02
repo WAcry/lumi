@@ -23,19 +23,25 @@ test('a tab opens next to the one in view, and going back to it finds it in its 
   assert.equal(show(openTab(back, at('z'))), 'a [z] x y | [b]')
   assert.equal(show(openTab(back, at('b'))), show(back))
   assert.equal(openTab(back, at('b')).focused, 1)
+  // Asked for beside the one in view, it comes out from behind.
+  assert.equal(show(open(back, at('x'), true)), '[a] y | [x] | [b]')
+  assert.equal(show(open(back, at('b'), true)), show(back))
   assert.equal(show(openTab(initial(), at('a'))), '[a]')
   assert.equal(openTab(initial(), at('a'), true).panes[0].before.length, 1, 'a started message stays')
   assert.equal(show(open(back, at('z'))), '[z] x y | [b]')
 })
 
-test('closing a tab shows its neighbour, and the last one takes the column along', () => {
+test('closing a tab goes back to the one it was opened from, and the last one takes the column along', () => {
   let next = open(stacked, at('x'))
   next = close(next, 0)
-  assert.equal(show(next), 'a [y] | [b]')
-  next = close(next, 0)
+  assert.equal(show(next), '[a] y | [b]')
+  assert.equal(show(close(next, 0)), '[y] | [b]')
+  next = close(open(next, at('y')), 0)
   assert.equal(show(next), '[a] | [b]')
   assert.equal(next.panes[0].width, 380)
   assert.equal(show(close(next, 0)), '[b]')
+  const first = open(stacked, at('a'))
+  assert.equal(show(close(tab(first, 0, blank), 0)), show(first))
   assert.equal(show(dismiss(stacked, at('a'))), 'x [y] | [b]')
   assert.equal(dismiss(stacked, at('nowhere')), stacked)
   const fresh = tab(stacked, 0, blank)

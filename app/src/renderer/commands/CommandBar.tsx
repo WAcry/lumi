@@ -161,7 +161,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     { name: '新标签页', icon: AppWindow, apart: true, run: () => compose({ tab: true }) },
     { name: '下一个等你处理', icon: Bell, apart: true, run: next },
   ]
-  if (panes.length > 1 || selected.thread) actions.push({
+  if (panes.length > 1 || selected.thread || tabs(panes[0]).length > 1) actions.push({
     name: '关闭窗格', icon: X, deliberate: true,
     run() { setLayout(current => activeFloat(current) ? dismissFloat(current, selected) : close(current, current.focused)); focusPane() },
   })

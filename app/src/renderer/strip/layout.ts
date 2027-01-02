@@ -97,8 +97,8 @@ function remove(layout: Layout, i: number): Layout {
   return { ...rehome(layout, without(i)), ...(panes.length ? { panes, focused: Math.max(0, focused) } : initial()) }
 }
 
-// Take a conversation out of the strip. The next tab takes its place, and a
-// column that is left empty goes away.
+// Take a conversation out of the strip. The tab before it takes its place,
+// which is where it was opened from. A column that is left empty goes away.
 export function dismiss(layout: Layout, address: Address): Layout {
   const i = find(layout, address)
   if (i < 0) return layout
@@ -106,7 +106,7 @@ export function dismiss(layout: Layout, address: Address): Layout {
   if (list.length === 1) return remove(layout, i)
   const at = list.findIndex(t => same(t, address))
   list.splice(at, 1)
-  return { ...layout, panes: layout.panes.with(i, column(list, Math.min(at < shown ? shown - 1 : shown, list.length - 1), layout.panes[i].width)) }
+  return { ...layout, panes: layout.panes.with(i, column(list, Math.max(0, at <= shown ? shown - 1 : shown), layout.panes[i].width)) }
 }
 export const close = (layout: Layout, i: number) => dismiss(layout, layout.panes[i])
 
@@ -266,6 +266,8 @@ export function open(layout: Layout, address: Address, newPane = false): Layout 
   const i = find(layout, address)
   if (i >= 0) {
     const pane = layout.panes[i], list = tabs(pane)
+    // One that is out of sight behind another tab can also come beside it.
+    if (newPane && !same(pane, address)) return insert(layout, layout.focused + 1, address)
     return focus(same(pane, address) ? layout
       : { ...layout, panes: layout.panes.with(i, column(list, list.findIndex(t => same(t, address)), pane.width)) }, i)
   }

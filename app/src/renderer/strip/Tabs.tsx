@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { Plus, X } from 'lucide-react'
 import { identity, isUnread } from '../../shared/library'
 import { color, status, threadRef, type MachineIndex } from '../../shared/sidebar'
@@ -54,7 +54,7 @@ export function Tabs({ store, machines, column, slot, show, close, add }: Props)
           ? status(thread, Date.now(), !current && isUnread(library, identity(index!, thread.id), thread)) : { icon: '', text: '' }
         return <div key={key(item)} className="tab" role="tab" aria-selected={current} tabIndex={current ? 0 : -1}
           aria-label={name} aria-description={state.text || undefined} title={current ? name : undefined}
-          data-host={item.host} data-thread={item.thread ?? undefined}
+          data-host={item.host} data-thread={item.thread ?? undefined} style={thread && { '--accent': color(thread, index!.status) } as CSSProperties}
           data-drop={slot === i ? 'before' : slot === list.length && i === slot - 1 ? 'after' : undefined}
           draggable={!!thread} onDragStart={e => dragThread(e.dataTransfer, store, item.host, thread!.id, name, color(thread, index!.status))}
           {...!current && thread && glance.on({ host: item.host, machine: item.machine, thread: thread.id }, 'top')}

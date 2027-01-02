@@ -10,6 +10,8 @@ export const edge = 10, gutter = 8
 // Leave the pane headers and their buttons reachable.
 const headroom = 48
 export const floatMin = { width: 260, height: 150 }
+// Below this, automatic windows need another lane.
+const shortest = 180
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(n, high))
 
 // The window may have shrunk since the box was saved. Keep the saved size
@@ -73,6 +75,8 @@ export function covers({ x, y, width, height }: Rect, area: Area, desk: Desk) {
   return spacious(desk, area) ? over(desk.columns[desk.focused]) : desk.inputs.some(input => over(input) && input.top < y + height)
 }
 
+export const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
 // A folded window leaves a tag at its top corner, the one nearer to the side.
 // This is how much room it takes at most.
 export const tagSize = { width: 148, height: 28 }
@@ -86,24 +90,55 @@ export function unfold(tag: Rect, { width, height }: { width: number, height: nu
   return { x: clamp(x, edge, area.width - edge - width), y: clamp(tag.y, edge, area.height - edge - height), width, height }
 }
 
+// It would hide other tags that are close by. Then it opens next to all of
+// them instead, so the pointer can go from one tag to the next.
+export function aside(rect: Rect, tag: Rect, others: Rect[], area: Area): Rect {
+  const near = others.filter(o => overlaps(o, rect))
+  if (!near.length) return rect
+  const left = Math.min(tag.x, ...near.map(o => o.x)) - gutter - rect.width
+  const right = Math.max(...[tag, ...near].map(o => o.x + o.width)) + gutter
+  const y = clamp(tag.y, edge, area.height - edge - rect.height)
+  const spots = [left, right].filter(x => x >= edge && x + rect.width <= area.width - edge).map(x => ({ ...rect, x, y }))
+  if (tag.x + tag.width / 2 < area.width / 2) spots.reverse()
+  return spots.find(spot => !others.some(o => overlaps(o, spot))) ?? spots[0] ?? rect
+}
+
+// How many windows fit at the right edge, where the text makes room for them.
+export function room(others: Rect[], area: Area) {
+  const width = Math.min(348, area.width - 2 * edge)
+  return free(area.width - edge - width, width, others, headroom, area.height - edge)
+    .reduce((n, { room }) => n + Math.max(0, Math.floor((room + gutter) / (shortest + gutter))), 0)
+}
+
+// Tags at the right edge move up and close together, around the windows in
+// fixed spots.
+export function gather(tags: Rect[], fixed: Rect[], area: Area): Rect[] {
+  let y = headroom
+  return tags.map(tag => {
+    const next = { ...tag, x: area.width - edge - tag.width, y }
+    for (let o; (o = fixed.find(r => overlaps(r, next)));) next.y = o.y + o.height + gutter
+    y = next.y + tag.height + gutter
+    return next
+  })
+}
+
 interface Lane { x: number, from: number, room: number, rows: number, least: number, items: number[] }
 
-// The longest stretch of a lane that no other window reaches into.
+// The stretches of a lane that no other window reaches into, longest first.
 function free(x: number, width: number, others: Rect[], top: number, bottom: number) {
   const taken = others.filter(o => o.x < x + width && o.x + o.width > x).sort((a, b) => a.y - b.y)
-  let from = top, best = { from, room: 0 }
-  for (const o of [...taken, { y: bottom + gutter, height: 0 }]) {
-    const room = o.y - gutter - from
-    if (room > best.room) best = { from, room }
+  let from = top
+  return [...taken, { y: bottom + gutter, height: 0 }].map(o => {
+    const stretch = { from, room: o.y - gutter - from }
     from = Math.max(from, o.y + o.height + gutter)
-  }
-  return best
+    return stretch
+  }).sort((a, b) => b.room - a.room)
 }
 
 // The widest part of the area, over its full height, that no window reaches into.
 export function clearing(rects: Rect[], area: Area) {
-  const { from, room } = free(0, area.height, rects.map(r => ({ x: r.y, y: r.x, width: r.height, height: r.width })), 0, area.width)
-  return { left: from, right: from + room }
+  const [{ from, room }] = free(0, area.height, rects.map(r => ({ x: r.y, y: r.x, width: r.height, height: r.width })), 0, area.width)
+  return { left: from, right: from + Math.max(0, room) }
 }
 
 // Windows nobody has moved stand in lanes and share the height of theirs. One
@@ -115,7 +150,7 @@ export function clearing(rects: Rect[], area: Area) {
 // then takes the nearest lane over another column. With fewer columns each
 // change of focus would move them, so they stay and end above the input boxes.
 export function stack(before: (number | undefined)[], others: Rect[], area: Area, desk: Desk = { columns: [], focused: 0, inputs: [] }): Rect[] {
-  const width = Math.min(348, area.width - 2 * edge), shortest = 180
+  const width = Math.min(348, area.width - 2 * edge)
   const top = area.height < 300 ? edge : headroom, bottom = area.height - edge
   const right = area.width - edge - width, apart = spacious(desk, area)
   const stays = (x?: number) => apart && !desk.resized && x !== undefined && !covers({ x, y: 0, width, height: area.height }, area, desk)
@@ -141,18 +176,19 @@ export function stack(before: (number | undefined)[], others: Rect[], area: Area
     // In a very short window there is no way to spare the input box.
     const tight = limit < bottom && limit - top >= floatMin.height
     const end = tight ? limit : bottom, least = tight ? floatMin.height : shortest
-    const { from, room } = free(x, width, others, top, end)
-    const rows = Math.floor((room + gutter) / (least + gutter))
     fallback ??= { x, from: top, room: end - top, rows: 1, least, items: [] }
-    if (rows) lanes.push({ x, from, room, rows, least, items: [] })
+    for (const { from, room } of free(x, width, others, top, end)) {
+      const rows = Math.floor((room + gutter) / (least + gutter))
+      if (rows > 0) lanes.push({ x, from, room, rows, least, items: [] })
+    }
   }
   if (!lanes.length) lanes.push(fallback!)
 
   // Those that stay come first. The others fill up the lanes in order, or from
   // the nearest one if they have to move.
   const rest = before.flatMap((x, i) => {
-    const own = !desk.roomy && stays(x) ? lanes.find(l => l.x === x) : undefined
-    if (!own || own.items.length >= own.rows) return [i]
+    const own = !desk.roomy && stays(x) ? lanes.find(l => l.x === x && l.items.length < l.rows) : undefined
+    if (!own) return [i]
     own.items.push(i)
     return []
   })

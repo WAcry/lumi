@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { bindLayout, close, dismissFloat, dock, editLayout, everything, float, focus, insert, open, place, restore, selected, setBoxes, step } =
   require('../src/renderer/strip/layout.ts')
-const { anchor, clearing, covers, edge, gutter, margins, resolve, snap, stack, stretch, tagged, tagSize, unfold } = require('../src/renderer/strip/floating.ts')
+const { anchor, aside, clearing, covers, edge, gutter, margins, resolve, snap, stack, stretch, tagged, tagSize, unfold } = require('../src/renderer/strip/floating.ts')
 
 const at = thread => ({ host: '', machine: 'here', thread })
 const layout = { panes: ['a', 'b', 'c'].map((t, i) => ({ ...at(t), width: 380 + i * 10 })), focused: 1 }
@@ -299,4 +299,27 @@ test('the clear part of the area is the widest one beside all windows', () => {
   assert.deepEqual(clearing([], area), { left: 0, right: 1200 })
   assert.deepEqual(clearing([at(842, 48), at(842, 400)], area), { left: 0, right: 842 - gutter })
   assert.deepEqual(clearing([at(10, 48), at(700, 400)], area), { left: 358 + gutter, right: 700 - gutter })
+})
+
+test('a window that would hide the next tags opens beside them, and a lone one over its tag', () => {
+  const area = { width: 1200, height: 800 }, size = { width: 348, height: 240 }
+  const tag = y => ({ x: 1042, y, ...tagSize })
+  const home = { ...size, x: 842, y: 48 }
+  assert.equal(aside(home, tag(48), [tag(400)], area), home)
+  const three = [tag(84), tag(120), tag(400)]
+  assert.deepEqual(aside(home, tag(48), three, area), { ...size, x: 1042 - 8 - 348, y: 48 })
+  assert.deepEqual(aside({ ...home, y: 84 }, tag(84), [tag(48), tag(120)], area), { ...size, x: 686, y: 84 })
+  // At the left it goes to the right, and where there is no room it stays.
+  const left = y => ({ x: 10, y, ...tagSize })
+  assert.deepEqual(aside({ ...home, x: 10 }, left(48), [left(84)], area), { ...size, x: 166, y: 48 })
+  const narrow = { ...size, x: 12, y: 48 }
+  assert.equal(aside(narrow, { ...tag(48), x: 212 }, [{ ...tag(84), x: 212 }], { width: 370, height: 800 }), narrow)
+})
+
+test('windows use every gap between tags at the edge before they go over the text', () => {
+  const area = { width: 1200, height: 860 }, tag = y => ({ x: 1042, y, ...tagSize })
+  const desk = { columns: [{ left: 0, right: 1200 }], focused: 0, inputs: [{ left: 220, right: 980, top: 760 }], roomy: true }
+  const two = stack([undefined, undefined], [tag(48), tag(349), tag(620)], area, desk)
+  assert.deepEqual(two.map(r => r.x), [842, 842])
+  for (const r of two) for (const o of [tag(48), tag(349), tag(620)]) assert.ok(r.y + r.height <= o.y || r.y >= o.y + o.height)
 })

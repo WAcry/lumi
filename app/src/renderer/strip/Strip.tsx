@@ -148,7 +148,7 @@ export function Strip({ store, machines, state, target, newColor, onNewColor, on
             <BlockMemory>{pane.thread === null ? <>
               <div className="pane-header">
                 <strong>新建会话</strong>
-                {panes.length > 1 && <button title="关闭" aria-label="关闭窗格" onClick={leave}><X size={15} /></button>}
+                {(panes.length > 1 || tabs(pane).length > 1) && <button title="关闭" aria-label="关闭窗格" onClick={leave}><X size={15} /></button>}
               </div>
               {live && <Composer store={store} host="" autoFocus={active} onColor={onNewColor}
                 onDestination={onDestination} project={project} prefill={prefill}

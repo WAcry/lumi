@@ -28,7 +28,7 @@ function destination(box: HTMLElement, node: Element | null, x: number): Hint | 
     const position = (x - left) / width
     card = Number(tile.dataset.index)
     side = position < .3 ? 'before' : position > .7 ? 'after' : 'center'
-    if (side === 'center' && node.closest('.pane-header')) side = 'tab'
+    if (node.closest('.pane-header')) side = 'tab'
     if (node.closest('.gap')) {
       card++
       side = 'before'

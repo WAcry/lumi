@@ -306,10 +306,11 @@
 .output-less:only-child { flex: 1; }
 
 .decision {
+  --sheet: color-mix(in srgb, var(--amber) 4%, var(--paper));
   container: decision / inline-size;
   border-radius: var(--r-card);
   padding: 14px 16px;
-  background: color-mix(in srgb, var(--amber) 4%, var(--paper));
+  background: var(--sheet);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 24%, transparent);
   font-size: 13.5px;
 }
@@ -340,8 +341,11 @@
 .decision input:is([type=text], [type=password]) { outline-color: var(--amber); }
 .decision-controls {
   display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center;
-  margin: 14px 0 0;
+  margin: 8px -15px -13px; padding: 6px 15px 13px;
+  border-radius: 0 0 calc(var(--r-card) - 1px) calc(var(--r-card) - 1px);
 }
+/* In sight as long as any of the request is. Inside the line around it. */
+.decision-controls[data-ready] { position: sticky; bottom: 0; background: var(--sheet); }
 .decision-controls button { transition: background-color var(--t-hover), box-shadow var(--t-hover); }
 .decision-controls button.confirm {
   grid-column: -2; background: var(--amber); color: var(--on-amber); box-shadow: none; font-weight: 600;
@@ -376,7 +380,7 @@
   background: color-mix(in srgb, var(--amber) 7%, var(--paper));
 }
 .child-approvals .decision {
-  padding: 12px 12px 14px; border-radius: 0; background: none;
+  --sheet: color-mix(in srgb, var(--amber) 7%, var(--paper)); padding: 12px 16px 14px; border-radius: 0; background: none;
   box-shadow: inset 0 1px color-mix(in srgb, var(--amber) 18%, transparent);
 }
 .approval-bar { display: flex; padding: 4px; color: var(--amber-text); font-size: 12px; }

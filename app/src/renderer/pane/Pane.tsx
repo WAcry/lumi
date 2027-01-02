@@ -461,11 +461,11 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
   const clipped = !!head && y - head.start > 8
   const stops = useMemo(() => promptStops(rows, cursor, selected, clipped), [rows, cursor, selected, clipped])
   const canStep = data.first > 1 || historical || v.getTotalSize() > (v.scrollRect?.height ?? Infinity) + .5
-  const lastReply = active && data.ready && ctx.thread.replyAt && visible.find(item => {
+  const lastReply = data.ready && ctx.thread.replyAt && visible.find(item => {
     const row = rows[item.index]
     return row.kind === 'text' && row.at === ctx.thread.replyAt
   })
-  useRead(ctx.store.library, ctx.index, ctx.thread, box, lastReply ? rows[lastReply.index].id : undefined)
+  useRead(ctx.store.library, ctx.index, ctx.thread, box, active, lastReply ? rows[lastReply.index].id : undefined)
   // Following ends at a pending request. One taller than the view is shown
   // from its beginning, until the reader moves on.
   const passed = useRef<string>(undefined), held = useRef(false)
@@ -603,8 +603,11 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
       <div className="timeline" style={{ height: v.getTotalSize() }}>
         {visible.map(item => {
           const row = rows[item.index]
+          // The buttons of a request stick to the edge of the view, which takes
+          // no notice of transforms.
+          const place = row.kind === 'request' ? { top: item.start } : { transform: 'translateY(' + item.start + 'px)' }
           return <div className="record" key={item.key} data-id={row.id} data-record={row.kind}
-            data-prompt-target={selected === row.id || undefined} data-index={item.index} ref={v.measureElement} style={{ transform: 'translateY(' + item.start + 'px)' }}>
+            data-prompt-target={selected === row.id || undefined} data-index={item.index} ref={v.measureElement} style={place}>
             <RecordKey value={row.id}>
               <RecordView row={row} ctx={ctx}
                 previous={row.kind === 'turn' ? rows[item.index - 1] : undefined}

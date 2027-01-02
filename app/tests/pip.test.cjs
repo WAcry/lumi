@@ -420,6 +420,125 @@ test('a tag taken along before it has opened stays a tag, and arrives', async t 
   assert.deepEqual(errors, [])
 })
 
+test('tags close together open one after the other, pass the wheel on, and go where the user takes them', async t => {
+  const { page, seeded, cli, errors } = await fixture(t, 8, '', async (cli, env, seeded) => {
+    cli('send', seeded[0].id, 'script:long 40')
+  }, { seed: 'columns' })
+  const [a, b, c, d, e] = seeded.map(s => s.id)
+  await row(page, a).click()
+  for (const id of [b, c, d, e]) await row(page, id).click({ modifiers: ['Shift'] })
+  await page.keyboard.press(mod + '+Shift+h')
+  await tag(page, e).waitFor()
+  const box = id => tag(page, id).locator('span').first().boundingBox()
+  const rest = async id => {
+    const at = await box(id)
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 3 })
+  }
+  // Put three of them right below each other.
+  const first = await tag(page, c).boundingBox()
+  for (const [i, id] of [c, d, e].entries()) {
+    const at = await box(id)
+    await page.mouse.move(at.x + 20, at.y + 14)
+    await page.mouse.down()
+    await page.mouse.move(at.x + 20, at.y + 30, { steps: 2 })
+    // The names differ in length, the tags end at the same edge.
+    await page.mouse.move(first.x + first.width - at.width + 20, first.y + 14 + i * 36, { steps: 4 })
+    await page.mouse.up()
+    await settle(page)
+  }
+  await page.mouse.move(500, 120)
+  for (const id of [c, d, e, d]) {
+    await rest(id)
+    await float(page, id).waitFor()
+    await page.waitForFunction(() => document.querySelectorAll('.float[data-folded]').length === 1)
+    const window = await float(page, id).boundingBox()
+    for (const other of [c, d, e]) if (other !== id) assert.ok(!overlap(window, await box(other)), 'it hides a tag')
+  }
+  // From the tag into its window, which then stays.
+  const window = await float(page, d).boundingBox(), from = await box(d)
+  await page.mouse.move(from.x - 4, from.y + 14, { steps: 2 })
+  await page.mouse.move(window.x + window.width - 30, window.y + 60, { steps: 4 })
+  await delay(400)
+  assert.equal(await float(page, d).count(), 1)
+  await page.mouse.move(500, 120, { steps: 3 })
+  await float(page, d).waitFor({ state: 'detached' })
+
+  // The wheel means the text below.
+  const text = pane(page, a).locator('.transcript')
+  const before = await text.evaluate(el => el.scrollTop)
+  const at = await box(c)
+  await page.mouse.move(at.x + 20, at.y + 14)
+  await page.mouse.wheel(0, -240)
+  await page.waitForFunction(({ id, top }) => document.querySelector('.strip .pane[data-thread="' + id + '"] .transcript').scrollTop < top - 200, { id: a, top: before })
+  await delay(300)
+  assert.equal(await float(page, c).count(), 0)
+
+  // Open under the pointer, it is taken along by its title, down to the edge.
+  await page.mouse.move(500, 120)
+  const old = await tag(page, e).boundingBox()
+  await rest(e)
+  await float(page, e).waitFor()
+  await delay(300)
+  const bar = await float(page, e).locator('.float-bar').boundingBox()
+  await page.mouse.move(bar.x + 60, bar.y + 14)
+  await page.mouse.down()
+  await page.mouse.move(bar.x + 60, bar.y + 120, { steps: 4 })
+  await page.mouse.move(bar.x + 60, 690, { steps: 4 })
+  await page.mouse.up()
+  await page.mouse.move(500, 120, { steps: 3 })
+  await float(page, e).waitFor({ state: 'detached' })
+  await settle(page)
+  assert.ok((await tag(page, e).boundingBox()).y > old.y + 250, 'as low as it was let go')
+  assert.deepEqual(errors, [])
+})
+
+test('windows that open again never lie over each other', async t => {
+  const { page, seeded, errors } = await fixture(t, 8, '', undefined, { seed: 'columns' })
+  const [a, b, c, d, e] = seeded.map(s => s.id)
+  await row(page, a).click()
+  for (const id of [b, c]) await row(page, id).click({ modifiers: ['Shift'] })
+  await float(page, c).waitFor()
+  await page.keyboard.press(mod + '+Shift+h')
+  await tag(page, c).waitFor()
+  for (const id of [d, e]) await row(page, id).click({ modifiers: ['Shift'] })
+  await float(page, e).waitFor()
+  await settle(page)
+  await page.keyboard.press(mod + '+Shift+h')
+  await tag(page, e).waitFor()
+  await page.keyboard.press(mod + '+Shift+h')
+  await page.waitForFunction(() => document.querySelectorAll('.float').length === 4)
+  await settle(page)
+  const rects = await Promise.all([b, c, d, e].map(id => float(page, id).boundingBox()))
+  for (const [i, p] of rects.entries()) for (const q of rects.slice(i + 1)) assert.ok(!overlap(p, q), 'windows overlap')
+  assert.deepEqual(errors, [])
+})
+
+test('small windows keep the buttons of a request in sight, and count as read once looked at', async t => {
+  const { page, seeded, cli, errors } = await fixture(t, 8, '', undefined, { seed: 'columns' })
+  const [a, b, c, d, e] = seeded.map(s => s.id)
+  await row(page, a).click()
+  for (const id of [b, c, d]) {
+    cli('send', id, 'script:approve')
+    await row(page, id).click({ modifiers: ['Shift'] })
+  }
+  for (const id of [b, c, d]) await float(page, id).getByRole('button', { name: '允许' }).waitFor()
+  await settle(page)
+  for (const id of [b, c, d]) {
+    const view = await float(page, id).locator('.transcript').boundingBox()
+    const button = await float(page, id).getByRole('button', { name: '允许' }).boundingBox()
+    assert.ok(view.height < 180 && button.y >= view.y && button.y + button.height <= view.y + view.height, 'out of sight')
+  }
+  for (const id of [b, c, d]) await float(page, id).getByRole('button', { name: '允许' }).click()
+  await page.mouse.move(600, 300)
+  await row(page, b).locator('.mark[data-icon=unread]').waitFor()
+  await delay(700)
+  assert.equal(await row(page, b).locator('.mark[data-icon=unread]').count(), 1, 'in view is not read yet')
+  await float(page, b).locator('.transcript').hover()
+  await row(page, b).locator('.mark[data-icon=unread]').waitFor({ state: 'detached' })
+  assert.equal(await float(page, d).getAttribute('data-focused'), 'true', 'the keyboard stays')
+  assert.deepEqual(errors, [])
+})
+
 test('a glance reads without opening, marking or loading, by pointer and by keyboard', async t => {
   const { page, seeded, dir, cli, errors } = await fixture(t, 8, '', undefined, { seed: 'columns' })
   const [a, b, c] = seeded.map(s => s.id)

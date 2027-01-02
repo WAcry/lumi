@@ -5,8 +5,10 @@ import type { LibraryStore } from './store'
 
 // The summary may run ahead of the transcript after reconnect. A glance at
 // the map, an offscreen column or an old search result must not clear dots.
+// In view isn't read yet when several are. It takes the keyboard or the
+// pointer, except in a window that only opens under the pointer.
 export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
-  box: RefObject<HTMLElement | null>, record?: string) {
+  box: RefObject<HTMLElement | null>, active: boolean, record?: string) {
   const key = identity(origin, thread.id)
   const at = thread.replyAt
   useEffect(() => {
@@ -14,6 +16,7 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     if (!el || !at || !record || library.getSnapshot().read.get(key) === at) return
     const reply = el.querySelector<HTMLElement>('.record[data-id="' + CSS.escape(record) + '"]')
     if (!reply) return
+    const pane = el.closest<HTMLElement>('.pane:not([data-folded])')
     let timer: number | undefined
     let paneVisible = false, replyVisible = false
     // React may unmount a modal without a native close event. Only watch
@@ -22,7 +25,7 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     function schedule() {
       clearTimeout(timer)
       blocker.disconnect()
-      if (!paneVisible || !replyVisible || !document.hasFocus() || document.hidden) return
+      if (!paneVisible || !replyVisible || !document.hasFocus() || document.hidden || !active && !pane?.matches(':hover')) return
       const dialog = document.querySelector('dialog[open]')
       if (dialog) {
         blocker.observe(dialog, { attributes: true, attributeFilter: ['open'] })
@@ -47,6 +50,7 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
     // to be at least half visible. The actual reply must be on screen.
     observer.observe(el)
     observer.observe(reply)
+    for (const type of ['pointerenter', 'pointerleave']) pane?.addEventListener(type, schedule)
     window.addEventListener('focus', schedule)
     window.addEventListener('blur', schedule)
     document.addEventListener('visibilitychange', schedule)
@@ -54,9 +58,10 @@ export function useRead(library: LibraryStore, origin: Origin, thread: Summary,
       observer.disconnect()
       blocker.disconnect()
       clearTimeout(timer)
+      for (const type of ['pointerenter', 'pointerleave']) pane?.removeEventListener(type, schedule)
       window.removeEventListener('focus', schedule)
       window.removeEventListener('blur', schedule)
       document.removeEventListener('visibilitychange', schedule)
     }
-  }, [record, box, at, key, library])
+  }, [record, box, at, key, library, active])
 }

@@ -155,7 +155,7 @@ export function RequestCard({ prompt, responders, resolve }: Props & { prompt: P
           ? <LargeDetail text={prompt.detail} />
           : <div className="detail">{prompt.detail}</div>)}
       </>}
-    <div className="decision-controls">
+    <div className="decision-controls" data-ready={missing < 0 || undefined}>
       {!question && <>
         <input type="text" aria-label="拒绝原因" placeholder="拒绝原因（选填）" value={message}
           onChange={e => setMessage(e.target.value)} />
