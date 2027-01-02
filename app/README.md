@@ -167,7 +167,7 @@ npm test
 | 跨项目任务组 | [task-groups-light.png](screenshots/task-groups-light.png) | [task-groups-dark.png](screenshots/task-groups-dark.png) |
 | Agent 地图 | [map-light.png](screenshots/map-light.png) | [map-dark.png](screenshots/map-dark.png) |
 | 收纳窗格 | [stow-light.png](screenshots/stow-light.png) | [stow-dark.png](screenshots/stow-dark.png) |
-| 画中画 | [progress-light.png](screenshots/progress-light.png) | [progress-dark.png](screenshots/progress-dark.png) |
+| 画中画 | [floats-light.png](screenshots/floats-light.png) | [floats-dark.png](screenshots/floats-dark.png) |
 | 左栏快捷操作 | [sidebar-actions-light.png](screenshots/sidebar-actions-light.png) | [sidebar-actions-dark.png](screenshots/sidebar-actions-dark.png) |
 | 稍后处理 | [sidebar-snooze-light.png](screenshots/sidebar-snooze-light.png) | [sidebar-snooze-dark.png](screenshots/sidebar-snooze-dark.png) |
 | 已搞定 | [archive-light.png](screenshots/archive-light.png) | [archive-dark.png](screenshots/archive-dark.png) |
@@ -226,6 +226,6 @@ npm test
 
 ## 与草图的差异和待定项
 
-- 默认 240 px 侧栏、6 px 实例点。Windows 给原生按钮留 32 px 渐变区，macOS 使用 hiddenInset。命令栏、设置页和三档密度已实现。
+- 默认 260 px 侧栏、6 px 实例点。Windows 给原生按钮留 32 px 渐变区，macOS 使用 hiddenInset。命令栏、设置页和三档密度已实现。
 - 跨机器自动化测试通过本机连接访问独立的 fake 账本。远程草稿测试先给同一机器换别名，再把原别名改指另一台机器，检查附件引用和清空操作的去向，以及输入框和命令栏的发送目标与权限。
 - 四路流式测试在 1820 × 720 的 Electron 窗口里同时显示四栏，以相邻 rAF 的实际间隔和长任务记录验收。
