@@ -102,6 +102,8 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   assert.equal(await parent.count(), 0)
   await keys('ArrowRight')
   await page.locator('[data-kind=thread]').filter({ hasText: 'migrate-db' }).click()
+  await page.locator('.cm-content:focus').waitFor()
+  await tree.focus()
   await keys('ArrowLeft')
   assert.equal(await active(), await group.textContent())
   await keys('ArrowRight')
@@ -114,6 +116,8 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
     return document.getElementById(current)?.getAttribute('aria-selected') === 'true'
   })
   assert.equal(await tree.locator('[aria-selected=true]').textContent(), selected)
+  await page.locator('.cm-content:focus').waitFor()
+  await tree.focus()
   await keys('ArrowLeft')
   assert.equal(await active(), await group.textContent())
   await page.evaluate(() => document.addEventListener('dragstart', e => {
@@ -128,6 +132,8 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
 
   await request.hover()
   await request.getByText('允许').click()
+  await request.getByLabel('已处理').waitFor()
+  await page.mouse.move(700, 400)
   await request.waitFor({ state: 'detached' })
   assert.equal(await page.locator('[data-kind=attention] .badge').textContent(), '1')
   assert.match(cli('log', seeded[3].id), /allowed/)
@@ -135,6 +141,8 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   const deny = page.locator('[data-kind=request]').filter({ hasText: 'tests' })
   await deny.hover()
   await deny.getByText('拒绝').click()
+  await deny.getByLabel('已处理').waitFor()
+  await page.mouse.move(700, 400)
   await deny.waitFor({ state: 'detached' })
   assert.match(cli('log', seeded[2].id), /denied/)
   assert.deepEqual(errors, [])
