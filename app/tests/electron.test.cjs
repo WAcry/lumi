@@ -72,6 +72,9 @@ test('30 threads, approvals, keyboard, drag source, resize, collapse and peek', 
   await settle(page)
   await page.locator('aside').hover({ position: { x: 90, y: 133 } })
   await screenshots(f, 'peek')
+  // What it covers doesn't show through it.
+  const sidebar = style => page.screenshot({ clip: { x: 20, y: 20, width: 236, height: 680 }, animations: 'disabled', style })
+  assert.ok((await sidebar('')).equals(await sidebar('main { visibility: hidden }')))
   await page.mouse.move(550, 380)
   await page.locator('[data-peek=false]').waitFor()
   await keys('Control+b')

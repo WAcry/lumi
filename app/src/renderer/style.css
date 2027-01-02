@@ -99,7 +99,8 @@ svg { flex: none; }
   font-size: 13px; font-variant-numeric: tabular-nums;
   background: var(--paper); color: var(--ink); box-shadow: var(--modal-shadow); border-radius: 999px;
 }
-main { display: flex; gap: var(--gap); height: 100%; margin-left: calc(var(--width) + var(--gap)); transition: margin-left 240ms var(--ease); }
+/* Nothing in here lies over a sidebar that is only peeking out. */
+main { isolation: isolate; display: flex; gap: var(--gap); height: 100%; margin-left: calc(var(--width) + var(--gap)); transition: margin-left 240ms var(--ease); }
 .frame[data-mac=false] main, .frame[data-collapsed=true] main { padding-top: calc(var(--titlebar) - var(--gap)); }
 .card {
   flex: 1;
