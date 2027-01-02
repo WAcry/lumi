@@ -236,6 +236,44 @@ test('cancelling close after an upload timeout restores input and keeps the atta
   assert.deepEqual(errors, [])
 })
 
+test('Enter during an upload sends the message once the image is there, unless it changes', async t => {
+  const { page, text, press, box, errors } = await setup(t)
+  const sent = page.locator('.user-message')
+  const paste = async message => {
+    await box.focus()
+    await text(message)
+    await holdReply(page, 'upload')
+    await pasteImage(page, false)
+    await page.waitForFunction(() => window.release)
+    await press('Enter')
+    await page.getByText('上传完成后自动发送').waitFor()
+  }
+  const release = async patch => {
+    await page.evaluate(patch => { window.release(patch); window.release = undefined }, patch)
+    await settle(page)
+  }
+  await paste('看这张图')
+  assert.equal(await page.getByRole('button', { name: '发送', exact: true }).isDisabled(), true)
+  await release()
+  await sent.filter({ hasText: '看这张图' }).locator('img').waitFor()
+  await box.locator('.cm-placeholder').waitFor()
+
+  // Without the image it is a different message.
+  await paste('图没传上去')
+  await release({ ok: false, error: 'disk full' })
+  await page.getByRole('alert').getByText('图片上传失败').waitFor()
+  assert.equal(await sent.filter({ hasText: '图没传上去' }).count(), 0)
+  await press('Control+a')
+  await paste('还没写完')
+  await text('，再补一句')
+  await page.getByText('正在上传…', { exact: true }).waitFor()
+  await release()
+  await page.locator('.composer .chip[data-kind=image] img').waitFor()
+  assert.equal(await sent.filter({ hasText: '还没写完' }).count(), 0)
+  assert.equal(await box.innerText(), '还没写完，再补一句')
+  assert.deepEqual(errors, [])
+})
+
 test('an upload follows its draft across unmount, edits and a second close', async t => {
   const { page, id, other, open, text, press, dir, box, errors } = await setup(t)
   await text('original')

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowUp, ListOrdered, Paperclip, X } from 'lucide-react'
-import type { EditorState } from '@codemirror/state'
+import type { EditorState, Text } from '@codemirror/state'
 import type { Settings, Summary } from '../../shared/messages'
 import { byActivity, color } from '../../shared/sidebar'
 import type { ProjectRef } from '../../shared/library'
@@ -111,8 +111,21 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   }, [online, thread?.loaded, cwd, instance, machineID])
   const running = thread?.state === 'running'
   const queue = thread?.queue
-  const disabled = !online || !machineID || sending || !!uploads || !doc || info?.invalid ||
-    (info?.empty && !images.length) || (!thread && !(instance && cwd))
+  const empty = !!info?.empty && !images.length && !uploads
+  const blocked = !online || !machineID || sending || !doc || info?.invalid || empty
+  const ready = !uploads && !!(thread || instance && cwd)
+  // Enter can come a moment early, while an image is on its way or the machine
+  // is still introducing itself. The message then leaves as soon as it can,
+  // unless the user does something else with it or an image is lost.
+  const soon = !blocked && !ready && (!!uploads || !status)
+  const [early, setEarly] = useState<{ text: Text, images: number }>()
+  useEffect(() => {
+    if (!early) return
+    const same = early.text === doc?.doc && early.images <= images.length + uploads
+    if (same && soon) return
+    setEarly(undefined)
+    if (same && ready && !blocked) void send()
+  }, [early, doc, images, uploads, blocked, ready, soon])
 
   useEffect(() => {
     if (!running) return
@@ -143,6 +156,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
 
   async function attach(file: File) {
     if (wrongMachine) return
+    setEarly(undefined)
     if (!online || !machineID) return setError('请先连接目标机器')
     flush()
     try {
@@ -159,6 +173,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   }
 
   function change(field: 'host' | 'cwd' | 'instance', value: string) {
+    setEarly(undefined)
     if (field === 'host') {
       const next = machines.find(m => m.host === value)?.connection.machine?.id
       if (!next) return setError('请先连接目标机器')
@@ -188,8 +203,10 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
 
   async function send() {
     const edit = editor.current
-    if (!edit || edit.blocked() || disabled || !doc) return
+    if (!edit || edit.blocked()) return
     const state = edit.view.state
+    if (soon) setEarly({ text: state.doc, images: images.length + uploads })
+    if (blocked || !ready) return
     const parts = [...read(state), ...images]
     if (!parts.some(p => p.kind !== 'text' || p.text.trim())) return
     const id = await draft.submit(destination, () => thread
@@ -278,7 +295,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
               draft.remove(image.id)
             }}><X size={12} /></button>
           </ImageChip>)}
-          {!!uploads && <small>正在上传…</small>}
+          {!!uploads && <small>{early ? '上传完成后自动发送' : '正在上传…'}</small>}
         </div>}
         <div ref={root} className="composer-editor" />
         <input type="file" multiple hidden ref={picker} onChange={e => {
@@ -289,7 +306,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
           <button className="composer-attach" aria-label="添加附件" title="添加文件或图片" disabled={!!wrongMachine} onClick={() => picker.current?.click()}>
             <Paperclip size={16} />
           </button>
-          <SendControls empty={!!info?.empty && !images.length && !uploads} disabled={disabled} online={online} steer={steer} send={send}
+          <SendControls empty={empty} disabled={blocked || !ready && (!soon || !!early)} online={online} steer={steer} send={send}
             choose={value => {
               setSteer(value)
               editor.current?.view.focus()

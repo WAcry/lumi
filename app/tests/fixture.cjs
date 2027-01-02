@@ -282,7 +282,7 @@ async function holdReply(page, operation, skip = 0) {
             : data.t === 'res' && data.id === message.id
           if (!match) return receive.call(this, event)
           this.onmessage = receive
-          window.release = () => receive.call(this, event)
+          window.release = patch => receive.call(this, patch ? { data: { ...data, ...patch } } : event)
         }
       }
       post.call(this, message, ...args)
