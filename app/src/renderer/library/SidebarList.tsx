@@ -48,7 +48,7 @@ function Heading({ row, menu, start }: { row: Row, menu(point: Point): void, sta
   const tone = project && [...project.cwd].reduce((h, char) => (31 * h + char.charCodeAt(0)) | 0, 0)
   return <>
     <span className="section-icon" data-tone={tone !== undefined ? Math.abs(tone) % 5 : undefined}>
-      {Icon && <Icon size={15} />}
+      {Icon && <Icon size={16} />}
     </span>
     <span className="name" title={title}>{row.label}</span>
     {project?.detail && <small className="remote-label" title={project.cwd}>{project.detail}</small>}
@@ -85,7 +85,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
     Math.max(0, rows.findIndex(r => r.key === (cursor?.parent ?? current)))
   const active = rows[position]
   const size = useSizes().row
-  const gap = (row: Row, i: number) => i > 0 && row.level === 1 && !row.item ? 6 : 0
+  const gap = (row: Row, i: number) => i > 0 && row.level === 1 && !row.item ? 14 : 0
   const list = useVirtualizer({
     count: rows.length, getScrollElement: () => box.current,
     getItemKey: useCallback(i => rows[i].key, [rows]),
@@ -290,13 +290,14 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
           const checked = multi.selected?.has(row.key)
           return <div key={row.key} id={rowId(row.key)} role="treeitem"
             className={item ? 'row thread' : row.kind === 'more' ? 'row show-more' : 'row heading'}
-            data-gone={row.gone && true} data-menu={menu?.rowKey === row.key || undefined} data-later={!!scheduled || undefined}
+            data-gone={row.gone && true} data-unread={item?.unread || undefined}
+            data-first={row.attention && !rows[i - 1]?.attention || undefined} data-last={row.attention && !rows[i + 1]?.attention || undefined} data-menu={menu?.rowKey === row.key || undefined} data-later={!!scheduled || undefined}
             data-kind={row.kind} data-active={i === position} data-thread={t?.id}
             data-dim={connection?.state === 'reconnecting'} data-current={row.key === current}
             data-selecting={multi.selected && row.kind === 'thread' ? selectable ? 'enabled' : 'disabled' : undefined}
             aria-expanded={row.expanded} aria-level={row.level} aria-description={item?.unread ? '未读' : undefined}
             aria-selected={row.kind === 'thread' ? checked ?? row.key === current : undefined}
-            style={{ height: row.kind === 'request' ? 56 : size, transform: 'translateY(' + (start + gap(row, i)) + 'px)' }}
+            style={{ height: row.kind === 'request' ? 60 : size, transform: 'translateY(' + (start + gap(row, i)) + 'px)' }}
             draggable={!row.gone && !multi.selected && (!!t || !!row.group)}
             onPointerEnter={() => { under.current = { key: row.key, parent: row.parent, start } }}
             {...drag.handlers(row)}
@@ -314,7 +315,7 @@ export function SidebarList({ store, mac, rows, current, opened, view, now, togg
               open(row, e.ctrlKey || e.metaKey, e.shiftKey)
             }}
             onAuxClick={e => { if (e.button === 1 && t) open(row, true) }}>
-            {selectable && (checked ? <CheckSquare className="row-check" size={15} /> : <Square className="row-check" size={15} />)}
+            {selectable && (checked ? <CheckSquare className="row-check" size={16} /> : <Square className="row-check" size={16} />)}
             {item ? <>
               {row.expanded !== undefined && <button className="family-toggle" tabIndex={-1}
                 aria-label={(row.expanded ? '折叠' : '展开') + '分叉'} onClick={e => {

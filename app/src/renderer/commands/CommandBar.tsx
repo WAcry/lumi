@@ -2,7 +2,7 @@ import { flushSync } from 'react-dom'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
 import { Archive, ArrowLeft, ArrowRight, Bell, Columns2, Copy, Cpu, Folder, Gauge, GitFork, MessageSquarePlus, PanelBottomClose, PanelLeft, Pencil, PictureInPicture2, Pin,
   Shield, TextCursorInput,
-  PinOff, Plus, Search, Settings, Square, Workflow, X, type LucideIcon } from 'lucide-react'
+  PinOff, Plus, Search, Settings, Square, Map as MapIcon, X, type LucideIcon } from 'lucide-react'
 import { actionKey, commandKey, commandKeys } from '../../shared/shortcuts'
 import { color, harnessName, status, threadRef, type MachineIndex } from '../../shared/sidebar'
 import { distinctMachines, identity, projectKey, projectRef, working } from '../../shared/library'
@@ -169,7 +169,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     { name: '查看已搞定', alias: '查看归档', icon: Archive, apart: true, run: () => show('archive') },
     { name: '设置', icon: Settings, apart: true, run: settings },
   )
-  if (t) actions.push({ name: 'Agent 地图', alias: '会话关系图', icon: Workflow, apart: true, run: () =>
+  if (t) actions.push({ name: 'Agent 地图', alias: '会话关系图', icon: MapIcon, apart: true, run: () =>
     window.dispatchEvent(new CustomEvent('lumi-map', { detail: threadRef(machine, t) })) })
   if (t) actions.push({ name: '切换画中画', alias: floating ? '放回窗格' : '小窗 PiP', icon: PictureInPicture2, run() {
     setLayout(current => floating ? dock(current, selected) : float(current, selected, true))

@@ -17,8 +17,10 @@ export interface Float extends Pane { thread: string, gap?: number, box?: Box, z
 export interface Layout { panes: Pane[], focused: number, stowed?: Stowed[], floats?: Float[], active?: string }
 
 export const minWidth = 360
-// Two automatic columns, the 6px gap and 6px margins on each side.
-export const splitWidth = 2 * minWidth + 18
+// Around and between the columns. The styles call it --gap.
+export const columnGap = 8
+// Two automatic columns with the gap and the margins.
+export const splitWidth = 2 * minWidth + 3 * columnGap
 export const blank: Address = { host: '', thread: null }
 export const key = ({ host, thread }: Address) => thread === null ? 'new' : host + '/' + thread
 export const anchorKey = (p: Address) => p.machine ? '@' + p.machine + '/' + p.thread : key(p)

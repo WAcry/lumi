@@ -223,8 +223,8 @@ test('text makes way for windows at the sides only while every column stays read
   assert.deepEqual(margins([right], area, [null, null, null], 360), none)
   assert.deepEqual(margins([left, right], area, [null, null], 360), { left: 0, right: taken }, 'one side when both do not fit')
   assert.deepEqual(margins([{ ...right, x: 400 }], area, [null], 360), none, 'in the middle it covers the text')
-  assert.deepEqual(margins([right], area, [418, 800], 360), { left: 0, right: taken })
-  assert.deepEqual(margins([right], area, [800, 418], 360), none)
+  assert.deepEqual(margins([right], area, [416, 800], 360), { left: 0, right: taken })
+  assert.deepEqual(margins([right], area, [800, 416], 360), none)
   // A resized column next to automatic ones that share the rest.
   assert.deepEqual(margins([right], area, [418, null], 360), { left: 0, right: taken })
   assert.deepEqual(margins([right], area, [600, null], 360), none)

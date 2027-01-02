@@ -14,28 +14,31 @@
   --search: rgb(38 24 53 / 6%);
   --hover: rgb(38 24 53 / 7%);
   --selected: rgb(255 255 255 / 87%);
-  --row-shadow: inset 0 1px rgb(255 255 255 / 75%), 0 1px 1px rgb(44 31 60 / 11%), 0 1px 4px rgb(44 31 60 / 7%);
-  --pane-edge: rgb(46 32 63 / 11%);
-  --pane-light: rgb(255 255 255 / 88%);
-  --pane-shadow: 0 1px 3px rgb(39 27 50 / 13%), 0 2px 8px -3px rgb(39 27 50 / 14%);
-  --modal-shadow: inset 0 1px var(--pane-light), 0 0 0 1px var(--pane-edge), 0 3px 8px rgb(25 21 35 / 9%), 0 22px 68px -10px rgb(25 21 35 / 30%);
+  --row-shadow: 0 0 0 .5px rgb(46 32 63 / 8%), 0 1px 2px rgb(44 31 60 / 6%);
+  --pane-edge: rgb(46 32 63 / 9%);
+  --pane-shadow: 0 1px 2px rgb(39 27 50 / 6%), 0 4px 12px -6px rgb(39 27 50 / 10%);
+  --modal-shadow: 0 0 0 1px var(--pane-edge), 0 3px 8px rgb(25 21 35 / 7%), 0 22px 64px -12px rgb(25 21 35 / 26%);
   --amber: #d9922b;
   --match: light-dark(#ffe195, #795626);
   --on-amber: #241805;
   --amber-text: #90550d;
   --amber-bg: rgb(255 248 236 / 70%);
+  --request: rgb(255 255 255 / 48%);
+  --bubble: 5%;
   --danger: #ac302e;
   --mix: multiply;
   --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='120' height='120' filter='url(%23n)' opacity='.6'/></svg>");
   --shadow: 0 0 0 .5px rgb(0 0 0 / 6%), 0 1px 2px rgb(0 0 0 / 6%), 0 8px 28px -6px rgb(0 0 0 / 10%);
   --ease: cubic-bezier(.2, .9, .25, 1); /* ArcMD's list curve: fast out, no overshoot */
   --t-hover: 120ms var(--ease);
-  /* Radius scale (phase1.md §2.1). Nested shapes are concentric: inner = outer − inset. */
-  --r-control: 6px; /* buttons, pills, chips */
-  --r-row: 9px;     /* single-line rows, search, menu items */
-  --r-pane: 9px;   /* pane cards on the frame */
-  --r-card: 12px;   /* multi-line cards, menus, popovers, toasts */
-  --r-overlay: 18px; /* command bar */
+  /* Radius scale (phase1.md §2.1). Nothing is rounder than what it sits in:
+     inner = outer − inset. A menu is 10 − 4 = 6, the command bar 14 − 8 = 6. */
+  --r-mark: 4px;     /* chips, keys, inline code, controls inside of controls */
+  --r-control: 6px;  /* buttons, rows, fields, menu items */
+  --r-card: 8px;     /* cards on a surface: input box, requests, messages */
+  --r-surface: 10px; /* columns, windows, menus, popovers */
+  --r-overlay: 14px; /* command bar, settings */
+  --gap: 8px;        /* around and between the columns, like columnGap in layout.ts */
 }
 :root[data-density] {
   --row: 32px; --sidebar-text: 13.5px;
@@ -70,9 +73,9 @@ svg { flex: none; }
       color-mix(in srgb, var(--frame-bottom) 36%, #faf7ff));
   --frame-focus: color-mix(in srgb, var(--frame-bottom) 56%, #4c415f);
   background: var(--wash);
-  box-shadow: inset 0 1px rgb(255 255 255 / 36%), inset 0 0 0 1px rgb(34 24 48 / 6%);
+  box-shadow: inset 0 0 0 1px rgb(34 24 48 / 5%);
   height: 100dvh;
-  padding: 6px;
+  padding: var(--gap);
   position: relative;
   isolation: isolate;
 }
@@ -92,17 +95,17 @@ svg { flex: none; }
   position: fixed; top: calc(var(--titlebar) / 2); left: 50%; transform: translate(-50%, -50%);
   z-index: 4; padding: 3px 12px; line-height: 18px; pointer-events: none;
   font-size: 13px; font-variant-numeric: tabular-nums;
-  background: var(--paper); color: var(--ink); box-shadow: var(--modal-shadow); border-radius: 20px;
+  background: var(--paper); color: var(--ink); box-shadow: var(--modal-shadow); border-radius: 999px;
 }
-main { display: flex; gap: 6px; height: 100%; margin-left: calc(var(--width) + 6px); transition: margin-left 240ms var(--ease); }
-.frame[data-mac=false] main, .frame[data-collapsed=true] main { padding-top: calc(var(--titlebar) - 6px); }
+main { display: flex; gap: var(--gap); height: 100%; margin-left: calc(var(--width) + var(--gap)); transition: margin-left 240ms var(--ease); }
+.frame[data-mac=false] main, .frame[data-collapsed=true] main { padding-top: calc(var(--titlebar) - var(--gap)); }
 .card {
   flex: 1;
   display: grid;
   place-items: center;
   background: var(--paper);
-  border-radius: var(--r-pane);
-  box-shadow: inset 0 1px var(--pane-light), 0 0 0 1px var(--pane-edge), var(--pane-shadow);
+  border-radius: var(--r-surface);
+  box-shadow: 0 0 0 1px var(--pane-edge), var(--pane-shadow);
   color: var(--faint);
   font-size: 14.5px;
   line-height: 1.6;
@@ -111,25 +114,24 @@ aside {
   font-size: var(--sidebar-text);
   position: absolute;
   width: min(var(--width), 100vw - 24px);
-  inset: 6px auto 6px 6px;
+  inset: var(--gap) auto var(--gap) var(--gap);
   display: flex;
   flex-direction: column;
-  padding: 4px 2px;
+  padding: 2px 0;
   transition: transform 240ms var(--ease);
   z-index: 1;
 }
 .frame > aside > header { flex: none; height: 32px; app-region: drag; display: flex; justify-content: flex-end; }
-.toggle { width: 28px; height: 24px; color: var(--section); app-region: no-drag; margin-right: 4px; }
-.reveal { position: absolute; left: 13px; top: 4px; }
+.toggle { width: 28px; height: 26px; color: var(--section); app-region: no-drag; margin-right: 8px; }
+.reveal { position: absolute; left: 13px; top: 3px; }
 .reveal .badge { position: absolute; left: 17px; top: -1px; line-height: 14px; min-width: 14px; padding: 0 3px; font-size: 10px; }
 .frame[data-mac=true] .reveal { left: 84px; }
 .frame[data-collapsed=true] main { margin-left: 0; }
 .frame[data-collapsed=true][data-peek=false] aside { transform: translateX(calc(-100% - 8px)); }
 .frame[data-peek=true] aside {
-  inset: 6px auto 6px 6px;
-  border-radius: 13px;
+  border-radius: var(--r-surface);
   background: var(--wash);
-  box-shadow: inset 0 1px var(--pane-light), 0 0 0 1px var(--pane-edge), 0 3px 8px rgb(21 16 31 / 12%), 0 12px 36px rgb(21 16 31 / 18%);
+  box-shadow: 0 0 0 1px var(--pane-edge), 0 3px 8px rgb(21 16 31 / 12%), 0 12px 36px rgb(21 16 31 / 18%);
   isolation: isolate;
 }
 .edge { position: absolute; inset: 0 auto 0 0; width: 8px; app-region: no-drag; }
@@ -140,12 +142,12 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--dim); }
 .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #a59da1; }
 .dot[data-state=online] { background: #3aa76d; }
 @keyframes rotate { to { transform: rotate(360deg); } }
-.menu, .error { border: none; border-radius: var(--r-card); background: var(--paper); box-shadow: 0 0 0 .5px rgb(0 0 0 / 8%), 0 12px 40px -8px rgb(0 0 0 / 22%), 0 2px 6px rgb(0 0 0 / 6%); }
+.menu, .error { border: none; border-radius: var(--r-surface); background: var(--paper); box-shadow: 0 0 0 .5px rgb(0 0 0 / 8%), 0 12px 40px -8px rgb(0 0 0 / 22%), 0 2px 6px rgb(0 0 0 / 6%); }
 .settings[open], .command-bar[open], .menu[open], .composer-pop, .pane .latest { animation: pop 140ms var(--ease); }
 @keyframes pop { from { opacity: 0; scale: .97; } }
 .menu { max-height: calc(100dvh - var(--titlebar) - 14px); overflow-y: auto; margin: 0; padding: 4px; color: var(--ink); width: 194px; }
 .menu::backdrop { background: transparent; }
-.menu button { justify-content: start; gap: 8px; height: 30px; padding: 0 12px; width: 100%; border-radius: var(--r-row); }
+.menu button { justify-content: start; gap: 8px; height: 30px; padding: 0 12px; width: 100%; }
 .menu button svg { margin-left: auto; color: var(--muted); }
 .menu button:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .menu input { width: 100%; padding: 8px; }
@@ -153,7 +155,7 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--dim); }
 .menu .reminder-options span { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .menu[data-page=custom] { width: 272px; }
 .custom-reminder { padding: 8px; display: grid; gap: 8px; }
-.custom-reminder input { margin-top: 6px; background: var(--wash-ink); color: var(--ink); border: none; border-radius: var(--r-row); }
+.custom-reminder input { margin-top: 6px; background: var(--wash-ink); color: var(--ink); border: none; border-radius: var(--r-control); }
 .custom-reminder [role=alert] { font-size: 12px; color: var(--danger); }
 .menu .custom-reminder button { justify-content: center; background: var(--ink); color: var(--paper); }
 .menu .custom-reminder button:hover { background: var(--ink); opacity: .87; }
@@ -170,13 +172,14 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--dim); }
     --search: rgb(255 255 255 / 7%);
     --hover: rgb(255 255 255 / 9%);
     --selected: rgb(255 255 255 / 15%);
-    --row-shadow: inset 0 1px rgb(255 255 255 / 10%), 0 1px 1px rgb(0 0 0 / 14%), 0 2px 4px rgb(0 0 0 / 9%);
+    --row-shadow: 0 0 0 .5px rgb(255 255 255 / 6%), 0 1px 2px rgb(0 0 0 / 14%);
     --pane-edge: rgb(0 0 0 / 24%);
-    --pane-light: rgb(255 255 255 / 9%);
-    --pane-shadow: 0 1px 3px rgb(0 0 0 / 24%), 0 1px 8px -2px rgb(0 0 0 / 34%);
-    --modal-shadow: inset 0 1px var(--pane-light), 0 0 0 1px rgb(255 255 255 / 9%), 0 4px 16px rgb(0 0 0 / 22%), 0 24px 68px -12px rgb(0 0 0 / 56%);
+    --pane-shadow: 0 1px 3px rgb(0 0 0 / 20%), 0 4px 12px -6px rgb(0 0 0 / 34%);
+    --modal-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 4px 16px rgb(0 0 0 / 22%), 0 24px 68px -12px rgb(0 0 0 / 56%);
     --amber-text: #ffcc81;
     --amber-bg: rgb(235 164 63 / 12%);
+    --request: rgb(255 255 255 / 5%);
+    --bubble: 9%;
     --danger: #ff9f99;
     --mix: screen;
     --shadow: 0 0 0 .5px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 30%), 0 10px 32px -8px rgb(0 0 0 / 50%);
@@ -187,7 +190,7 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--dim); }
         color-mix(in srgb, var(--frame-bottom) 16%, #201f26) 62%,
         color-mix(in srgb, var(--frame-bottom) 23%, #252331));
     --frame-focus: color-mix(in srgb, var(--frame-bottom) 58%, #d0cadd);
-    box-shadow: inset 0 1px rgb(255 255 255 / 9%), inset 0 0 0 1px rgb(0 0 0 / 10%);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 5%);
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -20,9 +20,8 @@ export function StripNavigation({ layout, current, machines, choose }: Props) {
   useLayoutEffect(() => {
     if (menu.current?.matches(':popover-open')) menu.current.hidePopover()
   }, [layout])
-  useLayoutEffect(() => {
-    if (open) menu.current?.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus()
-  }, [open])
+  const enter = () => menu.current?.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus()
+  useLayoutEffect(() => { if (open) enter() }, [open])
 
   return <nav className="strip-nav" aria-label="窗格导航">
     <button aria-label="上一个窗格" title="上一个窗格" disabled={current === 0}
@@ -31,7 +30,7 @@ export function StripNavigation({ layout, current, machines, choose }: Props) {
       aria-description={'第 ' + (current + 1) + ' 个，共 ' + panes.length + ' 个'}
       popoverTarget={id} aria-controls={id} aria-haspopup="menu" aria-expanded={open}
       onKeyDown={e => {
-        if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        if (!menu.current?.matches(':popover-open') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
           e.preventDefault()
           e.currentTarget.click()
         }
@@ -41,7 +40,11 @@ export function StripNavigation({ layout, current, machines, choose }: Props) {
     <button aria-label="下一个窗格" title="下一个窗格" disabled={current === panes.length - 1}
       onClick={() => choose(current + 1)}><ChevronRight size={16} /></button>
     <div className="strip-menu" id={id} ref={menu} popover="auto" role="menu" aria-label="已打开的窗格"
-      onToggle={e => setOpen(e.newState === 'open')}
+      onToggle={e => {
+        // Closed and opened again at once is a single event.
+        setOpen(e.newState === 'open')
+        if (e.newState === 'open') enter()
+      }}
       onKeyDown={e => {
         if (e.key === 'Escape' || e.key === 'Tab') {
           if (e.key === 'Escape') e.preventDefault()

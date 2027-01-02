@@ -3,7 +3,7 @@
 .find {
   position: absolute; top: 6px; right: 14px; width: min(330px, 100% - 28px); height: 36px;
   display: flex; align-items: center; gap: 2px; padding: 0 5px 0 11px;
-  border-radius: var(--r-card); background: var(--paper); color: var(--muted);
+  border-radius: var(--r-surface); background: var(--paper); color: var(--muted);
   box-shadow: 0 0 0 1px var(--pane-edge), 0 3px 8px rgb(25 21 35 / 9%), 0 12px 28px -8px rgb(25 21 35 / 24%);
 }
 .find > svg { flex: none; margin-right: 6px; }

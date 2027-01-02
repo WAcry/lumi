@@ -3,7 +3,9 @@
   width: auto; padding: 0 6px; gap: 4px; font-size: 12px; font-variant-numeric: tabular-nums;
 }
 .relations-button[aria-expanded=true] { background: var(--wash-ink); }
-.relations-button[data-attention]::after {
+/* The count itself turns amber. Without one there is a dot. */
+.relations-button[data-attention] span { color: var(--amber-text); font-weight: 600; }
+.relations-button[data-attention]:not(:has(span))::after {
   content: "";
   position: absolute;
   top: 3px;
@@ -23,9 +25,9 @@
   margin: 6px 0 0;
   width: min(336px, 100vw - 24px);
   max-height: min(72vh, 660px);
-  padding: 6px;
+  padding: 4px;
   border: none;
-  border-radius: var(--r-card);
+  border-radius: var(--r-surface);
   color: var(--ink);
   background: var(--paper);
   box-shadow: var(--shadow), 0 10px 48px -12px rgb(0 0 0 / 18%);
@@ -39,14 +41,14 @@
 .relations-top > span { margin-right: auto; }
 .relations-top button, .relation-more, .relation-promote { padding: 5px 8px; gap: 5px; font-size: 12px; }
 .relation-promote { justify-content: start; }
-.relation-search { background: var(--wash-ink); margin: 6px 4px; padding: 6px 8px; border-radius: var(--r-row); color: var(--muted); }
+.relation-search { background: var(--wash-ink); margin: 4px 0; padding: 6px 10px; border-radius: var(--r-control); color: var(--muted); }
 .relation-search:focus-within { box-shadow: 0 0 0 1px var(--accent); }
 .relation-search input { color: var(--ink); flex: 1; outline: none; min-width: 0; }
 .relation-list { overflow: auto; overscroll-behavior: contain; }
 .relation-list > * + section { border-top: .5px solid var(--line); margin-top: 4px; }
 .relation-section { padding: 8px 8px 2px; }
 .relation-section span { color: var(--faint); font-variant-numeric: tabular-nums; }
-.relation { position: relative; gap: 0; border-radius: var(--r-row); }
+.relation { position: relative; gap: 0; border-radius: var(--r-control); }
 .relation:hover, .relation:focus-within { background: var(--wash-ink); }
 .relation .relation-link { padding: 5px 8px; text-align: left; gap: 8px; min-width: 0; flex: 1; outline-offset: -2px; }
 .relation .relation-link:not(:disabled):hover { background: transparent; }

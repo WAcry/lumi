@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   Archive, Check, ChevronDown, ChevronRight, Ellipsis, Folder, FolderInput, FolderPlus, Layers3, ListChecks, ListFilter,
-  PanelLeftClose, PanelLeftOpen, Pin, Search, Settings, SquarePen, Workflow, X,
+  PanelLeftClose, PanelLeftOpen, Pin, Search, Settings, SquarePen, Map as MapIcon, X,
 } from 'lucide-react'
 import { catalog, filters, holding, sidebarRows, type Entry, type Filter, type Hold, type Row } from '../../shared/catalog'
 import { identity, projectRef } from '../../shared/library'
@@ -107,7 +107,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
     <header>
       <button className="workspace-name" aria-label={'切换项目 · ' + projectName} title={project?.cwd || '切换项目'}
         aria-haspopup="dialog" onClick={e => show({ page: 'projects', point: at(e.currentTarget) })}>
-        {library.project ? <Folder size={15} /> : <Layers3 size={15} />}
+        {library.project ? <Folder size={16} /> : <Layers3 size={16} />}
         <span>{projectName}</span><ChevronDown size={12} />
       </button>
       <button className="toggle" aria-label={collapsed ? '固定侧边栏' : '折叠侧边栏'}
@@ -117,7 +117,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
     </header>
     <div className="library-toolbar">
       <button className="search" onClick={() => window.dispatchEvent(new Event('lumi-search'))}>
-        <Search size={15} />搜索<kbd>{mac ? '⌘K' : 'Ctrl K'}</kbd>
+        <Search size={16} />搜索<kbd>{mac ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
       <button aria-label="侧栏显示" title="筛选和排列" data-on={filter !== 'all'}
         onClick={e => show({ page: 'view', point: at(e.currentTarget) })}><ListFilter size={16} /></button>
@@ -168,7 +168,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
       view={JSON.stringify([library.view, library.project, filter, reviewing])} toggle={toggleSection} show={show} drag={drag} multi={multi} />
     {(!!data.archiveCount || drag.done) && <button className="archive-link" data-kind="archive" title="查看已搞定的会话" {...drag.archive}
       onClick={() => window.dispatchEvent(new CustomEvent('lumi-search', { detail: 'archive' }))}>
-      <Archive size={14} />已搞定<span>{data.archiveCount}</span><ChevronRight size={13} />
+      <Archive size={16} />已搞定<span>{data.archiveCount}</span><ChevronRight size={13} />
     </button>}
     {notice}
     <footer>
@@ -182,11 +182,11 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
         <FolderPlus size={16} />
       </button>
       <button aria-label="多选整理" title="多选整理" aria-pressed={!!selected} onClick={() => selected ? multi.end() : multi.begin()}>
-        <ListChecks size={17} />
+        <ListChecks size={16} />
       </button>
       <button aria-label="Agent 地图" aria-pressed={map} disabled={!current.thread && !map} title={map ? '关闭地图 · Esc' : '查看当前会话的 Agent 地图'}
         onClick={() => window.dispatchEvent(new CustomEvent('lumi-map', { detail: map ? undefined : current }))}>
-        <Workflow size={15} />
+        <MapIcon size={16} />
       </button>
       <button aria-label="设置" title={mac ? '⌘,' : 'Ctrl+,'} onClick={settings}><Settings size={16} /></button>
     </footer>

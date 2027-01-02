@@ -34,7 +34,10 @@ export function ContextUsage({ thread, usage, store, index }: {
   }
   return <>
     <button className="usage" title={label} aria-label="上下文用量" popoverTarget={id} data-high={fraction >= 85}>
-      <span><i style={{ width: fraction + '%' }} /></span>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.75" />
+        {fraction > 0 && <circle cx="8" cy="8" r="5.75" pathLength="100" strokeDasharray={Math.max(4, fraction) + ' 100'} />}
+      </svg>
     </button>
     <div popover="auto" ref={panel} className="usage-panel" id={id} role="dialog" aria-label="上下文详情">
       <header>上下文{max && !!used ? <b>{percent(used, max)}</b> : null}</header>

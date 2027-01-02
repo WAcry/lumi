@@ -375,7 +375,7 @@ test('360px settings prioritize the model and keep secondary controls identifiab
         const scroller = root.querySelector('.cm-scroller')
         return el.clientWidth === el.scrollWidth && scroller.scrollWidth === scroller.clientWidth &&
           card.top < button.top && card.bottom > button.bottom && button.left > scroller.getBoundingClientRect().right &&
-          Math.abs(card.right - button.right - 10) < 1 && el.offsetHeight <= 36 && root.offsetHeight < 96
+          Math.abs(card.right - button.right - 8) < 1 && el.offsetHeight <= 36 && root.offsetHeight < 96
       }))
     }
     // A long model name must truncate without pushing actions out of the pane.

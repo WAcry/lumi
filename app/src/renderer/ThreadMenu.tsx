@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, Clock3, Columns2, Copy, FolderInput, GitFork, ListChecks, MailCheck, MailOpen, Maximize2, MessageSquare, MessageSquarePlus,
-  PanelBottomClose, Pencil, PictureInPicture2, Pin, PinOff, Square, Undo2, Workflow } from 'lucide-react'
+  PanelBottomClose, Pencil, PictureInPicture2, Pin, PinOff, Square, Undo2, Map as MapIcon } from 'lucide-react'
 import { identity, working } from '../shared/library'
 import { threadRef, type MachineIndex } from '../shared/sidebar'
 import type { Summary } from '../shared/messages'
@@ -122,7 +122,7 @@ export function ThreadMenu({ menu, store, dismiss }: Props) {
         </button>}
       {menu.place && <button onClick={menu.place.stow}>收纳到底部<PanelBottomClose size={14} /></button>}
       {!menu.map && <button onClick={() => window.dispatchEvent(new CustomEvent('lumi-map', { detail: target }))}>
-        Agent 地图<Workflow size={14} />
+        Agent 地图<MapIcon size={14} />
       </button>}
       <hr />
       <button disabled={offline} onClick={() => store.pin(target, !t.pinned)}>

@@ -43,7 +43,7 @@
 }
 .typography select { width: 118px; }
 .typography button[role=switch] {
-  width: 32px; height: 19px; justify-content: start; padding: 2px; border-radius: 16px;
+  width: 32px; height: 19px; justify-content: start; padding: 2px; border-radius: 999px;
   background: color-mix(in srgb, var(--ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--line);
 }
 .typography button[role=switch]:enabled:hover { background: color-mix(in srgb, var(--ink) 30%, transparent); }
@@ -55,7 +55,7 @@
 .typography button[aria-checked=true]::before { transform: translateX(13px); }
 .font-menu {
   position: fixed; inset: auto; margin: 0; padding: 4px; border: none;
-  width: min(320px, 100vw - 16px); max-height: var(--room); border-radius: var(--r-card);
+  width: min(320px, 100vw - 16px); max-height: var(--room); border-radius: var(--r-surface);
   background: var(--paper); color: var(--ink); box-shadow: var(--modal-shadow);
   font: 13px/1.5 var(--ui-font); overflow: hidden;
 }
@@ -68,7 +68,7 @@
 .font-menu [role=listbox] { overflow: auto; overscroll-behavior: contain; }
 .font-menu [role=option] {
   position: relative; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 28px;
-  border-radius: var(--r-row); height: 32px; content-visibility: auto;
+  border-radius: var(--r-control); height: 32px; content-visibility: auto;
 }
 .font-menu [role=option][data-active=true] { background: var(--hover); }
 .font-menu [role=option]:hover { background: var(--tint); }

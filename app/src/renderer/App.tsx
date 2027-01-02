@@ -13,7 +13,7 @@ import { useMap } from './map/useMap'
 import { Glance } from './preview/Glance'
 import { glance } from './preview/hover'
 import { Strip } from './strip/Strip'
-import { blank, float, focus, insert, open, replace, same, selected, splitWidth, type Address } from './strip/layout'
+import { blank, float, focus, insert, open, replace, same, selected, splitWidth, columnGap, minWidth, type Address } from './strip/layout'
 import { useLayout, fitSidebar, sidebarWidth } from './strip/useLayout'
 import { ResizeHandle } from './strip/ResizeHandle'
 import type { Target } from './threadStore'
@@ -48,8 +48,8 @@ export function App({ store, mac }: Props) {
   const { layout, setLayout, setWidth, setCollapsed } = state
   const map = useMap(store, layout)
   const viewport = useSyncExternalStore(subscribeWidth, viewportWidth)
-  // Leave room for one 360px pane, the gap and both window margins.
-  const limit = Math.min(viewport - 378, sidebarWidth.max)
+  // Leave room for one pane, the gap and both window margins.
+  const limit = Math.min(viewport - minWidth - 3 * columnGap, sidebarWidth.max)
   const narrow = limit < sidebarWidth.min
   const width = narrow || state.collapsed ? state.width : Math.min(limit, state.width)
   // On a small laptop, a newly opened pair can fit by borrowing the
@@ -57,7 +57,7 @@ export function App({ store, mac }: Props) {
   const [fitted, setFitted] = useState(false)
   const count = layout.panes.length
   const prior = useRef<number>(undefined)
-  const canFit = count > 1 && viewport >= splitWidth && viewport < splitWidth + width + 6 && !state.collapsed
+  const canFit = count > 1 && viewport >= splitWidth && viewport < splitWidth + width + columnGap && !state.collapsed
   useLayoutEffect(() => {
     if (state.loading) return
     if (!canFit) setFitted(false)

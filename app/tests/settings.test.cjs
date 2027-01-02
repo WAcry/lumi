@@ -29,7 +29,7 @@ test('every listed binding has a command or a matching contextual key handler', 
   const zoom = read('Zoom.tsx')
   const map = read('map/ConversationMap.tsx')
   const editor = read('composer/editor.ts') + read('composer/suggest.tsx')
-  const pane = read('pane/Pane.tsx')
+  const pane = read('pane/Pane.tsx') + read('strip/Strip.tsx')
   const names = { '↑': 'ArrowUp', '↓': 'ArrowDown', '←': 'ArrowLeft', '→': 'ArrowRight', Esc: 'Escape', 空格: ' ', 滚轮: 'wheel' }
   for (const mac of [true, false]) {
     assert.ok(editor.includes('...historyKeymap, ...standardKeymap'))

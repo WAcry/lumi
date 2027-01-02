@@ -61,7 +61,7 @@ test('stow retains the draft, reading position, width and session across reload;
   await collect(page, a)
   await pane(page, b).locator('.cm-content:focus').waitFor()
   assert.deepEqual(await order(page), [b])
-  assert.equal((await widths(page))[0], before[0] + before[1] + 6)
+  assert.equal((await widths(page))[0], before[0] + before[1] + 8)
   const views = await page.evaluate(() => window.requests.filter(r => r.t === 'views').at(-1).views)
   assert.deepEqual(views, [a, b].sort())
   await page.evaluate(() => window.dispatchEvent(new Event('lumi-flush')))
@@ -659,12 +659,11 @@ test('windows leave the column in use, stay put otherwise, and never cover its i
   await settle(page)
   const [placed, left] = await windows()
   assert.deepEqual(left, second[1], 'moving one leaves the other alone')
+  assert.ok(overlap(left, column))
   await use(page, c)
-  assert.deepEqual((await windows())[0], placed)
-  await use(page, left.x > (await rects(pane(page, b)))[0].x ? b : a)
   const [same, moved] = await windows()
   assert.deepEqual(same, placed)
-  assert.notEqual(moved.x, left.x)
+  assert.ok(!overlap(moved, column), 'the other one makes way')
 
   // Two narrow columns. They stay at the right, above the input boxes.
   await float(page, d).getByLabel(/^关闭画中画/).click()

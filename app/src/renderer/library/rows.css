@@ -12,18 +12,24 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  border-radius: var(--r-row);
-  padding: 0 10px 0 13px;
+  border-radius: var(--r-control);
+  padding: 0 10px;
   white-space: nowrap;
   transition: background-color var(--t-hover), box-shadow var(--t-hover);
 }
+/* Two edges for the whole sidebar. Every mark is centred in a 16px column,
+   and every name starts right of it. */
+.thread > .dot { width: 6px; height: 6px; margin: 0 5px; opacity: .45; }
 .row:hover, .tree:focus-visible .row[data-active=true] { background-color: var(--hover); }
 .tree:focus-visible .row[data-active=true] { outline: 1px solid var(--section); outline-offset: -1px; }
 .row[aria-selected=true] { background: var(--selected); box-shadow: var(--row-shadow); }
-.row[aria-selected=true] .name { font-weight: 500; }
+/* New messages are at full strength. What has been read steps back. */
+.thread .name { color: color-mix(in srgb, var(--ink) 70%, transparent); }
+.thread:is([data-unread], [aria-selected=true], [data-kind=request]) .name { color: var(--ink); }
+.thread:is([data-unread], [data-kind=request]) > .dot { opacity: 1; }
 .row-actions {
   display: none; flex: none; align-items: center; gap: 1px; color: var(--muted);
-  margin: 0 -6px 0 auto; padding-left: 2px; font-size: 12px;
+  margin: 0 -5px 0 auto; padding-left: 2px; font-size: 12px;
 }
 .row-actions button { height: 24px; width: 24px; }
 .row-actions button:not(:disabled):hover { color: var(--ink); }
@@ -35,15 +41,15 @@
 :is(.thread:hover, .thread[data-menu], .tree:focus-visible .thread[data-active=true]) .row-actions { display: flex; }
 :is(.thread:hover, .thread[data-menu], .tree:focus-visible .thread[data-active=true]):has(.row-actions) :is(.status, .age, .children) { display: none; }
 .archive-link {
-  flex: none; margin: 4px 8px 0; height: var(--row); padding: 0 8px 0 12px;
-  font-size: 13px; color: var(--section); gap: 6px; border-radius: var(--r-row);
+  flex: none; margin: 6px 4px 0; height: var(--row); padding: 0 10px;
+  font-size: 13px; color: var(--section); gap: 8px;
 }
 .archive-link span { margin-left: auto; font-variant-numeric: tabular-nums; }
 .archive-link:hover { color: var(--ink); }
 .archive-link[data-drop] { background: var(--selected); box-shadow: 0 0 0 1.5px var(--frame-focus), var(--row-shadow); color: var(--ink); }
 /* What has been dealt with stays until the pointer leaves. */
-.row[data-gone] { opacity: .5; pointer-events: none; }
-.row[data-kind=request][data-gone] { background: color-mix(in srgb, var(--amber-bg) 60%, transparent); }
+.row[data-gone] { pointer-events: none; }
+.row[data-gone] > * { opacity: .45; }
 .waiting-above { position: sticky; top: 4px; z-index: 1; height: 0; display: flex; justify-content: center; }
 .waiting-above button {
   flex: none; height: 26px; padding: 0 11px; gap: 5px; border-radius: 999px; font-size: 12px; font-weight: 500;
@@ -55,41 +61,47 @@
   max-width: min(320px, 100% - 48px); background: var(--paper); box-shadow: var(--modal-shadow);
 }
 .undo {
-  display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; margin: 4px 8px 0;
+  display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; margin: 6px 4px 0;
   background: var(--selected); box-shadow: var(--row-shadow); border-radius: var(--r-card); font-size: 12px;
 }
 .undo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.undo button { flex: none; margin-left: auto; padding: 4px 6px; gap: 4px; }
+.undo button { flex: none; margin-left: auto; height: 24px; padding: 0 8px; gap: 4px; border-radius: var(--r-mark); }
 .heading[data-kind=attention], .status[data-icon=attention] { color: var(--amber-text); }
-/* The second line starts under the name. The 6px button inset keeps
-   the 12px outer and 6px inner corners concentric. */
+/* Requests share one card, parted by lines. The second line starts under
+   the name. */
 .row[data-kind=request] {
   display: grid;
-  grid-template: 22px 18px / 6px minmax(0, 1fr) auto;
-  gap: 4px 8px;
+  grid-template: 22px 18px / 16px minmax(0, 1fr) auto;
+  gap: 2px 8px;
   align-items: center;
-  padding: 6px 6px 6px 12px;
-  border-radius: var(--r-card);
-  background: var(--amber-bg);
+  padding: 9px 8px 9px 10px;
+  border-radius: 0;
+  background: var(--request);
 }
-.row[data-kind=request]:hover { background: color-mix(in srgb, var(--amber-bg), var(--amber) 8%); }
-.row[data-kind=request] .age { justify-self: end; font-size: 11.5px; color: var(--muted); padding-right: 4px; }
+.row[data-first] { border-start-start-radius: var(--r-card); border-start-end-radius: var(--r-card); }
+.row[data-last] { border-end-start-radius: var(--r-card); border-end-end-radius: var(--r-card); }
+.row[data-kind=request]:not([data-first])::before {
+  content: ""; position: absolute; inset: 0 0 auto 34px; height: 1px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.row[data-kind=request]:hover { background: var(--selected); }
+.row[data-kind=request] .age { justify-self: end; font-size: 12px; color: var(--section); padding-right: 2px; }
 .row[data-kind=request] .what {
   grid-column: 2 / span 2;
   grid-row: 2;
   display: flex;
   gap: 8px;
   min-width: 0;
-  padding-right: 4px;
+  padding-right: 2px;
   font-size: 12px;
-  color: var(--amber-text);
+  color: var(--section);
 }
+.row[data-kind=request] .what[data-tone=error] { color: var(--danger); }
 .what > span, .what small span { overflow: hidden; text-overflow: ellipsis; }
 .what > span { flex: 0 1 auto; min-width: 40%; }
 .what small { display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; margin-left: auto; font-size: 11px; color: var(--section); }
 .badge { font-size: 10.5px; line-height: 16px; min-width: 16px; text-align: center; padding: 0 4px; color: var(--on-amber); background: var(--amber); border-radius: 999px; }
 .row .name, .status span { overflow: hidden; text-overflow: ellipsis; }
-.thread > .dot { width: 5px; height: 5px; opacity: .78; }
 .thread[data-dim=true] .name { color: var(--dim); }
 .status {
   display: flex;
@@ -110,9 +122,10 @@
 .children > span { display: flex; align-items: center; gap: 3px; }
 .children [data-icon=attention] { color: var(--amber-text); }
 .children + .status { margin-left: 0; }
-.thread:has(> .status[data-icon=unread]) .name { font-weight: 600; }
 .actions { grid-column: 3; grid-row: 1; display: flex; gap: 4px; }
-.actions button { height: 22px; padding: 0 8px; font-size: 12px; font-weight: 500; background: var(--paper); box-shadow: 0 0 0 .5px rgb(0 0 0 / 10%), 0 1px 1px rgb(0 0 0 / 4%); transition: background-color var(--t-hover), box-shadow var(--t-hover); }
-.actions button.allow { background: var(--amber); color: var(--on-amber); box-shadow: none; }
-.actions button:not(:disabled):hover { background: var(--paper); box-shadow: inset 0 0 0 1px var(--amber); }
-.actions button.allow:not(:disabled):hover { background: color-mix(in srgb, var(--amber), black 8%); box-shadow: none; }
+.actions button { height: 22px; padding: 0 8px; font-size: 12px; border-radius: var(--r-mark); color: var(--muted); transition: background-color var(--t-hover), color var(--t-hover); }
+.actions button:not(:disabled):hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+/* Only the one under the pointer is a solid button. */
+.actions button.allow { font-weight: 500; color: var(--amber-text); background: color-mix(in srgb, var(--amber) 18%, transparent); }
+.row:hover .actions button.allow { color: var(--on-amber); background: var(--amber); }
+.row .actions button.allow:not(:disabled):hover { background: color-mix(in srgb, var(--amber), black 8%); }

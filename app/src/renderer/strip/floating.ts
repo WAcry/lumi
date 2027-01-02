@@ -5,6 +5,7 @@ import type { Box } from './layout'
 export interface Area { width: number, height: number }
 export interface Rect { x: number, y: number, width: number, height: number }
 
+// The gutter is also the one between the columns.
 export const edge = 10, gutter = 8
 // Leave the pane headers and their buttons reachable.
 const headroom = 48
@@ -33,7 +34,7 @@ export function anchor({ x, y, width, height }: Rect, area: Area): Box {
 export function margins(rects: Rect[], area: Area, columns: (number | null)[], minWidth: number) {
   const n = columns.length, auto = columns.filter(w => w === null).length
   const first = columns[0], last = columns[n - 1]
-  const spare = columns.reduce<number>((rest, w) => rest - (w ?? 0), area.width - 6 * (n - 1))
+  const spare = columns.reduce<number>((rest, w) => rest - (w ?? 0), area.width - gutter * (n - 1))
   function fits(left: number, right: number) {
     if (n === 1) return area.width - left - right >= 480
     // Without automatic columns, the last one takes the spare width.

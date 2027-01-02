@@ -36,7 +36,7 @@ export function ThreadRow({ row, now, store, project }: Props) {
       <span className="name" title={title}>{label}</span>
       {gone ? <span className="age"><Check size={13} aria-label={gone} /></span>
         : !approval && <span className="age">{age({ activity: q?.at ?? t.activity }, now)}</span>}
-      <span className="what" title={title}>{remote}<span>{approval ? q.title : !t.inbox?.length ? attention.title : attentionText(attention)}</span>
+      <span className="what" title={title} data-tone={attention.title.startsWith('failed:') ? 'error' : undefined}>{remote}<span>{approval ? q.title : !t.inbox?.length ? attention.title : attentionText(attention)}</span>
         {lead && <small><CornerDownRight size={10} /><span>{lead}</span></small>}</span>
       {approval && !gone && <span className="actions">
         {attention.truncated ? <span>查看详情</span> : [false, true].map(allow =>

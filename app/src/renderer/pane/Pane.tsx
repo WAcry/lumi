@@ -355,7 +355,7 @@ function Conversation({ history, data, ctx, remember, terms, focused: active, co
   const footer = tail?.kind === 'turn' && ctx.locate(tail.seq).thread === ctx.thread.id
   const v = useVirtualizer({
     count: rows.length, getScrollElement: () => box.current,
-    paddingEnd: !tail ? 0 : footer || compact ? 12 : 44,
+    paddingStart: compact ? 0 : 12, paddingEnd: !tail ? 0 : footer || compact ? 12 : 44,
     getItemKey: useCallback(i => rows[i].id, [rows]),
     // Start a live snapshot at the tail. Mounting the first screen of rows
     // just to scroll past it wastes a full Markdown render and measurement.
