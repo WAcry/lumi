@@ -115,7 +115,8 @@ function pass(e: KeyboardEvent, take: () => void) {
   if (ctrlKey || metaKey || key === 'F2') {
     if (writing && /^[zy]$/i.test(key)) return
     const command = commandKey(e, metaKey), folded = page.querySelector('.desk-tag')
-    if (command || key === 'F2' || /^k$/i.test(key)) flushSync(take)
+    // A key that is held down has done its part.
+    if ((command || key === 'F2' || /^k$/i.test(key)) && (!repeat || altKey)) flushSync(take)
     if (folded && command === commandKeys.缩起或张开画中画) return e.preventDefault()
     const copy = new KeyboardEvent('keydown', { key, code, ctrlKey, metaKey, altKey, shiftKey, repeat, bubbles: true, cancelable: true })
     if (document.body.dispatchEvent(copy)) return
@@ -176,12 +177,23 @@ function DeskWindow({ store, state, item, index, now, zoom, focused, target, tra
     view.document.title = name
     view.document.documentElement.dataset.density = density
   }, [view, name, density])
-  // The keyboard goes where the conversation in use is.
+  // The keyboard goes where the conversation in use is. What is asked of it
+  // while it unfolds waits until it has.
+  const asked = useRef<string>(undefined)
   useEffect(() => {
-    if (!view || !focused || !wide) return
+    if (!view || !focused) { asked.current = undefined; return }
+    if (!wide) {
+      const events = new AbortController()
+      for (const type of ['lumi-find', 'lumi-rename']) window.addEventListener(type, () => { asked.current = type }, { signal: events.signal })
+      return () => events.abort()
+    }
     const page = view.document, pane = page.querySelector<HTMLElement>('.pane')
     if (!page.hasFocus()) focusSmall(id)
     if (pane && !pane.contains(page.activeElement)) (pane.querySelector<HTMLElement>('.cm-content') ?? pane).focus({ preventScroll: true })
+    const type = asked.current
+    asked.current = undefined
+    // The find bar can't draw itself at once in the middle of an effect.
+    if (type) queueMicrotask(() => window.dispatchEvent(new Event(type)))
   }, [view, focused, wide])
   const [error, setError] = useState('')
   useEffect(() => {

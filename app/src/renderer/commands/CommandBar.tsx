@@ -9,7 +9,7 @@ import { distinctMachines, identity, isUnread, projectKey, projectRef, working }
 import { projectTitles } from '../../shared/projects'
 import type { IndexStore } from '../indexStore'
 import { destinationIndex, type Destination, type Start } from '../composer/drafts'
-import { activeFloat, close, dismissFloat, dock, everything, findFloat, float as lift, focus, open, same, raise, selected as select, step, tabs, toApp, toggleFloats, turn, type Float, type Layout } from '../strip/layout'
+import { activeFloat, close, dismissFloat, dock, everything, findFloat, float as lift, focus, key as placeKey, open, same, raise, selected as select, step, tabs, toApp, toggleFloats, turn, type Float, type Layout } from '../strip/layout'
 import { score } from '../fuzzy'
 import { useRecent } from './recent'
 import { archiveCatalog, catalog, compare, match, ranker, ranks, type Entry, type Ranked } from './search'
@@ -23,7 +23,7 @@ import { Marked, Snippet } from './Marks'
 import { StatusIcon } from '../StatusIcon'
 import { Preview, usePreviewSpace } from './Preview'
 import { useResultSelection, type Opening } from './listbox'
-import { inUse, surface } from '../windows'
+import { inUse, pageOf, surface } from '../windows'
 import './commands.css'
 
 type Mode = 'all' | 'split' | 'recent' | 'archive'
@@ -47,6 +47,8 @@ interface Action {
   deliberate?: boolean
   // Not about the column in use.
   apart?: boolean
+  // Goes on in its pane, which has to be in use by then.
+  inside?: boolean
   run(): void
 }
 interface Result {
@@ -121,6 +123,8 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     setPanel(undefined)
     selection.cancel()
   }
+  // It has been closed or put in a column since, where they work on.
+  useLayoutEffect(() => { if (panel?.from && !from) dismiss() }, [panel, from])
   // Commands mean the column in use. If the map covers it, show it first, and
   // never close or stop something the user couldn't see.
   function perform(action: Action) {
@@ -128,7 +132,9 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       flushSync(uncover)
       if (action.deliberate) return
     }
-    if (from && !action.apart) flushSync(() => setLayout(current => raise(current, from)))
+    const take = () => { if (from && !action.apart) setLayout(current => raise(current, from)) }
+    if (action.inside) flushSync(take)
+    else take()
     action.run()
   }
   function go(i: number) {
@@ -199,7 +205,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   })
   if (!t || !t.nativeAgent && t.state !== 'stopped') {
     actions.push(
-      { name: '聚焦输入框', icon: TextCursorInput, run: () => document.querySelector<HTMLElement>('.pane[data-focused=true] .cm-content')?.focus({ preventScroll: true }) },
+      { name: '聚焦输入框', icon: TextCursorInput, inside: true, run: () => (float?.desk ? pageOf(placeKey(float)) : document).querySelector<HTMLElement>('.pane[data-focused=true] .cm-content')?.focus({ preventScroll: true }) },
       // A float has one line to answer with and no settings.
       ...floating ? [] : [{ name: '切换模型', icon: Cpu, run: picker('model') },
       { name: '切换推理强度', icon: Gauge, run: picker('effort') },
@@ -211,7 +217,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     actions.push({ name, icon, run() { setLayout(current => turn(current, direction)); focusPane() } })
   }
   for (const [name, icon, direction] of [['聚焦左窗格', ArrowLeft, -1], ['聚焦右窗格', ArrowRight, 1]] as const) {
-    const next = step(layout, direction)
+    const next = step(from ? raise(layout, from) : layout, direction)
     if (next) actions.push({ name, icon, run() {
       if (!activeFloat(next)?.desk) surface()
       setLayout(current => step(current, direction) ?? current)
@@ -220,7 +226,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   }
   if (t) {
     const thread = t.id, online = machine.connection.state === 'online'
-    actions.push({ name: '在当前会话中搜索', icon: Search, run: () => window.dispatchEvent(new Event('lumi-find')) })
+    actions.push({ name: '在当前会话中搜索', icon: Search, inside: true, run: () => window.dispatchEvent(new Event('lumi-find')) })
     if (online && !t.nativeAgent) actions.push({
       name: '新建侧聊', icon: MessageSquarePlus, deliberate: true, run: () => store.fork(threadRef(machine, t), undefined, 'side'),
     })
@@ -235,7 +241,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
       name: '停止会话', icon: Square, deliberate: true, run: () => store.send({ host, thread, op: 'thread.stop' }),
     })
     if (online) actions.push(
-      { name: '改名', icon: Pencil, run: () => window.dispatchEvent(new Event('lumi-rename')) },
+      { name: '改名', icon: Pencil, inside: true, run: () => window.dispatchEvent(new Event('lumi-rename')) },
       { name: t.pinned ? '取消置顶' : '置顶', deliberate: true, icon: t.pinned ? PinOff : Pin, run: () => store.pin(threadRef(machine, t), !t.pinned) },
       { name: t.archived ? '恢复会话' : '搞定', alias: t.archived ? '取消归档' : '归档', icon: Archive, deliberate: true,
         run: () => store.archive(threadRef(machine, t), !t.archived) },

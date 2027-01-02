@@ -15,6 +15,7 @@ let port: Pick<Bridge, 'desk' | 'front'> | undefined
 let count = 0
 let used: View = window
 
+export const pageOf = (id: string) => open.get(id)?.view.document ?? document
 export const viewOf = (node: Node) => node.ownerDocument!.defaultView!
 // The window the user is working in.
 export const inUse = () => !used.closed && used.document.hasFocus() ? used : window

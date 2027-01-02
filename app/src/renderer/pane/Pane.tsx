@@ -67,13 +67,19 @@ export function NameField({ host, thread, store, close }: { host: string, thread
   const [before] = useState(() => inUse().document.activeElement as HTMLElement | null)
   function done() {
     close()
-    // Back to the message they were writing.
-    if (before && !before.matches('body')) before.focus({ preventScroll: true })
+    // Back to the message they were writing, which may not have been there yet
+    // in a window that opened for this.
+    const back = before?.matches('.pane') && before.querySelector<HTMLElement>('.cm-content') || before
+    if (back && !back.matches('body')) back.focus({ preventScroll: true })
   }
   return <input autoFocus aria-label="会话名" defaultValue={thread.name} maxLength={100}
     onFocus={e => e.target.select()} onBlur={close} onKeyDown={e => {
       if (e.nativeEvent.isComposing) return
-      if (e.key === 'Escape') done()
+      if (e.key === 'Escape') {
+        // Only this, and not the window that it is in.
+        e.preventDefault()
+        done()
+      }
       if (e.key === 'Enter') {
         const name = e.currentTarget.value.trim()
         if (name) store.send({ host, op: 'thread.rename', thread: thread.id, name })
