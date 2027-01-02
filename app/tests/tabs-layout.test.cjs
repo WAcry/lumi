@@ -1,7 +1,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { anchorKey, bindLayout, blank, close, dismiss, dock, editLayout, everything, float, focus, fold, initial, insert, key, open, openTab, place, raise, replace,
-  restore, selected, setBoxes, step, tab, tabs, toggleFloats, turn } = require('../src/renderer/strip/layout.ts')
+  restore, selected, setBoxes, setDesk, step, tab, tabs, toApp, toDesk, toggleFloats, turn } = require('../src/renderer/strip/layout.ts')
 
 const at = thread => ({ host: '', machine: 'here', thread })
 const panes = ['a', 'b', 'c', 'd'].map((thread, i) => ({ ...at(thread), width: 380 + i * 10 }))
@@ -124,6 +124,30 @@ test('one key folds every open window, and opens the same ones again', () => {
   assert.equal(states(toggleFloats(['x', 'y', 'z'].reduce((l, t) => fold(l, at(t)), three))), 'x+ y+ z+')
   assert.equal(toggleFloats(layout), layout)
   assert.equal(selected(toggleFloats(float(three, at('x'), true))).thread, 'a')
+})
+
+test('a window goes to the desktop and back, and is still one place of one conversation', () => {
+  const desk = { x: 0, y: 0, width: 1536, height: 816 }, box = { x: 10, y: 10, width: 348, height: 340, right: true, bottom: true }
+  const out = toDesk(layout, at('a'), { desk, box })
+  assert.equal(show(out), '[b]')
+  assert.deepEqual([out.floats[0].desk, out.floats[0].box, out.floats[0].folded], [desk, box, undefined])
+  // The key folds what is over the columns. Pressed out there, that one.
+  const both = float(out, at('z'))
+  const folded = p => p.floats.map(f => f.folded)
+  assert.deepEqual(folded(toggleFloats(both)), [undefined, 'all'])
+  assert.deepEqual(folded(toggleFloats(raise(both, at('a')))), [true, undefined])
+  assert.equal(toggleFloats(raise(both, at('a'))).active, undefined)
+  // With a tag it stays folded there. On another screen it is measured anew.
+  const tag = { x: 20, y: 30, width: 148, height: 28 }, other = { x: 1536, y: 0, width: 1920, height: 1040 }
+  assert.equal(toDesk(out, at('a'), { desk, box, tag }).floats[0].folded, true)
+  assert.deepEqual(setDesk(out, at('a'), { desk: other, box }).floats[0].desk, other)
+  assert.equal(setDesk(both, at('z'), { desk: other, box }), both, 'only what is out there')
+  const back = toApp(out, at('a'))
+  assert.deepEqual([back.floats[0].desk, back.floats[0].box, selected(back).thread], [undefined, undefined, 'a'])
+  // It finds its column again, from the desktop too.
+  assert.equal(show(dock(out, at('a'))), '[a] | [b]')
+  assert.equal(show(open(out, at('a'))), '[a] | [b]')
+  assert.deepEqual(restore(out, ['']).floats[0].desk, desk)
 })
 
 test('a conversation keeps exactly one place, and every layout survives a restart', () => {

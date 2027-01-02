@@ -146,6 +146,13 @@ test('dragged past the edge of Lumi it lands on the desktop, and folds there int
   const area = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea)
   assert.ok(near(at.x, Math.min(lumi.x + 1240, area.x + area.width - 10 - at.width), 3) && near(at.y, lumi.y + 406, 3), JSON.stringify([at, lumi]))
 
+  for (const theme of ['light', 'dark']) {
+    await small.emulateMedia({ colorScheme: theme })
+    await settle(small)
+    const png = await small.screenshot({ path: process.env.LUMI_SCREENSHOTS === '1' && 'screenshots/desk-' + theme + '.png', scale: 'css', animations: 'disabled' })
+    assert.ok(near(png.readUInt32BE(16), home.width))
+  }
+
   // Folded, it leaves its tag in the corner. That opens under the pointer.
   await small.getByLabel(/^缩起/).click()
   await tag(small).waitFor()
@@ -250,6 +257,24 @@ test('keys and menus work in a window on the desktop, and mean its conversation'
   await small.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text } })
   await menu.getByRole('button', { name: '复制 ID' }).click()
   assert.equal(await small.evaluate(() => window.copied), b)
+
+  // It is zoomed along with Lumi and keeps its corner.
+  await small.keyboard.press(mod + '+=')
+  await small.waitForFunction(() => Math.abs(innerWidth - 348) < 3 && devicePixelRatio > 1.05)
+  await delay(400)
+  const zoomed = await system(app, '换个名字')
+  assert.ok(near(zoomed.width, 348 * 1.1, 4) && near(zoomed.height, at.height * 1.1, 4), JSON.stringify([at, zoomed]))
+  assert.ok(near(zoomed.x + zoomed.width, at.x + at.width, 4) && near(zoomed.y + zoomed.height, at.y + at.height, 4), JSON.stringify([at, zoomed]))
+  await small.keyboard.press(mod + '+0')
+  await small.waitForFunction(() => devicePixelRatio === 1)
+  await delay(400)
+
+  // The key that clears the view means this window in here.
+  await small.keyboard.press(mod + '+Shift+h')
+  await tag(small).waitFor()
+  await small.keyboard.press('Enter')
+  await small.locator('.cm-content:focus').waitFor()
+  await small.getByLabel(/^固定/).click()
 
   // Another one from the keyboard takes the next spot.
   await row(page, c).click()

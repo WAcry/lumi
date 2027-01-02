@@ -171,12 +171,13 @@ export function setBoxes(layout: Layout, boxes: ReadonlyMap<string, Box>, tags: 
 
 // Clear the view in one go, and open the same windows again. Ones folded by
 // hand stay that way, unless there are no others to open. Those on the desktop
-// aren't in this view.
+// aren't in this view, and from in there it means that one.
 export function toggleFloats(layout: Layout): Layout {
-  const floats = layout.floats?.filter(p => !p.desk)
+  const active = activeFloat(layout), floats = layout.floats?.filter(p => !p.desk)
+  if (active?.desk) return fold(layout, active)
   if (!floats?.length) return layout
   const each = (change: (p: Float) => Float) => layout.floats!.map(p => p.desk ? p : change(p))
-  if (floats.some(p => !p.folded)) return { ...activeFloat(layout)?.desk ? layout : grounded(layout), floats: each(p => p.folded ? p : { ...p, folded: 'all' }) }
+  if (floats.some(p => !p.folded)) return { ...grounded(layout), floats: each(p => p.folded ? p : { ...p, folded: 'all' }) }
   const together = floats.some(p => p.folded === 'all')
   return { ...layout, floats: each(p => together && p.folded !== 'all' ? p : { ...p, folded: undefined }) }
 }

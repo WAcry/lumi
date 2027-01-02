@@ -244,6 +244,11 @@ function DeskTag({ item, name, now, tag, area, enter, hold, ...drags }: {
 } & Parameters<typeof useDragged>[3]) {
   const el = useRef<HTMLButtonElement>(null)
   const drag = useDragged(el, tag, area, drags)
+  // Folded by a key, the same window can open it again.
+  useEffect(() => {
+    const page = el.current!.ownerDocument
+    if (page.hasFocus() && page.activeElement === page.body) el.current!.focus({ preventScroll: true })
+  }, [])
   return <button className="desk-tag" ref={el} data-host={item.host} data-thread={item.thread} data-icon={now.icon || undefined}
     aria-label={'画中画 · ' + name} aria-description={[now.text, '已缩起，指向或点按可展开'].filter(Boolean).join(' · ')} {...drag.on}
     onPointerDown={e => { hold(); drag.on.onPointerDown(e) }} onClick={() => { if (!drag.moved()) enter() }}

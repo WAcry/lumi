@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { bindLayout, close, dismissFloat, dock, editLayout, everything, float, focus, insert, open, place, restore, selected, setBoxes, step } =
   require('../src/renderer/strip/layout.ts')
-const { anchor, aside, clearing, covers, edge, gutter, margins, resolve, snap, stack, stretch, tagged, tagSize, unfold } = require('../src/renderer/strip/floating.ts')
+const { corner, anchor, aside, clearing, covers, edge, gutter, margins, resolve, snap, stack, stretch, tagged, tagSize, unfold } = require('../src/renderer/strip/floating.ts')
 
 const at = thread => ({ host: '', machine: 'here', thread })
 const layout = { panes: ['a', 'b', 'c'].map((t, i) => ({ ...at(t), width: 380 + i * 10 })), focused: 1 }
@@ -322,4 +322,14 @@ test('windows use every gap between tags at the edge before they go over the tex
   const two = stack([undefined, undefined], [tag(48), tag(349), tag(620)], area, desk)
   assert.deepEqual(two.map(r => r.x), [842, 842])
   for (const r of two) for (const o of [tag(48), tag(349), tag(620)]) assert.ok(r.y + r.height <= o.y || r.y >= o.y + o.height)
+})
+
+test('windows on the desktop fill up from the bottom right corner', () => {
+  const area = { width: 1536, height: 816 }, placed = []
+  for (let i = 0; i < 6; i++) placed.push(corner(placed, area))
+  assert.deepEqual(placed[0], { x: 1178, y: 406, width: 348, height: 400 })
+  for (const [i, p] of placed.entries()) {
+    assert.ok(p.x >= edge && p.y >= edge && p.x + p.width <= area.width - edge && p.y + p.height <= area.height - edge)
+    for (const q of placed.slice(i + 1)) assert.ok(!overlaps(p, q) || i + placed.slice(i).indexOf(q) > 3, 'there was room')
+  }
 })

@@ -172,6 +172,7 @@ npm test
 | Agent 地图 | [map-light.png](screenshots/map-light.png) | [map-dark.png](screenshots/map-dark.png) |
 | 画中画 | [floats-light.png](screenshots/floats-light.png) | [floats-dark.png](screenshots/floats-dark.png) |
 | 缩在原地的小窗 | [folded-light.png](screenshots/folded-light.png) | [folded-dark.png](screenshots/folded-dark.png) |
+| 移到桌面的小窗 | [desk-light.png](screenshots/desk-light.png) | [desk-dark.png](screenshots/desk-dark.png) |
 | 标签页 | [tabs-light.png](screenshots/tabs-light.png) | [tabs-dark.png](screenshots/tabs-dark.png) |
 | 左栏快捷操作 | [sidebar-actions-light.png](screenshots/sidebar-actions-light.png) | [sidebar-actions-dark.png](screenshots/sidebar-actions-dark.png) |
 | 稍后处理 | [sidebar-snooze-light.png](screenshots/sidebar-snooze-light.png) | [sidebar-snooze-dark.png](screenshots/sidebar-snooze-dark.png) |

@@ -189,7 +189,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
     window.dispatchEvent(new CustomEvent('lumi-desk', { detail: threadRef(machine, t) }))
     setLayout(current => raise(current, selected))
   } })
-  if (layout.floats?.some(p => !p.desk)) actions.push({
+  if (activeFloat(layout)?.desk || layout.floats?.some(p => !p.desk)) actions.push({
     name: '缩起或张开画中画', alias: '隐藏画中画', icon: Minimize2, apart: true, run() { setLayout(toggleFloats); focusPane() },
   })
   if (!t || !t.nativeAgent && t.state !== 'stopped') {

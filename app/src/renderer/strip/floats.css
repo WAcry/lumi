@@ -112,6 +112,7 @@
 .desk-tag bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desk-tag > svg:not(.status-icon) { color: var(--muted); }
 .desk-tag:is(:hover, :focus-visible, [data-icon=unread], [data-icon=attention], [data-icon=error]) { color: var(--ink); background: none; }
+.desk-tag:focus-visible { box-shadow: inset 0 0 0 2px var(--frame-focus); }
 .desk-tag[data-icon=attention] { background: color-mix(in srgb, var(--amber) 14%, var(--paper)); }
 
 .float-edge { position: absolute; touch-action: none; }
