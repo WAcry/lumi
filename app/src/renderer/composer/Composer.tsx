@@ -239,7 +239,9 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     const end = view.state.doc.length
     if (prefill.project?.id !== draft.owner.project?.id) return
     // A draft already belongs somewhere. An empty one follows the user.
-    if (prefill.from && (!end && !images.length || prefill.move && prefill.from.machine === where.machine)) {
+    const empty = !end && !images.length
+    if (prefill.apart && !empty && prefill.from && prefill.from.machine !== where.machine) return prefill.apart()
+    if (prefill.from && (empty || prefill.move && prefill.from.machine === where.machine)) {
       setWhere(inProject(where, prefill.from))
       schedule()
     }

@@ -21,6 +21,7 @@ export interface Prefill {
   move?: boolean
   project?: ProjectRef
   quietly?: boolean // leave the keyboard where it is
+  apart?(): void // the draft stays where it is, start another one there
   done(): void
 }
 

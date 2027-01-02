@@ -46,13 +46,13 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
     return row.parent?.startsWith('group:') ? 'join' : 'create'
   }
   function reorder(groupId: string, target: Group, after: boolean) {
-    store.library.update(prev => {
+    store.organize('已调整分组顺序', prev => {
       const groups = prev.groups.filter(g => g.id !== groupId)
       const moving = prev.groups.find(g => g.id === groupId)
       if (!moving || !groups.includes(target)) return prev
       groups.splice(groups.indexOf(target) + Number(after), 0, moving)
       return { ...prev, groups }
-    })
+    }, true)
   }
   function onDrop(row: Row, event: DragEvent) {
     const action = accept(row, event)
@@ -74,7 +74,7 @@ export function useOrganizeDrag(store: IndexStore, library: Library, machines: M
       if (!item.thread.pinned || row.item?.key === item.key) return
       const order = data.pinned.map(t => t.key).filter(k => k !== item.key)
       const at = order.indexOf(row.key) + Number(action === 'after')
-      store.library.update(prev => ({ ...prev, pins: before(order, item.key, order[at]) }))
+      store.organize('已调整置顶顺序', prev => ({ ...prev, pins: before(order, item.key, order[at]) }), true)
       return
     }
     if (!eligible(item) || item.key === row.item?.key) return

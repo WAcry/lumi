@@ -24,7 +24,7 @@
 .tree:focus-visible .row[data-active=true] { outline: 1px solid var(--section); outline-offset: -1px; }
 .row[aria-selected=true] { background: var(--selected); box-shadow: var(--row-shadow); }
 /* New messages are at full strength. What has been read steps back. */
-.thread .name { color: color-mix(in srgb, var(--ink) 70%, transparent); }
+.thread .name { color: var(--read); }
 .thread:is([data-unread], [aria-selected=true], [data-kind=request]) .name { color: var(--ink); }
 .thread:is([data-unread], [data-kind=request]) > .dot { opacity: 1; }
 .row-actions {
@@ -85,7 +85,7 @@
   background: color-mix(in srgb, var(--ink) 7%, transparent);
 }
 .row[data-kind=request]:hover { background: var(--selected); }
-.row[data-kind=request] .age { justify-self: end; font-size: 12px; color: var(--section); padding-right: 2px; }
+.row[data-kind=request] .age { justify-self: end; font-size: 12px; color: var(--read); padding-right: 2px; }
 .row[data-kind=request] .what {
   grid-column: 2 / span 2;
   grid-row: 2;
@@ -94,12 +94,12 @@
   min-width: 0;
   padding-right: 2px;
   font-size: 12px;
-  color: var(--section);
+  color: var(--read);
 }
 .row[data-kind=request] .what[data-tone=error] { color: var(--danger); }
 .what > span, .what small span { overflow: hidden; text-overflow: ellipsis; }
 .what > span { flex: 0 1 auto; min-width: 40%; }
-.what small { display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; margin-left: auto; font-size: 11px; color: var(--section); }
+.what small { display: flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; margin-left: auto; font-size: 11px; }
 .badge { font-size: 10.5px; line-height: 16px; min-width: 16px; text-align: center; padding: 0 4px; color: var(--on-amber); background: var(--amber); border-radius: 999px; }
 .row .name, .status span { overflow: hidden; text-overflow: ellipsis; }
 .thread[data-dim=true] .name { color: var(--dim); }

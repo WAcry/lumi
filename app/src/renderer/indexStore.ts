@@ -1,8 +1,7 @@
-import type { AppInfo, ForkMode, PreferenceChange, Preferences, Status } from '../shared/messages'
+import type { AppInfo, ForkMode, PreferenceChange, Preferences, Status, Summary } from '../shared/messages'
 import { applyUpdate, type MachineIndex, type ThreadRef } from '../shared/sidebar'
 import type { Bridge } from './bridge'
 import type { Library } from '../shared/library'
-import { reminderTime } from '../shared/reminders'
 import type { LibraryStore } from './library/store'
 import { draftStore } from './composer/drafts'
 import type { DraftJournal } from './composer/journal'
@@ -16,7 +15,15 @@ export type Action = { host: string, machine?: string } & (
   | { op: 'thread.promote', thread: string, expected: number }
 )
 
-interface Undo { label: string, valid(): boolean, undo(): void }
+interface Undo { label: string, valid(): boolean, undo(): void | Promise<void>, moves?: Move[] }
+
+// A conversation that the user has put somewhere else, with the state and the
+// version it had before and the version it has now.
+export interface Move { target: ThreadRef, before: Triage, version: number }
+interface Triage { archived: boolean, pinned: boolean, order: number, snoozedUntil: string }
+export function triage(t?: Summary): Triage {
+  return { archived: !!t?.archived, pinned: !!t?.pinned, order: t?.order ?? 0, snoozedUntil: t?.snoozedUntil ?? '' }
+}
 
 export function indexStore(bridge: Bridge, preferences: Preferences, info: AppInfo, onError: (message: string) => void,
   library: LibraryStore, journal?: DraftJournal) {
@@ -29,6 +36,9 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
   // the last one goes away by itself, but the key keeps working.
   const undos: Undo[] = []
   let notice: Undo | undefined
+  // Taking back waits for changes that are on their way, and for the last undo.
+  const moving = new Set<Promise<void>>()
+  let undoing = Promise.resolve()
   let noticeTimer: number | undefined
   function announce(next?: Undo) {
     clearTimeout(noticeTimer)
@@ -36,10 +46,11 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
     if (next) noticeTimer = window.setTimeout(announce, 6000)
     listeners.forEach(notify => notify())
   }
-  function offer(label: string, valid: () => boolean, undo: () => void) {
-    undos.push({ label, valid, undo })
+  // A small change that is plain to see only needs the key.
+  function offer(undo: Undo, quiet = false) {
+    undos.push(undo)
     if (undos.length > 30) undos.shift()
-    announce(undos.at(-1))
+    announce(quiet ? undefined : undo)
   }
   function lookup({ host, machine, thread }: ThreadRef) {
     const index = snapshot.find(m => m.host === host)
@@ -47,20 +58,45 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
   }
   // Where a conversation belongs has a version. It can be put back until
   // someone else moves it. The index may not show this change yet.
-  async function move(target: ThreadRef, op: string, args: object, label: string, back: (now: ThreadRef) => void) {
-    const { host, machine, thread, expected } = target
-    const name = lookup(target)?.name || thread
-    try {
-      await bridge.command(host, op, { thread, expected, ...args }, machine ? { machine } : undefined)
-      const now = { ...target, expected: expected + 1 }
-      offer(label + ' ' + name, () => (lookup(now)?.triageVersion ?? Infinity) <= now.expected, () => back(now))
-    } catch (error) { report(error as Error) }
+  function moved(label: string, moves: Move[]) {
+    offer({ label, moves, undo: () => restore(moves),
+      valid: () => moves.some(({ target, version }) => (lookup(target)?.triageVersion ?? Infinity) <= version) })
+  }
+  function move(target: ThreadRef, op: string, args: object, label: string) {
+    const change = commit(target, op, args, label)
+    moving.add(change)
+    void change.finally(() => moving.delete(change))
+  }
+  async function commit(target: ThreadRef, op: string, args: object, label: string) {
+    const before = lookup(target)
+    const version = await put(target, op, args)
+    // Choosing what was already chosen leaves nothing to take back.
+    if (version !== undefined && version !== target.expected) {
+      moved(label + ' ' + (before?.name || target.thread), [{ target, before: triage(before), version }])
+    }
   }
   function put({ host, machine, thread, expected }: ThreadRef, op: string, args: object) {
-    return bridge.command(host, op, { thread, expected, ...args }, machine ? { machine } : undefined).then(() => true, error => {
-      report(error)
-      return false
-    })
+    return bridge.command<number>(host, op, { thread, expected, ...args }, machine ? { machine } : undefined).catch(report)
+  }
+  async function restore(moves: Move[]) {
+    let missed = 0
+    for (const list of batches(moves, move => move.target)) {
+      const { host, machine } = list[0].target
+      const items = list.map(({ target, before, version }) => ({ thread: target.thread, expected: version, ...before }))
+      const versions = await bridge.command<Record<string, number>>(host, 'thread.restoreTriage', { items },
+        machine ? { machine } : undefined).catch(() => ({}) as Record<string, number>)
+      for (const { target } of list) {
+        const now = versions[target.thread]
+        if (now === undefined) missed++
+        // The change before this one can be taken back next. It led to the
+        // state that is here again, under a new version.
+        else for (const undo of undos) for (const earlier of undo.moves ?? []) {
+          const { target: t } = earlier
+          if (t.thread === target.thread && t.machine === target.machine && earlier.version === target.expected) earlier.version = now
+        }
+      }
+    }
+    if (missed) onError(moves.length > 1 ? missed + ' 个会话未能撤销，状态已更新或机器离线' : '未能撤销，会话状态已更新或机器离线')
   }
   function report(error: Error) {
     onError(error.message === 'thread triage changed' ? '会话状态已更新，请重新选择' : error.message)
@@ -134,34 +170,37 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
           }
         }
       }
-      const before = lookup(target)
-      void move(target, 'thread.pin', { pinned, order }, pinned ? '已置顶' : '已取消置顶', now =>
-        put(now, 'thread.pin', { pinned: !!before?.pinned, order: before?.order ?? 0 }))
+      move(target, 'thread.pin', { pinned, order }, pinned ? '已置顶' : '已取消置顶')
     },
     snooze(target: ThreadRef, until: string) {
-      const before = lookup(target)?.snoozedUntil
-      void move(target, 'thread.snooze', { until }, until ? '稍后处理' : '已取消稍后处理', now =>
-        put(now, 'thread.snooze', { until: before && reminderTime(before) > Date.now() ? before : '' }))
+      move(target, 'thread.snooze', { until }, until ? '稍后处理' : '已取消稍后处理')
     },
-    offer,
+    moved,
     getUndo: () => notice,
     undo() {
-      let last: Undo | undefined
-      do last = undos.pop()
-      while (last && !last.valid())
-      announce()
-      last?.undo()
+      undoing = undoing.then(async () => {
+        await Promise.all(moving)
+        let last: Undo | undefined
+        do last = undos.pop()
+        while (last && !last.valid())
+        announce()
+        await last?.undo()
+      })
     },
-    // Groups live on this device and have no versions.
-    organize(label: string, change: (current: Library) => Library) {
+    // Groups and their order live on this device and have no versions.
+    organize(label: string, change: (current: Library) => Library, quiet = false) {
       const before = library.getSnapshot()
       library.update(change)
-      const { groups, placements } = library.getSnapshot()
-      if (groups === before.groups && placements === before.placements) return
-      offer(label, () => {
-        const now = library.getSnapshot()
-        return now.groups === groups && now.placements === placements
-      }, () => library.update(now => ({ ...now, groups: before.groups, placements: before.placements, fold: before.fold })))
+      const after = library.getSnapshot()
+      const changed = (['groups', 'placements', 'pins'] as const).filter(key => after[key] !== before[key])
+      if (!changed.length) return
+      const back = Object.fromEntries([...changed, 'fold' as const].map(key => [key, before[key]]))
+      if (quiet) delete back.fold
+      offer({
+        label,
+        valid: () => changed.every(key => library.getSnapshot()[key] === after[key]),
+        undo: () => library.update(now => ({ ...now, ...back })),
+      }, quiet)
     },
     async fork({ host, machine, thread, expected }: ThreadRef, seq?: number, mode: ForkMode = 'branch') {
       try {
@@ -177,10 +216,8 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
     archive(target: ThreadRef, archived: boolean, restored?: () => void) {
       // Only undo brings back the deadline. Restoring from the archive later
       // always returns an ordinary conversation.
-      if (archived) {
-        const restoreReminder = lookup(target)?.snoozedUntil
-        void move(target, 'thread.archive', { archived }, '已搞定', now => put(now, 'thread.archive', { archived: false, restoreReminder }))
-      } else void put(target, 'thread.archive', { archived }).then(done => { if (done) restored?.() })
+      if (archived) move(target, 'thread.archive', { archived }, '已搞定')
+      else void put(target, 'thread.archive', { archived }).then(version => { if (version !== undefined) restored?.() })
     },
     send({ host, machine, op, ...args }: Action) {
       const body = op === 'request.resolve' && 'allow' in args
@@ -191,3 +228,12 @@ export function indexStore(bridge: Bridge, preferences: Preferences, info: AppIn
 }
 
 export type IndexStore = ReturnType<typeof indexStore>
+
+// What one machine can answer in a single command.
+export function batches<T>(list: T[], ref: (item: T) => ThreadRef) {
+  const out: T[][] = []
+  for (const group of Map.groupBy(list, item => ref(item).host + '/' + ref(item).machine).values()) {
+    for (let i = 0; i < group.length; i += 512) out.push(group.slice(i, i + 512))
+  }
+  return out
+}

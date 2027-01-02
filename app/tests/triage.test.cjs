@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { fixture, settle, snapshot } = require('./fixture.cjs')
+const { connect, fixture, settle, snapshot } = require('./fixture.cjs')
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 const row = (page, id, kind = 'thread') => page.locator('.row[data-kind=' + kind + '][data-thread="' + id + '"]')
@@ -75,6 +75,108 @@ test('Ctrl+Z takes back changes to the list one by one and never touches a draft
   await draft.click()
   await page.keyboard.press(mod + '+z')
   await draft.getByText('还没发出去的草稿').waitFor({ state: 'detached' })
+  assert.deepEqual(errors, [])
+})
+
+test('taking back puts a conversation exactly where it was, and never over a newer choice', async t => {
+  const { page, dir, ids: [a, b, c], find, errors } = await setup(t)
+  const client = await connect(t, dir)
+  // What was just handled leaves a grey row behind while the pointer is there.
+  const live = id => row(page, id).and(page.locator(':not([data-gone])'))
+  const until = async (id, want) => {
+    for (let i = 0; i < 100 && ((await find(id)).snoozedUntil ?? '') !== want; i++) await page.waitForTimeout(30)
+    assert.equal((await find(id)).snoozedUntil ?? '', want)
+  }
+  const snooze = async (id, choice) => {
+    await live(id).hover()
+    await live(id).locator('.row-actions [aria-label=稍后处理]').click()
+    await page.getByRole('dialog', { name: '稍后处理' }).getByRole('button', { name: choice }).click()
+    await page.mouse.move(700, 300)
+  }
+  const undo = () => page.keyboard.press(mod + '+z')
+  await snooze(a, '无限期')
+  await until(a, 'forever')
+  await page.locator('.row[data-kind=snoozed]').click()
+  // Two changes to one conversation, one press each.
+  await snooze(a, /1 小时后/)
+  await page.waitForFunction(id => !document.querySelector('[data-thread="' + id + '"] [title="调整提醒 · 无限期"]'), a)
+  await undo()
+  await until(a, 'forever')
+  await undo()
+  await until(a, '')
+
+  // A pin clears the reminder, so taking it back returns both.
+  await snooze(b, '无限期')
+  await until(b, 'forever')
+  await live(b).click({ button: 'right' })
+  await button(page.locator('.menu'), '置顶').click()
+  await until(b, '')
+  await undo()
+  await until(b, 'forever')
+  assert.equal((await find(b)).pinned, false)
+
+  // The same choice again is no change. What another desktop did afterwards
+  // is not ours to take back.
+  await snooze(b, '无限期')
+  const deadline = new Date(Date.now() + 7200_000).toISOString()
+  await client.command('thread.snooze', { thread: b, until: deadline })
+  await live(b).locator('[title^="调整提醒"]:not([title$="无限期"])').waitFor({ state: 'attached' })
+  await undo()
+  await settle(page)
+  assert.equal(Date.parse((await find(b)).snoozedUntil), Date.parse(deadline))
+
+  // The order of pins is a change of its own.
+  for (const id of [a, c]) await client.command('thread.pin', { thread: id, pinned: true, order: id === a ? 1 : 2 })
+  const pins = () => page.locator('.row[data-kind=thread]').evaluateAll((rows, ids) => rows.map(r => r.dataset.thread).filter(id => ids.includes(id)), [a, c])
+  await live(c).waitFor()
+  await settle(page)
+  const before = await pins()
+  const from = await live(before[0]).boundingBox(), to = await live(before[1]).boundingBox()
+  await page.mouse.move(from.x + 50, from.y + 12)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 58, from.y + 14)
+  await page.mouse.move(to.x + 58, to.y + to.height - 4, { steps: 8 })
+  await page.mouse.up()
+  await page.mouse.move(700, 300)
+  await settle(page)
+  assert.deepEqual(await pins(), before.toReversed())
+  await undo()
+  await settle(page)
+  assert.deepEqual(await pins(), before)
+  assert.deepEqual([(await find(a)).pinned, (await find(c)).pinned], [true, true])
+  assert.deepEqual(errors, [])
+})
+
+test('a batch goes back one by one, without the conversation somebody else has changed since', async t => {
+  const { page, dir, ids: [a, b, c], find, errors } = await setup(t)
+  const client = await connect(t, dir)
+  await button(page.locator('aside'), '多选整理').click()
+  for (const id of [a, b, c]) await row(page, id).click()
+  await button(page.locator('.selection-bar'), '批量搞定').click()
+  await button(page.getByRole('dialog', { name: '批量搞定' }).or(page.locator('.library-popup')).first(), '搞定').click()
+  const undo = page.locator('.undo')
+  await undo.getByText('已搞定 3 个会话').waitFor()
+  for (const archived of [false, true]) await client.command('thread.archive', { thread: a, archived })
+  await settle(page)
+  await button(undo, '撤销').click()
+  await page.getByText('1 个会话未能撤销').waitFor()
+  for (const id of [b, c]) await row(page, id).waitFor()
+  assert.deepEqual([(await find(a)).archived, (await find(b)).archived, (await find(c)).archived], [true, false, false])
+  assert.deepEqual(errors, [])
+})
+
+test('a reminder that comes due shows on the button of a hidden sidebar and answers to its key', async t => {
+  const { page, dir, ids: [a], errors } = await setup(t)
+  const client = await connect(t, dir)
+  await page.locator('.cm-content').focus()
+  await page.keyboard.press(mod + '+b')
+  await client.command('thread.snooze', { thread: a, until: new Date(Date.now() + 1500).toISOString() })
+  const reveal = page.locator('.toggle.reveal')
+  await reveal.waitFor()
+  assert.equal(await reveal.locator('.badge').count(), 0)
+  await reveal.locator('.badge').getByText('1').waitFor()
+  await page.keyboard.press(mod + '+j')
+  await pane(page, a).waitFor()
   assert.deepEqual(errors, [])
 })
 

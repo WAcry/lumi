@@ -111,14 +111,13 @@ export function Floats({ store, machines, state, target, survey }: Props) {
   const tag = hover?.side === 'shelf' ? stowed?.find(p => p.host === hover.spot.host && p.thread === hover.spot.thread) : undefined
   useEffect(() => { if (hover?.side === 'shelf' && !tag) glance.hide() }, [hover, tag])
   const peek: Float | undefined = tag && { ...tag, z: 0 }
-  if (peek && place) {
-    const left = hover!.anchor.getBoundingClientRect().left - layer.current!.getBoundingClientRect().left
-    rects.set(key(peek), unfold(left, peek.box && resolve(peek.box, place), place))
-  }
+  // It lies over everything for a moment. Nothing makes room for it.
+  const unfolded = peek && place && unfold(hover!.anchor.getBoundingClientRect().left - layer.current!.getBoundingClientRect().left,
+    peek.box && resolve(peek.box, place), place)
   return <div className="floats" ref={layer} data-resized={resized || undefined}>
     {place && [...floats ?? [], ...peek ? [peek] : []].map(item => {
       const index = machines.find(m => m.host === item.host)
-      const rect = rects.get(key(item))
+      const rect = item === peek ? unfolded : rects.get(key(item))
       if (!index?.threads.has(item.thread) || !rect) return null
       const others = () => floats?.flatMap(p => p === item ? [] : rects.get(key(p)) ?? []) ?? []
       // Moving one window must not move the rest, so the ones still placed

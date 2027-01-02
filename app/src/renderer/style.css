@@ -5,6 +5,7 @@
   font: 13.5px var(--system-ui);
   --ink: #1f1d22;
   --wash-ink: color-mix(in srgb, var(--ink) 5%, transparent);
+  --read: color-mix(in srgb, var(--ink) 70%, transparent);
   --line: color-mix(in srgb, var(--ink) 10%, transparent);
   --muted: #6f6a72;
   --faint: #a7a1aa;

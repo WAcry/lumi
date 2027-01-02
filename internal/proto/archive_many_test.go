@@ -35,42 +35,46 @@ func TestThreadArchiveMany(t *testing.T) {
 		}
 	}
 	const op = "thread.archiveMany"
-	args := func(archived bool, va, vb uint64) map[string]any {
-		items := []map[string]any{{"thread": a, "expected": va}, {"thread": b, "expected": vb}}
-		return map[string]any{"items": items, "archived": archived}
+	args := func(va, vb uint64) map[string]any {
+		return map[string]any{"items": []map[string]any{{"thread": a, "expected": va}, {"thread": b, "expected": vb}}}
 	}
 	for _, bad := range []map[string]any{
 		{"thread": b}, {"thread": b, "expected": nil}, {"thread": b, "expected": -1},
 		{"thread": a, "expected": 0}, {"thread": "missing", "expected": 0}, {"expected": 0},
 	} {
-		items := []any{map[string]any{"thread": a, "expected": 0}, bad}
-		if c.Call(op, map[string]any{"items": items, "archived": true}, nil) == nil {
+		if c.Call(op, map[string]any{"items": []any{map[string]any{"thread": a, "expected": 0}, bad}}, nil) == nil {
 			t.Fatal("accepted", bad)
 		}
 	}
-	if c.Call(op, args(false, 0, 0), nil) == nil {
-		t.Fatal("restored unarchived threads")
+	if e, ok := c.Call(op, args(0, 1), nil).(*Error); !ok || e.Message != "thread triage changed" {
+		t.Fatal("expected a version conflict", e)
 	}
 	verify(false, 0)
 	var ok bool
-	must(t, c.CallID("archive", op, args(true, 0, 0), &ok))
+	must(t, c.CallID("archive", op, args(0, 0), &ok))
 	if !ok {
 		t.Fatal("missing success result")
 	}
 	seq += 2
 	verify(true, 1)
 	other := connect(t, s)
-	missing := args(false, 1, 1)
-	delete(missing, "archived")
-	if other.Call(op, args(true, 1, 1), nil) == nil || other.Call(op, missing, nil) == nil {
-		t.Fatal("accepted an invalid transition")
+	if other.Call(op, args(1, 1), nil) == nil {
+		t.Fatal("archived twice")
 	}
-	if e, ok := other.Call(op, args(false, 1, 0), nil).(*Error); !ok || e.Message != "thread triage changed" {
-		t.Fatal("expected a version conflict", e)
+	// A receipt that got lost repeats the same answer.
+	var restored map[core.ThreadID]uint64
+	for range 2 {
+		must(t, other.CallID("restore", "thread.restoreTriage", args(1, 1), &restored))
+		if restored[a] != 2 || restored[b] != 2 {
+			t.Fatal(restored)
+		}
 	}
-	verify(true, 1)
-	must(t, other.Call(op, args(false, 1, 1), nil))
 	seq += 2
-	must(t, other.CallID("archive", op, args(true, 0, 0), nil))
+	must(t, other.CallID("archive", op, args(0, 0), nil))
 	verify(false, 2)
+	var version uint64
+	must(t, c.Call("thread.snooze", map[string]any{"thread": a, "until": "forever", "expected": 2}, &version))
+	if version != 3 {
+		t.Fatal("version", version)
+	}
 }

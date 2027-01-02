@@ -144,9 +144,9 @@ func TestEffectiveSettingsAndSidebar(t *testing.T) {
 		}
 		s.Emit(core.Event{Kind: core.EvInput, Markers: in.Markers, Origin: core.OriginUser})
 		done(s, "")
-		check(r.T, r.Pin(id, true, 3, nil, ""))
+		check(r.T, failure(r.Pin(id, true, 3, nil, "")))
 		check(r.T, r.Rename(id, "renamed", ""))
-		check(r.T, r.Archive(id, Archive{Archived: true}, ""))
+		check(r.T, failure(r.Archive(id, true, nil, "")))
 		r.restart()
 		summary = r.Index().Threads[0]
 		if !summary.Archived || !summary.Pinned || summary.Order != 3 || summary.Name != "renamed" || summary.Instance != "fake" || summary.Effective != applied || summary.Settings != in.Settings {
@@ -189,7 +189,7 @@ func TestAutoArchiveKeepsUnsentWork(t *testing.T) {
 				if finish == "send" {
 					clearDraft("B")
 				} else {
-					check(r.T, r.Archive(child, Archive{Archived: true}, ""))
+					check(r.T, failure(r.Archive(child, true, nil, "")))
 					got, err := r.db.Draft(child, "B")
 					check(r.T, err)
 					if got.Version != "B" {
@@ -238,30 +238,30 @@ func TestArchiveTree(t *testing.T) {
 				r.Fatal("archived open tree")
 			}
 			r.SetViews([]ID{id}, nil)
-			check(r.T, r.Pin(id, true, 0, nil, ""))
+			check(r.T, failure(r.Pin(id, true, 0, nil, "")))
 			check(r.T, archive(7))
 			if r.state.Threads[root].Archived || r.state.Threads[child].Archived {
 				r.Fatal("archived pinned tree")
 			}
-			check(r.T, r.Pin(id, false, 0, nil, ""))
+			check(r.T, failure(r.Pin(id, false, 0, nil, "")))
 		}
 		check(r.T, archive(7))
 		if !r.state.Threads[root].Archived || !r.state.Threads[child].Archived {
 			r.Fatal("tree still visible", r.Index())
 		}
-		check(r.T, r.Pin(child, true, 9, nil, ""))
+		check(r.T, failure(r.Pin(child, true, 9, nil, "")))
 		if item := r.state.Threads[child]; !item.Pinned || item.Archived || !r.state.Threads[root].Archived {
 			r.Fatal("pin should reveal only the archived child", r.Index())
 		}
-		check(r.T, r.Pin(child, false, 0, nil, ""))
-		check(r.T, r.Archive(child, Archive{Archived: true}, ""))
+		check(r.T, failure(r.Pin(child, false, 0, nil, "")))
+		check(r.T, failure(r.Archive(child, true, nil, "")))
 		session.Emit(core.Event{Kind: core.EvNotice, Text: "activity"})
 		synctest.Wait()
 		check(r.T, archive(7))
 		if r.state.Threads[child].Archived || r.state.Threads[root].Archived {
 			r.Fatal("activity did not reveal tree")
 		}
-		check(r.T, r.Archive(root, Archive{Archived: true}, ""))
+		check(r.T, failure(r.Archive(root, true, nil, "")))
 		r.send(User, child, "new")
 		if r.state.Threads[child].Archived || r.state.Threads[root].Archived {
 			r.Fatal("message did not reveal tree")

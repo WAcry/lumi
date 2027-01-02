@@ -809,7 +809,7 @@ func TestIndexEventsMatchSnapshot(t *testing.T) {
 		ack(parent, r.input(parent))
 		done(parent, "done")
 		verify("settled")
-		check(r.T, r.Archive(id, Archive{Archived: true}, ""))
+		check(r.T, failure(r.Archive(id, true, nil, "")))
 		verify("archived")
 	})
 }

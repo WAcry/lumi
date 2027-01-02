@@ -39,10 +39,10 @@ func TestThreadSnooze(t *testing.T) {
 	}
 	const op = "thread.snooze"
 	args := map[string]any{"thread": id, "until": "forever"}
-	var ok bool
-	must(t, writer.CallID("once", op, args, &ok))
-	if !ok {
-		t.Fatal("missing success result")
+	var result uint64
+	must(t, writer.CallID("once", op, args, &result))
+	if result != 1 {
+		t.Fatal("version", result)
 	}
 	expect("forever")
 	for _, bad := range []map[string]any{

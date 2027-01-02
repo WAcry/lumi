@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Entry, Row } from '../../shared/catalog'
 import { mainThread, threadRef, type ThreadRef } from '../../shared/sidebar'
-import type { IndexStore } from '../indexStore'
+import { batches, triage, type IndexStore, type Move } from '../indexStore'
 
 export const eligible = (item: Entry) => mainThread(item.thread) && !item.thread.pinned && !item.thread.snoozedUntil
 export function canFinish({ index, thread: t }: Entry) {
@@ -42,44 +42,26 @@ export function useSelection() {
 }
 export type MultiSelect = ReturnType<typeof useSelection>
 
-// One atomic receipt per machine and chunk. Keep the original versions until
-// the daemon confirms. An undo must not undo a second user's newer decision.
-async function write(store: IndexStore, refs: ThreadRef[], archived: boolean) {
-  const batches = new Map<string, ThreadRef[]>()
-  for (const ref of refs) {
-    const batch = batches.get(ref.host)
-    if (batch) batch.push(ref)
-    else batches.set(ref.host, [ref])
-  }
-  const receipts: ThreadRef[] = []
-  for (const [host, list] of batches) {
-    for (let offset = 0; offset < list.length; offset += 512) {
-      const batch = list.slice(offset, offset + 512)
-      const items = batch.map(({ thread, expected }) => ({ thread, expected }))
-      const machine = batch[0].machine
-      if (!machine || batch.some(ref => ref.machine !== machine)) continue
-      try {
-        await store.bridge.command(host, 'thread.archiveMany', { items, archived }, { machine })
-        for (const target of batch) receipts.push({ ...target, expected: target.expected + 1 })
-      } catch {
-        // A failure on one host must not conceal a success on another.
-      }
-    }
-  }
-  return receipts
-}
-
 export function useBatch(store: IndexStore) {
   const [busy, setBusy] = useState(false)
-  async function apply(refs: ThreadRef[], archived: boolean) {
+  // One atomic receipt per machine and chunk. A failure on one of them must
+  // not conceal a success on another.
+  async function finish(refs: ThreadRef[]) {
     setBusy(true)
-    const changed = await write(store, refs, archived)
+    const changed: Move[] = []
+    for (const batch of batches(refs, ref => ref)) {
+      const { host, machine } = batch[0]
+      if (!machine) continue
+      const items = batch.map(({ thread, expected }) => ({ thread, expected }))
+      const done = await store.bridge.command(host, 'thread.archiveMany', { items }, { machine }).then(() => true, () => false)
+      if (done) for (const target of batch) changed.push({ target, before: triage(), version: target.expected + 1 })
+    }
     setBusy(false)
-    if (archived && changed.length) store.offer('已搞定 ' + changed.length + ' 个会话', () => true, () => void apply(changed, false))
+    if (changed.length) store.moved('已搞定 ' + changed.length + ' 个会话', changed)
     const missed = refs.length - changed.length
     if (missed) window.dispatchEvent(new CustomEvent('lumi-error', {
       detail: missed + ' 个会话的状态已变化或机器离线，请核对后重试',
     }))
   }
-  return { busy, apply }
+  return { busy, finish }
 }

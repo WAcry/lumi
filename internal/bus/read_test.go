@@ -355,7 +355,7 @@ func TestSideChatsAndRevisions(t *testing.T) {
 		done(s, "first answer")
 		point, err := r.db.ForkAt(id, 0)
 		check(r.T, err)
-		check(r.T, r.Pin(id, true, 7, nil, ""))
+		check(r.T, failure(r.Pin(id, true, 7, nil, "")))
 		parts := []core.Part{{Kind: core.PartThread, ID: string(side)}, {Kind: core.PartText, Text: " compare this revision"}}
 		_, err = r.SendUser(UserSend{Send: Send{To: id}, Parts: parts}, "")
 		check(r.T, err)

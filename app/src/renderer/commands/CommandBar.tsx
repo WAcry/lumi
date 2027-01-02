@@ -140,7 +140,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   // Go through what waits for the user, from the oldest. What they answer
   // leaves the list, what they pass over comes round again.
   function next() {
-    const { inbox } = catalog(machines, [], now, library)
+    const { inbox } = catalog(machines, [], Date.now(), library)
     const id = (e: Entry) => identity(e.index, e.thread.id) + (e.request ?? '')
     const i = inbox.findIndex(e => id(e) === passed.current)
     const entry = inbox[(i + 1) % inbox.length]

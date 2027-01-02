@@ -615,6 +615,42 @@ test('a remote image stays on the original machine and removing it survives a re
   }
 })
 
+test('a project on another machine starts with a draft of its own', async t => {
+  let remote
+  const { app, page, dir, errors } = await fixture(t, 1, '', async (_, env) => {
+    const home = resolve(env.LUMI_HOME, 'remote')
+    mkdirSync(resolve(home, 'lighthouse'), { recursive: true })
+    writeFileSync(resolve(home, 'config.json'), JSON.stringify({ default: 'fake', instances: [{ id: 'fake', harness: 'fake' }] }))
+    remote = daemon({ ...env, LUMI_HOME: home })
+  })
+  const home = resolve(dir, 'remote'), cwd = resolve(home, 'lighthouse')
+  await remote.start()
+  try {
+    const here = await connect(t, dir), there = await connect(t, home)
+    await there.command('thread.create', { harness: 'fake', cwd, task: '第一个任务' }, undefined, { machine: (await there.command('status', {})).machine.id })
+    await remoteAlias(app, page, home)
+    const box = page.locator('.pane[data-new] .cm-content')
+    const primary = process.platform === 'darwin' ? 'Meta' : 'Control'
+    const start = async () => {
+      await page.keyboard.press(primary + '+k')
+      await page.locator('.command-input input').fill('lighthouse')
+      await page.locator('.command-results').getByText('在 lighthouse 新建会话').click()
+    }
+    await page.keyboard.press(primary + '+n')
+    await box.fill('给本机写的草稿')
+    await start()
+    await page.locator('.pane[data-new] .composer').getByText('remote', { exact: true }).waitFor()
+    await page.waitForFunction(() => document.querySelector('.pane[data-new] .cm-content:focus')?.textContent.trim() !== '给本机写的草稿')
+    await page.keyboard.type('给远程的任务')
+    await page.keyboard.press('Enter')
+    const sent = async client => (await client.command('search', { query: '给远程的任务' })).conversations.length
+    for (let i = 0; i < 100 && !await sent(there); i++) await delay(50)
+    assert.deepEqual([await sent(here), await sent(there)], [0, 1])
+    assert.equal((await saved(here, value => value.parts.length, 'composer.new')).parts[0].text, '给本机写的草稿')
+    assert.deepEqual(errors, [])
+  } finally { await remote.stop() }
+})
+
 test('remote status, cross-host drag, merged search, offline startup and reconnect with a second private lumid', async t => {
   let remote
   const { app, page, seeded, dir, errors } = await fixture(t, 8, '', async (_, env) => {

@@ -11,7 +11,7 @@ import (
 
 func (r *rig) snooze(id ID, until string) {
 	r.Helper()
-	check(r.T, r.Snooze(id, until, nil, ""))
+	check(r.T, failure(r.Snooze(id, until, nil, "")))
 }
 
 func (r *rig) wantSnooze(id ID, want string) {
@@ -40,7 +40,7 @@ func TestSnoozeDeadlineAndRestart(t *testing.T) {
 			"2099-01-01", "2099-01-01T00:00:00", "2099-02-29T00:00:00Z", "2099-01-01T00:00:00+24:00",
 			"2099-01-01T1:00:00Z", "2099-01-01T00:00:00,5Z", "9999-12-31T23:59:59-01:00",
 		} {
-			if r.Snooze(id, bad, nil, "") == nil {
+			if failure(r.Snooze(id, bad, nil, "")) == nil {
 				r.Fatalf("accepted %q", bad)
 			}
 		}
@@ -62,7 +62,7 @@ func TestSnoozeDeadlineAndRestart(t *testing.T) {
 		if r.summary(id).TriageVersion != version {
 			r.Fatal("restart, expiry or passive restore invalidated the reminder")
 		}
-		check(r.T, r.Snooze(id, "", &version, ""))
+		check(r.T, failure(r.Snooze(id, "", &version, "")))
 		r.wantSnooze(id, "")
 		if got := r.summary(id); !got.Activity.Equal(before.Activity) || got.State != before.State || got.Turn != before.Turn {
 			r.Fatal(got)
@@ -86,7 +86,7 @@ func TestSnoozeDuringDelivery(t *testing.T) {
 		ack(s, r.input(s))
 		r.wantSnooze(id, "forever")
 		r.wantSnooze(other, "forever")
-		check(r.T, r.Snooze(id, "forever", &version, ""))
+		check(r.T, failure(r.Snooze(id, "forever", &version, "")))
 		if got := r.summary(id).TriageVersion; got != version {
 			r.Fatal("ordinary progress or an unchanged deadline invalidated the menu", got)
 		}
@@ -107,10 +107,10 @@ func TestTriageVersionProtectsNewAttention(t *testing.T) {
 		id, s, _ := r.begin(User)
 		stale := func(version uint64) {
 			r.Helper()
-			if err := r.Snooze(id, "forever", &version, ""); err != errTriageChanged {
+			if _, err := r.Snooze(id, "forever", &version, ""); err != errTriageChanged {
 				r.Fatal("stale snooze", err)
 			}
-			if err := r.Archive(id, Archive{Archived: true, Expected: &version}, ""); err != errTriageChanged {
+			if _, err := r.Archive(id, true, &version, ""); err != errTriageChanged {
 				r.Fatal("stale archive", err)
 			}
 			if got := r.summary(id); got.Archived || got.SnoozedUntil != "" || got.TriageVersion != version+1 {
@@ -164,12 +164,12 @@ func TestSnoozeCannotHideApproval(t *testing.T) {
 		r.snooze(id, "forever")
 		until := time.Now().Add(time.Hour).Format(time.RFC3339)
 		result := make(chan error, 1)
-		go func() { result <- r.Snooze(id, until, nil, "") }()
+		go func() { result <- failure(r.Snooze(id, until, nil, "")) }()
 		s.Emit(core.Event{Kind: core.EvRequest, Request: &core.Request{Kind: core.RequestPermission, ID: "approve"}})
 		<-result // Whichever arrived first, the pending approval must remain visible.
 		synctest.Wait()
 		r.wantSnooze(id, "")
-		if len(r.Index().Inbox) != 2 || r.Snooze(id, "forever", nil, "") == nil || r.Snooze(id, until, nil, "") == nil {
+		if len(r.Index().Inbox) != 2 || failure(r.Snooze(id, "forever", nil, "")) == nil || failure(r.Snooze(id, until, nil, "")) == nil {
 			r.Fatal("hidden approval", r.Index())
 		}
 		r.snooze(id, "")
@@ -238,7 +238,7 @@ func TestManualArchiveAndUndoAreLocal(t *testing.T) {
 		root, _, _ := r.begin(User)
 		hidden, _, _ := r.begin(root)
 		later, _, _ := r.begin(root)
-		check(r.T, r.Archive(hidden, Archive{Archived: true}, ""))
+		check(r.T, failure(r.Archive(hidden, true, nil, "")))
 		r.snooze(later, "forever")
 		r.snooze(root, "forever")
 		hiddenVersion := r.summary(hidden).TriageVersion
@@ -254,12 +254,12 @@ func TestManualArchiveAndUndoAreLocal(t *testing.T) {
 		}
 		prior := r.summary(root)
 		version := prior.TriageVersion
-		check(r.T, r.Archive(root, Archive{Archived: true, Expected: &version}, ""))
+		check(r.T, failure(r.Archive(root, true, &version, "")))
 		when := r.summary(root).ArchivedAt
 		if got := r.summary(root); when.IsZero() || got.Activity != prior.Activity || got.Turn != prior.Turn {
 			r.Fatal("archive changed session activity", got)
 		}
-		check(r.T, r.Archive(root, Archive{Archived: true}, ""))
+		check(r.T, failure(r.Archive(root, true, nil, "")))
 		if r.summary(root).ArchivedAt != when {
 			r.Fatal("repeated archive moved a thread")
 		}
@@ -267,12 +267,12 @@ func TestManualArchiveAndUndoAreLocal(t *testing.T) {
 			r.Fatal(got)
 		}
 		childrenUnchanged()
-		if r.Snooze(root, "forever", nil, "") == nil {
+		if failure(r.Snooze(root, "forever", nil, "")) == nil {
 			r.Fatal("set reminder on archived thread")
 		}
 		r.snooze(root, "")
 		version++
-		check(r.T, r.Archive(root, Archive{Expected: &version}, ""))
+		check(r.T, failure(r.Archive(root, false, &version, "")))
 		if !r.summary(root).ArchivedAt.IsZero() {
 			r.Fatal("restore kept the old archive date")
 		}
@@ -280,8 +280,8 @@ func TestManualArchiveAndUndoAreLocal(t *testing.T) {
 		if got := r.summary(root); got.Archived || got.TriageVersion != version+1 {
 			r.Fatal(got)
 		}
-		check(r.T, r.Archive(root, Archive{Archived: true}, ""))
-		check(r.T, r.Archive(hidden, Archive{Expected: &hiddenVersion}, ""))
+		check(r.T, failure(r.Archive(root, true, nil, "")))
+		check(r.T, failure(r.Archive(hidden, false, &hiddenVersion, "")))
 		if !r.summary(root).Archived || r.summary(hidden).Archived {
 			r.Fatal("restoring a child changed its parent", r.Index())
 		}
@@ -332,7 +332,7 @@ func TestRestoreStartsNewIdleIntervalWithoutChangingActivity(t *testing.T) {
 		if !r.summary(id).Archived {
 			r.Fatal("expected idle archive")
 		}
-		check(r.T, r.Archive(id, Archive{}, ""))
+		check(r.T, failure(r.Archive(id, false, nil, "")))
 		check(r.T, r.AutoArchive())
 		time.Sleep(7 * 24 * time.Hour)
 		check(r.T, r.AutoArchive())
@@ -353,18 +353,18 @@ func TestStalePinCannotUndoAnotherDevicesChoice(t *testing.T) {
 		done(session, "")
 		old := r.summary(id).TriageVersion
 		r.snooze(id, "forever")
-		if err := r.Pin(id, true, 1, &old, ""); err != errTriageChanged {
+		if _, err := r.Pin(id, true, 1, &old, ""); err != errTriageChanged {
 			r.Fatal("stale pin", err)
 		}
 		r.wantSnooze(id, "forever")
 		old = r.summary(id).TriageVersion
-		check(r.T, r.Archive(id, Archive{Archived: true, Expected: &old}, ""))
-		if err := r.Pin(id, true, 1, &old, ""); err != errTriageChanged || !r.summary(id).Archived {
+		check(r.T, failure(r.Archive(id, true, &old, "")))
+		if _, err := r.Pin(id, true, 1, &old, ""); err != errTriageChanged || !r.summary(id).Archived {
 			r.Fatal("stale pin restored thread", err)
 		}
 		old = r.summary(id).TriageVersion
-		check(r.T, r.Pin(id, true, 1, &old, ""))
-		if err := r.Archive(id, Archive{Archived: true, Expected: &old}, ""); err != errTriageChanged || r.summary(id).Archived {
+		check(r.T, failure(r.Pin(id, true, 1, &old, "")))
+		if _, err := r.Archive(id, true, &old, ""); err != errTriageChanged || r.summary(id).Archived {
 			r.Fatal("stale archive hid pin", err)
 		}
 	})
@@ -375,7 +375,7 @@ func TestSnoozePinAndRevision(t *testing.T) {
 		id, s, in := r.begin(User)
 		done(s, "")
 		r.snooze(id, "forever")
-		check(r.T, r.Pin(id, true, 4, nil, ""))
+		check(r.T, failure(r.Pin(id, true, 4, nil, "")))
 		r.wantSnooze(id, "")
 		r.snooze(id, "forever")
 		branch, err := r.Fork(id, Fork{Mode: "branch"}, "")
@@ -394,31 +394,91 @@ func TestSnoozePinAndRevision(t *testing.T) {
 	})
 }
 
-func TestUndoArchiveRestoresTheExactReminder(t *testing.T) {
+func TestTriageEditsReturnTheVersionTheyLedTo(t *testing.T) {
 	run(t, func(r *rig) {
 		id, s, _ := r.begin(User)
 		done(s, "finished")
-		for _, until := range []string{time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano), "forever"} {
-			r.snooze(id, until)
-			check(t, r.Archive(id, Archive{Archived: true}, ""))
-			r.wantSnooze(id, "")
-			version := r.summary(id).TriageVersion
-			time.Sleep(time.Second)
-			if err := r.Archive(id, Archive{Expected: &version, RestoreReminder: "invalid"}, ""); err == nil || !r.summary(id).Archived {
-				t.Fatal("invalid reminder partially restored the thread")
+		want := func(version uint64, got uint64, err error) {
+			t.Helper()
+			check(t, err)
+			if got != version || r.summary(id).TriageVersion != version {
+				t.Fatalf("version %d, index %d, want %d", got, r.summary(id).TriageVersion, version)
 			}
-			undo := Archive{Expected: &version, RestoreReminder: until}
-			check(t, r.Archive(id, undo, ""))
-			r.wantSnooze(id, until)
-			if r.summary(id).Archived {
-				t.Fatal("undo left the thread archived")
+		}
+		edit := func(version uint64) func(uint64, error) {
+			return func(got uint64, err error) { t.Helper(); want(version, got, err) }
+		}
+		start := r.summary(id).TriageVersion
+		edit(start + 1)(r.Snooze(id, "forever", &start, ""))
+		edit(start + 1)(r.Snooze(id, "forever", nil, "")) // the same choice again
+		edit(start + 1)(r.Snooze(id, "", &start, ""))     // a stale visit
+		r.wantSnooze(id, "forever")
+		edit(start + 2)(r.Pin(id, true, 3, nil, ""))
+		edit(start + 2)(r.Pin(id, true, 3, nil, ""))
+		edit(start + 3)(r.Archive(id, true, nil, ""))
+		edit(start + 3)(r.Archive(id, true, nil, ""))
+	})
+}
+
+func TestRestoreTriage(t *testing.T) {
+	run(t, func(r *rig) {
+		id, s, _ := r.begin(User)
+		done(s, "finished")
+		other, err := r.Fork(id, Fork{Mode: "branch"}, "")
+		check(t, err)
+		soon := time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano)
+		item := func(id ID, to Triage) TriageItem {
+			return TriageItem{Thread: id, Expected: new(r.summary(id).TriageVersion), Triage: to}
+		}
+		// Archiving and pinning both clear a reminder. It comes back as it
+		// was, even if it came due in the meantime.
+		for _, until := range []string{soon, "forever"} {
+			for _, edit := range []func(){
+				func() { check(t, failure(r.Archive(id, true, nil, ""))) },
+				func() { check(t, failure(r.Pin(id, true, 2, nil, ""))) },
+			} {
+				check(t, failure(r.Snooze(id, "forever", nil, "")))
+				edit()
+				r.wantSnooze(id, "")
+				time.Sleep(time.Second)
+				back := item(id, Triage{SnoozedUntil: until})
+				restored, err := r.RestoreTriage([]TriageItem{back}, "")
+				check(t, err)
+				got := r.summary(id)
+				if got.Archived || got.Pinned || got.SnoozedUntil != until || restored[id] != got.TriageVersion || got.TriageVersion != *back.Expected+1 {
+					t.Fatal(restored, got)
+				}
+				if restored, err = r.RestoreTriage([]TriageItem{back}, ""); err != nil || len(restored) != 0 {
+					t.Fatal("restored twice", restored, err)
+				}
 			}
-			check(t, r.Archive(id, Archive{Archived: true}, ""))
-			if err := r.Archive(id, undo, ""); err != errTriageChanged || !r.summary(id).Archived {
-				t.Fatalf("stale undo: %v", err)
-			}
-			check(t, r.Archive(id, Archive{}, ""))
-			r.wantSnooze(id, "")
+		}
+		// One that changed elsewhere doesn't hold back the rest, and neither
+		// does one that can't go back.
+		r.snooze(id, "")
+		check(t, r.ArchiveMany([]ArchiveItem{{id, new(r.summary(id).TriageVersion)}, {other, new(r.summary(other).TriageVersion)}}, ""))
+		stale, fresh := item(id, Triage{}), item(other, Triage{Pinned: true, Order: 4})
+		check(t, failure(r.Archive(id, false, nil, "")))
+		check(t, failure(r.Archive(id, true, nil, "")))
+		missing := TriageItem{Thread: "thr_missing", Expected: new(uint64)}
+		restored, err := r.RestoreTriage([]TriageItem{stale, missing, {Thread: id}, item(id, Triage{SnoozedUntil: "invalid"}), fresh, fresh}, "")
+		check(t, err)
+		if got := r.summary(other); len(restored) != 1 || restored[other] != got.TriageVersion || got.Archived || !got.Pinned || got.Order != 4 {
+			t.Fatal(restored, got)
+		}
+		if !r.summary(id).Archived {
+			t.Fatal("an invalid reminder restored half of the thread")
+		}
+		// Putting a thread away again must not hide work that began since.
+		check(t, failure(r.Archive(id, false, nil, "")))
+		back := item(id, Triage{Archived: true})
+		_, err = r.SendUser(UserSend{Send: Send{To: id, Message: "more"}}, "")
+		check(t, err)
+		if restored, err := r.RestoreTriage([]TriageItem{back}, ""); err != nil || len(restored) != 0 || r.summary(id).Archived {
+			t.Fatal("hid a thread at work", restored, err)
+		}
+		if _, err := r.RestoreTriage(nil, ""); err == nil {
+			t.Fatal("accepted an empty batch")
 		}
 	})
 }
@@ -438,7 +498,7 @@ func TestStaleRevisionAndPromotionLeaveTheOriginalAlone(t *testing.T) {
 		side, err := r.Fork(id, Fork{Mode: "side", Expected: &seen}, "")
 		check(t, err)
 		version := r.summary(side).TriageVersion
-		check(t, r.Archive(side, Archive{Archived: true}, ""))
+		check(t, failure(r.Archive(side, true, nil, "")))
 		if err := r.Promote(side, &version, ""); err != errTriageChanged {
 			t.Fatalf("stale promotion: %v", err)
 		}

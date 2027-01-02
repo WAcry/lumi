@@ -20,7 +20,7 @@ func TestArchiveManyAndUndo(t *testing.T) {
 		time.Sleep(10 * 24 * time.Hour)
 		var version uint64
 		items := []ArchiveItem{{id, &version}, {fork, &version}}
-		check(r.T, r.ArchiveMany(items, true, ""))
+		check(r.T, r.ArchiveMany(items, ""))
 		r.restart()
 		version++
 		r.SetViews(nil, []ID{id})
@@ -31,7 +31,11 @@ func TestArchiveManyAndUndo(t *testing.T) {
 			}
 		}
 		time.Sleep(2 * 24 * time.Hour)
-		check(r.T, r.ArchiveMany(items, false, ""))
+		restored, err := r.RestoreTriage([]TriageItem{{Thread: id, Expected: &version}, {Thread: fork, Expected: &version}}, "")
+		check(r.T, err)
+		if restored[id] != version+1 || restored[fork] != version+1 {
+			r.Fatal(restored)
+		}
 		r.quiet(r.ready(id))
 		r.SetViews([]ID{id}, nil)
 		r.cfg.ArchiveAfterDays = 1
@@ -49,48 +53,41 @@ func TestArchiveManyGuards(t *testing.T) {
 	run(t, func(r *rig) {
 		first, a, _ := r.begin(User)
 		done(a, "done")
-		reject := func(id ID, archived bool) {
+		reject := func(id ID) {
 			r.Helper()
 			items := []ArchiveItem{{first, new(r.summary(first).TriageVersion)}, {id, new(r.summary(id).TriageVersion)}}
-			err := r.ArchiveMany(items, archived, "")
-			if err != errNotIdle || r.summary(first).Archived == archived || r.summary(id).Archived == archived {
-				r.Fatalf("archive=%t err=%v index=%+v", archived, err, r.Index())
+			if err := r.ArchiveMany(items, ""); err != errNotIdle || r.summary(first).Archived || r.summary(id).Archived {
+				r.Fatalf("err=%v index=%+v", err, r.Index())
 			}
 		}
 		id, s, _ := r.begin(User)
-		reject(id, true)
+		reject(id)
 		child, worker, task := r.begin(id)
 		done(worker, "work")
 		done(s, "waiting")
-		reject(id, true) // waiting for a reply
+		reject(id) // waiting for a reply
 		r.reply(child, id, task, "result")
-		reject(id, true) // reply in debounce
+		reject(id) // reply in debounce
 		time.Sleep(debounce)
 		ack(s, r.input(s))
 		done(s, "received")
-		reject(child, true)
+		reject(child)
 		side, err := r.Fork(id, Fork{Mode: "side"}, "")
 		check(r.T, err)
-		reject(side, true)
-		check(r.T, r.Pin(id, true, 1, nil, ""))
-		reject(id, true)
-		check(r.T, r.Pin(id, false, 0, nil, ""))
+		reject(side)
+		check(r.T, failure(r.Pin(id, true, 1, nil, "")))
+		reject(id)
+		check(r.T, failure(r.Pin(id, false, 0, nil, "")))
 		r.snooze(id, "forever")
-		reject(id, true)
+		reject(id)
 		r.snooze(id, "")
 		agent := &core.Agent{ID: "worker"}
 		s.Emit(core.Event{Kind: core.EvTurnStarted, Agent: agent})
 		synctest.Wait()
-		reject(id, true)
+		reject(id)
 		s.Emit(core.Event{Kind: core.EvTurnCompleted, Agent: agent, Outcome: core.OutcomeDone})
 		ask(s, true)
-		reject(id, true)
-		check(r.T, r.Stop(User, child, "", ""))
-		for _, other := range []ID{first, child, side} {
-			check(r.T, r.Archive(other, Archive{Archived: true}, ""))
-		}
-		reject(child, false)
-		reject(side, false)
+		reject(id)
 	})
 }
 
@@ -105,10 +102,10 @@ func TestArchiveManyLimit(t *testing.T) {
 			}
 			return nil
 		}))
-		if r.ArchiveMany(items, true, "") == nil || r.ArchiveMany(nil, true, "") == nil {
+		if r.ArchiveMany(items, "") == nil || r.ArchiveMany(nil, "") == nil {
 			r.Fatal("accepted an invalid batch size")
 		}
-		check(r.T, r.ArchiveMany(items[:512], true, ""))
+		check(r.T, r.ArchiveMany(items[:512], ""))
 		for i, item := range items {
 			if r.state.Threads[item.Thread].Archived != (i < 512) {
 				r.Fatal("wrong archive state at index", i)

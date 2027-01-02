@@ -284,7 +284,7 @@ test('a pane lifts into a window, resizes in bounds, and returns to its column',
 })
 
 test('a chip unfolds into its window under the pointer, folds after it, and stays once entered', async t => {
-  const { page, seeded, cli, errors } = await fixture(t, 8, '', undefined, { seed: 'columns' })
+  const { page, seeded, dir, cli, errors } = await fixture(t, 8, '', undefined, { seed: 'columns' })
   const [a, b, c] = seeded.map(s => s.id)
   await row(page, a).click()
   for (const id of [b, c]) {
@@ -307,6 +307,20 @@ test('a chip unfolds into its window under the pointer, folds after it, and stay
   assert.equal(await chip(page, b).count(), 1, 'deciding leaves it on the shelf')
   await page.keyboard.type('，接着写')
   assert.equal(await pane(page, a).locator('.cm-content').innerText(), '写到一半，接着写')
+
+  // It lies over the work for a moment, which neither makes room nor moves.
+  const editor = pane(page, a).locator('.composer-card')
+  await chip(page, b).hover()
+  await peek(b).waitFor()
+  await settle(page)
+  await editor.evaluate(el => {
+    window.widths = []
+    new ResizeObserver(() => window.widths.push(el.offsetWidth)).observe(el)
+  })
+  await (await connect(t, dir)).command('thread.rename', { thread: a, name: '运费规则' })
+  await pane(page, a).getByText('运费规则').first().waitFor()
+  await settle(page)
+  assert.equal(new Set(await page.evaluate(() => window.widths)).size, 1)
 
   // Passing by isn't reading it.
   await away()

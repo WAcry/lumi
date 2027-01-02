@@ -238,7 +238,8 @@ func TestSearchAndAroundBySeq(t *testing.T) {
 		}
 		must(t, s.DB.Commit(ledger.State{}, ledger.State{}, nil, events, "", nil))
 	}
-	must(t, s.Bus.Archive(ids[0], bus.Archive{Archived: true}, ""))
+	_, err := s.Bus.Archive(ids[0], true, nil, "")
+	must(t, err)
 	must(t, s.Bus.Stop(bus.User, ids[1], "", ""))
 	args := CommandArgs{Query: "wel 搜索"}
 	var found ledger.Conversations

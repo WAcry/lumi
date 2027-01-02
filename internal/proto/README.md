@@ -46,11 +46,12 @@ Retry mutations with the same id and arguments within 24 hours. Subscriptions, `
 | thread.compact | thread, turn | true |
 | thread.configure | thread, settings | true |
 | thread.rename | thread, name | true |
-| thread.pin | thread, pinned (boolean), order (integer), optional expected | true |
+| thread.pin | thread, pinned (boolean), order (integer), optional expected | triage version |
 | thread.preview | thread | {user?, assistant?, activity?} |
-| thread.archiveMany | items (1–512 distinct {thread, expected} entries), archived (boolean) | true |
-| thread.archive | thread, archived (boolean), optional expected and restoreReminder | true |
-| thread.snooze | thread, until (string), optional expected | true |
+| thread.archiveMany | items (1–512 distinct {thread, expected} entries) | true |
+| thread.archive | thread, archived (boolean), optional expected | triage version |
+| thread.snooze | thread, until (string), optional expected | triage version |
+| thread.restoreTriage | items (1–512 {thread, expected, archived, pinned, order, snoozedUntil} entries) | {thread: triage version} of those restored |
 | thread.page | thread, before, limit | first, seq, events |
 | thread.around | thread, one of message, request or seq, limit | first, seq, anchor, events |
 | thread.userMessage | thread, seq, mode (previous or next) | nearest user message sequence, or 0 |
@@ -381,13 +382,16 @@ error. Pinned, snoozed and busy threads are ineligible. Clients operating
 across machines or batches track successes independently and only offer
 undo for those successes.
 
+`thread.restoreTriage` takes back pins, reminders and archives. Each item
+says where its thread was and the version the edit led to. The items don't
+depend on each other. A thread that has changed since, or that would be
+archived while it has work to do, keeps its state and is missing from the
+result. A reminder comes back even if it has just come due.
+
 `thread.archive` changes just the selected thread in Lumi. It has no
 provider-side effect. `archivedAt` records the time of archiving separately
 from `activity`. Restoring the thread clears the archive date and restarts
 its automatic archive interval. Archiving clears an outstanding reminder.
-To undo an archive, also send the previous `snoozedUntil` as `restoreReminder`
-and the archived version as `expected`. This restores both fields together,
-even if the reminder has just come due. Ordinary restores omit this field.
 New messages and durable events reveal the thread and its ancestors, except
 for idle unloads and passive restore notifications. The desktop lists all
 archived sessions under “已搞定”.
@@ -401,6 +405,7 @@ For `thread.archive`, `thread.pin`, `thread.snooze`, `thread.promote` and
 `thread.fork` in `edit` mode, send the summary's
 `triageVersion` (absent means zero) as `expected`. A stale write fails
 with `thread triage changed`. A stale reminder acknowledgement is a no-op.
+The returned version equals the one before if nothing was different.
 Pin, archive, reminder and pending attention changes advance the version.
 
 At startup and hourly the daemon archives idle root threads with their

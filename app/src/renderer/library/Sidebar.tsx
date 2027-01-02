@@ -192,7 +192,7 @@ export function Sidebar({ store, machines, layout, mac, collapsed, toggle, setti
     </footer>
     {panel && <Organization panel={panel} key={panel.page} show={show} library={library} storage={store.library} organize={store.organize}
       data={data} machines={machines} filter={filter} filterBy={next => { setReview(false); setFilter(next) }} start={multi.include} compose={compose}
-      finish={items => void batch.apply(items, true)} close={() => show(undefined)}
+      finish={items => void batch.finish(items)} close={() => show(undefined)}
       updated={() => { show(undefined); multi.end() }} />}
   </>
 }

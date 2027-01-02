@@ -4,6 +4,7 @@ import { PanelLeftOpen, Undo2 } from 'lucide-react'
 import { color, threadRef } from '../shared/sidebar'
 import type { IndexStore } from './indexStore'
 import { Reading } from './density'
+import { useReminderClock } from './useReminderClock'
 import { frameStyle, useReading } from './appearance'
 import { Zoom } from './Zoom'
 import { SettingsDialog } from './settings/SettingsDialog'
@@ -105,10 +106,11 @@ export function App({ store, mac }: Props) {
     <button title={mac ? '⌘Z' : 'Ctrl+Z'} onClick={store.undo}><Undo2 size={14} />撤销</button>
   </div>
   // With the sidebar out of sight, its button says who is waiting.
+  const now = useReminderClock(visible ? undefined : machines)
   const waiting = useMemo(() => visible ? 0 : distinctMachines(machines).reduce((sum, m) => {
-    if (m.connection.state === 'online') for (const t of m.threads.values()) sum += attentionItems(t, Date.now()).length
+    if (m.connection.state === 'online') for (const t of m.threads.values()) sum += attentionItems(t, now).length
     return sum
-  }, 0), [machines, visible])
+  }, 0), [machines, visible, now])
 
   const online = machines[0].connection.state === 'online'
   useEffect(() => {
@@ -132,7 +134,11 @@ export function App({ store, mac }: Props) {
     // An unsuccessful remote command may come back after a project switch.
     if (project?.id !== shown.project?.id) store.library.update(prev => ({ ...prev, project }))
     const place: Place | undefined = project ? undefined : at ?? from
-    setPrefill(text || place ? { text, from: place, move: !!at, project, quietly, done: () => setPrefill(undefined) } : undefined)
+    setPrefill(text || place ? { text, from: place, move: !!at, project, quietly, done: () => setPrefill(undefined),
+      // What is written for one machine doesn't move to another. The project
+      // has a draft of its own.
+      apart: at && (() => compose({ text, project: at })),
+    } : undefined)
     if (quietly) return setLayout(current => ({ ...open(current, blank, true), focused: current.focused, active: current.active }))
     setLayout(current => split ? insert(current, current.focused + 1, blank) : open(current, blank))
     setTarget(undefined)

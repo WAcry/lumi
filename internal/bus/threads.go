@@ -123,7 +123,7 @@ func (b *Bus) Fork(source ID, a Fork, cmd string) (ID, error) {
 }
 
 func (b *Bus) Promote(id ID, expected *uint64, cmd string) error {
-	return b.editTriage(id, expected, cmd, func(t *Thread) error {
+	_, err := b.editTriage(id, expected, cmd, func(t *Thread) error {
 		if t.SideOf == "" {
 			return errors.New("choose a side chat")
 		}
@@ -131,25 +131,30 @@ func (b *Bus) Promote(id ID, expected *uint64, cmd string) error {
 		t.Archived = false
 		return nil
 	})
+	return err
 }
 
 func (b *Bus) editThread(id ID, cmd string, edit func(*Thread) error) error {
 	return b.update(func(c *change) error {
-		t, ok := c.lookup(id)
-		if !ok {
-			return errors.New("unknown thread")
-		}
-		archived := t.Archived
-		if err := edit(&t); err != nil {
-			return err
-		}
-		c.put(t)
-		if archived && !t.Archived && b.views[id] != 0 {
-			b.warmView(c, t)
-		}
 		c.cmd, c.result = cmd, true
-		return nil
+		return b.edit(c, id, edit)
 	})
+}
+
+func (b *Bus) edit(c *change, id ID, edit func(*Thread) error) error {
+	t, ok := c.lookup(id)
+	if !ok {
+		return errors.New("unknown thread")
+	}
+	archived := t.Archived
+	if err := edit(&t); err != nil {
+		return err
+	}
+	c.put(t)
+	if archived && !t.Archived && b.views[id] != 0 {
+		b.warmView(c, t)
+	}
+	return nil
 }
 
 func permission(p core.Permission) error {
@@ -208,16 +213,26 @@ var (
 	errNotIdle       = errors.New("thread not idle")
 )
 
-func (b *Bus) editTriage(id ID, expected *uint64, cmd string, edit func(*Thread) error) error {
-	return b.editThread(id, cmd, func(t *Thread) error {
-		if expected != nil && *expected != t.TriageVersion {
+// Triage edits return the version they led to. It is the one they started
+// from if nothing was different, and then there is nothing to undo either.
+func (b *Bus) editTriage(id ID, expected *uint64, cmd string, edit func(*Thread) error) (version uint64, err error) {
+	err = b.update(func(c *change) error {
+		if t, ok := c.lookup(id); ok && expected != nil && *expected != t.TriageVersion {
 			return errTriageChanged
 		}
-		return edit(t)
+		if err := b.edit(c, id, edit); err != nil {
+			return err
+		}
+		c.cmd, c.report = cmd, func() any {
+			version = c.thread(id).TriageVersion
+			return version
+		}
+		return nil
 	})
+	return version, err
 }
 
-func (b *Bus) Pin(id ID, pinned bool, order int, expected *uint64, cmd string) error {
+func (b *Bus) Pin(id ID, pinned bool, order int, expected *uint64, cmd string) (uint64, error) {
 	return b.editTriage(id, expected, cmd, func(t *Thread) error {
 		t.Pinned, t.Order = pinned, order
 		if pinned {
@@ -234,16 +249,14 @@ var snoozeTime = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[
 
 // A stale visit may quietly acknowledge an obsolete reminder. A stale menu
 // must never hide a newer request or overwrite another device's deadline.
-func (b *Bus) Snooze(id ID, until string, expected *uint64, cmd string) error {
-	return b.editThread(id, cmd, func(t *Thread) error {
-		if expected != nil && *expected != t.TriageVersion {
-			if until == "" {
-				return nil
-			}
-			return errTriageChanged
-		}
+func (b *Bus) Snooze(id ID, until string, expected *uint64, cmd string) (uint64, error) {
+	version, err := b.editTriage(id, expected, cmd, func(t *Thread) error {
 		return setReminder(t, until, false)
 	})
+	if err == errTriageChanged && until == "" {
+		return b.editTriage(id, nil, cmd, func(*Thread) error { return nil })
+	}
+	return version, err
 }
 
 func setReminder(t *Thread, until string, restoring bool) error {
@@ -271,27 +284,70 @@ func setReminder(t *Thread, until string, restoring bool) error {
 	return nil
 }
 
-type Archive struct {
-	Archived        bool
-	Expected        *uint64
-	RestoreReminder string
-}
-
-func (b *Bus) Archive(id ID, a Archive, cmd string) error {
-	return b.editTriage(id, a.Expected, cmd, func(t *Thread) error {
-		if a.RestoreReminder != "" {
-			if a.Expected == nil || !t.Archived || a.Archived {
-				return errors.New("restoring a reminder requires the archived version")
-			}
-			t.Archived = false
-			return setReminder(t, a.RestoreReminder, true)
-		}
-		t.Archived = a.Archived
-		if a.Archived {
+func (b *Bus) Archive(id ID, archived bool, expected *uint64, cmd string) (uint64, error) {
+	return b.editTriage(id, expected, cmd, func(t *Thread) error {
+		t.Archived = archived
+		if archived {
 			t.SnoozedUntil = ""
 		}
 		return nil
 	})
+}
+
+// Where the user has put a thread.
+type Triage struct {
+	Archived     bool   `json:"archived"`
+	Pinned       bool   `json:"pinned"`
+	Order        int    `json:"order"`
+	SnoozedUntil string `json:"snoozedUntil"`
+}
+
+type TriageItem struct {
+	Thread   ID      `json:"thread"`
+	Expected *uint64 `json:"expected"`
+	Triage
+}
+
+// RestoreTriage takes back edits. Every thread stands on its own, so one that
+// has changed since doesn't keep the others from going back. It returns the
+// new versions of those that did.
+func (b *Bus) RestoreTriage(items []TriageItem, cmd string) (map[ID]uint64, error) {
+	if len(items) == 0 || len(items) > maxBatch {
+		return nil, errBatch
+	}
+	restored := make(map[ID]uint64)
+	err := b.update(func(c *change) error {
+		selected := make(map[ID]bool, len(items))
+		for _, item := range items {
+			selected[item.Thread] = true
+		}
+		work := pendingWork(c.Pending, selected)
+		for _, item := range items {
+			t, ok := c.lookup(item.Thread)
+			if !ok || !selected[t.ID] || item.Expected == nil || *item.Expected != t.TriageVersion {
+				continue
+			}
+			selected[t.ID] = false
+			// Work that began in the meantime stays in sight.
+			if item.Archived && !t.Archived && !canRevise(t, work[t.ID]) {
+				continue
+			}
+			if b.edit(c, t.ID, func(t *Thread) error {
+				t.Archived, t.Pinned, t.Order = item.Archived, item.Pinned, item.Order
+				return setReminder(t, item.SnoozedUntil, true)
+			}) == nil {
+				restored[t.ID] = 0
+			}
+		}
+		c.cmd, c.report = cmd, func() any {
+			for id := range restored {
+				restored[id] = c.thread(id).TriageVersion
+			}
+			return restored
+		}
+		return nil
+	})
+	return restored, err
 }
 
 type ArchiveItem struct {
@@ -299,11 +355,15 @@ type ArchiveItem struct {
 	Expected *uint64 `json:"expected"`
 }
 
+const maxBatch = 512
+
+var errBatch = fmt.Errorf("select 1 to %d threads", maxBatch)
+
 // ArchiveMany checks the selection under the same lock as the commit.
 // A new delivery can make an unchanged triage version unsafe to hide.
-func (b *Bus) ArchiveMany(items []ArchiveItem, archived bool, cmd string) error {
-	if len(items) == 0 || len(items) > 512 {
-		return errors.New("select 1 to 512 threads")
+func (b *Bus) ArchiveMany(items []ArchiveItem, cmd string) error {
+	if len(items) == 0 || len(items) > maxBatch {
+		return errBatch
 	}
 	selected := make(map[ID]bool, len(items))
 	for _, item := range items {
@@ -313,27 +373,21 @@ func (b *Bus) ArchiveMany(items []ArchiveItem, archived bool, cmd string) error 
 		selected[item.Thread] = true
 	}
 	return b.update(func(c *change) error {
-		var work map[ID]threadWork
-		if archived {
-			work = pendingWork(c.Pending, selected)
-		}
+		work := pendingWork(c.Pending, selected)
 		for _, item := range items {
 			t, ok := c.lookup(item.Thread)
-			if !ok || *item.Expected != t.TriageVersion || t.Archived == archived {
+			if !ok || *item.Expected != t.TriageVersion || t.Archived {
 				return errTriageChanged
 			}
 			if t.Parent != "" || t.SideOf != "" || t.NativeAgent {
 				return errNotIdle
 			}
-			if archived && (t.State != ledger.Idle || t.Pinned || t.SnoozedUntil != "" ||
-				t.Paused || t.Problem != "" || !canRevise(t, work[t.ID])) {
+			if t.State != ledger.Idle || t.Pinned || t.SnoozedUntil != "" ||
+				t.Paused || t.Problem != "" || !canRevise(t, work[t.ID]) {
 				return errNotIdle
 			}
-			t.Archived = archived
+			t.Archived = true
 			c.put(t)
-			if !archived && b.views[t.ID] > 0 {
-				b.warmView(c, t)
-			}
 		}
 		c.cmd, c.result = cmd, true
 		return nil

@@ -66,6 +66,7 @@ type change struct {
 	updates  map[*live]*progress
 	cmd      string
 	result   any
+	report   func() any // a result that depends on the committed versions
 	now      time.Time
 	activity map[ID]time.Time
 }
@@ -331,6 +332,9 @@ func (b *Bus) update(fn func(*change) error) error {
 		c.reveal(id)
 	}
 	changed := c.changes(b.state)
+	if c.report != nil {
+		c.result = c.report()
+	}
 	if err := b.db.Commit(b.state, c.State, changed, c.events, c.cmd, ledger.JSON(map[string]any{"result": c.result})); err != nil {
 		return b.fatal(err)
 	}

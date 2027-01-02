@@ -243,38 +243,37 @@ type Status struct {
 	Default     string         `json:"default"`
 }
 type CommandArgs struct {
-	PreviewDir      *string               `json:"previewDir,omitempty"`
-	Hidden          bool                  `json:"hidden,omitempty"`
-	Mode            string                `json:"mode,omitempty"`
-	Thread          core.ThreadID         `json:"thread"`
-	Offset          int                   `json:"offset,omitempty"`
-	Before          int64                 `json:"before,omitempty"`
-	Seq             int64                 `json:"seq,omitempty"`
-	Cursor          int64                 `json:"cursor,omitempty,string"`
-	Message         core.MessageID        `json:"message,omitempty"`
-	Limit           int                   `json:"limit,omitempty"`
-	Settings        *bus.SettingsPatch    `json:"settings,omitempty"`
-	Name            string                `json:"name,omitempty"`
-	Pinned          bool                  `json:"pinned"`
-	Order           int                   `json:"order,omitempty"`
-	RestoreReminder string                `json:"restoreReminder,omitempty"`
-	Archived        bool                  `json:"archived"`
-	Until           *string               `json:"until,omitempty"`
-	Expected        *uint64               `json:"expected,omitempty"`
-	Instance        string                `json:"instance,omitempty"`
-	Cwd             string                `json:"cwd,omitempty"`
-	Kinds           []core.CapabilityKind `json:"kinds,omitempty"`
-	Server          string                `json:"server,omitempty"`
-	Query           string                `json:"query,omitempty"`
-	Key             string                `json:"key,omitempty"`
-	Value           json.RawMessage       `json:"value,omitempty"`
-	Version         string                `json:"version,omitempty"`
-	Parts           json.RawMessage       `json:"parts,omitempty"`
-	Turn            int                   `json:"turn,omitempty"`
-	Request         string                `json:"request"`
-	Reason          string                `json:"reason"`
-	Resolution      core.Resolution       `json:"resolution"`
-	Answers         []string              `json:"answers,omitempty"`
+	PreviewDir *string               `json:"previewDir,omitempty"`
+	Hidden     bool                  `json:"hidden,omitempty"`
+	Mode       string                `json:"mode,omitempty"`
+	Thread     core.ThreadID         `json:"thread"`
+	Offset     int                   `json:"offset,omitempty"`
+	Before     int64                 `json:"before,omitempty"`
+	Seq        int64                 `json:"seq,omitempty"`
+	Cursor     int64                 `json:"cursor,omitempty,string"`
+	Message    core.MessageID        `json:"message,omitempty"`
+	Limit      int                   `json:"limit,omitempty"`
+	Settings   *bus.SettingsPatch    `json:"settings,omitempty"`
+	Name       string                `json:"name,omitempty"`
+	Pinned     bool                  `json:"pinned"`
+	Order      int                   `json:"order,omitempty"`
+	Archived   bool                  `json:"archived"`
+	Until      *string               `json:"until,omitempty"`
+	Expected   *uint64               `json:"expected,omitempty"`
+	Instance   string                `json:"instance,omitempty"`
+	Cwd        string                `json:"cwd,omitempty"`
+	Kinds      []core.CapabilityKind `json:"kinds,omitempty"`
+	Server     string                `json:"server,omitempty"`
+	Query      string                `json:"query,omitempty"`
+	Key        string                `json:"key,omitempty"`
+	Value      json.RawMessage       `json:"value,omitempty"`
+	Version    string                `json:"version,omitempty"`
+	Parts      json.RawMessage       `json:"parts,omitempty"`
+	Turn       int                   `json:"turn,omitempty"`
+	Request    string                `json:"request"`
+	Reason     string                `json:"reason"`
+	Resolution core.Resolution       `json:"resolution"`
+	Answers    []string              `json:"answers,omitempty"`
 }
 
 type response struct {
@@ -399,16 +398,20 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 		return committed(b.SendUser(a, m.ID))
 	case "thread.archiveMany":
 		var a struct {
-			Items    []bus.ArchiveItem `json:"items"`
-			Archived *bool             `json:"archived"`
+			Items []bus.ArchiveItem `json:"items"`
 		}
 		if err := json.Unmarshal(m.Args, &a); err != nil {
 			return result(nil, err)
 		}
-		if a.Archived == nil {
-			return result(nil, errors.New("archived required"))
+		return committed(true, b.ArchiveMany(a.Items, m.ID))
+	case "thread.restoreTriage":
+		var a struct {
+			Items []bus.TriageItem `json:"items"`
 		}
-		return committed(true, b.ArchiveMany(a.Items, *a.Archived, m.ID))
+		if err := json.Unmarshal(m.Args, &a); err != nil {
+			return result(nil, err)
+		}
+		return committed(b.RestoreTriage(a.Items, m.ID))
 	case "blob.put":
 		return committed(p.storeBlob(m))
 	}
@@ -444,16 +447,14 @@ func (p *peer) execute(ctx context.Context, m Packet) (response, bool) {
 	case "thread.rename":
 		return committed(true, b.Rename(a.Thread, a.Name, m.ID))
 	case "thread.pin":
-		return committed(true, b.Pin(a.Thread, a.Pinned, a.Order, a.Expected, m.ID))
+		return committed(b.Pin(a.Thread, a.Pinned, a.Order, a.Expected, m.ID))
 	case "thread.archive":
-		return committed(true, b.Archive(a.Thread, bus.Archive{
-			Archived: a.Archived, Expected: a.Expected, RestoreReminder: a.RestoreReminder,
-		}, m.ID))
+		return committed(b.Archive(a.Thread, a.Archived, a.Expected, m.ID))
 	case "thread.snooze":
 		if a.Until == nil {
 			return result(nil, errors.New("until required"))
 		}
-		return committed(true, b.Snooze(a.Thread, *a.Until, a.Expected, m.ID))
+		return committed(b.Snooze(a.Thread, *a.Until, a.Expected, m.ID))
 	case "caps.list":
 		return result(s.capabilities(ctx, a))
 	case "fs.directories":
