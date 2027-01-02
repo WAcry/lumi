@@ -18,7 +18,7 @@ export interface Step {
   done: boolean
   // Whether there is still something to take back.
   valid(): boolean
-  undo(): void | Promise<void>
+  undo(machine?: string): void | Promise<void>
 }
 
 interface Host {
@@ -54,7 +54,7 @@ export function undoHistory({ find, command, fail, changed }: Host) {
   function keep(step: Step, quiet = false) {
     step.done = true
     if (!steps.includes(step)) return
-    if (steps.length > 30) steps.shift()
+    if (steps.filter(s => s.done).length > 30) steps.splice(steps.findIndex(s => s.done), 1)
     // The notice is about the last thing the user did.
     if (!steps.slice(steps.indexOf(step) + 1).some(later => later.done)) announce(quiet ? undefined : step)
   }
@@ -67,9 +67,9 @@ export function undoHistory({ find, command, fail, changed }: Host) {
     return expected
   }
   // A conversation goes back unless someone has moved it since.
-  async function restore(moves: Move[]) {
+  async function restore(moves: Move[], machine?: string) {
     let missed = 0, unsure = 0
-    await Promise.all(batches(moves, move => move.target).map(async list => {
+    await Promise.all(batches(moves.filter(move => move.target.machine === machine), move => move.target).map(async list => {
       const items = list.map(({ receipt }) => ({ ...receipt, expected: latest(receipt) }))
       try {
         const versions = await command<Record<string, number>>(list[0].target, 'thread.restoreTriage', { items })
@@ -85,7 +85,8 @@ export function undoHistory({ find, command, fail, changed }: Host) {
     if (unsure) fail('连接中断，不确定是否已撤销，请核对列表')
     else if (missed) fail((moves.length > 1 ? missed + ' 个会话未能撤销' : '未能撤销') + '，状态已更新或机器离线')
   }
-  // Steps on one machine go back in turn. Others don't wait for it.
+  // Each machine takes back its part of one step after the other, and doesn't
+  // wait for the rest.
   const turns = new Map<string | undefined, Promise<unknown>>()
   return {
     notice: () => notice,
@@ -101,7 +102,7 @@ export function undoHistory({ find, command, fail, changed }: Host) {
       const moves: Move[] = []
       const step: Step = {
         id: next++, label: '', targets, done: false,
-        undo: () => restore(moves),
+        undo: machine => restore(moves, machine),
         // The index may not show the change yet.
         valid: () => moves.some(({ target, receipt }) => {
           const thread = find(target)
@@ -124,12 +125,10 @@ export function undoHistory({ find, command, fail, changed }: Host) {
       if (!step || !steps.includes(step)) return
       steps.splice(steps.indexOf(step), 1)
       announce()
-      const machines = new Set(step.targets.map(target => target.machine))
-      const turn = Promise.all([...machines].map(machine => turns.get(machine))).then(async () => {
-        await step.ready
-        await step.undo()
-      })
-      for (const machine of machines) turns.set(machine, turn)
+      if (!step.targets.length) return void step.undo()
+      for (const machine of new Set(step.targets.map(target => target.machine))) {
+        turns.set(machine, Promise.all([turns.get(machine), step.ready]).then(() => step.undo(machine)))
+      }
     },
   }
 }

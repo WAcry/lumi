@@ -118,13 +118,14 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
   // is still introducing itself. The message then leaves as soon as it can,
   // unless the user does something else with it or an image is lost.
   const soon = !blocked && !ready && (!!uploads || !status)
-  const [early, setEarly] = useState<{ text: Text, images: number }>()
+  const delivery = running && steer ? { steer, turn: thread.turn } : {}
+  const [early, setEarly] = useState<{ text: Text, images: number, delivery: typeof delivery }>()
   useEffect(() => {
     if (!early) return
     const same = early.text === doc?.doc && early.images <= images.length + uploads
     if (same && soon) return
     setEarly(undefined)
-    if (same && ready && !blocked) void send()
+    if (same && ready && !blocked) void send(early.delivery)
   }, [early, doc, images, uploads, blocked, ready, soon])
 
   useEffect(() => {
@@ -201,17 +202,18 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     }
   }
 
-  async function send() {
+  // A steer is meant for the turn that the user saw.
+  async function send(how = delivery) {
     const edit = editor.current
     if (!edit || edit.blocked()) return
     const state = edit.view.state
-    if (soon) setEarly({ text: state.doc, images: images.length + uploads })
+    if (soon) setEarly({ text: state.doc, images: images.length + uploads, delivery })
     if (blocked || !ready) return
     const parts = [...read(state), ...images]
     if (!parts.some(p => p.kind !== 'text' || p.text.trim())) return
     const id = await draft.submit(destination, () => thread
       ? bridge.command<string>(host, 'thread.send', {
-        to: thread.id, parts, ...(running && steer ? { steer, turn: thread.turn } : {}),
+        to: thread.id, parts, ...how,
       }, { machine: machineID })
       : bridge.command<string>(host, 'thread.create', { harness: instance, cwd, ...settings, parts }, { machine: machineID }))
     if (id && !thread && editor.current === edit && !draft.data.parts.length) onCreated?.(host, id, machineID)
@@ -255,6 +257,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
     const { view } = editor.current
     const end = view.state.doc.length
     if (prefill.project?.id !== draft.owner.project?.id) return
+    setEarly(undefined)
     // A draft already belongs somewhere. An empty one follows the user.
     const empty = !end && !images.length && !uploads
     if (prefill.apart && !empty && prefill.from && prefill.from.machine !== where.machine) return prefill.apart()
@@ -306,7 +309,7 @@ function Input({ store, thread, draft, host: paneHost, autoFocus, onColor, onCre
           <button className="composer-attach" aria-label="添加附件" title="添加文件或图片" disabled={!!wrongMachine} onClick={() => picker.current?.click()}>
             <Paperclip size={16} />
           </button>
-          <SendControls empty={empty} disabled={blocked || !ready && (!soon || !!early)} online={online} steer={steer} send={send}
+          <SendControls empty={empty} disabled={blocked || !ready && (!soon || !!early)} online={online} steer={steer} send={() => void send()}
             choose={value => {
               setSteer(value)
               editor.current?.view.focus()

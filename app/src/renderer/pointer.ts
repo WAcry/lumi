@@ -7,6 +7,7 @@ export function reportLeaving() {
   document.addEventListener('pointerleave', e => {
     if (!over || over.isConnected) return
     over = undefined
-    e.target!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: e.relatedTarget }))
+    const { relatedTarget, buttons, pointerType } = e
+    e.target!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget, buttons, pointerType }))
   }, true)
 }

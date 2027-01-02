@@ -140,6 +140,13 @@ test('thirty steps stay, and one that fails pushes none of them out', async () =
   for (const id of ids) await edit([id], archive)()
   for (let i = 0; i < 31; i++) await undo()
   assert.equal(archived(), 't0')
+  // Nor does one whose failure is only known after the next one.
+  for (const id of ids.slice(1, 30)) await edit([id], archive)()
+  const fails = edit(['t30'], { pinned: true })
+  await edit(['t30'], archive)()
+  await fails([])
+  for (let i = 0; i < 31; i++) await undo()
+  assert.equal(archived(), 't0')
 })
 
 test('a machine that does not answer holds up only its own steps', async () => {
@@ -152,4 +159,16 @@ test('a machine that does not answer holds up only its own steps', async () => {
   await settle()
   assert.equal(archived(), 'a')
   assert.deepEqual(failures, ['连接中断，不确定是否已撤销，请核对列表'])
+})
+
+test('a batch across machines does not tie them together', async () => {
+  const { edit, undo, archived, hold } = setup({ a: {}, b: {}, c: { machine: 'far' } })
+  await edit(['a'], archive)()
+  await edit(['b', 'c'], archive)()
+  const release = hold('far')
+  await undo()
+  await undo()
+  assert.equal(archived(), 'c')
+  await release()
+  assert.equal(archived(), '')
 })
