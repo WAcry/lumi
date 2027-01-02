@@ -53,7 +53,9 @@ export function Glance({ store, machines }: { store: IndexStore, machines: Machi
       e.stopPropagation()
       leave()
     }
-    const press = (e: PointerEvent) => { if (!card.current?.contains(e.target as Node)) glance.hide() }
+    const press = (e: PointerEvent) => {
+      if (!card.current?.contains(e.target as Node) && !(e.target as Element).closest('[data-peek=true].float')) glance.hide()
+    }
     window.addEventListener('keydown', key, true)
     window.addEventListener('pointerdown', press, true)
     return () => {
@@ -61,7 +63,7 @@ export function Glance({ store, machines }: { store: IndexStore, machines: Machi
       window.removeEventListener('pointerdown', press, true)
     }
   }, [state])
-  if (!state || !index || !thread) return null
+  if (!state || state.side === 'shelf' || !index || !thread) return null
 
   const now = Date.now()
   const current = index.connection.state === 'online' ? status(thread, now) : { icon: '', text: '离线' }

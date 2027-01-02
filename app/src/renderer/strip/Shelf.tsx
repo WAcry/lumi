@@ -110,7 +110,7 @@ export function Shelf({ store, machines, layout, dismiss, restore, activate, mov
         return <div key={key(item)} className="shelf-item" data-host={host} data-thread={id}
           data-icon={current.icon} style={{ '--accent': accent } as CSSProperties} data-moving={moving === key(item) || undefined}
           data-drop={slot === i ? 'before' : slot === items.length && i === slot - 1 ? 'after' : undefined}
-          {...summary && glance.on({ host, machine: owner.connection.machine?.id, thread: id }, 'top')}>
+          {...summary && glance.on({ host, machine: owner.connection.machine?.id, thread: id }, 'shelf')}>
           <button className="shelf-restore" aria-label={'还原 ' + name}
             aria-description={[current.text, draft && '有未发送的草稿', item.float && '还原为画中画'].filter(Boolean).join(' · ')}
             draggable={!!summary} onDragStart={e => {

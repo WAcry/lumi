@@ -1,7 +1,8 @@
 import type { PointerEvent } from 'react'
 
 export interface Spot { host: string, machine?: string, thread: string }
-export type Side = 'right' | 'top'
+// On the shelf the conversation itself unfolds instead of a card (Floats).
+export type Side = 'right' | 'top' | 'shelf'
 interface State { spot: Spot, anchor: Element, side: Side, pinned: boolean }
 
 // One card for the whole window. It waits for the pointer to rest, then

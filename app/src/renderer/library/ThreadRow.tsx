@@ -38,7 +38,8 @@ export function ThreadRow({ row, now, store, project }: Props) {
         : !approval && <span className="age">{age({ activity: q?.at ?? t.activity }, now)}</span>}
       <span className="what" title={title} data-tone={attention.title.startsWith('failed:') ? 'error' : undefined}>{remote}<span>{approval ? q.title : !t.inbox?.length ? attention.title : attentionText(attention)}</span>
         {lead && <small><CornerDownRight size={10} /><span>{lead}</span></small>}</span>
-      {approval && !gone && <span className="actions">
+      {/* Approving doesn't take the keyboard from the box the user is writing in. */}
+      {approval && !gone && <span className="actions" onMouseDown={e => e.preventDefault()}>
         {attention.truncated ? <span>查看详情</span> : [false, true].map(allow =>
           <button key={String(allow)} className={allow ? 'allow' : ''}
             onClick={e => {

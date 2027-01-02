@@ -73,6 +73,13 @@ export function covers({ x, y, width, height }: Rect, area: Area, desk: Desk) {
   return spacious(desk, area) ? over(desk.columns[desk.focused]) : desk.inputs.some(input => over(input) && input.top < y + height)
 }
 
+// A window off the shelf stands on its tag for as long as the pointer is there.
+export function unfold(left: number, size: { width: number, height: number } | undefined, area: Area): Rect {
+  const width = Math.min(size?.width ?? 348, area.width - 2 * edge)
+  const height = Math.min(size?.height ?? 420, area.height - 2 * edge)
+  return { x: clamp(left, edge, area.width - edge - width), y: area.height - height - edge, width, height }
+}
+
 interface Lane { x: number, from: number, room: number, rows: number, least: number, items: number[] }
 
 // The longest stretch of a lane that no other window reaches into.

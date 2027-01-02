@@ -1,14 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent, type RefObject, type SetStateAction } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch, type PointerEvent, type RefObject, type SetStateAction } from 'react'
 import { Maximize2, PanelBottomClose, X } from 'lucide-react'
 import { color, status, threadRef, type MachineIndex } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { BlockMemory } from '../pane/blockState'
 import { NameField, Pane, useRename } from '../pane/Pane'
 import type { Target } from '../threadStore'
+import { glance } from '../preview/hover'
 import { StatusIcon } from '../StatusIcon'
 import { ThreadMenu, type MenuState } from '../ThreadMenu'
-import { anchor, covers, margins, resolve, snap, squeeze, stack, stretch, type Area, type Desk, type Rect } from './floating'
-import { activeFloat, anchorKey, dismissFloat, dock, float, frontmost, key, minWidth, same, setBoxes, shelve, type Address, type Float, type Layout } from './layout'
+import { anchor, covers, margins, resolve, snap, squeeze, stack, stretch, unfold, type Area, type Desk, type Rect } from './floating'
+import { activeFloat, anchorKey, dismissFloat, dismissStowed, dock, float, frontmost, key, minWidth, open, same, setBoxes, shelve, type Address, type Float, type Layout } from './layout'
 import type { useLayout } from './useLayout'
 import './floats.css'
 
@@ -104,12 +105,22 @@ export function Floats({ store, machines, state, target, survey }: Props) {
     strip.style.setProperty('--left', Math.max(20, left) + 'px')
     strip.style.setProperty('--right', Math.max(20, right) + 'px')
   }, [left, right])
+  // A tag on the shelf unfolds under the pointer and folds again after it. It
+  // keeps its place in the layout, and only stays once the user goes in.
+  const hover = useSyncExternalStore(glance.subscribe, glance.getSnapshot)
+  const tag = hover?.side === 'shelf' ? stowed?.find(p => p.host === hover.spot.host && p.thread === hover.spot.thread) : undefined
+  useEffect(() => { if (hover?.side === 'shelf' && !tag) glance.hide() }, [hover, tag])
+  const peek: Float | undefined = tag && { ...tag, z: 0 }
+  if (peek && place) {
+    const left = hover!.anchor.getBoundingClientRect().left - layer.current!.getBoundingClientRect().left
+    rects.set(key(peek), unfold(left, peek.box && resolve(peek.box, place), place))
+  }
   return <div className="floats" ref={layer} data-resized={resized || undefined}>
-    {place && floats?.map(item => {
+    {place && [...floats ?? [], ...peek ? [peek] : []].map(item => {
       const index = machines.find(m => m.host === item.host)
       const rect = rects.get(key(item))
       if (!index?.threads.has(item.thread) || !rect) return null
-      const others = () => floats.flatMap(p => p === item ? [] : rects.get(key(p)) ?? [])
+      const others = () => floats?.flatMap(p => p === item ? [] : rects.get(key(p)) ?? []) ?? []
       // Moving one window must not move the rest, so the ones still placed
       // automatically keep their spot until they are in the way. The moved one
       // keeps the size it was given, even while it doesn't fit.
@@ -120,21 +131,21 @@ export function Floats({ store, machines, state, target, survey }: Props) {
         const settled = squeeze(resolve(own, whole), full, height)
         if (item.box && next.width === rect!.width) own.width = item.box.width
         if (item.box && next.height === rect!.height) own.height = item.box.height
-        const loose = floats!.flatMap(p => at.has(key(p)) ? [[key(p), { ...box(rects.get(key(p))!), auto: true }]] as const : [])
+        const loose = (floats ?? []).flatMap(p => at.has(key(p)) ? [[key(p), { ...box(rects.get(key(p))!), auto: true }]] as const : [])
         for (const [id] of loose) last.current.at.delete(id)
-        setLayout(layout => setBoxes(layout, new Map([...loose, [key(item), own]])))
+        setLayout(layout => setBoxes(item === peek ? float(layout, item, true) : layout, new Map([...loose, [key(item), own]])))
         return settled
       }
       return <FloatWindow key={key(item)} {...{ store, state, item, index, rect, area: place, others, drop, setLayout }}
         target={target && same(target, item) ? target : undefined}
-        depth={order!.indexOf(item)} focused={item === active} />
+        depth={item === peek ? order?.length ?? 0 : order!.indexOf(item)} focused={item === active} peek={item === peek} />
     })}
   </div>
 }
 
-function FloatWindow({ store, state, item, index, rect, area, others, drop, depth, focused, target, setLayout }: {
+function FloatWindow({ store, state, item, index, rect, area, others, drop, depth, focused, peek, target, setLayout }: {
   store: IndexStore, state: ReturnType<typeof useLayout>, item: Float, index: MachineIndex, rect: Rect, area: Area
-  others(): Rect[], drop(rect: Rect): Rect, depth: number, focused: boolean, target?: Target, setLayout: Dispatch<SetStateAction<Layout>>
+  others(): Rect[], drop(rect: Rect): Rect, depth: number, focused: boolean, peek: boolean, target?: Target, setLayout: Dispatch<SetStateAction<Layout>>
 }) {
   const box = useRef<HTMLElement>(null)
   const gesture = useRef<{ x: number, y: number, from: Rect, handle?: string, next?: Rect, stow?: boolean }>(undefined)
@@ -145,9 +156,20 @@ function FloatWindow({ store, state, item, index, rect, area, others, drop, dept
   const online = index.connection.state === 'online'
   const current = online ? status(thread, Date.now()) : { icon: '', text: '' }
   const accent = color(thread, index.status)
-  const close = () => setLayout(layout => dismissFloat(layout, item))
-  const expand = () => setLayout(layout => dock(layout, item))
+  const close = () => setLayout(layout => peek ? dismissStowed(layout, item) : dismissFloat(layout, item))
+  const expand = () => setLayout(layout => peek ? open(layout, item) : dock(layout, item))
   const raise = () => setLayout(layout => layout.active === anchorKey(item) && frontmost(layout)!.z === item.z ? layout : float(layout, item, true))
+  // Going into a folded one means it should stay, right where it is. Deciding
+  // takes a single press. It leaves the window on the shelf, and the keyboard
+  // in whatever box the user is writing in.
+  const deciding = (target: Element) => !!target.closest('.decision :is(button, [type=radio], [type=checkbox]), .approval-bar')
+  function enter(target: Element) {
+    if (target.closest('.float-actions')) return
+    if (!peek) return raise()
+    if (deciding(target)) return
+    glance.hide()
+    drop(rect)
+  }
 
   // The window can go away under the pointer, by a shortcut for example.
   useEffect(() => () => { if (gesture.current) aim() }, [])
@@ -193,12 +215,14 @@ function FloatWindow({ store, state, item, index, rect, area, others, drop, dept
     else draw(drop(g.next))
   }
   return <section className="card pane float" ref={box} tabIndex={-1} aria-label={'画中画 · ' + name}
-    data-host={item.host} data-thread={item.thread} data-focused={focused}
+    data-host={item.host} data-thread={item.thread} data-focused={focused} data-peek={peek}
+    {...peek && { onPointerEnter: glance.stay, onPointerLeave: glance.leave }}
     style={{ ...style(rect), zIndex: depth, '--accent': accent } as CSSProperties}
-    onPointerDownCapture={e => { if (!(e.target as Element).closest('.float-actions')) raise() }}
-    onFocusCapture={e => { if (!e.target.closest('.float-actions')) raise() }}>
+    onPointerDownCapture={e => { if (!peek && !(e.target as Element).closest('.float-actions')) raise() }}
+    onMouseDown={e => { if (peek && deciding(e.target as Element)) e.preventDefault() }}
+    onFocusCapture={e => enter(e.target)}>
     <BlockMemory><Pane compact host={item.host} threadId={item.thread} store={store} focused={focused} target={target} close={close}
-      anchor={state.anchors.get(anchorKey(item))} remember={value => state.remember(anchorKey(item), value)}
+      anchor={state.anchors.get(anchorKey(item))} remember={value => { if (!peek) state.remember(anchorKey(item), value) }}
       bar={<div className="float-bar" ref={bar} tabIndex={0} role="group" aria-label={'移动画中画 ' + name}
         title={[name, current.text, '拖动可移动，双击放回窗格'].filter(Boolean).join('\n')}
         onPointerDown={start} onPointerMove={move} onPointerUp={() => end()} onLostPointerCapture={() => end(true)}
@@ -220,8 +244,8 @@ function FloatWindow({ store, state, item, index, rect, area, others, drop, dept
         {editing ? <NameField host={item.host} thread={thread} store={store} close={() => setEditing(false)} /> : <bdi>{name}</bdi>}
         {(item.host || !online) && <span className="pane-status">{[item.host, !online && '离线'].filter(Boolean).join(' · ')}</span>}
         <div className="float-actions">
-          <button title="收纳到底部" aria-label={'收纳 ' + name} onClick={() => setLayout(layout => shelve(layout, item))}>
-            <PanelBottomClose size={14} /></button>
+          {!peek && <button title="收纳到底部" aria-label={'收纳 ' + name} onClick={() => setLayout(layout => shelve(layout, item))}>
+            <PanelBottomClose size={14} /></button>}
           <button title="放回窗格" aria-label={'放回窗格 ' + name} onClick={expand}><Maximize2 size={13} /></button>
           <button title="关闭" aria-label={'关闭画中画 ' + name} onClick={close}><X size={15} /></button>
         </div>
