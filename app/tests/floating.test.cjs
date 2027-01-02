@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { bindLayout, close, dismissFloat, dock, everything, float, focus, insert, open, place, restore, selected, setBoxes, shelve, step, stow, toggleFloats, unstow, editLayout } =
+const { arrange, bindLayout, close, dismissFloat, dock, everything, float, focus, insert, open, place, restore, selected, setBoxes, shelve, step, stow, toggleFloats, unstow, editLayout } =
   require('../src/renderer/strip/layout.ts')
 const { anchor, clearing, covers, edge, gutter, margins, resolve, snap, squeeze, stack, stretch } = require('../src/renderer/strip/floating.ts')
 
@@ -341,4 +341,17 @@ test('the clear part of the area is the widest one beside all windows', () => {
   assert.deepEqual(clearing([], area), { left: 0, right: 1200 })
   assert.deepEqual(clearing([at(842, 48), at(842, 400)], area), { left: 0, right: 842 - gutter })
   assert.deepEqual(clearing([at(10, 48), at(700, 400)], area), { left: 358 + gutter, right: 700 - gutter })
+})
+
+test('shelf items keep the order the user gives them, and still return to their columns', () => {
+  const all = ['a', 'b', 'c'].reduce((l, t) => shelve(l, at(t)), { ...layout, panes: [...layout.panes, { ...at('z'), width: null }] })
+  assert.deepEqual(names(all.stowed), ['a', 'b', 'c'])
+  assert.equal(arrange(all, at('b'), 1), all)
+  assert.equal(arrange(all, at('b'), 2), all)
+  assert.deepEqual(names(arrange(all, at('a'), 2).stowed), ['b', 'a', 'c'])
+  const moved = arrange(all, at('c'), 0)
+  assert.deepEqual(names(moved.stowed), ['c', 'a', 'b'])
+  const later = restore(JSON.parse(JSON.stringify(close(insert(moved, 1, at('y')), 1))), [''])
+  assert.deepEqual(names(later.stowed), ['c', 'a', 'b'])
+  assert.deepEqual(names(['c', 'a', 'b'].reduce((l, t) => open(l, at(t)), later).panes), ['a', 'b', 'c', 'z'])
 })

@@ -1,12 +1,12 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent } from 'react'
 import { PanelBottomClose, PencilLine, PictureInPicture2, X } from 'lucide-react'
 import { identity } from '../../shared/library'
 import { color, status, type MachineIndex, type ThreadRef } from '../../shared/sidebar'
 import type { IndexStore } from '../indexStore'
 import { glance } from '../preview/hover'
 import { StatusIcon } from '../StatusIcon'
-import { dragThread, dropped } from './drag'
-import { anchorKey, key, type Layout, type Stowed } from './layout'
+import { dragThread, dropped, source } from './drag'
+import { anchorKey, key, same, type Layout, type Stowed } from './layout'
 import './shelf.css'
 
 // Take a conversation out of its column, to a small window or to the shelf.
@@ -25,9 +25,10 @@ interface Props {
   dismiss(item: Stowed): void
   restore(item: Stowed): void
   activate(item: Stowed, newPane: boolean): void
+  move(item: ThreadRef, at: number): void
 }
 
-export function Shelf({ store, machines, layout, dismiss, restore, activate }: Props) {
+export function Shelf({ store, machines, layout, dismiss, restore, activate, move }: Props) {
   const lift = useContext(Lift)
   const library = useSyncExternalStore(store.library.subscribe, store.library.getSnapshot)
   const shelf = useRef<HTMLDivElement>(null)
@@ -41,8 +42,36 @@ export function Shelf({ store, machines, layout, dismiss, restore, activate }: P
     if (added >= 0) shelf.current?.children[added]?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
   }, [items])
 
+  // One of its own items is on the move. Leave the shelf in view to put it
+  // back or somewhere else in the row.
+  const [moving, setMoving] = useState('')
+  const [slot, setSlot] = useState<number>()
+  useEffect(() => {
+    function clear() {
+      setMoving('')
+      setSlot(undefined)
+    }
+    document.addEventListener('dragend', clear, true)
+    document.addEventListener('drop', clear, true)
+    return () => {
+      document.removeEventListener('dragend', clear, true)
+      document.removeEventListener('drop', clear, true)
+    }
+  }, [])
+  // The gap under the pointer, unless the item would stay where it is.
+  function aim(e: DragEvent) {
+    const from = source ? items!.findIndex(p => same(p, source!)) : -1
+    if (from < 0) return
+    const next = Array.from(shelf.current!.children).findIndex(el => {
+      const { left, width } = el.getBoundingClientRect()
+      return e.clientX < left + width / 2
+    })
+    const at = next < 0 ? items!.length : next
+    return at === from || at === from + 1 ? undefined : at
+  }
+
   return <>
-    <div className="lift-targets" aria-hidden="true">
+    {!moving && <div className="lift-targets" aria-hidden="true">
       {(['float', 'shelf'] as const).map(to => <div key={to} data-to={to} data-over={over === to || undefined} onDragOver={e => {
         e.preventDefault()
         setOver(to)
@@ -52,12 +81,22 @@ export function Shelf({ store, machines, layout, dismiss, restore, activate }: P
         const item = dropped(e.dataTransfer, store)
         if (item) lift(item, to)
       }}>{to === 'float' ? <><PictureInPicture2 size={15} />画中画</> : <><PanelBottomClose size={15} />收纳到底部</>}</div>)}
-    </div>
+    </div>}
     {!!items?.length && <div className="shelf" ref={shelf} role="group" aria-label="已收纳的会话"
       onWheel={e => {
         if (!e.ctrlKey && !e.deltaX && !e.shiftKey) e.currentTarget.scrollLeft += e.deltaY
+      }} onDragOver={e => {
+        if (!moving) return
+        e.preventDefault()
+        setSlot(aim(e))
+      }} onDragLeave={e => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSlot(undefined)
+      }} onDrop={e => {
+        const at = aim(e), item = dropped(e.dataTransfer, store)
+        if (item) e.preventDefault()
+        if (item && at !== undefined) move(item, at)
       }}>
-      {items.map(item => {
+      {items.map((item, i) => {
         const { host, thread: id } = item
         const owner = machines.find(m => m.host === host)!
         const summary = owner.threads.get(id)
@@ -69,11 +108,15 @@ export function Shelf({ store, machines, layout, dismiss, restore, activate }: P
         const current = summary && owner.connection.state === 'online'
           ? status(summary, Date.now(), unread) : { icon: '', text: '状态未知' }
         return <div key={key(item)} className="shelf-item" data-host={host} data-thread={id}
-          data-icon={current.icon} style={{ '--accent': accent } as CSSProperties}
+          data-icon={current.icon} style={{ '--accent': accent } as CSSProperties} data-moving={moving === key(item) || undefined}
+          data-drop={slot === i ? 'before' : slot === items.length && i === slot - 1 ? 'after' : undefined}
           {...summary && glance.on({ host, machine: owner.connection.machine?.id, thread: id }, 'top')}>
           <button className="shelf-restore" aria-label={'还原 ' + name}
             aria-description={[current.text, draft && '有未发送的草稿', item.float && '还原为画中画'].filter(Boolean).join(' · ')}
-            draggable={!!summary} onDragStart={e => dragThread(e.dataTransfer, store, host, id, name, accent)}
+            draggable={!!summary} onDragStart={e => {
+              dragThread(e.dataTransfer, store, host, id, name, accent)
+              setMoving(key(item))
+            }}
             onClick={e => {
               if (e.shiftKey && summary) window.dispatchEvent(new CustomEvent('lumi-float', { detail: item }))
               else if (e.ctrlKey || e.metaKey) activate(item, true)

@@ -70,7 +70,7 @@ function rehome(layout: Layout, slot: (gap: number) => number): Layout {
     return [p, slots[i] - 1 + (i - first + 1) / (count + 1)]
   }))
   const next = { ...layout }
-  if (layout.stowed) next.stowed = layout.stowed.map(p => ({ ...p, gap: gaps.get(p) ?? p.gap })).sort((a, b) => a.gap - b.gap)
+  if (layout.stowed) next.stowed = layout.stowed.map(p => ({ ...p, gap: gaps.get(p) ?? p.gap }))
   if (layout.floats) next.floats = layout.floats.map(p => ({ ...p, gap: gaps.get(p) }))
   return next
 }
@@ -84,14 +84,28 @@ export function close(layout: Layout, i: number): Layout {
   return { ...rehome(layout, without(i)), ...(panes.length ? { panes, focused: Math.max(0, focused) } : initial()) }
 }
 
+// Items come in like their columns, from left to right. The user can move them.
+function add(items: Stowed[] = [], item: Stowed) {
+  const at = items.findIndex(p => p.gap > item.gap)
+  return items.toSpliced(at < 0 ? items.length : at, 0, item)
+}
+
 export function stow(layout: Layout, i: number): Layout {
   const item = layout.panes[i]
   if (!item?.thread) return layout
-  return close({ ...layout, stowed: [...layout.stowed ?? [], { ...item, thread: item.thread, gap: i }] }, i)
+  return close({ ...layout, stowed: add(layout.stowed, { ...item, thread: item.thread, gap: i }) }, i)
 }
 
 export function dismissStowed(layout: Layout, item: Address): Layout {
   return { ...layout, stowed: layout.stowed?.filter(p => !same(p, item)) }
+}
+
+// Move an item on the shelf. at is numbered before removal. Where it returns
+// to in the strip stays the same.
+export function arrange(layout: Layout, item: Address, at: number): Layout {
+  const items = layout.stowed ?? [], from = items.findIndex(p => same(p, item))
+  if (from < 0 || at === from || at === from + 1) return layout
+  return { ...layout, stowed: items.toSpliced(from, 1).toSpliced(at > from ? at - 1 : at, 0, items[from]) }
 }
 
 export function dismissFloat(layout: Layout, item: Address): Layout {
@@ -136,7 +150,7 @@ export function shelve(layout: Layout, address: Address, hidden?: Stowed['hidden
   const item = findFloat(layout, address)
   const { gap = layout.panes.length, box } = item ?? {}
   const shape = item && { float: true, ...box && { box }, ...hidden && { hidden } }
-  const stowed = [...layout.stowed ?? [], { ...pane(address, item?.width), thread, gap, ...shape }]
+  const stowed = add(layout.stowed, { ...pane(address, item?.width), thread, gap, ...shape })
   return rehome({ ...item ? dismissFloat(layout, item) : layout, stowed }, Math.ceil)
 }
 
