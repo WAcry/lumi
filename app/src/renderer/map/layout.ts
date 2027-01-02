@@ -35,7 +35,8 @@ export interface Fit { columns: number, rows: number }
 // sidebar. Folding hides all of them, unfolding none.
 export type Folds = ReadonlyMap<string, 'all' | 'none'>
 
-export const width = 272, height = 148, margin = 6
+// The least space around a map that just fits, and around one that doesn't.
+export const width = 272, height = 148, margin = 6, edge = 24
 const gap = { depth: 56, column: 22, row: 26 }
 const across = width + gap.column, down = height + gap.row
 

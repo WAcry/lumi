@@ -53,7 +53,7 @@ export function ArchiveResults({ entries, machines, store, now, query, active, m
           </div>
         }}
       </WindowedOptions>
-      {!entries.length && !ready && <div className="command-notice">{query ? '没有匹配的会话' : '这里还没有会话'}</div>}
+      {!entries.length && !ready && <div className="command-empty">{query ? '没有匹配的会话' : '这里还没有会话'}</div>}
     </div>
     {ready && <div className="command-create restored" role="status">
       <span>已恢复 {thread.name || thread.id}</span>

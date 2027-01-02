@@ -9,7 +9,7 @@ import { activeFloat, type Layout } from '../strip/layout'
 import { useSplitLabel } from '../strip/useSplitLabel'
 import { useReminderClock } from '../useReminderClock'
 import { Card } from './Card'
-import { alternate, ancestors, connector, connectors, fit, height, layout as arrange, margin, toward, width, type Folds, type MapNode } from './layout'
+import { alternate, ancestors, connector, connectors, edge, fit, height, layout as arrange, margin, toward, width, type Folds, type MapNode } from './layout'
 import type { Target } from './useMap'
 import './map.css'
 
@@ -120,7 +120,7 @@ export function ConversationMap({ store, machines, target, layout, ground, close
     return space.right - space.left >= width * live.current + 2 * margin ? space : { left: 0, right: area!.width }
   }
   function reveal(node: MapNode) {
-    const at = look(), edge = 14, scale = live.current
+    const at = look(), scale = live.current
     const left = node.x * scale + at.left, top = node.y * scale + at.top
     const right = left + width * scale, bottom = top + height * scale
     const covered = windows().some(w => w.x < right && w.x + w.width > left && w.y < bottom && w.y + w.height > top)
@@ -134,8 +134,8 @@ export function ConversationMap({ store, machines, target, layout, ground, close
   function center(node: MapNode) {
     const at = look(), scale = live.current, space = open()
     const place = (middle: number, size: number, room: number) => {
-      const free = room - size * scale - margin
-      return free >= margin ? (free + margin) / 2 : clamp(room / 2 - middle * scale, free, margin)
+      const free = room - size * scale
+      return free >= 2 * margin ? free / 2 : clamp(room / 2 - middle * scale, free - edge, edge)
     }
     viewport.current!.scrollBy(at.left - space.left - place(node.x + width / 2, graph!.width, space.right - space.left),
       at.top - place(node.y + height / 2, graph!.height, area!.height))

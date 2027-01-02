@@ -502,7 +502,7 @@ test('message search ignores short input and stale replies, shows pending and em
   await page.evaluate(() => window.release())
   await settle(page)
   assert.equal(await bar(page).getByRole('option').count(), 0)
-  assert.deepEqual(await bar(page).locator('.command-notice').allTextContents(), ['没有匹配的会话'])
+  assert.deepEqual(await bar(page).locator('.command-empty').allTextContents(), ['没有匹配的会话'])
   assert.deepEqual(errors, [])
 })
 
@@ -750,10 +750,13 @@ test('a broad search reaches every conversation without mounting them all', asyn
   await dialog.getByRole('combobox').fill('thread-')
   const options = dialog.getByRole('option')
   const tail = dialog.locator('[role=option][aria-selected=true]')
-  const inView = el => {
+  // After a resize the list learns its height a frame later.
+  const shown = () => page.waitForFunction(() => {
+    const el = document.querySelector('.command-results [aria-selected=true]')
+    if (!el) return false
     const { top, bottom } = el.getBoundingClientRect(), box = el.closest('.command-results').getBoundingClientRect()
     return top >= box.top && bottom <= box.bottom
-  }
+  })
   for (const [width, height, zoom] of [[1200, 720, 1], [640, 520, 1], [640, 520, 1.25]]) {
     await app.evaluate(({ BrowserWindow }, [width, height, zoom]) => {
       const [window] = BrowserWindow.getAllWindows()
@@ -767,7 +770,7 @@ test('a broad search reaches every conversation without mounting them all', asyn
     await page.waitForFunction(() => document.querySelector('.command-window').offsetHeight % 32 === 20 + 16 - 32)
     await press('ArrowUp')
     assert.equal(await tail.getAttribute('data-thread'), ids[1])
-    assert.ok(await tail.evaluate(inView))
+    await shown()
     assert.ok(await options.count() < 40)
   }
   // Scrolled out of sight, the selection is no longer what Enter opens.
@@ -783,7 +786,7 @@ test('a broad search reaches every conversation without mounting them all', asyn
   assert.equal(await scroll(), top)
   await press('Enter')
   assert.ok(await dialog.isVisible())
-  assert.ok(await tail.evaluate(inView))
+  await shown()
   const id = await tail.getAttribute('data-thread')
   await press('Enter')
   await focused(page, id)

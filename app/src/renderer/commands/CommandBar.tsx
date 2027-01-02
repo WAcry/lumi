@@ -344,6 +344,7 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
   const { dialog, input, active } = selection
   const wide = usePreviewSpace() && mode !== 'recent'
   const current = archived ? archived[active] && { entry: archived[active], found: undefined } : results[active]
+  const any = (archived ?? results).length > 0
   function execute(i: number, how: Opening) {
     if (archived) return archived[i] && openThread(archived[i], how)
     const row = results[i]
@@ -464,10 +465,10 @@ export function CommandBar({ store, machines, mac, layout, setLayout, compose, t
           : <div className="command-results" id="commands" role="listbox" aria-label={label}
             onWheel={selection.cancel} onPointerDown={selection.cancel}>
             <WindowedOptions extra={extra} cursor={active} name={i => results[i].key}>{option}</WindowedOptions>
-            {q && finding && !results.length && !search.pending && <div className="command-notice">没有匹配的会话</div>}
+            {q && finding && !results.length && !search.pending && <div className="command-empty">没有匹配的会话</div>}
             {search.notices.map(notice => <div key={notice} className="command-notice">{notice}</div>)}
           </div>}
-        {wide && <Preview store={store} mac={mac} entry={current?.entry} found={current?.found} terms={terms} now={now} open={openThread} />}
+        {wide && any && <Preview store={store} mac={mac} entry={current?.entry} found={current?.found} terms={terms} now={now} open={openThread} />}
       </div>
       {canCreate && <div className="command-create">
         <button onClick={e => draft(mac ? e.metaKey : e.ctrlKey)}>

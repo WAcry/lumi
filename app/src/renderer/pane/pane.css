@@ -2,6 +2,8 @@
 .frame .edge { z-index: 1; }
 .card.pane {
   --hover: var(--wash-ink);
+  --face: var(--paper);
+  background: var(--face);
   display: flex;
   align-items: stretch;
   flex-direction: column;
@@ -25,7 +27,6 @@
   gap: 8px;
   /* The title starts on the same edge as the text and the input box. */
   padding: 0 14px 0 20px;
-  box-shadow: inset 0 -.5px color-mix(in srgb, var(--ink) 7%, transparent);
   font-size: 13px;
 }
 .pane-header strong, .pane-status, .notice, .tools button span, .diff button span {
@@ -81,7 +82,15 @@
 .usage-panel > button { gap: 6px; margin-top: 12px; width: 100%; height: 28px; background: var(--wash-ink); }
 
 .decision button[aria-disabled=true] { opacity: .4; }
-.conversation { font-size: var(--body-text); line-height: var(--leading); flex: 1; position: relative; min-height: 0; }
+.conversation { --fade: 12px; font-size: var(--body-text); line-height: var(--leading); flex: 1; position: relative; min-height: 0; }
+/* Lines dissolve at the title and at the input box. At either end of the
+   text there is only the margin under them. */
+.conversation::before, .conversation::after {
+  content: ""; position: absolute; z-index: 1; inset: 0 12px auto 0; height: var(--fade);
+  background: linear-gradient(var(--face), transparent); pointer-events: none;
+}
+/* The edge of the input box is drawn just outside of it. */
+.conversation::after { inset-block: auto 1px; background: linear-gradient(transparent, var(--face)); }
 .transcript { container-type: size; height: 100%; overflow: auto; overflow-anchor: none; scroll-padding-bottom: 44px; outline: none; }
 .timeline, .pane .composer { width: min(760px, 100% - 40px); margin: 0 auto; }
 .pane .composer { margin-block: 4px 12px; }
@@ -130,6 +139,7 @@
 .inherited-turn button svg { flex: none; }
 .transcript-nav {
   position: absolute;
+  z-index: 2;
   right: 16px;
   bottom: 10px;
   display: flex;
@@ -172,7 +182,7 @@
 .md-block a:hover { text-decoration-color: var(--ink); }
 .md-block blockquote { margin-left: 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
 .md-block hr { border: none; border-top: 1px solid var(--line); }
-.md-block table { border-collapse: separate; border-spacing: 0; font-size: .94em; border-radius: var(--r-control); box-shadow: 0 0 0 .5px var(--line); overflow: hidden; }
+.md-block table { border-collapse: separate; border-spacing: 0; font-size: .94em; border-radius: var(--r-control); border: .5px solid var(--line); overflow: hidden; }
 .md-block th, .md-block td { padding: 4px 16px; text-align: left; }
 .md-block tr + tr :is(td, th), .md-block thead + tbody tr :is(td, th) { border-top: .5px solid var(--line); }
 .md-block :is(td, th) + :is(td, th) { border-left: .5px solid var(--line); }
